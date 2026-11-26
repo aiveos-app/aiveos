@@ -122,7 +122,7 @@ npm run start:runner
 | `AIVEOS_DEFAULT_RUNNER_ID` / `_NAME` | `local` / 本机 |
 | `AIVEOS_RUNNERS_FILE` | 远程名单 JSON 文件 |
 | `AIVEOS_HUB_URL` | runner 连接地址，`ws://` 或 `wss://` |
-| `AIVEOS_PUBLIC_ORIGIN` | 浏览器入口源；逗号分隔的允许列表，不带尾部 `/` |
+| `AIVEOS_PUBLIC_ORIGIN` | 可选，浏览器入口 Origin 的逗号分隔允许列表，不带尾部 `/`。未配置时按请求协议与 `Host` 推导，反向代理设置见 [Hub TLS 部署](hub-tls.md) |
 | `AIVEOS_SECURE_COOKIE` | HTTPS 部署设 `1` |
 | `AIVEOS_HOST` | Hub 默认 `0.0.0.0`；runner 始终回环监听 |
 | `AIVEOS_HUB_TLS` | `off`（默认）或 `on` |

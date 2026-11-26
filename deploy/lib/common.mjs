@@ -548,7 +548,8 @@ export function pm2Start({ ecosystemFile, cwd, name, releaseDir }) {
 }
 
 export function pm2Describe(name) {
-  const result = runPm2(['jlist'], { capture: true, allowFailure: true })
+  // A different PM2 daemon version can prepend warnings to the JSON output.
+  const result = runPm2(['jlist', '--silent'], { capture: true, allowFailure: true })
   if (result.status !== 0) return undefined
   try {
     const apps = JSON.parse(result.stdout)

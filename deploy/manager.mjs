@@ -197,6 +197,57 @@ async function request(url, timeout = 30000) {
   fail('Too many download redirects')
 }
 
+// Use the same HTTPS transport as the shell installer. In particular, curl
+// supports the proxy environment of containers running older Node 22 releases.
+function curlDownload(url, destination, timeout) {
+  let current = trustedUrl(url)
+  const deadline = Date.now() + timeout
+  for (let count = 0; count <= 5; count++) {
+    const remaining = Math.ceil((deadline - Date.now()) / 1000)
+    if (remaining <= 0) fail('feed_unreachable: download timed out')
+    const result = run(
+      'curl',
+      [
+        '--disable',
+        '--silent',
+        '--show-error',
+        '--fail',
+        '--proto',
+        '=https',
+        '--connect-timeout',
+        '15',
+        '--max-time',
+        String(remaining),
+        '--retry',
+        '2',
+        '--retry-max-time',
+        String(remaining),
+        '--output',
+        destination,
+        '--write-out',
+        '%{http_code}\n%{redirect_url}',
+        current.href,
+      ],
+      { capture: true, allowFailure: true },
+    )
+    const [statusText, location] = result.stdout.trim().split(/\r?\n/)
+    const status = Number(statusText)
+    if (result.status !== 0) {
+      if (status >= 400) fail(`feed_unreachable: HTTP ${status}`)
+      fail(`feed_unreachable: curl download failed (exit ${result.status})`)
+    }
+    if ([301, 302, 303, 307, 308].includes(status)) {
+      if (!location) fail('Invalid download redirect')
+      current = trustedUrl(new URL(location, current))
+      fs.rmSync(destination, { force: true })
+      continue
+    }
+    if (status !== 200) fail(`feed_unreachable: HTTP ${status}`)
+    return
+  }
+  fail('Too many download redirects')
+}
+
 // Windows PowerShell uses the system proxy configuration. Node's HTTP client may
 // be unable to reach a release network that PowerShell can access successfully.
 function windowsDownload(url, destination, timeout) {
@@ -243,7 +294,12 @@ throw 'Too many download redirects'
 }
 
 async function downloadUrl(url, destination, timeout = 30000) {
-  const useFallback = isWindows && trustedUrl(url).protocol === 'https:'
+  const httpsDownload = trustedUrl(url).protocol === 'https:'
+  if (!isWindows && httpsDownload && hasCommand('curl')) {
+    curlDownload(url, destination, timeout)
+    return
+  }
+  const useFallback = isWindows && httpsDownload
   try {
     const response = await request(url, useFallback ? Math.min(timeout, 15000) : timeout)
     await pipeline(response, fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 }))
@@ -258,7 +314,11 @@ async function readDownload(url) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-manifest-'))
   try {
     const file = path.join(temp, 'manifest')
-    await downloadUrl(url, file)
+    try {
+      await downloadUrl(url, file)
+    } catch (error) {
+      fail(`feed_unreachable: release metadata download failed (${error.message})`)
+    }
     if (fs.statSync(file).size > 1024 * 1024) fail('feed_invalid: oversized manifest')
     return fs.readFileSync(file)
   } finally {

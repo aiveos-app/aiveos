@@ -151,12 +151,17 @@ Hub 保持 HTTP/WS，Nginx 负责 HTTPS/WSS，runner 连接 Nginx 的域名。
 ```dotenv
 AIVEOS_HOST=127.0.0.1
 AIVEOS_HUB_TLS=off
-AIVEOS_PUBLIC_ORIGIN=https://hub.example.com
 AIVEOS_SECURE_COOKIE=1
 AIVEOS_TRUST_PROXY=1
+# 可选，固定公网域名时推荐配置
+AIVEOS_PUBLIC_ORIGIN=https://hub.example.com
 ```
 
-Nginx 的 `proxy_pass` 使用 `aiveos.env` 中的实际 `PORT`（首次安装默认 `24770`），按下面的示例覆盖代理请求头。多个公网 Origin 用逗号分隔，非默认端口须保留，末尾不加 `/`。如果需要使用 HTTP 直连 Hub，请同时考虑 Origin 白名单和 Cookie 的 HTTPS 要求。
+**`AIVEOS_PUBLIC_ORIGIN` 是可选配置。** 未配置时，Hub 会根据请求的协议和 `Host` 推导 Origin。开启 `AIVEOS_TRUST_PROXY=1` 后，Nginx 必须按下面的示例覆盖 `X-Forwarded-Proto`、`X-Forwarded-For`，并通过 `Host $http_host` 保留实际域名和端口。Hub 应仅允许可信反向代理访问。
+
+公网域名固定时推荐显式配置 `AIVEOS_PUBLIC_ORIGIN`，以限制允许访问的 Origin。配置后以白名单为准，多个 Origin 用逗号分隔，非默认端口须保留（例如 `https://hub.example.com:8443`），末尾不加 `/`。
+
+Nginx 的 `proxy_pass` 使用 `aiveos.env` 中的实际 `PORT`（首次安装默认 `24770`）。如果需要使用 HTTP 直连 Hub，请同时考虑 Origin 白名单和 Cookie 的 HTTPS 要求。
 
 用安装时的用户重新加载 PM2 配置。Linux 默认安装目录的命令如下。
 
@@ -169,7 +174,7 @@ node "$pm2_cli" restart "$install_dir/ecosystem.config.cjs" --update-env
 node "$pm2_cli" save
 ```
 
-如果首页能够打开，但 `/assets/*.js` 和 `/assets/*.css` 返回 `403 origin_not_allowed`，说明 Hub 的同源校验拒绝了浏览器发送的 `Origin`。确认 `AIVEOS_PUBLIC_ORIGIN` 包含浏览器实际使用的协议、域名和端口，重新加载 Hub 配置后，在浏览器中刷新页面检查静态资源是否返回 `200` 或 `304`。
+如果首页能够打开，但 `/assets/*.js` 和 `/assets/*.css` 返回 `403 origin_not_allowed`，说明 Hub 的同源校验拒绝了浏览器发送的 `Origin`。采用自动推导时，检查 `AIVEOS_TRUST_PROXY` 是否开启及 Nginx 转发的协议、域名和端口是否正确。采用显式白名单时，确认 `AIVEOS_PUBLIC_ORIGIN` 包含浏览器实际使用的 Origin。重新加载 Hub 配置后，刷新页面检查静态资源是否返回 `200` 或 `304`。
 
 ### 手动启动的 Hub 和 Runner
 
@@ -179,9 +184,10 @@ Hub：
 export PORT=5900
 export AIVEOS_HOST=127.0.0.1
 export AIVEOS_HUB_TLS=off
-export AIVEOS_PUBLIC_ORIGIN=https://vibe.example.com
 export AIVEOS_SECURE_COOKIE=1
 export AIVEOS_TRUST_PROXY=1
+# 可选，固定公网域名时推荐配置
+export AIVEOS_PUBLIC_ORIGIN=https://vibe.example.com
 npm run start:hub
 ```
 

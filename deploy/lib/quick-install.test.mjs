@@ -27,7 +27,14 @@ function fixture(t) {
     path.join(globalRoot, 'pm2', 'bin', 'pm2'),
     `
 const fs = require('node:fs')
-if (process.argv[2] === 'jlist') console.log(fs.readFileSync(process.env.AIVEOS_TEST_APPS, 'utf8'))
+if (process.argv[2] === 'jlist') {
+  if (process.env.AIVEOS_TEST_PM2_VERSION_MISMATCH && !process.argv.includes('--silent')) {
+    console.log('>>>> In-memory PM2 is out-of-date, do:')
+    console.log('In memory PM2 version: 7.0.4')
+    console.log('Local PM2 version: 6.0.14')
+  }
+  console.log(fs.readFileSync(process.env.AIVEOS_TEST_APPS, 'utf8'))
+}
 else if (process.argv[2] === 'start') {
   const keys = ['name', 'cwd', 'pm_exec_path', 'pm_id', 'NODE_APP_INSTANCE', 'AIVEOS_ROLE', 'AIVEOS_NO_AUTH', 'AIVEOS_RUNNER_TOKEN', 'PORT', 'PM2_HOME', 'HTTPS_PROXY']
   console.log(JSON.stringify(Object.fromEntries(keys.map(key => [key, process.env[key]]))))
@@ -129,6 +136,29 @@ test('PM2 start refuses a process pointing to another release directory', (t) =>
   )
   assert.equal(result.status, 1)
   assert.match(result.stderr, /expected release directory/)
+})
+
+test('PM2 start verifies the correct release when the daemon version differs', (t) => {
+  const f = fixture(t)
+  fs.writeFileSync(f.appsFile, JSON.stringify([{ name: 'aiveos', pm2_env: { pm_cwd: f.workspace } }]))
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import { pm2Start } from ${JSON.stringify(new URL('./common.mjs', import.meta.url).href)}
+    pm2Start({ ecosystemFile: 'ecosystem.config.cjs', cwd: process.cwd(), name: 'aiveos', releaseDir: process.cwd() })
+  `,
+    ],
+    {
+      env: { ...f.env, AIVEOS_TEST_PM2_VERSION_MISMATCH: '1' },
+      cwd: f.workspace,
+      encoding: 'utf8',
+      windowsHide: true,
+    },
+  )
+  assertSuccess(result)
 })
 
 function runTerminal(command, args, options, exchanges) {

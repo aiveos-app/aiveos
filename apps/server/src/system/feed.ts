@@ -1,8 +1,12 @@
-import type { UpdateReleaseInfo } from '@vibemobile/protocol'
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import { promisify } from 'node:util'
+import type { UpdateChannel, UpdateReleaseInfo } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 
-const FEED_TIMEOUT_MS = 10_000
+const execFileAsync = promisify(execFile)
 const VERSION_RE = /^\d+\.\d+\.\d+$/
+const COMMIT_RE = /^[a-f0-9]{12,40}$/
 const SHA_RE = /^[a-f0-9]{64}$/
 const FILE_RE = /^[A-Za-z0-9._-]+$/
 
@@ -17,138 +21,123 @@ export class FeedError extends Error {
 }
 
 export interface FeedRelease {
-  /** Registry package version, used to build artifact URLs. */
-  version: string
-  createdAt: string | null
   info: UpdateReleaseInfo
-  url: string
 }
 
-/**
- * GitLab Generic Package Registry client.
- *
- * The registry is the only source of truth: the client never supplies a URL or
- * a version. A manifest is accepted only if every field the updater relies on
- * is well-formed, so a truncated or hand-edited upload fails closed.
+type ManagerCheck = (channel: UpdateChannel) => Promise<unknown>
+
+async function managerCheck(config: Config, channel: UpdateChannel): Promise<unknown> {
+  const script = config.update.managerPath
+  if (!script) throw new FeedError('update_not_configured', 'upgrade manager is missing')
+  try {
+    const result = await execFileAsync(
+      process.execPath,
+      [script, 'check', `--target=${config.installDir}`, `--channel=${channel}`],
+      { cwd: config.installDir, timeout: 100_000, windowsHide: true, maxBuffer: 256 * 1024 },
+    )
+    return JSON.parse(result.stdout)
+  } catch (error) {
+    const message = (error as Error).message
+    if (/feed_dirty|dirty release|dirty manifest/i.test(message)) throw new FeedError('feed_dirty', 'dirty release')
+    if (/signature|manifest|checksum/i.test(message)) throw new FeedError('feed_invalid', 'invalid release manifest')
+    throw new FeedError('feed_unreachable', 'update manager could not check the release')
+  }
+}
+
+/** The manager authenticates the manifest against the configured release source.
+ * The server consumes only checked release metadata and never accepts a download
+ * location from the browser. Cache entries are independent for each channel.
  */
 export class UpdateFeed {
-  #cache?: { at: number; release: FeedRelease }
-  #inflight?: Promise<FeedRelease>
+  #cache = new Map<UpdateChannel, { at: number; release: FeedRelease }>()
+  #inflight = new Map<UpdateChannel, Promise<FeedRelease>>()
+  readonly #check: ManagerCheck
 
   constructor(
     private readonly config: Config,
-    private readonly role: 'hub' | 'runner',
-  ) {}
+    check?: ManagerCheck,
+  ) {
+    this.#check = check ?? ((channel) => managerCheck(config, channel))
+  }
 
   configured(): boolean {
-    return this.config.update.enabled && Boolean(this.config.update.apiUrl && this.config.update.projectId)
+    const { enabled, source, managerPath } = this.config.update
+    return enabled && Boolean(source && managerPath && fs.existsSync(managerPath))
   }
 
-  async latest(force = false): Promise<FeedRelease> {
-    if (!this.configured()) {
-      throw new FeedError('update_not_configured', 'update feed is not configured')
-    }
-    const now = Date.now()
-    if (!force && this.#cache && now - this.#cache.at < this.config.update.ttlMs) {
-      return this.#cache.release
-    }
-    if (this.#inflight) return this.#inflight
-    this.#inflight = this.#fetchRelease()
-      .then((release) => {
-        this.#cache = { at: Date.now(), release }
+  async latest(force = false, channel = this.config.update.channel): Promise<FeedRelease> {
+    if (!this.configured()) throw new FeedError('update_not_configured', 'update feed is not configured')
+    const cached = this.#cache.get(channel)
+    if (!force && cached && Date.now() - cached.at < this.config.update.ttlMs) return cached.release
+    const pending = this.#inflight.get(channel)
+    if (pending) return pending
+    const request = this.#check(channel)
+      .then((raw) => {
+        const release = parseRelease(raw, channel)
+        this.#cache.set(channel, { at: Date.now(), release })
         return release
       })
-      .finally(() => {
-        this.#inflight = undefined
-      })
-    return this.#inflight
+      .finally(() => this.#inflight.delete(channel))
+    this.#inflight.set(channel, request)
+    return request
   }
+}
 
-  async #fetchRelease(): Promise<FeedRelease> {
-    const { apiUrl, projectId, packageName, token } = this.config.update
-    if (!apiUrl || !projectId) throw new FeedError('update_not_configured', 'update feed is not configured')
-
-    const api = apiUrl.replace(/\/+$/, '')
-    if (!this.config.update.allowHttp && !api.startsWith('https://')) {
-      throw new FeedError('feed_insecure', 'update feed must use HTTPS unless VIBEMOBILE_UPDATE_ALLOW_HTTP=1')
-    }
-    // Accept a numeric project id or an already URL-encoded path.
-    const project = /^\d+$/.test(projectId) || /%2f/i.test(projectId) ? projectId : encodeURIComponent(projectId)
-    const headers: Record<string, string> = token ? { 'PRIVATE-TOKEN': token } : {}
-
-    const listUrl =
-      `${api}/projects/${project}/packages?package_type=generic` +
-      `&package_name=${encodeURIComponent(packageName)}&order_by=created_at&sort=desc&per_page=1`
-    const packages = await this.#json(listUrl, headers)
-    if (!Array.isArray(packages) || packages.length === 0) {
-      throw new FeedError('feed_empty', 'no packages found in the update feed')
-    }
-    const first = packages[0] as { version?: unknown; created_at?: unknown }
-    const version = typeof first.version === 'string' ? first.version : ''
-    if (!version) throw new FeedError('feed_invalid', 'the latest package has no version')
-    const createdAt = typeof first.created_at === 'string' ? first.created_at : null
-
-    const base = `${api}/projects/${project}/packages/generic/${encodeURIComponent(packageName)}/${encodeURIComponent(version)}`
-    const manifest = (await this.#json(`${base}/manifest.json`, headers)) as {
-      format?: unknown
-      serverVersion?: unknown
-      webVersion?: unknown
-      commit?: unknown
-      dirty?: unknown
-      artifacts?: Record<string, { file?: unknown; sha256?: unknown; bytes?: unknown; contents?: unknown }>
-    }
-
-    if (!manifest || manifest.format !== 1) throw new FeedError('feed_invalid', 'unsupported manifest format')
-    if (manifest.dirty === true) throw new FeedError('feed_dirty', 'the published release is marked dirty')
-    if (typeof manifest.serverVersion !== 'string' || !VERSION_RE.test(manifest.serverVersion)) {
-      throw new FeedError('feed_invalid', 'manifest serverVersion is invalid')
-    }
-    if (typeof manifest.webVersion !== 'string' || !VERSION_RE.test(manifest.webVersion)) {
-      throw new FeedError('feed_invalid', 'manifest webVersion is invalid')
-    }
-
-    const role = this.role
-    const artifact = manifest.artifacts?.[role]
-    if (!artifact) throw new FeedError('feed_invalid', `manifest has no ${role} artifact`)
-    const file = typeof artifact.file === 'string' ? artifact.file : ''
-    const sha256 = typeof artifact.sha256 === 'string' ? artifact.sha256 : ''
-    const bytes = typeof artifact.bytes === 'number' ? artifact.bytes : 0
-    if (!FILE_RE.test(file)) throw new FeedError('feed_invalid', 'artifact file must be a basename')
-    if (!SHA_RE.test(sha256)) throw new FeedError('feed_invalid', 'artifact sha256 is invalid')
-    if (!Number.isFinite(bytes) || bytes <= 0) throw new FeedError('feed_invalid', 'artifact size is invalid')
-    if (artifact.contents !== role) {
-      throw new FeedError('feed_invalid', `artifact contents ${String(artifact.contents)} do not match ${role}`)
-    }
-
-    return {
-      version,
-      createdAt,
-      url: `${base}/${encodeURIComponent(file)}`,
-      info: {
-        serverVersion: manifest.serverVersion,
-        webVersion: manifest.webVersion,
-        commit: typeof manifest.commit === 'string' && manifest.commit ? manifest.commit : null,
-        createdAt,
-        artifact: { role, file, sha256, bytes },
-      },
-    }
+function parseRelease(raw: unknown, channel: UpdateChannel): FeedRelease {
+  const manifest = raw as {
+    format?: unknown
+    channel?: unknown
+    tag?: unknown
+    dirty?: unknown
+    serverVersion?: unknown
+    webVersion?: unknown
+    commit?: unknown
+    generatedAt?: unknown
+    artifacts?: { app?: { file?: unknown; sha256?: unknown; bytes?: unknown } }
+  } | null
+  if (
+    !manifest ||
+    manifest.format !== 2 ||
+    manifest.channel !== channel ||
+    typeof manifest.tag !== 'string' ||
+    !FILE_RE.test(manifest.tag) ||
+    (channel === 'latest' ? manifest.tag !== 'latest' : manifest.tag === 'latest')
+  ) {
+    throw new FeedError('feed_invalid', 'unsupported release manifest')
   }
-
-  async #json(url: string, headers: Record<string, string>): Promise<unknown> {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), FEED_TIMEOUT_MS)
-    try {
-      const response = await fetch(url, { headers, signal: controller.signal })
-      if (response.status === 401 || response.status === 403) {
-        throw new FeedError('feed_unauthorized', 'update feed rejected the token')
-      }
-      if (!response.ok) throw new FeedError('feed_unreachable', `update feed returned HTTP ${response.status}`)
-      return await response.json()
-    } catch (error) {
-      if (error instanceof FeedError) throw error
-      throw new FeedError('feed_unreachable', `update feed is unreachable: ${(error as Error).message}`)
-    } finally {
-      clearTimeout(timer)
-    }
+  if (manifest.dirty !== false) throw new FeedError('feed_dirty', 'the published release is marked dirty')
+  if (
+    typeof manifest.serverVersion !== 'string' ||
+    !VERSION_RE.test(manifest.serverVersion) ||
+    typeof manifest.webVersion !== 'string' ||
+    !VERSION_RE.test(manifest.webVersion) ||
+    typeof manifest.commit !== 'string' ||
+    !COMMIT_RE.test(manifest.commit)
+  ) {
+    throw new FeedError('feed_invalid', 'invalid release version or commit')
+  }
+  const artifact = manifest.artifacts?.app
+  if (
+    !artifact ||
+    typeof artifact.file !== 'string' ||
+    !FILE_RE.test(artifact.file) ||
+    typeof artifact.sha256 !== 'string' ||
+    !SHA_RE.test(artifact.sha256) ||
+    typeof artifact.bytes !== 'number' ||
+    !Number.isSafeInteger(artifact.bytes) ||
+    artifact.bytes <= 0
+  ) {
+    throw new FeedError('feed_invalid', 'invalid application artifact')
+  }
+  return {
+    info: {
+      channel,
+      tag: manifest.tag,
+      serverVersion: manifest.serverVersion,
+      webVersion: manifest.webVersion,
+      commit: manifest.commit,
+      createdAt: typeof manifest.generatedAt === 'string' ? manifest.generatedAt : null,
+      artifact: { file: artifact.file, sha256: artifact.sha256, bytes: artifact.bytes },
+    },
   }
 }

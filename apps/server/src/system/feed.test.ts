@@ -1,110 +1,82 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it, vi } from 'vitest'
+import type { UpdateChannel } from '@aiveos/protocol'
 import type { Config } from '../config.js'
-import { FeedError, UpdateFeed } from './feed.js'
+import { UpdateFeed } from './feed.js'
 
 function config(overrides: Partial<Config['update']> = {}): Config {
   return {
     update: {
       enabled: true,
-      apiUrl: 'https://gitlab.example/api/v4',
-      projectId: 'dyb%2Fvibemobile',
-      packageName: 'vibemobile',
-      token: 'secret-token',
-      allowHttp: false,
-      ttlMs: 0,
-      downloadTimeoutMs: 1000,
+      source: 'https://github.com/example/aiveos',
+      channel: 'stable',
+      managerPath: fileURLToPath(import.meta.url),
+      ttlMs: 60_000,
       ...overrides,
     },
-  } as unknown as Config
+  } as Config
 }
 
-function manifest(overrides: Record<string, unknown> = {}) {
+function manifest(channel: UpdateChannel = 'stable', overrides: Record<string, unknown> = {}) {
   return {
-    format: 1,
+    format: 2,
+    channel,
+    tag: channel === 'latest' ? 'latest' : 'v0.1.32-0.1.58',
     serverVersion: '0.1.32',
     webVersion: '0.1.58',
-    commit: 'abc123',
+    commit: 'ab'.repeat(6),
     dirty: false,
     artifacts: {
-      hub: {
-        file: 'vibemobile-hub.tar.gz',
-        sha256: 'a'.repeat(64),
-        bytes: 1234,
-        contents: 'hub',
-      },
-      runner: {
-        file: 'vibemobile-runner.tar.gz',
-        sha256: 'b'.repeat(64),
-        bytes: 1200,
-        contents: 'runner',
-      },
+      app: { file: 'aiveos-app.tar.gz', sha256: 'a'.repeat(64), bytes: 1234 },
     },
     ...overrides,
   }
 }
 
-function mockFetch(manifestBody: unknown, listStatus = 200) {
-  const fetchMock = vi.fn(async (url: string) => {
-    if (url.includes('/packages?')) {
-      if (listStatus !== 200) return new Response('{}', { status: listStatus })
-      return new Response(JSON.stringify([{ version: 'v0.1.32-w0.1.58-abc-1', created_at: '2026-11-02T00:00:00Z' }]))
-    }
-    return new Response(JSON.stringify(manifestBody))
-  })
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
-}
-
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
 describe('UpdateFeed', () => {
-  it('finds the latest package and selects the artifact for its role', async () => {
-    mockFetch(manifest())
-    const feed = new UpdateFeed(config(), 'runner')
+  it('uses the manager to load the shared application for either channel', async () => {
+    const check = vi.fn(async (channel: UpdateChannel) => manifest(channel))
+    const feed = new UpdateFeed(config(), check)
     const release = await feed.latest()
-    expect(release.info.serverVersion).toBe('0.1.32')
-    expect(release.info.artifact).toMatchObject({ role: 'runner', file: 'vibemobile-runner.tar.gz' })
-    expect(release.url).toContain('/packages/generic/vibemobile/v0.1.32-w0.1.58-abc-1/vibemobile-runner.tar.gz')
-    expect(release.createdAt).toBe('2026-11-02T00:00:00Z')
+    expect(release.info).toMatchObject({
+      channel: 'stable',
+      tag: 'v0.1.32-0.1.58',
+      serverVersion: '0.1.32',
+      artifact: { file: 'aiveos-app.tar.gz' },
+    })
+    await expect(feed.latest(true, 'latest')).resolves.toMatchObject({ info: { channel: 'latest', tag: 'latest' } })
+    expect(check.mock.calls).toEqual([['stable'], ['latest']])
   })
 
-  it('rejects a dirty release and a wrong artifact role', async () => {
-    mockFetch(manifest({ dirty: true }))
-    await expect(new UpdateFeed(config(), 'hub').latest()).rejects.toMatchObject({ code: 'feed_dirty' })
-
-    mockFetch(manifest({ artifacts: { hub: { ...manifest().artifacts.hub, contents: 'runner' } } }))
-    await expect(new UpdateFeed(config(), 'hub').latest()).rejects.toMatchObject({ code: 'feed_invalid' })
-  })
-
-  it('reports an unauthorized feed instead of a generic failure', async () => {
-    mockFetch(manifest(), 401)
-    await expect(new UpdateFeed(config(), 'hub').latest()).rejects.toBeInstanceOf(FeedError)
-    await expect(new UpdateFeed(config(), 'hub').latest()).rejects.toMatchObject({ code: 'feed_unauthorized' })
-  })
-
-  it('refuses plain HTTP unless explicitly allowed', async () => {
-    mockFetch(manifest())
+  it('rejects dirty releases, invalid artifacts and incorrect channels', async () => {
     await expect(
-      new UpdateFeed(config({ apiUrl: 'http://gitlab.example/api/v4' }), 'hub').latest(),
-    ).rejects.toMatchObject({ code: 'feed_insecure' })
-
-    const allowed = new UpdateFeed(config({ apiUrl: 'http://gitlab.example/api/v4', allowHttp: true }), 'hub')
-    await expect(allowed.latest()).resolves.toMatchObject({ version: 'v0.1.32-w0.1.58-abc-1' })
+      new UpdateFeed(config(), async () => manifest('stable', { dirty: true })).latest(),
+    ).rejects.toMatchObject({ code: 'feed_dirty' })
+    await expect(
+      new UpdateFeed(config(), async () => manifest('stable', { artifacts: {} })).latest(),
+    ).rejects.toMatchObject({ code: 'feed_invalid' })
+    await expect(new UpdateFeed(config(), async () => manifest()).latest(true, 'latest')).rejects.toMatchObject({
+      code: 'feed_invalid',
+    })
   })
 
-  it('caches the resolved release within the TTL', async () => {
-    const fetchMock = mockFetch(manifest())
-    const feed = new UpdateFeed(config({ ttlMs: 60_000 }), 'hub')
+  it('caches and coalesces requests within each channel only', async () => {
+    const check = vi.fn(async (channel: UpdateChannel) => manifest(channel))
+    const feed = new UpdateFeed(config(), check)
+    await Promise.all([feed.latest(), feed.latest()])
     await feed.latest()
-    await feed.latest()
-    expect(fetchMock).toHaveBeenCalledTimes(2) // package list + manifest, then cached
+    await feed.latest(false, 'latest')
+    await feed.latest(true)
+    expect(check.mock.calls).toEqual([['stable'], ['latest'], ['stable']])
   })
 
-  it('fails closed when the feed is not configured', async () => {
-    const feed = new UpdateFeed(config({ enabled: false }), 'hub')
-    expect(feed.configured()).toBe(false)
-    await expect(feed.latest()).rejects.toMatchObject({ code: 'update_not_configured' })
+  it('requires the installed manager and configured source', async () => {
+    const check = vi.fn(async () => manifest())
+    for (const overrides of [{ enabled: false }, { source: undefined }, { managerPath: undefined }]) {
+      const feed = new UpdateFeed(config(overrides), check)
+      expect(feed.configured()).toBe(false)
+      await expect(feed.latest()).rejects.toMatchObject({ code: 'update_not_configured' })
+    }
+    expect(check).not.toHaveBeenCalled()
   })
 })

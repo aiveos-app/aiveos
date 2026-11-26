@@ -7,7 +7,7 @@
  * screen, which is hard to notice and easy to reintroduce, so it is pinned here.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { AgentEvent, AgentItem } from '@vibemobile/protocol'
+import type { AgentEvent, AgentItem } from '@aiveos/protocol'
 
 // The store flushes deltas on `requestAnimationFrame` when it is available and
 // otherwise on `window.setTimeout`. A plain Node process has no rAF, so it takes

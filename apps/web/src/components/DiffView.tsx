@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import type { FileChange } from '@vibemobile/protocol'
+import type { FileChange } from '@aiveos/protocol'
 
 interface DiffLine {
   kind: 'add' | 'del' | 'hunk' | 'meta' | 'context'

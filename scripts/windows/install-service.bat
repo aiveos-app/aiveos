@@ -1,5 +1,5 @@
 @echo off
-title VibeMobile Service - Install
+title AiveOS Service - Install
 
 rem NOTE: keep this file pure ASCII.
 rem cmd.exe parses batch files using the ANSI code page; UTF-8 multibyte text

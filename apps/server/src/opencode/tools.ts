@@ -8,7 +8,7 @@
  * shows only a generic "edit" card with no path or diff.
  */
 import path from 'node:path'
-import type { AgentItem, FileChange, ItemStatus } from '@vibemobile/protocol'
+import type { AgentItem, FileChange, ItemStatus } from '@aiveos/protocol'
 import type { OpencodeToolContent, OpencodeToolState } from './types.js'
 
 export function contentText(content: unknown): string {

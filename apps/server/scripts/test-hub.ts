@@ -7,12 +7,12 @@
  * correlation that the React client depends on.
  */
 import { WebSocket } from 'ws'
-import type { AgentEvent, ClientMessage, ServerMessage } from '@vibemobile/protocol'
+import type { AgentEvent, ClientMessage, ServerMessage } from '@aiveos/protocol'
 
-const BASE = process.env.VIBEMOBILE_URL ?? 'http://127.0.0.1:3000'
-const PIN = process.env.VIBEMOBILE_PIN ?? process.argv[2]
+const BASE = process.env.AIVEOS_URL ?? 'http://127.0.0.1:3000'
+const PIN = process.env.AIVEOS_PIN ?? process.argv[2]
 if (!PIN) {
-  console.error('usage: tsx scripts/test-hub.ts <PIN>   (or set VIBEMOBILE_PIN)')
+  console.error('usage: tsx scripts/test-hub.ts <PIN>   (or set AIVEOS_PIN)')
   process.exit(2)
 }
 

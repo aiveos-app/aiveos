@@ -1,6 +1,4 @@
-# 部署与发布；typecheck / test / lint 的独立门禁见 .github/workflows/ci.yml。
-# release_package 会跑一次 release 脚本（含测试与构建），因为 GitLab 是实际
-# 发布 PM2 更新包的通道。
+# 容器部署；应用安装包由 GitHub Actions 发布。
 workflow:
   # 新提交取消旧流水线，部署任务除外（见 interruptible: false）。
   auto_cancel:
@@ -11,12 +9,11 @@ workflow:
 
 stages:
   - image
-  - release
   - deploy
 
 variables:
   REGISTRY_HOST: "10.0.0.5:8080"
-  IMAGE_NAME: "10.0.0.5:8080/home/vibemobile"
+  IMAGE_NAME: "10.0.0.5:8080/home/aiveos"
 
 container:
   stage: image
@@ -43,30 +40,6 @@ container:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_COMMIT_TAG'
 
-release_package:
-  stage: release
-  image: node:22-bookworm
-  script:
-    - npm ci
-    - npm run test:deploy
-    - node scripts/release.mjs --kind=all
-    - |
-      VERSION="v$(node -p "require('./apps/server/package.json').version")-w$(node -p "require('./apps/web/package.json').version")-${CI_COMMIT_SHORT_SHA}-${CI_PIPELINE_ID}"
-      BASE="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/vibemobile/${VERSION}"
-      for f in release/manifest.json release/SHA256SUMS release/vibemobile-hub-*.tar.gz release/vibemobile-runner-*.tar.gz; do
-        [ -f "$f" ] || continue
-        curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" \
-          --upload-file "$f" "$BASE/$(basename "$f")"
-      done
-      echo "Published update package ${VERSION}"
-  artifacts:
-    paths:
-      - release/
-    expire_in: 1 week
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    - if: '$CI_COMMIT_TAG'
-
 deploy_production:
   stage: deploy
   # bookworm 已缓存在这个 runner 上，且自带 openssh-client / base64 / scp。
@@ -77,7 +50,7 @@ deploy_production:
   variables:
     DEPLOY_HOST: "10.0.0.72"
     DEPLOY_USER: "root"
-    DEPLOY_PATH: "/www/custom/vibemobile"
+    DEPLOY_PATH: "/www/custom/aiveos"
     # 宿主机端口；3000 已被占用，容器内固定监听 5900。
     DEPLOY_PORT: "3010"
     # nginx 同机用回环；异机改为其可达网卡并限制防火墙，
@@ -96,7 +69,7 @@ deploy_production:
       # 部署 latest；按提交打的标签留在仓库里供回滚。
       # 不设 PUBLIC_ORIGIN：按 Host + X-Forwarded-Proto 推导允许的 origin。
       # TLS 在 nginx 终止，Cookie 用 Secure；PIN 由 Hub 自动生成并打印。
-      printf 'VIBEMOBILE_IMAGE=%s:latest\nHUB_PORT=%s\nHUB_BIND=%s\nVIBEMOBILE_SECURE_COOKIE=1\nVIBEMOBILE_TRUST_PROXY=1\n' \
+      printf 'AIVEOS_IMAGE=%s:latest\nHUB_PORT=%s\nHUB_BIND=%s\nAIVEOS_SECURE_COOKIE=1\nAIVEOS_TRUST_PROXY=1\n' \
         "$IMAGE_NAME" "$DEPLOY_PORT" "$DEPLOY_BIND" > .env.ci
     - scp .env.ci "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.env.ci"
     # 旧单机容器占着同一端口，且属于另一个 Compose 项目。
@@ -104,7 +77,7 @@ deploy_production:
       ssh "$DEPLOY_USER@$DEPLOY_HOST"
       "cd '$DEPLOY_PATH' &&
       docker compose --env-file .env.ci -f docker-compose.hub.yml pull hub &&
-      { docker rm -f vibemobile >/dev/null 2>&1 || true; } &&
+      { docker rm -f aiveos >/dev/null 2>&1 || true; } &&
       docker compose --env-file .env.ci -f docker-compose.hub.yml up -d --remove-orphans hub"
   environment:
     name: production

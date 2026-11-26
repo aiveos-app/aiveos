@@ -2,7 +2,7 @@
  * Minimal in-memory rate limiter, keyed by client IP.
  *
  * This exists to make PIN brute-forcing impractical: an operator-supplied PIN
- * (VIBEMOBILE_PIN) can be short, and even the 16-character generated password
+ * (AIVEOS_PIN) can be short, and even the 16-character generated password
  * should not be guessable at network speed, so an unthrottled login endpoint
  * is not acceptable.
  */

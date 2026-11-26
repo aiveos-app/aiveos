@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { FileContent } from '@vibemobile/protocol'
+import type { FileContent } from '@aiveos/protocol'
 import FileBody, { isRenderable } from './FileBody'
 
 /**

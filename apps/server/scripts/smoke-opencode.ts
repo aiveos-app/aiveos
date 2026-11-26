@@ -15,13 +15,13 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import type { AgentEvent } from '@vibemobile/protocol'
+import type { AgentEvent } from '@aiveos/protocol'
 import { resolveOpencodeBin } from '../src/agents/runtime.js'
 import { OpencodeProvider } from '../src/opencode/OpencodeProvider.js'
 
 const MODEL = process.env.OPENCODE_SMOKE_MODEL ?? 'opencode/big-pickle'
 const PASSWORD = crypto.randomBytes(24).toString('base64url')
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vibemobile-opencode-'))
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-opencode-'))
 const HOME = path.join(TMP, 'home')
 const WORK = path.join(TMP, 'work')
 const STATE = path.join(TMP, 'state')
@@ -76,7 +76,7 @@ let base = ''
 try {
   const { cmd, args } = resolveOpencodeBin({
     bin: process.env.OPENCODE_BIN,
-    agentsDir: process.env.VIBEMOBILE_AGENTS_DIR,
+    agentsDir: process.env.AIVEOS_AGENTS_DIR,
   })
   log(`binary: ${cmd}`)
   const port = await freePort()

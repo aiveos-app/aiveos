@@ -23,7 +23,7 @@
   把服务弄下线。
 
 .PARAMETER ServiceName
-  服务名，默认 VibeMobile。
+  服务名，默认 AiveOS。
 
 .PARAMETER Port
   健康检查用的端口。不传则从服务自身的环境变量里读 PORT，读不到按 3000。
@@ -48,7 +48,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$ServiceName = 'VibeMobile',
+  [string]$ServiceName = 'AiveOS',
   [int]$Port = 0,
   [switch]$All,
   [switch]$DryRun
@@ -256,9 +256,9 @@ function Test-Health {
 
 Write-Host '========================================================' -ForegroundColor White
 if ($script:DryRun) {
-  Write-Host '     VibeMobile 增量部署（预演，不改动系统）' -ForegroundColor Yellow
+  Write-Host '     AiveOS 增量部署（预演，不改动系统）' -ForegroundColor Yellow
 } else {
-  Write-Host '        VibeMobile 增量部署' -ForegroundColor White
+  Write-Host '        AiveOS 增量部署' -ForegroundColor White
 }
 Write-Host '========================================================' -ForegroundColor White
 
@@ -283,7 +283,7 @@ if ($Port -le 0) { $Port = Get-ServicePort -RepoRoot $repoRoot -ServiceName $Ser
 $healthUrl = "http://127.0.0.1:$Port/api/health"
 Write-Ok "健康检查：$healthUrl"
 
-$stateDir = Join-Path $repoRoot '.vibemobile'
+$stateDir = Join-Path $repoRoot '.aiveos'
 $markerPath = Join-Path $stateDir 'last-deploy.json'
 $webDist = Join-Path $repoRoot 'apps\web\dist\index.html'
 $serverEntry = Join-Path $repoRoot 'apps\server\dist\index.js'
@@ -371,7 +371,7 @@ if ($reasons.Count -eq 0 -and -not $DryRun) {
   # 没有改动也要确认服务是活的，否则"无事可做"会掩盖一个已经挂掉的服务。
   $h = Test-Health -Port $Port -TimeoutSeconds 5
   if ($null -eq $h) {
-    Write-Warn2 '但是健康检查没有响应 —— 服务可能处于崩溃循环，看 .vibemobile\logs\service.err.log'
+    Write-Warn2 '但是健康检查没有响应 —— 服务可能处于崩溃循环，看 .aiveos\logs\service.err.log'
     exit 1
   }
   Write-Ok '健康检查通过'
@@ -392,13 +392,13 @@ if ($script:DryRun) {
 
 if ($buildWeb) {
   Write-Step '构建前端'
-  Invoke-Build -RepoRoot $repoRoot -Workspace '@vibemobile/web' -Label 'web'
+  Invoke-Build -RepoRoot $repoRoot -Workspace '@aiveos/web' -Label 'web'
   Write-Ok '前端构建完成'
 }
 
 if ($buildServer) {
   Write-Step '构建后端'
-  Invoke-Build -RepoRoot $repoRoot -Workspace '@vibemobile/server' -Label 'server'
+  Invoke-Build -RepoRoot $repoRoot -Workspace '@aiveos/server' -Label 'server'
   Write-Ok '后端构建完成'
 }
 
@@ -412,12 +412,12 @@ if ($needRestart) {
   try {
     Restart-Service -Name $ServiceName -Force
   } catch {
-    throw "重启失败：$($_.Exception.Message)。看 .vibemobile\logs\service.err.log"
+    throw "重启失败：$($_.Exception.Message)。看 .aiveos\logs\service.err.log"
   }
   $svc = Get-Service -Name $ServiceName
   Write-Ok "服务状态：$($svc.Status)"
   if ($svc.Status -ne 'Running') {
-    throw "服务没有进入 Running 状态。看 .vibemobile\logs\service.err.log 排查。"
+    throw "服务没有进入 Running 状态。看 .aiveos\logs\service.err.log 排查。"
   }
 } else {
   Write-Step '跳过重启'
@@ -432,7 +432,7 @@ $health = Test-Health -Port $Port
 if ($null -eq $health) {
   Write-Warn2 "健康检查失败：$healthUrl 30 秒内没有响应。"
   Write-Warn2 '服务可能正处于崩溃循环 —— /api/health 是唯一权威判据，SCM 说 Running 不算数。'
-  Write-Warn2 '看 .vibemobile\logs\service.err.log；部署记录未更新，下次会重试。'
+  Write-Warn2 '看 .aiveos\logs\service.err.log；部署记录未更新，下次会重试。'
   exit 1
 }
 
@@ -490,6 +490,6 @@ Write-Host '  更新完成' -ForegroundColor Green
 Write-Host '========================================================' -ForegroundColor White
 Write-Host ''
 Write-Host "    访问：    http://localhost:$Port" -ForegroundColor Gray
-Write-Host '    日志：    .vibemobile\logs\service.out.log' -ForegroundColor Gray
+Write-Host '    日志：    .aiveos\logs\service.out.log' -ForegroundColor Gray
 Write-Host '    全量重来：.\update-service.ps1 -All' -ForegroundColor Gray
 Write-Host ''

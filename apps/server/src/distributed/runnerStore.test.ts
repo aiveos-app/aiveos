@@ -9,7 +9,7 @@ import type { RunnerStoreError } from './runnerStore.js'
 let dir: string
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'vibemobile-runner-store-'))
+  dir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-runner-store-'))
 })
 
 afterEach(() => {

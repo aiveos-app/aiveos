@@ -1,6 +1,6 @@
 # Hub 与 runner 的 WS / WSS 配置
 
-三种模式共用同一套 runner ID + token 认证。Hub 原生 TLS 默认关闭；runner 根据 `VIBEMOBILE_HUB_URL` 的 `ws://` 或 `wss://` 自动选择传输方式。
+三种模式共用同一套 runner ID + token 认证。Hub 原生 TLS 默认关闭；runner 根据 `AIVEOS_HUB_URL` 的 `ws://` 或 `wss://` 自动选择传输方式。
 
 | 部署方式 | Hub 原生 TLS | 浏览器地址 | runner 连接 |
 | --- | --- | --- | --- |
@@ -13,19 +13,19 @@
 Hub：
 
 ```powershell
-$env:VIBEMOBILE_HUB_TLS = 'off'
+$env:AIVEOS_HUB_TLS = 'off'
 $env:PORT = '5900'
-$env:VIBEMOBILE_PUBLIC_ORIGIN = 'http://192.168.1.10:5900'
-$env:VIBEMOBILE_SECURE_COOKIE = '0'
+$env:AIVEOS_PUBLIC_ORIGIN = 'http://192.168.1.10:5900'
+$env:AIVEOS_SECURE_COOKIE = '0'
 npm run start:hub
 ```
 
 另一台机器上的 runner：
 
 ```powershell
-$env:VIBEMOBILE_HUB_URL = 'ws://192.168.1.10:5900'
-$env:VIBEMOBILE_RUNNER_ID = 'runner-b'
-$env:VIBEMOBILE_RUNNER_TOKEN = '<该 runner 的 token>'
+$env:AIVEOS_HUB_URL = 'ws://192.168.1.10:5900'
+$env:AIVEOS_RUNNER_ID = 'runner-b'
+$env:AIVEOS_RUNNER_TOKEN = '<该 runner 的 token>'
 npm run start:runner
 ```
 
@@ -37,11 +37,11 @@ Hub：
 
 ```powershell
 $env:PORT = '5900'
-$env:VIBEMOBILE_HUB_TLS = 'on'
-$env:VIBEMOBILE_HUB_TLS_CERT_FILE = 'D:\certs\hub-cert.pem'
-$env:VIBEMOBILE_HUB_TLS_KEY_FILE = 'D:\certs\hub-key.pem'
-$env:VIBEMOBILE_HUB_CA_FILE = 'D:\certs\ca.pem'
-$env:VIBEMOBILE_PUBLIC_ORIGIN = 'https://192.168.1.10:5900'
+$env:AIVEOS_HUB_TLS = 'on'
+$env:AIVEOS_HUB_TLS_CERT_FILE = 'D:\certs\hub-cert.pem'
+$env:AIVEOS_HUB_TLS_KEY_FILE = 'D:\certs\hub-key.pem'
+$env:AIVEOS_HUB_CA_FILE = 'D:\certs\ca.pem'
+$env:AIVEOS_PUBLIC_ORIGIN = 'https://192.168.1.10:5900'
 npm run start:hub
 ```
 
@@ -50,16 +50,16 @@ npm run start:hub
 runner：
 
 ```powershell
-$env:VIBEMOBILE_HUB_URL = 'wss://192.168.1.10:5900'
-$env:VIBEMOBILE_HUB_CA_FILE = 'D:\certs\ca.pem'
-$env:VIBEMOBILE_RUNNER_ID = 'runner-b'
-$env:VIBEMOBILE_RUNNER_TOKEN = '<该 runner 的 token>'
+$env:AIVEOS_HUB_URL = 'wss://192.168.1.10:5900'
+$env:AIVEOS_HUB_CA_FILE = 'D:\certs\ca.pem'
+$env:AIVEOS_RUNNER_ID = 'runner-b'
+$env:AIVEOS_RUNNER_TOKEN = '<该 runner 的 token>'
 npm run start:runner
 ```
 
 显式指定 CA 后，该连接只使用此文件中的信任锚，不附加公共 CA 列表。始终校验证书链、有效期及地址，不提供跳过证书验证的开关。CA 文件只需分发公钥证书；CA 私钥不放到 runner。
 
-证书 SAN 必须包含 runner 实际连接的 IP 或域名。默认 runner 连接 `wss://127.0.0.1:<PORT>`，因此证书还应包含 `IP:127.0.0.1`。若证书仅包含 `hub.lan`，可在 Hub 上设置 `VIBEMOBILE_DEFAULT_RUNNER_HUB_URL=wss://hub.lan:5900`，确保此域名能从 Hub 本机解析并访问。
+证书 SAN 必须包含 runner 实际连接的 IP 或域名。默认 runner 连接 `wss://127.0.0.1:<PORT>`，因此证书还应包含 `IP:127.0.0.1`。若证书仅包含 `hub.lan`，可在 Hub 上设置 `AIVEOS_DEFAULT_RUNNER_HUB_URL=wss://hub.lan:5900`，确保此域名能从 Hub 本机解析并访问。
 
 默认 runner 自动继承 Hub 的 CA 文件配置；未指定 CA 时，尝试使用 Hub 证书文件作为信任锚，适用于自签名证书。使用私有 CA 签发的证书时应明确提供 CA 文件。
 
@@ -68,7 +68,7 @@ npm run start:runner
 ## Hub 与默认 runner 的原生 TLS
 
 把 Hub 作为 Windows 服务 / systemd 单元托管时，可以启用原生 TLS。下面以 Windows
-服务为例，入口为 `https://vibemobile.lan:3000`；启用后原来的 `http://` 地址不再
+服务为例，入口为 `https://aiveos.lan:3000`；启用后原来的 `http://` 地址不再
 应答（TLS 是在同一个端口上替换 HTTP/WS，不是旁边另开一个）。
 
 证书由 `scripts/generate-hub-certs.mjs` 生成到 `certs/`。该目录已在 `.gitignore` 中，**私钥和 CA 私钥都不会入库**：
@@ -87,19 +87,19 @@ node scripts/generate-hub-certs.mjs --san=192.168.1.20 --san=hub.lan --force
 | `certs/hub-key.pem` | 服务器私钥，不要分发 |
 | `certs/ca-key.pem` | CA 私钥，只留在 Hub 机器；不放到 runner |
 
-服务的 NSSM 环境（`HKLM\SYSTEM\CurrentControlSet\Services\VibeMobile\Parameters` 的 `AppEnvironmentExtra`）：
+服务的 NSSM 环境（`HKLM\SYSTEM\CurrentControlSet\Services\AiveOS\Parameters` 的 `AppEnvironmentExtra`）：
 
 ```
-VIBEMOBILE_HUB_TLS=on
-VIBEMOBILE_HUB_TLS_CERT_FILE=<repo-root>\certs\hub-cert.pem
-VIBEMOBILE_HUB_TLS_KEY_FILE=<repo-root>\certs\hub-key.pem
-VIBEMOBILE_HUB_CA_FILE=<repo-root>\certs\ca.pem
-VIBEMOBILE_PUBLIC_ORIGIN=https://vibemobile.lan:3000,https://127.0.0.1:3000,https://localhost:3000,https://[::1]:3000,https://192.0.2.10:3000
+AIVEOS_HUB_TLS=on
+AIVEOS_HUB_TLS_CERT_FILE=<repo-root>\certs\hub-cert.pem
+AIVEOS_HUB_TLS_KEY_FILE=<repo-root>\certs\hub-key.pem
+AIVEOS_HUB_CA_FILE=<repo-root>\certs\ca.pem
+AIVEOS_PUBLIC_ORIGIN=https://aiveos.lan:3000,https://127.0.0.1:3000,https://localhost:3000,https://[::1]:3000,https://192.0.2.10:3000
 ```
 
 `PUBLIC_ORIGIN` 是**逗号分隔的允许列表**，浏览器实际发来的 `Origin` 必须逐字节命中其中一项。回环和局域网主机名是不同的 origin，所以都要列出来；只写一个的话，从其他地址打开页面能加载（顶层导航没有 Origin 头），但登录 POST 和 WS 会得到 403 `origin_not_allowed`。
 
-**每一项的主机名必须小写、结尾不能有斜杠。** `hubApp.ts` 用字符串比较 `new URL(origin).origin`，而 URL 规范会把主机名小写化 —— 写成 `https://VIBEMOBILE.LAN:3000` 会在启动时抛 `PUBLIC_ORIGIN entries must be lowercase origins without trailing slashes`。真实 Origin 头也总是小写。
+**每一项的主机名必须小写、结尾不能有斜杠。** `hubApp.ts` 用字符串比较 `new URL(origin).origin`，而 URL 规范会把主机名小写化 —— 写成 `https://AIVEOS.LAN:3000` 会在启动时抛 `PUBLIC_ORIGIN entries must be lowercase origins without trailing slashes`。真实 Origin 头也总是小写。
 
 删掉这个变量则按 `https://<Host 头>` 反推，任何地址都能进，但也失去对 DNS 重绑定的保护。
 
@@ -108,9 +108,9 @@ VIBEMOBILE_PUBLIC_ORIGIN=https://vibemobile.lan:3000,https://127.0.0.1:3000,http
 只改环境变量或换证书都需要重启进程（`dist` 已含 TLS 时无需重建）：
 
 ```powershell
-Stop-Service VibeMobile -Force
+Stop-Service AiveOS -Force
 # 更新 AppEnvironmentExtra ...
-Start-Service VibeMobile
+Start-Service AiveOS
 ```
 
 默认 runner 自动继承 Hub 的 CA 配置并连接 `wss://127.0.0.1:3000`，不需要单独设置。
@@ -124,12 +124,12 @@ Start-Service VibeMobile
 验证时注意 **Windows 自带的 curl 是 Schannel 构建**：它忽略 `--cacert`，还会因为没有吊销信息报 `schannel: the revocation status is unknown`。用 Node 或 openssl：
 
 ```powershell
-node -e "const https=require('node:https'),fs=require('node:fs');https.get({host:'vibemobile.lan',port:3000,path:'/api/hub',ca:fs.readFileSync('certs/ca.pem')},r=>{console.log(r.statusCode);r.pipe(process.stdout)}).on('error',e=>{console.error(e);process.exit(1)})"
+node -e "const https=require('node:https'),fs=require('node:fs');https.get({host:'aiveos.lan',port:3000,path:'/api/hub',ca:fs.readFileSync('certs/ca.pem')},r=>{console.log(r.statusCode);r.pipe(process.stdout)}).on('error',e=>{console.error(e);process.exit(1)})"
 ```
 
 ```bash
 openssl s_client -connect 127.0.0.1:3000 -CAfile certs/ca.pem -verify_ip 127.0.0.1
-openssl s_client -connect 127.0.0.1:3000 -CAfile certs/ca.pem -verify_hostname vibemobile.lan
+openssl s_client -connect 127.0.0.1:3000 -CAfile certs/ca.pem -verify_hostname aiveos.lan
 ```
 
 `-verify_hostname` 不检查 IP SAN，验 IP 要用 `-verify_ip`。
@@ -145,23 +145,23 @@ Hub 保持 HTTP/WS，Nginx 负责 HTTPS/WSS，runner 连接 Nginx 的域名。
 Hub：
 
 ```powershell
-$env:VIBEMOBILE_HUB_TLS = 'off'
-$env:VIBEMOBILE_PUBLIC_ORIGIN = 'https://vibe.example.com'
-$env:VIBEMOBILE_SECURE_COOKIE = '1'
+$env:AIVEOS_HUB_TLS = 'off'
+$env:AIVEOS_PUBLIC_ORIGIN = 'https://vibe.example.com'
+$env:AIVEOS_SECURE_COOKIE = '1'
 npm run start:hub
 ```
 
 runner：
 
 ```powershell
-$env:VIBEMOBILE_HUB_URL = 'wss://vibe.example.com'
-Remove-Item Env:VIBEMOBILE_HUB_CA_FILE -ErrorAction SilentlyContinue
-$env:VIBEMOBILE_RUNNER_ID = 'runner-b'
-$env:VIBEMOBILE_RUNNER_TOKEN = '<该 runner 的 token>'
+$env:AIVEOS_HUB_URL = 'wss://vibe.example.com'
+Remove-Item Env:AIVEOS_HUB_CA_FILE -ErrorAction SilentlyContinue
+$env:AIVEOS_RUNNER_ID = 'runner-b'
+$env:AIVEOS_RUNNER_TOKEN = '<该 runner 的 token>'
 npm run start:runner
 ```
 
-Nginx 使用正常受信任的证书时，runner 不需要保存或配置该证书。若 Nginx 使用私有 CA，仍通过 `VIBEMOBILE_HUB_CA_FILE` 指定 CA。
+Nginx 使用正常受信任的证书时，runner 不需要保存或配置该证书。若 Nginx 使用私有 CA，仍通过 `AIVEOS_HUB_CA_FILE` 指定 CA。
 
 Nginx 现有 HTTPS server 中增加代理配置，覆盖 `/runner/connect`、`/r/.../ws` 和普通 HTTP：
 
@@ -189,8 +189,8 @@ location / {
 
 ## Docker 配置与校验
 
-- 原生 TLS：Hub Compose 设 `VIBEMOBILE_HUB_TLS=on`，开启示例证书目录只读挂载，将 `HUB_TLS_CERT_FILE`、`HUB_TLS_KEY_FILE`、`HUB_CA_FILE` 设置为容器内路径；`VIBEMOBILE_PUBLIC_ORIGIN` 使用 HTTPS。
+- 原生 TLS：Hub Compose 设 `AIVEOS_HUB_TLS=on`，开启示例证书目录只读挂载，将 `HUB_TLS_CERT_FILE`、`HUB_TLS_KEY_FILE`、`HUB_CA_FILE` 设置为容器内路径；`AIVEOS_PUBLIC_ORIGIN` 使用 HTTPS。
 - 独立 runner：开启 CA 文件只读挂载，设 `RUNNER_HUB_CA_FILE=/app/certs/ca.pem`。公网受信任证书场景不配置此变量。
 - 局域网直接连接 Hub 容器时设 `HUB_BIND=0.0.0.0`；默认宿主机端口为 5900。
-- `VIBEMOBILE_HUB_TLS=on` 缺少证书/私钥、文件不可读、密钥不匹配时启动失败，不会自动退回明文连接。
+- `AIVEOS_HUB_TLS=on` 缺少证书/私钥、文件不可读、密钥不匹配时启动失败，不会自动退回明文连接。
 - runner 加载错误 CA 或遇到证书不匹配时，日志输出 `connection_error:<错误码>` 并重连；不会打印 token。

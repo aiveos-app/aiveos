@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { createTwoFilesPatch } from 'diff'
 import type { ToolCallUpdate, ToolKind } from '@agentclientprotocol/sdk'
-import type { AgentItem, FileChange, ItemStatus } from '@vibemobile/protocol'
+import type { AgentItem, FileChange, ItemStatus } from '@aiveos/protocol'
 
 const kindLabels: Record<ToolKind, string> = {
   read: '读取文件',

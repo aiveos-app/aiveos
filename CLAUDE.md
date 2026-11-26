@@ -29,7 +29,7 @@ npm start                               # 跑 apps/server/dist（部署段 3000�
 npm run lint / lint:fix / format / format:check
 npm run typecheck                       # 前后端 tsc；server 的 scripts/ 也检查
 npm test / test:coverage
-npm test --workspace=@vibemobile/server -- src/codex/mapEvents.test.ts
+npm test --workspace=@aiveos/server -- src/codex/mapEvents.test.ts
 # 自 spawn CLI，无需服务：
 npm run test:approval / smoke / smoke:opencode
 npx tsx apps/server/scripts/smoke-image.ts / smoke-claude.ts / test-claude.ts
@@ -57,16 +57,16 @@ node apps/web/scripts/smoke-claude-browser.mjs <PIN>
 | 会话元数据 | app-server thread 记录给 `model`/`reasoningEffort` | 没有，自己存 | `opencode.db`；effort 来自 model variant |
 | 端口 | 占一个 | 不占 | 占一个（attach 用服务的） |
 
-- `config.ts` 的 `repoRoot()` 从模块位置往上找含 `workspaces` 的 package.json，不从 cwd（workspace 脚本 cwd 是 `apps/server`，会解析出第二个 `.vibemobile/`）；`packages/protocol` 不发产物、只被 `import type`，改它不用构建。
+- `config.ts` 的 `repoRoot()` 从模块位置往上找含 `workspaces` 的 package.json，不从 cwd（workspace 脚本 cwd 是 `apps/server`，会解析出第二个 `.aiveos/`）；`packages/protocol` 不发产物、只被 `import type`，改它不用构建。
 ### 代理运行时（`agents/`）
 - 二进制约在 `<stateDir>/agents/<id>/<version>`，`current` 是 junction/symlink；升级只换目录，不碰应用 `node_modules`；解析优先级 `CODEX_BIN` → pack → 内置 → PATH，Claude 走 SDK 的 `pathToClaudeCodeExecutable`，OpenCode 是 `OPENCODE_BIN` → pack → 内置 → PATH（Windows 的 `.cmd` shim 必须经 `cmd.exe`）。
 - 版本范围（`~x.y.z` 或精确 pin）只从 [manifest.ts](apps/server/src/agents/manifest.ts) 来；Codex/Claude 用 `~` 吃补丁，OpenCode 的 HTTP API 是 experimental → 精确 pin `2.3.0`；客户端只能选 id，别加「latest」，minor/major 变更必须改 manifest（要重新验证协议措辞）。
 - Codex 换包后 `supervisor.restart()` 是进程级重启，进行中回合并丢；Claude 下一回合自动生效；OpenCode managed 模式重启私有 server，attach 的外部 service 不受影响；新包起不来必须回滚 `current`。
 - 更新是后台 job（`GET /api/agents` 轮询）；npm 用 `npm-cli.js` 直跑，别走 shell（安装路径可能带空格）。
 ### 应用升级（PM2）
-- 更新器是独立 PM2 进程 `<pm2Name>-updater`（PM2 会 treekill app 子进程）；`deploy/update.mjs` 只做构建/切换/回滚，feed 与触发在服务端。
-- feed/token 只从 env 读，客户端不能传 URL/版本；下载校验 sha256 + `RELEASE.json` 角色；job 在 `<stateDir>/update-job.json`，重启后按 build 版本对账。
-- Hub 根更新 Hub，`/r/<id>/` 更新 runner；Hub 默认 runner 带 `VIBEMOBILE_DEFAULT_RUNNER_CHILD=1`，单独升级返回 `update_via_hub`。
+- 安装和更新统一由安装根 `manager/manager.mjs` 管理。网页触发独立 PM2 更新进程 `<pm2Name>-updater`，预编译应用与本机依赖缓存分离，更新器跨应用重启持续运行。
+- 更新源、渠道和签名公钥在安装配置中记录。网页传渠道及已确认的发布身份，管理器重新校验清单、资产 SHA-256 和构建提交号。job 在状态目录 `update-job.json`，重启后按真实发布身份对账。
+- Hub 根更新 Hub，`/r/<id>/` 更新 runner；Hub 默认 runner 带 `AIVEOS_DEFAULT_RUNNER_CHILD=1`，单独升级返回 `update_via_hub`。
 ### 会话路由
 - `providers/registry.ts` 维护 `sessionId → providerId`：每个学到 id 的路径 `bind()`，未命中才挨个问 provider，兜底 `default`；`registry.default` = 第一个注册的 provider（Codex）—— `index.ts` 注册顺序有意义。
 - `/api/sessions` 不带 `provider` = 只有 Codex（旧契约）；全部要显式 `?provider=all`（逐 provider 拉、按 `updatedAt` 合并，单个抛错记 warn 当空）；未知 provider 兜底 `default`（200）；`all` 故意不进 `packages/protocol`（纯类型，服务端不引 runtime）。
@@ -75,9 +75,9 @@ node apps/web/scripts/smoke-claude-browser.mjs <PIN>
 - `search`/`archived`/`pinned` 不同：Codex `search` 走 `searchTerm`（仅标题），Claude 在已取页子串匹配；`archived` 过滤；`pinned` 仅 `PATCH`；置顶排序在前端。
 - 审批：`answerApproval` 只带审批 id → `ws/hub.ts` 另建 `requestId → providerId` owner 表；`approval.requested`/`resolved` 全局广播，两半必须一起发。
 ### Hub 多 runner
-- 名单 `<stateDir>/runners.json`（Docker: `hub-data` 卷），`VIBEMOBILE_RUNNERS_FILE` 可覆盖但必须可写，否则 `runner_store_unwritable`；Hub 唯一写入者，外部改文件要重启、且下次操作按内存重写。
+- 名单 `<stateDir>/runners.json`（Docker: `hub-data` 卷），`AIVEOS_RUNNERS_FILE` 可覆盖但必须可写，否则 `runner_store_unwritable`；Hub 唯一写入者，外部改文件要重启、且下次操作按内存重写。
 - 明文 token 只在创建/刷新响应出现一次，磁盘只有 SHA-256；刷新顺序：先落盘 → 改内存 → terminate 旧隧道。
-- `hubApp.ts` 只 `import type` `RunnerStore`；`runnerStore.ts` 运行时反向导入 `tokenHash`/`validateRunners`，不能变成值导入（模块环）；只有 `remoteIds` 可管理，默认 `local`（`VIBEMOBILE_DEFAULT_RUNNER=off` 时首个）不可删，否则 `specs` 为空。
+- `hubApp.ts` 只 `import type` `RunnerStore`；`runnerStore.ts` 运行时反向导入 `tokenHash`/`validateRunners`，不能变成值导入（模块环）；只有 `remoteIds` 可管理，默认 `local`（`AIVEOS_DEFAULT_RUNNER=off` 时首个）不可删，否则 `specs` 为空。
 ### 前端
 - `lib/store.ts`：delta 攒在模块级可变结构，rAF 每帧最多 flush 一次（后台退 50ms 定时器）；`item.completed` 权威并丢弃 buffer，但只在 item 自身为空时才折入（Codex 有空 `aggregatedOutput` 的完成帧）。
 - `lib/ws.ts` 自带重连 + 订阅重放；`Query` 在 Node 进程，刷新不影响执行；`resumeSession` 重放 live 状态 + `getTranscript` 追加进行中回合。
@@ -96,7 +96,7 @@ node apps/web/scripts/smoke-claude-browser.mjs <PIN>
 - `needsDangerousAck('auto')` 永远 false（单测钉着）：变真会设 `allowDangerouslySkipPermissions`，root 容器下 CLI `exit(1)`；「完全访问」= 无人值守，唯一能拿到无限制机器权限的入口。
 - `AskUserQuestion` 与权限共用 `canUseTool`；答案只走 `updatedInput.answers`（`{[问题原文]: label}`，多选 `', '` 连接）→ `type:'userInput'` + `ApprovalRequest.questions`，无 `acceptForSession`，`ApprovalSheet.tsx` 见到 `questions` 换表单；给不出答案一律拒绝，只接受形状对的（`answersFor` 返回 `null` 即拒），问题读不出退回普通审批卡，`bypassPermissions` 下照样调用。
 ### 会话与吊销
-- JWT 带 `ver`，`verifySession` 要求等于 `config.sessionVersion`；登录不递增（多设备在线），只在 `VIBEMOBILE_PIN` 真变（`verifyPin`）和 `POST /api/auth/logout-all` 吊销；`sessionVersion` 在 `state.json`，`bumpSessionVersion(config)` 先写盘再改内存；TTL 7 天，`POST /api/auth/logout` 只清 Cookie。
+- JWT 带 `ver`，`verifySession` 要求等于 `config.sessionVersion`；登录不递增（多设备在线），只在 `AIVEOS_PIN` 真变（`verifyPin`）和 `POST /api/auth/logout-all` 吊销；`sessionVersion` 在 `state.json`，`bumpSessionVersion(config)` 先写盘再改内存；TTL 7 天，`POST /api/auth/logout` 只清 Cookie。
 ### 会话存档（`providers/sessionPrefs.ts`）
 - 各存各的词汇、不归一化：Claude `claude-sessions.json`（`permissionMode`），Codex `codex-sessions.json`（`sandbox`/`approvalPolicy`），OpenCode `opencode-sessions.json`（`sandbox`/`approvalPolicy`，只是两张卡的编码）；文件名与键名不可改（线上有记录）；归一化会把 Codex `(read-only, never)` 报成完全访问。
 - `startTurn` 记录 merge 结果而非 `opts`，且在 `await` 之前；`deleteSession` 的 `forget` 在 RPC 成功后（Claude 相反：先 forget 再删盘）；`archiveSession` 不 forget。
@@ -122,7 +122,7 @@ node apps/web/scripts/smoke-claude-browser.mjs <PIN>
 - API experimental：`client.ts` 只信 `types.ts` 窄类型，未知事件忽略；版本闸门 `2.3.x`，manifest 精确 pin。`server.ts` 先读 service.json 并对齐 `/api/info.pid` 再 attach，发现不到才 spawn 私有 `serve`；**版本不匹配绝不 spawn 第二个**（同 DB 无会话锁）。
 - 权限两张卡：`ask` = `*/*/ask`，`unattended` = `*/*/allow`；`startTurn` 先 `POST /agent {build}` + `PATCH /permissions` 再 prompt，失败不 prompt。无 OS 沙箱，别加只读。事件：`session.idle` 只改状态，`session.execution.*` 才结束回合；工具名只在 `tool.input.started/called`，用 `toolNames` 缓存。断线无回放，重连用 active + pending + 最新消息重建；表单只支持选项/文本/数字/布尔/多选，`external` 不弹；出站图片 `Prompt.FileAttachment`，首版不回读历史。
 ### 图片
-- 图片落 `.vibemobile/images/`（`<sha256[:32]>.<ext>`），转写只放 `/api/images/<token>`；代理会话文件只读：不写 `~/.codex/sessions/**`、`~/.claude/projects/**`，`*-sessions.json` 不记图。
+- 图片落 `.aiveos/images/`（`<sha256[:32]>.<ext>`），转写只放 `/api/images/<token>`；代理会话文件只读：不写 `~/.codex/sessions/**`、`~/.claude/projects/**`，`*-sessions.json` 不记图。
 - `ImageStore` 无内存态，可多实例同 `stateDir`；`SessionPrefsStore` 相反只能一个实例；无 `stateDir` = 无 store（不写 `images`，data URL 不上 item）。
 - 落盘走 `normalizeItem(item, { onImage })`，不能先放进 item 再改写；Claude 侧要在 `beginTurn` 前完成；token 带扩展名（定 Content-Type），拒 `svg`（同源 XSS）。
 - `GET /api/images/:id` 未命中必须 `Cache-Control: no-store`，命中 `immutable`；图片目录纯缓存，故意无清理。`GET /api/files/image` 沿用 `resolveInside()`，仅栅格图片 MIME 白名单、10 MiB 上限，文件内容可变 → `private, max-age=0`；Hub 转发原始字节及 Content-Type。

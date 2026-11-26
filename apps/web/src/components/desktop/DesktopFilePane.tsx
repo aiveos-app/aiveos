@@ -1,4 +1,4 @@
-import type { FileContent } from '@vibemobile/protocol'
+import type { FileContent } from '@aiveos/protocol'
 import {
   Check,
   ChevronRight,

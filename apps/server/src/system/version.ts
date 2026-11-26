@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { UpdateCurrentInfo, UpdateReleaseInfo } from '@vibemobile/protocol'
+import type { UpdateCurrentInfo, UpdateReleaseInfo } from '@aiveos/protocol'
 
 /**
  * Compare two `x.y.z` versions. Returns 0 for anything unparseable, which makes
@@ -33,20 +33,17 @@ export function readWebVersion(installDir: string): string | null {
   }
 }
 
-/**
- * Whether the feed release is an upgrade for this role.
- *
- * A runner package has no web build, so a web-only release must not offer an
- * update there. The Hub serves the web assets and therefore compares both.
- */
-export function updateAvailable(
-  role: 'hub' | 'runner',
-  current: UpdateCurrentInfo,
-  latest: UpdateReleaseInfo,
-): boolean {
+/** Both deployment roles use the same compiled application release. */
+export function updateAvailable(current: UpdateCurrentInfo, latest: UpdateReleaseInfo): boolean {
+  // Explicit channel changes also work when stable and latest share a commit,
+  // and when returning from a development build to an older stable version.
+  if (current.channel !== latest.channel) return true
+  if (current.commit === latest.commit && !current.dirty) return false
+  // Main builds are identified by commit, even when package versions did not
+  // change. Stable releases retain their monotonic version check.
+  if (latest.channel === 'latest') return true
   const server = compareVersions(latest.serverVersion, current.serverVersion)
   if (server > 0) return true
   if (server < 0) return false
-  if (role !== 'hub' || !current.webVersion) return false
-  return compareVersions(latest.webVersion, current.webVersion) > 0
+  return !current.webVersion || compareVersions(latest.webVersion, current.webVersion) >= 0
 }

@@ -118,7 +118,7 @@ OpenCode 侧：`client.ts`（HTTP+SSE）、`server.ts`（attach/spawn）、`tran
 
 ## 图片
 
-用户发出的图片落盘在 `.vibemobile/images/`，内容寻址（`<sha256[:32]>.<ext>`）。
+用户发出的图片落盘在 `.aiveos/images/`，内容寻址（`<sha256[:32]>.<ext>`）。
 转写里只放 `/api/images/<token>`。
 
 - 代理的会话文件**只读**：绝不写 `~/.codex/sessions/**` 或
@@ -134,7 +134,7 @@ OpenCode 侧：`client.ts`（HTTP+SSE）、`server.ts`（attach/spawn）、`tran
 - shell 属于终端，不属于 socket。socket 关闭只是 detach，PTY 继续运行。
 - 重连时先发屏幕快照，再补发快照期间到达的输出。
 - 身份是 `sessionStorage` 里的 id：刷新保留，新标签页另起。
-- 回收条件是「没有任何连接 + 超过 `VIBEMOBILE_TERMINAL_IDLE_MS`」。
+- 回收条件是「没有任何连接 + 超过 `AIVEOS_TERMINAL_IDLE_MS`」。
 
 ## 文件引用、查看与编辑
 
@@ -151,7 +151,7 @@ OpenCode 侧：`client.ts`（HTTP+SSE）、`server.ts`（attach/spawn）、`tran
 `apps/server/src/config.ts` 的 `repoRoot()` 从模块位置向上找带 `workspaces` 的
 `package.json`，不是从 cwd 解析。配置里的路径都是仓库相对。
 
-默认状态目录是 `.vibemobile/`，包含：
+默认状态目录是 `.aiveos/`，包含：
 
 - `state.json`：JWT 签名密钥和 PIN
 - `codex-sessions.json` / `claude-sessions.json` / `opencode-sessions.json`：会话元数据存档

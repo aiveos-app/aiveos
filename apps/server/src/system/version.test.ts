@@ -1,19 +1,28 @@
 import { describe, expect, it } from 'vitest'
+import type { UpdateChannel } from '@aiveos/protocol'
 import { compareVersions, updateAvailable } from './version.js'
 
-const latest = (serverVersion: string, webVersion: string) => ({
+const latest = (serverVersion: string, webVersion: string, channel: UpdateChannel = 'stable', commit = 'abc') => ({
   serverVersion,
   webVersion,
-  commit: 'abc',
+  commit,
+  channel,
+  tag: channel === 'latest' ? 'latest' : 'v1.0.0',
   createdAt: null,
-  artifact: { role: 'hub' as const, file: 'x.tar.gz', sha256: 'a'.repeat(64), bytes: 1 },
+  artifact: { file: 'x.tar.gz', sha256: 'a'.repeat(64), bytes: 1 },
 })
 
-const current = (serverVersion: string, webVersion: string | null) => ({
+const current = (
+  serverVersion: string,
+  webVersion: string | null,
+  channel: UpdateChannel = 'stable',
+  commit = 'def',
+) => ({
   serverVersion,
   webVersion,
-  commit: 'def',
+  commit,
   dirty: false,
+  channel,
 })
 
 describe('compareVersions', () => {
@@ -23,24 +32,31 @@ describe('compareVersions', () => {
     expect(compareVersions('1.0.0', '1.0.0')).toBe(0)
   })
 
-  it('treats unparseable input as equal so a bad feed never offers a downgrade', () => {
+  it('treats unparseable input as equal', () => {
     expect(compareVersions('latest', '1.0.0')).toBe(0)
   })
 })
 
 describe('updateAvailable', () => {
-  it('offers a newer server to both roles', () => {
-    expect(updateAvailable('hub', current('0.1.31', '0.1.57'), latest('0.1.32', '0.1.57'))).toBe(true)
-    expect(updateAvailable('runner', current('0.1.31', '0.1.57'), latest('0.1.32', '0.1.57'))).toBe(true)
+  it('offers new versions of the shared app', () => {
+    expect(updateAvailable(current('0.1.31', '0.1.57'), latest('0.1.32', '0.1.57'))).toBe(true)
+    expect(updateAvailable(current('0.1.31', '0.1.57'), latest('0.1.31', '0.1.58'))).toBe(true)
   })
 
-  it('offers a web-only release only to the Hub', () => {
-    expect(updateAvailable('hub', current('0.1.31', '0.1.57'), latest('0.1.31', '0.1.58'))).toBe(true)
-    expect(updateAvailable('runner', current('0.1.31', '0.1.57'), latest('0.1.31', '0.1.58'))).toBe(false)
+  it('offers a new main commit even when package versions are unchanged', () => {
+    expect(updateAvailable(current('0.1.31', '0.1.57', 'latest'), latest('0.1.31', '0.1.57', 'latest'))).toBe(true)
+    expect(updateAvailable(current('0.1.31', '0.1.57', 'latest', 'abc'), latest('0.1.31', '0.1.57', 'latest'))).toBe(
+      false,
+    )
   })
 
-  it('never offers the same or an older version', () => {
-    expect(updateAvailable('hub', current('0.1.31', '0.1.57'), latest('0.1.31', '0.1.57'))).toBe(false)
-    expect(updateAvailable('hub', current('0.1.31', '0.1.57'), latest('0.1.30', '0.1.99'))).toBe(false)
+  it('allows an explicit channel switch, including a downgrade to stable', () => {
+    expect(updateAvailable(current('0.1.31', '0.1.57', 'latest', 'abc'), latest('0.1.31', '0.1.57'))).toBe(true)
+    expect(updateAvailable(current('0.1.32', '0.1.58', 'latest'), latest('0.1.31', '0.1.57'))).toBe(true)
+  })
+
+  it('does not offer the same commit or a stable downgrade', () => {
+    expect(updateAvailable(current('0.1.31', '0.1.57', 'stable', 'abc'), latest('0.1.31', '0.1.57'))).toBe(false)
+    expect(updateAvailable(current('0.1.31', '0.1.57'), latest('0.1.30', '0.1.99'))).toBe(false)
   })
 })

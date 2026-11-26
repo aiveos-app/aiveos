@@ -19,8 +19,10 @@ import type {
   SessionSummary,
   Transcript,
   UpdateJob,
+  UpdateChannel,
+  UpdateSelection,
   UpdateStatus,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { runnerPath, type RunnerInfo } from './runner'
 
 export class ApiError extends Error {
@@ -165,12 +167,21 @@ export const api = {
   // ---- app update ----
   // Scoped by default: on the Hub root this is the Hub, under /r/<id>/ it is the
   // runner. The `hub*` variants are for showing the Hub row from a runner page.
-  systemUpdate: () => request<UpdateStatus>('/api/system/update'),
-  checkSystemUpdate: () => request<UpdateStatus>('/api/system/update/check', { method: 'POST' }),
-  startSystemUpdate: () => request<{ job: UpdateJob }>('/api/system/update', { method: 'POST' }),
-  hubSystemUpdate: () => request<UpdateStatus>('/api/system/update', {}, { hub: true }),
-  hubCheckSystemUpdate: () => request<UpdateStatus>('/api/system/update/check', { method: 'POST' }, { hub: true }),
-  hubStartSystemUpdate: () => request<{ job: UpdateJob }>('/api/system/update', { method: 'POST' }, { hub: true }),
+  systemUpdate: (channel?: UpdateChannel) => request<UpdateStatus>(`/api/system/update${qs({ channel })}`),
+  checkSystemUpdate: (channel?: UpdateChannel) =>
+    request<UpdateStatus>(`/api/system/update/check${qs({ channel })}`, { method: 'POST' }),
+  startSystemUpdate: (selection: UpdateSelection) =>
+    request<{ job: UpdateJob }>('/api/system/update', { method: 'POST', body: JSON.stringify(selection) }),
+  hubSystemUpdate: (channel?: UpdateChannel) =>
+    request<UpdateStatus>(`/api/system/update${qs({ channel })}`, {}, { hub: true }),
+  hubCheckSystemUpdate: (channel?: UpdateChannel) =>
+    request<UpdateStatus>(`/api/system/update/check${qs({ channel })}`, { method: 'POST' }, { hub: true }),
+  hubStartSystemUpdate: (selection: UpdateSelection) =>
+    request<{ job: UpdateJob }>(
+      '/api/system/update',
+      { method: 'POST', body: JSON.stringify(selection) },
+      { hub: true },
+    ),
 
   // ---- providers ----
   providers: () => request<{ data: ProviderStatus[]; default: string | null }>('/api/providers'),

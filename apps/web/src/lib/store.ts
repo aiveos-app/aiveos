@@ -1,5 +1,5 @@
 import { createStore, useStore } from 'zustand'
-import type { AgentEvent, AgentItem, PlanStep, SessionStatus, TurnStatus, Usage } from '@vibemobile/protocol'
+import type { AgentEvent, AgentItem, PlanStep, SessionStatus, TurnStatus, Usage } from '@aiveos/protocol'
 import { createTurnIndex } from './turnIndex'
 
 export interface Stream {

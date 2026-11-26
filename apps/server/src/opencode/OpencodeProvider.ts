@@ -22,7 +22,7 @@ import type {
   SandboxMode,
   SessionSummary,
   Transcript,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { capImages } from '../images/store.js'
 import { AgentProfileError } from '../agents/profiles.js'
 import {

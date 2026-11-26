@@ -123,7 +123,8 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
           manager: 'unknown',
           reason: 'update_not_supported',
           manualCommand: null,
-          current: { serverVersion: '0.1.64', webVersion: '0.1.64', commit: null, dirty: false },
+          channel: 'stable',
+          current: { serverVersion: '0.1.64', webVersion: '0.1.64', commit: null, dirty: false, channel: 'stable' },
           latest: null,
           updateAvailable: false,
           checking: false,
@@ -143,6 +144,8 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
         })
       if (route === '/api/agents') return reply({ data: [] })
       if (route === '/api/agent-profiles') return reply(agentProfiles)
+      if (route === '/api/codex/global')
+        return reply({ codexHome: '/demo/.codex', entries: [], warnings: [], memoryEnabled: true })
       if (route === '/api/projects')
         return reply({
           data: [{ id: 'aurora-shop', name: 'Aurora Shop', path: ROOT, isGitRepo: true, gitBranch: 'demo/cart-fix' }],

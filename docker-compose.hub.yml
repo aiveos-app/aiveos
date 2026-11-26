@@ -1,8 +1,8 @@
-name: vibemobile-hub
+name: aiveos-hub
 services:
   hub:
     build: .
-    image: ${VIBEMOBILE_IMAGE:-vibemobile:multi-runner}
+    image: ${AIVEOS_IMAGE:-aiveos:multi-runner}
     command: ["node", "apps/server/dist/distributed/hub.js"]
     init: true
     restart: unless-stopped
@@ -10,33 +10,33 @@ services:
       - "${HUB_BIND:-127.0.0.1}:${HUB_PORT:-5900}:5900"
     environment:
       PORT: "5900"
-      VIBEMOBILE_HOST: "0.0.0.0"
-      VIBEMOBILE_STATE_DIR: /app/.multi-runner/hub
-      VIBEMOBILE_RUNNER_MAX_BODY_MB: ${VIBEMOBILE_RUNNER_MAX_BODY_MB:-15}
-      VIBEMOBILE_ROOTS: /app/workspace
+      AIVEOS_HOST: "0.0.0.0"
+      AIVEOS_STATE_DIR: /app/.multi-runner/hub
+      AIVEOS_RUNNER_MAX_BODY_MB: ${AIVEOS_RUNNER_MAX_BODY_MB:-15}
+      AIVEOS_ROOTS: /app/workspace
       ANTIGRAVITY_BIN: ${ANTIGRAVITY_BIN:-}
       # Empty means "generate one on first start and print it in the log", the
       # same behaviour as the standalone server.
-      VIBEMOBILE_PIN: ${VIBEMOBILE_PIN:-}
+      AIVEOS_PIN: ${AIVEOS_PIN:-}
       # Empty means "accept the request's own origin", derived from Host and
-      # X-Forwarded-Proto (requires VIBEMOBILE_TRUST_PROXY behind a proxy).
+      # X-Forwarded-Proto (requires AIVEOS_TRUST_PROXY behind a proxy).
       # That keeps the image independent of the public domain; set an explicit
       # comma-separated allowlist only when a fixed origin is wanted.
-      VIBEMOBILE_PUBLIC_ORIGIN: ${VIBEMOBILE_PUBLIC_ORIGIN:-}
-      VIBEMOBILE_SECURE_COOKIE: ${VIBEMOBILE_SECURE_COOKIE:-0}
+      AIVEOS_PUBLIC_ORIGIN: ${AIVEOS_PUBLIC_ORIGIN:-}
+      AIVEOS_SECURE_COOKIE: ${AIVEOS_SECURE_COOKIE:-0}
       # Only safe when the hub is reachable exclusively through the proxy
       # (HUB_BIND=127.0.0.1): trustProxy makes the login throttle key on
       # X-Forwarded-For, a header a direct client could forge.
-      VIBEMOBILE_TRUST_PROXY: ${VIBEMOBILE_TRUST_PROXY:-}
+      AIVEOS_TRUST_PROXY: ${AIVEOS_TRUST_PROXY:-}
       # Empty means the Hub keeps remote runner credentials in its state dir
       # (<stateDir>/runners.json, inside the hub-data volume) and manages them
       # from Settings. An explicit file must be writable for that.
-      VIBEMOBILE_RUNNERS_FILE: ${HUB_RUNNERS_FILE:-}
-      VIBEMOBILE_HUB_TLS: ${VIBEMOBILE_HUB_TLS:-off}
-      VIBEMOBILE_HUB_TLS_CERT_FILE: ${HUB_TLS_CERT_FILE:-}
-      VIBEMOBILE_HUB_TLS_KEY_FILE: ${HUB_TLS_KEY_FILE:-}
-      VIBEMOBILE_HUB_CA_FILE: ${HUB_CA_FILE:-}
-      VIBEMOBILE_DEFAULT_RUNNER_HUB_URL: ${VIBEMOBILE_DEFAULT_RUNNER_HUB_URL:-}
+      AIVEOS_RUNNERS_FILE: ${HUB_RUNNERS_FILE:-}
+      AIVEOS_HUB_TLS: ${AIVEOS_HUB_TLS:-off}
+      AIVEOS_HUB_TLS_CERT_FILE: ${HUB_TLS_CERT_FILE:-}
+      AIVEOS_HUB_TLS_KEY_FILE: ${HUB_TLS_KEY_FILE:-}
+      AIVEOS_HUB_CA_FILE: ${HUB_CA_FILE:-}
+      AIVEOS_DEFAULT_RUNNER_HUB_URL: ${AIVEOS_DEFAULT_RUNNER_HUB_URL:-}
     volumes:
       - hub-data:/app/.multi-runner
       - ${HOST_WORKSPACE_DIR:-.}:/app/workspace

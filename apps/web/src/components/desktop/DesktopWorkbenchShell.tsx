@@ -24,7 +24,7 @@ import {
   Settings as SettingsIcon,
   Terminal as TerminalIcon,
 } from 'lucide-react'
-import type { SessionStatus, SessionSummary } from '@vibemobile/protocol'
+import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
 import RunnerSelector from '../RunnerSelector'
 import UpdateBanner from '../UpdateBanner'
 import { SheetPresentation } from '../Sheet'
@@ -74,7 +74,7 @@ function EmptyWorkbench({
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-[22px] leading-tight font-semibold tracking-tight">
-              {workspace.split(/[\\/]/).filter(Boolean).at(-1) || 'VibeMobile'}
+              {workspace.split(/[\\/]/).filter(Boolean).at(-1) || 'AiveOS'}
             </h1>
             {workspace && (
               <p title={workspace} className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
@@ -571,7 +571,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
               <PanelLeft className="size-4" strokeWidth={1.7} />
             </ChromeButton>
             <div className="hidden shrink-0 items-center gap-2 px-1 text-[13px] font-semibold tracking-tight xl:flex">
-              <img src="/icon-192.png" alt="" className="size-[19px] rounded-[5px]" /> VibeMobile
+              <img src="/icon-192.png" alt="" className="size-[19px] rounded-[5px]" /> AiveOS
             </div>
             <RunnerSelector compact workbench />
           </div>

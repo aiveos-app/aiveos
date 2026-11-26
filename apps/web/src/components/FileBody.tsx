@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import type { FileContent } from '@vibemobile/protocol'
+import type { FileContent } from '@aiveos/protocol'
 import { formatBytes } from '../lib/format'
 import type { FileRef } from '../lib/fileLink'
 import { parentPath } from '../lib/workspace'

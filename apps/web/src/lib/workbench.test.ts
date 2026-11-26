@@ -39,7 +39,7 @@ describe('useWorkbenchStore', () => {
   })
 
   it('restores pane order and independent split ratios, including both endpoints', async () => {
-    const saved = new Map([['vibemobile.workbench.v1', JSON.stringify({ sidebarWidth: 350 })]])
+    const saved = new Map([['aiveos.workbench.v1', JSON.stringify({ sidebarWidth: 350 })]])
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => saved.get(key) ?? null,
       setItem: (key: string, value: string) => saved.set(key, value),
@@ -169,7 +169,7 @@ describe('useWorkbenchStore', () => {
       }
       expect(useWorkbenchStore.getState()).toMatchObject(result)
       expect(useWorkbenchStore.getState().terminals).toHaveLength(2)
-      expect(JSON.parse(saved.get('vibemobile.workbench.v1') ?? '{}')).toMatchObject(result)
+      expect(JSON.parse(saved.get('aiveos.workbench.v1') ?? '{}')).toMatchObject(result)
     } finally {
       vi.unstubAllGlobals()
     }

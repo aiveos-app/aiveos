@@ -1,5 +1,5 @@
 /**
- * Job-file helper shared by `self-update.mjs` and `update.mjs`.
+ * Job-file helper for the independent upgrade manager.
  *
  * The file is the only channel between the updater process, the old server and
  * the new server, so every write is atomic and carries the id it belongs to.

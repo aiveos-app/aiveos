@@ -1,10 +1,10 @@
 import { create } from 'zustand'
-import type { Project } from '@vibemobile/protocol'
+import type { Project } from '@aiveos/protocol'
 import { api } from './api'
 import { runnerStorageKey } from './runner'
 
-const STORAGE_KEY = runnerStorageKey('vibemobile.defaultCwd')
-const LAST_SESSION_STORAGE_KEY = runnerStorageKey('vibemobile.lastSessionCwd')
+const STORAGE_KEY = runnerStorageKey('aiveos.defaultCwd')
+const LAST_SESSION_STORAGE_KEY = runnerStorageKey('aiveos.lastSessionCwd')
 
 function comparablePath(value: string): string {
   const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')

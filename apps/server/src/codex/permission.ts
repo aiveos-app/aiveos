@@ -53,7 +53,7 @@
  * the two fields independent, so Codex reports them as they are; collapsing them
  * would claim a sandbox the thread is not in.
  */
-import type { ApprovalPolicy, SandboxMode } from '@vibemobile/protocol'
+import type { ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
 
 export interface PermissionPair {
   sandbox: SandboxMode

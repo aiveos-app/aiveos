@@ -16,7 +16,7 @@ import { retryDetails } from './retry.js'
  * each decision for what the wire actually did.
  */
 import { randomUUID } from 'node:crypto'
-import type { AgentEvent, AgentItem } from '@vibemobile/protocol'
+import type { AgentEvent, AgentItem } from '@aiveos/protocol'
 import {
   applyToolResult,
   mapResultUsage,

@@ -8,7 +8,7 @@ import {
   PROTOCOL,
   RESPONSE_HEADERS,
   TRANSFER_HEADERS,
-  TIMEOUT,
+  requestTimeout,
   parseFrame,
   rawBuffer,
   sendData,
@@ -93,7 +93,7 @@ export function connectRunner(options: BridgeOptions): () => void {
         }
         const controller = new AbortController()
         requests.set(frame.id, controller)
-        const timeout = setTimeout(() => controller.abort(), TIMEOUT)
+        const timeout = setTimeout(() => controller.abort(), requestTimeout(frame.path))
         try {
           const response = await fetch(new URL(frame.path, local), {
             method: frame.method,

@@ -43,7 +43,7 @@ npm start              # 默认 0.0.0.0:3000
 ```
 
 首次启动会自动生成 16 位强密码（大小写字母、数字与符号）作为 PIN 并打印在日志里，也可以在日志里看到手机访问地址。
-想固定 PIN 就设置 `VIBEMOBILE_PIN`。
+想固定 PIN 就设置 `AIVEOS_PIN`。
 
 开发时不要用 `npm start`（会和常驻服务抢 3000 端口），改用：
 
@@ -63,7 +63,7 @@ Vite 绑在 `0.0.0.0`，开发模式也能用手机连 —— 地址是启动横
 
 ## 方式二：Windows 服务（后台常驻）
 
-把 VibeMobile 注册成 Windows 服务：开机自启、崩溃自动拉起、没有 CMD 窗口、
+把 AiveOS 注册成 Windows 服务：开机自启、崩溃自动拉起、没有 CMD 窗口、
 日志落盘。
 
 ```bat
@@ -85,13 +85,13 @@ scripts\windows\install-service.bat -Force            :: 重装
 scripts\windows\uninstall-service.bat                 :: 卸载
 ```
 
-日志在 `.vibemobile\logs\service.out.log` 和 `service.err.log`。
+日志在 `.aiveos\logs\service.out.log` 和 `service.err.log`。
 
 **验证分三层，只有第三层是权威判据：**
 
 ```bat
-sc.exe query VibeMobile        :: 1. 注册了吗
-sc.exe qc VibeMobile           :: 2. 配置对不对（看 BINARY_PATH_NAME / START_TYPE）
+sc.exe query AiveOS        :: 1. 注册了吗
+sc.exe qc AiveOS           :: 2. 配置对不对（看 BINARY_PATH_NAME / START_TYPE）
 curl http://localhost:3000/api/health   :: 3. 应用真的活着吗
 ```
 
@@ -107,51 +107,34 @@ NSSM 是代持服务的：node 崩溃时它会立刻重试拉起，SCM 仍显示
 .\scripts\windows\update-service.ps1 -All     # 全量重建并重启
 ```
 
-它靠 `.vibemobile\last-deploy.json` 记录的上次 commit 计算差集。**先构建、后
+它靠 `.aiveos\last-deploy.json` 记录的上次 commit 计算差集。**先构建、后
 重启**：构建失败时线上仍跑着上一个可用版本；只有健康检查通过才更新部署记录。
 
 ## 方式三：PM2（Linux/macOS/Windows 后台常驻）
 
 推荐使用 [GitHub Release 一键安装](quick-install.md)。自动准备依赖、安装和启动，重复执行可升级已有部署。
 
-手动构建发布包：
-
-```bash
-npm run release
-```
-
-会生成 Hub 包、更新包和 runner 包（纯源码 + 安装脚本）。目标机解压后：
-
-```bash
-node deploy/install.mjs --role=hub --port=3000 \
-  --workspace=/srv/projects --pin=123456
-```
-
-升级：
-
-```bash
-node deploy/update.mjs --target=/opt/vibemobile
-```
+GitHub Actions 发布预编译的共享应用包和独立管理器。安装完成后，可在网页「设置 → 应用升级」检查更新并升级，也可再次运行相同安装命令。
 
 完整参数、TLS、runner 和回滚说明见 [pm2-release.md](pm2-release.md) 和
 [deploy/README.md](../deploy/README.md)。
 
 手动路线：构建机执行 `npm ci && npm run build:all`，把 `package.json`、
 `package-lock.json`、两个 workspace 的 `package.json` 和 `dist/` 打包到目标机；
-**不要打包 `node_modules`、`.vibemobile` 或 `~/.codex`**。目标机安装依赖后：
+**不要打包 `node_modules`、`.aiveos` 或 `~/.codex`**。目标机安装依赖后：
 
 ```bash
 npm ci
 npx codex login          # 使用哪个代理就登录哪个
-export VIBEMOBILE_PIN=123456
-export VIBEMOBILE_ROOTS=/absolute/path/to/workspace
-export VIBEMOBILE_STATE_DIR=/var/lib/vibemobile
-pm2 start apps/server/dist/index.js --name vibemobile --cwd "$PWD" --time
+export AIVEOS_PIN=123456
+export AIVEOS_ROOTS=/absolute/path/to/workspace
+export AIVEOS_STATE_DIR=/var/lib/aiveos
+pm2 start apps/server/dist/index.js --name aiveos --cwd "$PWD" --time
 pm2 save
 ```
 
 `--cwd` 指向部署目录。更新代码后重新构建，再
-`pm2 restart vibemobile --update-env`。
+`pm2 restart aiveos --update-env`。
 
 ## 方式四：Docker
 
@@ -161,7 +144,7 @@ docker compose up -d --build
 docker compose logs -f      # 看自动生成的 PIN（若未在 .env 指定）
 ```
 
-- 状态持久化在 `vibemobile-data` volume，工作区挂载到 `/app/workspace`。
+- 状态持久化在 `aiveos-data` volume，工作区挂载到 `/app/workspace`。
 - 三个代理的登录态都不在镜像里：需要时挂载 `~/.codex`、`~/.claude`、`~/.config/opencode`，
   或提供 `ANTHROPIC_*` 等环境变量。
 - opencode 在 Docker 里通常要显式 attach：传 `OPENCODE_ATTACH_URL` + `OPENCODE_SERVER_PASSWORD`，
@@ -177,18 +160,18 @@ docker compose logs -f      # 看自动生成的 PIN（若未在 .env 指定）
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `VIBEMOBILE_PIN` | 自动生成 | 登录 PIN。设了就用它 |
-| `VIBEMOBILE_NO_AUTH` | — | ⚠️ 真值则完全关闭鉴权，任何能访问端口的人都能操作机器 |
-| `VIBEMOBILE_ROOTS` | 当前目录 | 代理可操作的目录白名单，多个用 `;` 或 `:` 分隔 |
-| `VIBEMOBILE_HOST` / `PORT` | `0.0.0.0` / `3000` | 监听地址 |
-| `VIBEMOBILE_STATE_DIR` | `./.vibemobile` | 密钥 / PIN / 会话存档目录 |
-| `VIBEMOBILE_SESSION_TTL_MS` | 7 天 | 登录态有效期；支持多设备同时登录；修改 PIN 或「登出所有设备」会让旧 token 立即失效 |
-| `VIBEMOBILE_TRUST_PROXY` | 关 | 只有真的在反向代理 / 隧道后面才开；开启后登录限流信任 `X-Forwarded-For` |
-| `VIBEMOBILE_SECURE_COOKIE` | 关 | 前面有 TLS 终结时设 `1` |
-| `VIBEMOBILE_TERMINAL` | 开 | 设为 `off` 关闭终端直连 |
-| `VIBEMOBILE_SHELL` | Windows 为 `powershell.exe` | 终端使用的 shell |
-| `VIBEMOBILE_TERMINAL_IDLE_MS` | 30 分钟 | shell 在无人连接后多久回收 |
-| `VIBEMOBILE_LOG` | `info` | `silent` / `info` / `debug` |
+| `AIVEOS_PIN` | 自动生成 | 登录 PIN。设了就用它 |
+| `AIVEOS_NO_AUTH` | — | ⚠️ 真值则完全关闭鉴权，任何能访问端口的人都能操作机器 |
+| `AIVEOS_ROOTS` | 当前目录 | 代理可操作的目录白名单，多个用 `;` 或 `:` 分隔 |
+| `AIVEOS_HOST` / `PORT` | `0.0.0.0` / `3000` | 监听地址 |
+| `AIVEOS_STATE_DIR` | `./.aiveos` | 密钥 / PIN / 会话存档目录 |
+| `AIVEOS_SESSION_TTL_MS` | 7 天 | 登录态有效期；支持多设备同时登录；修改 PIN 或「登出所有设备」会让旧 token 立即失效 |
+| `AIVEOS_TRUST_PROXY` | 关 | 只有真的在反向代理 / 隧道后面才开；开启后登录限流信任 `X-Forwarded-For` |
+| `AIVEOS_SECURE_COOKIE` | 关 | 前面有 TLS 终结时设 `1` |
+| `AIVEOS_TERMINAL` | 开 | 设为 `off` 关闭终端直连 |
+| `AIVEOS_SHELL` | Windows 为 `powershell.exe` | 终端使用的 shell |
+| `AIVEOS_TERMINAL_IDLE_MS` | 30 分钟 | shell 在无人连接后多久回收 |
+| `AIVEOS_LOG` | `info` | `silent` / `info` / `debug` |
 | `CODEX_WS_URL` | — | 附加到已有的 app-server，而不是自己 spawn |
 | `CODEX_PORT` / `CODEX_BIN` | `8788` / PATH | 自建 app-server 时的端口与可执行文件 |
 | `OPENCODE_ATTACH_URL` | — | 附加到已有的 opencode service（也可用 `OPENCODE_URL`） |
@@ -197,7 +180,7 @@ docker compose logs -f      # 看自动生成的 PIN（若未在 .env 指定）
 | `OPENCODE_SERVICE_FILE` | 用户 state 目录 | 覆盖 `~/.local/state/opencode/service.json` 的位置 |
 | `OPENCODE_NO_ATTACH` | 关 | 真值则跳过发现，总是起私有 server |
 
-**`VIBEMOBILE_TRUST_PROXY` 默认关闭是承重的。** 登录限流按客户端地址计数；开启
+**`AIVEOS_TRUST_PROXY` 默认关闭是承重的。** 登录限流按客户端地址计数；开启
 后它信任客户端自己写的 `X-Forwarded-For`，任何人轮换这个头就能对登录 PIN 做
 无限次猜测。只有前面真的有人设置这个头时才开。
 
@@ -205,7 +188,7 @@ docker compose logs -f      # 看自动生成的 PIN（若未在 .env 指定）
 
 Windows 的 PM2 部署启用 `shutdown_with_message` 和 `treekill`。更新器停进程前记录该应用的子进程，停机后按 PID 和创建时间校验并回收残留进程；不会按端口查杀其他服务。
 
-失败更新留下同版本目录时，可用 `node deploy/update.mjs --target=<安装根> --replace-release` 重试。仅允许替换非活动 release；`vibemobile.env`、`data/` 和当前版本保留。
+升级失败时可再次运行原安装命令或在网页中重试。管理器独立准备新版本，并保留 `aiveos.env`、`data/` 和原可用版本。
 
 ```bash
 curl http://localhost:3000/api/health

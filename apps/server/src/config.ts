@@ -8,6 +8,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { UpdateChannel } from '@aiveos/protocol'
 
 export interface Config {
   host: string
@@ -60,23 +61,20 @@ export interface Config {
    */
   agentsDir: string
   /**
-   * The deployment root: the directory containing `releases/`, `vibemobile.env`
+   * The deployment root: the directory containing `releases/`, `aiveos.env`
    * and `data/`. Under PM2 the code runs from `releases/<stamp>`, so this is
    * the grandparent of the module; standalone installs use the repo root.
    */
   installDir: string
   /** The release directory the process actually runs from (`releases/<stamp>` under PM2). */
   releaseDir: string
-  /** App self-update feed. Disabled unless a GitLab registry is configured. */
+  /** Independent release manager and the installed GitHub release channel. */
   update: {
     enabled: boolean
-    apiUrl?: string
-    projectId?: string
-    packageName: string
-    token?: string
-    allowHttp: boolean
+    source?: string
+    channel: UpdateChannel
+    managerPath?: string
     ttlMs: number
-    downloadTimeoutMs: number
   }
   /** Where built web assets live, served as the SPA. */
   webDist: string
@@ -89,7 +87,7 @@ export interface Config {
    * take an unlimited number of guesses at the PIN — the sole barrier
    * between the network and a shell on this machine. So it is turned on only
    * when something in front really does set it (a tunnel or reverse proxy,
-   * matching VIBEMOBILE_SECURE_COOKIE), and a direct LAN connection — the
+   * matching AIVEOS_SECURE_COOKIE), and a direct LAN connection — the
    * common case — keeps the unspoofable socket address.
    */
   trustProxy: boolean
@@ -97,7 +95,7 @@ export interface Config {
     /**
      * Direct shell access. This is a bigger capability than the agent itself —
      * it is an unrestricted shell on the host — so it can be turned off with
-     * VIBEMOBILE_TERMINAL=off without affecting anything else.
+     * AIVEOS_TERMINAL=off without affecting anything else.
      */
     enabled: boolean
     shell: string
@@ -120,7 +118,7 @@ function env(name: string): string | undefined {
  * workspace scripts with the working directory set to the workspace, so
  * `npm start` and `npm run dev` from the root arrive here with a cwd of
  * `apps/server`. Resolving against cwd then produced `apps/server/apps/web/dist`
- * for the built assets and, worse, a second `.vibemobile/` inside `apps/server`
+ * for the built assets and, worse, a second `.aiveos/` inside `apps/server`
  * holding a different signing secret and a different PIN.
  *
  * Anchoring on the module location rather than cwd makes the answer the same
@@ -245,10 +243,10 @@ export function bumpSessionVersion(config: Config): number {
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
   const root = repoRoot()
-  const stateDir = env('VIBEMOBILE_STATE_DIR') ?? path.join(root, '.vibemobile')
+  const stateDir = env('AIVEOS_STATE_DIR') ?? path.join(root, '.aiveos')
   const state = loadState(stateDir)
 
-  const rootsRaw = env('VIBEMOBILE_ROOTS')
+  const rootsRaw = env('AIVEOS_ROOTS')
   const workspaceRoots = rootsRaw
     ? rootsRaw
         .split(path.delimiter === ';' ? /[;,]/ : /[:,]/)
@@ -258,7 +256,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
 
   // A configured PIN wins; otherwise reuse the generated one so the user does
   // not have to re-pair on every restart.
-  const explicitPin = env('VIBEMOBILE_PIN')
+  const explicitPin = env('AIVEOS_PIN')
   let pinHash: string | null
   if (explicitPin) {
     // Only a *changed* PIN revokes sessions. Reusing the stored hash when the
@@ -272,7 +270,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       state.sessionVersion = (state.sessionVersion ?? 0) + 1
     }
     state.generatedPin = undefined
-  } else if (boolEnv('VIBEMOBILE_NO_AUTH')) {
+  } else if (boolEnv('AIVEOS_NO_AUTH')) {
     pinHash = null
   } else if (state.pinHash) {
     pinHash = state.pinHash
@@ -292,27 +290,17 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   // directory whose child is `releases/`. Standalone installs do not have that
   // shape and use the repo root directly.
   const installDir = path.resolve(
-    env('VIBEMOBILE_INSTALL_DIR') ??
+    env('AIVEOS_INSTALL_DIR') ??
       (path.basename(path.dirname(root)) === 'releases' ? path.dirname(path.dirname(root)) : root),
   )
-  const tokenFile = env('VIBEMOBILE_UPDATE_TOKEN_FILE')
-  let updateToken = env('VIBEMOBILE_UPDATE_TOKEN')
-  if (!updateToken && tokenFile) {
-    try {
-      updateToken = fs.readFileSync(path.resolve(tokenFile), 'utf8').trim() || undefined
-    } catch {
-      // A missing token file is reported as an update error when it is used;
-      // it must not stop the server from starting.
-    }
-  }
 
   const config: Config = {
-    host: env('VIBEMOBILE_HOST') ?? '0.0.0.0',
+    host: env('AIVEOS_HOST') ?? '0.0.0.0',
     port: Number(env('PORT') ?? 3000),
     secret: state.secret,
     pinHash,
     authDisabled: pinHash === null,
-    sessionTtlMs: Number(env('VIBEMOBILE_SESSION_TTL_MS') ?? 7 * 24 * 60 * 60 * 1000),
+    sessionTtlMs: Number(env('AIVEOS_SESSION_TTL_MS') ?? 7 * 24 * 60 * 60 * 1000),
     sessionVersion: state.sessionVersion ?? 0,
     workspaceRoots,
     antigravityBin: env('ANTIGRAVITY_BIN'),
@@ -330,27 +318,24 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       noAttach: boolEnv('OPENCODE_NO_ATTACH'),
     },
     stateDir,
-    agentsDir: path.resolve(env('VIBEMOBILE_AGENTS_DIR') ?? path.join(stateDir, 'agents')),
+    agentsDir: path.resolve(env('AIVEOS_AGENTS_DIR') ?? path.join(stateDir, 'agents')),
     installDir,
     releaseDir: root,
     update: {
-      enabled: env('VIBEMOBILE_UPDATE') !== 'off',
-      apiUrl: env('VIBEMOBILE_UPDATE_API_URL'),
-      projectId: env('VIBEMOBILE_UPDATE_PROJECT_ID'),
-      packageName: env('VIBEMOBILE_UPDATE_PACKAGE_NAME') ?? 'vibemobile',
-      token: updateToken,
-      allowHttp: boolEnv('VIBEMOBILE_UPDATE_ALLOW_HTTP'),
-      ttlMs: Number(env('VIBEMOBILE_UPDATE_CHECK_TTL_MS') ?? 5 * 60 * 1000),
-      downloadTimeoutMs: Number(env('VIBEMOBILE_UPDATE_DOWNLOAD_TIMEOUT_MS') ?? 10 * 60 * 1000),
+      enabled: env('AIVEOS_UPDATE') !== 'off',
+      source: env('AIVEOS_UPDATE_SOURCE'),
+      channel: env('AIVEOS_UPDATE_CHANNEL') === 'latest' ? 'latest' : 'stable',
+      managerPath: env('AIVEOS_MANAGER') ?? path.join(installDir, 'manager', 'manager.mjs'),
+      ttlMs: Number(env('AIVEOS_UPDATE_CHECK_TTL_MS') ?? 5 * 60 * 1000),
     },
-    webDist: env('VIBEMOBILE_WEB_DIST') ?? path.resolve(root, 'apps/web/dist'),
-    trustProxy: boolEnv('VIBEMOBILE_TRUST_PROXY'),
+    webDist: env('AIVEOS_WEB_DIST') ?? path.resolve(root, 'apps/web/dist'),
+    trustProxy: boolEnv('AIVEOS_TRUST_PROXY'),
     terminal: {
-      enabled: env('VIBEMOBILE_TERMINAL') !== 'off',
-      shell: env('VIBEMOBILE_SHELL') ?? defaultShell(),
-      idleTimeoutMs: Number(env('VIBEMOBILE_TERMINAL_IDLE_MS') ?? 30 * 60 * 1000),
+      enabled: env('AIVEOS_TERMINAL') !== 'off',
+      shell: env('AIVEOS_SHELL') ?? defaultShell(),
+      idleTimeoutMs: Number(env('AIVEOS_TERMINAL_IDLE_MS') ?? 30 * 60 * 1000),
     },
-    logLevel: (env('VIBEMOBILE_LOG') as Config['logLevel']) ?? 'info',
+    logLevel: (env('AIVEOS_LOG') as Config['logLevel']) ?? 'info',
     ...overrides,
   }
 

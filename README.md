@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="apps/web/public/icon-192.png" width="96" alt="VibeMobile" />
+  <img src="apps/web/public/icon-192.png" width="96" alt="AiveOS 灵舵" />
 </p>
 
-# VibeMobile
+# AiveOS 灵舵
 
 <p align="center">
   <strong>Code Anywhere. Build Anytime.</strong><br />
@@ -10,16 +10,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/webp/overview.webp" width="1200" alt="VibeMobile：AI 原生、移动优先的开发协作入口，让手机成为随身的 AI 开发控制台。" />
+  <img src="docs/media/webp/overview.webp" width="1200" alt="AiveOS：AI 原生、移动优先的开发协作入口，让手机成为随身的 AI 开发控制台。" />
 </p>
 
 ## 重新定义 AI 时代的开发方式
 
 过去，开发者需要持续坐在电脑前完成编码。现在，AI Coding Agent 可以分析项目、修改代码、运行测试并修复问题；开发者则负责提出意图、指导执行、审查结果和做出关键决策。
 
-VibeMobile 让这种协作不再绑定同一台设备或连续在线的时间：手机负责发起任务、查看进度、审批操作和验收结果，电脑或服务器负责代码、工具与执行环境。
+AiveOS 让这种协作不再绑定同一台设备或连续在线的时间：手机负责发起任务、查看进度、审批操作和验收结果，电脑或服务器负责代码、工具与执行环境。
 
-| AI 时代的开发职责 | VibeMobile 的移动入口 |
+| AI 时代的开发职责 | AiveOS 的移动入口 |
 |---|---|
 | 提出需求与做出决策 | 在手机上发起任务、补充上下文、处理关键选择 |
 | 跟进 AI 执行 | 查看流式输出、计划、工具调用与阻塞状态 |
@@ -55,13 +55,13 @@ VibeMobile 让这种协作不再绑定同一台设备或连续在线的时间：
 - **演示说明：**真实前端流程，覆盖会话、流式输出、授权、Diff、源码、终端和多 Provider 设置。
 - [逐屏截图与复现 / 调整方法](docs/demo.md) · [素材预览](docs/media/index.html)（本地浏览器打开；GitHub 显示 HTML 源码）。
 
-VibeMobile 是一个开源的、面向移动端的 AI Coding Agent 控制平台。它不把传统 IDE 塞进手机，而是让手机浏览器成为随身的 AI 开发控制台：你可以发起开发任务、与 AI 对话、查看执行过程、审批操作、审查代码变更，必要时直接操作终端。真正的代码和执行环境仍运行在你的电脑或服务器上；Hub + multi-runner 还能把多台机器汇总到一个入口，随时切换工作空间。
+AiveOS 是一个开源的、面向移动端的 AI Coding Agent 控制平台。它不把传统 IDE 塞进手机，而是让手机浏览器成为随身的 AI 开发控制台：你可以发起开发任务、与 AI 对话、查看执行过程、审批操作、审查代码变更，必要时直接操作终端。真正的代码和执行环境仍运行在你的电脑或服务器上；Hub + multi-runner 还能把多台机器汇总到一个入口，随时切换工作空间。
 
 **Your machine does the work. Your AI writes the code. You stay in control.**
 
 完整产品理念见 [docs/vision.md](docs/vision.md)。
 
-> **安全提示：VibeMobile 是单用户工具。** 登录后即可在宿主机上执行任意命令；
+> **安全提示：AiveOS 是单用户工具。** 登录后即可在宿主机上执行任意命令；
 > 「完全访问」档等同于无人值守。**不要直接暴露到公网** —— 需要公网访问时，请
 > 在前面使用 HTTPS 反向代理或安全隧道，并先阅读 [SECURITY.md](SECURITY.md)。
 
@@ -84,7 +84,7 @@ VibeMobile 是一个开源的、面向移动端的 AI Coding Agent 控制平台�
 > **推荐部署：Hub + multi-runner。** 用一个 Hub 汇总管理多台开发机器和多个工作空间，手机可以随时切换；runner 主动连接 Hub，无需为每台机器开放入站端口。单机部署适合快速体验，多机器场景请参考 [multi-runner 部署说明](docs/multi-runner.md)。
 
 <p align="center">
-  <img src="docs/media/webp/VibeMobileHubRunner.webp" width="1200" alt="VibeMobile Hub 与多 Runner 架构：手机通过 Hub 统一管理并切换多台运行 AI Coding Agent 的机器。" />
+  <img src="docs/media/webp/AiveOSHubRunner.webp" width="1200" alt="AiveOS Hub 与多 Runner 架构：手机通过 Hub 统一管理并切换多台运行 AI Coding Agent 的机器。" />
 </p>
 
 ### 一键安装（推荐）
@@ -96,16 +96,16 @@ VibeMobile 是一个开源的、面向移动端的 AI Coding Agent 控制平台�
 Linux / macOS
 
 ```sh
-curl -LsSf https://github.com/aidreamwin/vibemobile/releases/latest/download/hub-install.sh | sh
+curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-install.sh | sh
 ```
 
 Windows PowerShell
 
 ```powershell
-& ([scriptblock]::Create((curl.exe -LsSf 'https://github.com/aidreamwin/vibemobile/releases/latest/download/hub-install.ps1' | Out-String)))
+& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/aiveos-app/aiveos/releases/latest/download/hub-install.ps1').RawContentStream.ToArray())))
 ```
 
-首次运行会自动准备依赖、构建并启动 Hub 和本机 Runner。默认浏览器端口为 `3000`。终端会显示访问方式和 PIN，使用 Hub 所在机器的地址登录。
+首次运行会安装独立管理器、下载预编译应用并准备所需依赖，随后启动 Hub 和本机 Runner。默认浏览器端口为 `3000`。终端会显示访问方式和 PIN，使用 Hub 所在机器的地址登录。
 
 #### 2. 添加远程 Runner
 
@@ -114,22 +114,22 @@ Windows PowerShell
 Linux / macOS
 
 ```sh
-curl -LsSf https://github.com/aidreamwin/vibemobile/releases/latest/download/runner-install.sh | sh
+curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.sh | sh
 ```
 
 Windows PowerShell
 
 ```powershell
-& ([scriptblock]::Create((curl.exe -LsSf 'https://github.com/aidreamwin/vibemobile/releases/latest/download/runner-install.ps1' | Out-String)))
+& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.ps1').RawContentStream.ToArray())))
 ```
 
 按提示输入 Runner 可以访问的 Hub 地址和连接令牌，安装后回到 Hub 的执行机器列表确认已在线。
 
 #### 3. 升级
 
-再次运行对应角色的安装命令，出现 `Upgrade this installation? [y/N]` 时输入 `y` 确认升级，按 Enter 保留当前版本。升级会保留原有配置和状态数据。
+在网页的「设置 → 应用升级」检查并确认升级，或在原安装用户的终端再次运行对应角色的安装命令。独立管理器下载、校验并切换版本，复用本机已有依赖，升级失败时恢复旧版本。配置和状态数据保留。
 
-安装包从 [GitHub Releases](https://github.com/aidreamwin/vibemobile/releases) 下载。自定义安装目录、工作区、端口及 TLS 见 [一键安装与升级](docs/quick-install.md)。首次使用前按需登录代理 CLI。
+安装包从 [GitHub Releases](https://github.com/aiveos-app/aiveos/releases) 下载。自定义安装目录、工作区、端口及 TLS 见 [一键安装与升级](docs/quick-install.md)。首次使用前按需登录代理 CLI。
 
 #### 主分支开发版（latest）
 
@@ -137,10 +137,10 @@ Windows PowerShell
 
 ```sh
 # Hub
-curl -LsSf https://github.com/aidreamwin/vibemobile/releases/download/latest/hub-install.sh | sh
+curl -LsSf https://github.com/aiveos-app/aiveos/releases/download/latest/hub-install.sh | sh
 
 # Runner
-curl -LsSf https://github.com/aidreamwin/vibemobile/releases/download/latest/runner-install.sh | sh
+curl -LsSf https://github.com/aiveos-app/aiveos/releases/download/latest/runner-install.sh | sh
 ```
 
 默认一键安装命令获取正式发行版。主分支开发版的 Windows 安装命令、版本切换和升级说明见 [一键安装与升级](docs/quick-install.md)。
@@ -167,7 +167,7 @@ npm start              # 默认 0.0.0.0:3000
 ```
 
 首次启动会自动生成 16 位强密码（大小写字母、数字与符号）作为 PIN 并打印在日志里。想固定 PIN 就设置
-`VIBEMOBILE_PIN`。手机连同一个网络，打开日志里的局域网地址即可。
+`AIVEOS_PIN`。手机连同一个网络，打开日志里的局域网地址即可。
 
 ### Docker
 
@@ -182,7 +182,7 @@ docker compose logs -f
 完整步骤和验证判据见 [docs/deployment.md](docs/deployment.md)：
 
 - Windows：`scripts\windows\install-service.bat`
-- Linux/macOS/Windows PM2：一键安装或使用 `npm run release` + `deploy/install.mjs`
+- Linux/macOS/Windows PM2：[一键安装与在线升级](docs/quick-install.md)
 - 多机器：[docs/multi-runner.md](docs/multi-runner.md)
 
 ## 开发
@@ -237,7 +237,7 @@ node apps/web/scripts/smoke-claude-browser.mjs <PIN>
 
 ## English
 
-VibeMobile is an AI-native, mobile-first control plane for coding agents. It
+AiveOS is an AI-native, mobile-first control plane for coding agents. It
 separates the developer's mobile control surface from the code and execution
 environment running on a computer or server. It supports **Codex**, **Claude
 Code**, **OpenCode**, and **Google Antigravity CLI** with streaming output, approval sheets, file diffs, a

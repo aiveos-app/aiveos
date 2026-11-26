@@ -1,5 +1,5 @@
 import { Activity, AlertTriangle, GitBranch, Layers, X } from 'lucide-react'
-import type { SessionSummary } from '@vibemobile/protocol'
+import type { SessionSummary } from '@aiveos/protocol'
 import { useApprovalStore } from '../../lib/approvals'
 import { useMountedChat } from '../../lib/store'
 import { useWorkbenchStore } from '../../lib/workbench'

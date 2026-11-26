@@ -11,7 +11,7 @@ import {
   type SessionUpdate,
   type RequestPermissionOutcome,
 } from '@agentclientprotocol/sdk'
-import type { AgentEvent } from '@vibemobile/protocol'
+import type { AgentEvent } from '@aiveos/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AntigravityProvider } from './AntigravityProvider.js'
 import { acpModelId } from './modelGateway.js'

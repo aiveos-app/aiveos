@@ -8,7 +8,7 @@
  * Hard rule: never intercept /api or /ws. Caching an auth response or a
  * streamed event would be a correctness bug, not a performance win.
  */
-const VERSION = 'vibemobile-v1'
+const VERSION = 'aiveos-v1'
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png']
 
 self.addEventListener('install', (event) => {

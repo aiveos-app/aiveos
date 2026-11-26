@@ -14,7 +14,7 @@ import type {
   SessionStatus,
   TurnStatus,
   Usage,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 
 // --------------------------------------------------------------- primitives
 

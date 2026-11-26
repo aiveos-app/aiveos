@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { BuildInfo } from '@vibemobile/protocol'
+import type { BuildInfo } from '@aiveos/protocol'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** 构建产物里是 `dist/version.json`（`postbuild` 写的）；开发时 HERE 是 src。 */

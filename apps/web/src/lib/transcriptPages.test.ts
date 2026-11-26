@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { SessionSummary, Transcript, TranscriptTurn } from '@vibemobile/protocol'
+import type { SessionSummary, Transcript, TranscriptTurn } from '@aiveos/protocol'
 import { exportTurns } from './transcriptPages'
 
 const turn = (id: string, item: string, more = false): TranscriptTurn => ({

@@ -4,7 +4,7 @@ import path from 'node:path'
 import cookie from '@fastify/cookie'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import type { CodexGlobalCatalog, CodexGlobalDocument } from '@vibemobile/protocol'
+import type { CodexGlobalCatalog, CodexGlobalDocument } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { CodexGlobalStore } from '../agents/codexGlobal.js'
 import { registerCodexGlobalRoutes } from './codexGlobal.js'
@@ -22,7 +22,7 @@ async function build(authDisabled = true) {
   await app.ready()
 }
 beforeEach(() => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-global-route-'))
+  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-global-route-'))
 })
 afterEach(async () => {
   await app.close()

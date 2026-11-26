@@ -1,4 +1,4 @@
-import type { AgentItem, TranscriptTurn } from '@vibemobile/protocol'
+import type { AgentItem, TranscriptTurn } from '@aiveos/protocol'
 import { PAGE_ITEM_BYTES } from '../providers/page.js'
 
 type Position = string | number | null

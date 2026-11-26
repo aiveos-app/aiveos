@@ -6,7 +6,7 @@
  * 重建了不重启跑的还是旧的。所以"部署的是不是最新代码"有两个独立答案，设置页
  * 把它们并排显示，再由这里的几个纯函数给出结论。
  */
-import type { BuildInfo } from '@vibemobile/protocol'
+import type { BuildInfo } from '@aiveos/protocol'
 import { BUILD } from 'virtual:build-info'
 
 /**

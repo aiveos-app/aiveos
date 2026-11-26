@@ -20,7 +20,7 @@
 
 ## 安全
 
-- [ ] 没有提交 `.vibemobile/`、`certs/`、`release/`、`runner-credentials.json` 或任何凭据
+- [ ] 没有提交 `.aiveos/`、`certs/`、`release/`、`runner-credentials.json` 或任何凭据
 - [ ] 日志、截图、测试夹具中没有真实 PIN / token / 主机名 / 内网地址
 - [ ] 涉及权限档位、终端、文件写入或认证时，已说明对安全边界的影响
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ProviderId, Usage } from '@vibemobile/protocol'
+import type { ProviderId, Usage } from '@aiveos/protocol'
 import { formatTokens } from '../lib/format'
 import Sheet from './Sheet'
 

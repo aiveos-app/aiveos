@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import type { AgentItem } from '@vibemobile/protocol'
+import type { AgentItem } from '@aiveos/protocol'
 import { Download } from 'lucide-react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'

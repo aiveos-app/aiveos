@@ -8,7 +8,7 @@ const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8').replace(/^\uF
 const require = createRequire(path.join(config.root, 'package.json'))
 const jwt = require('jsonwebtoken')
 const state = JSON.parse(fs.readFileSync(path.join(config.stateDir, 'state.json'), 'utf8'))
-const cookie = `vibemobile_session=${jwt.sign({ sub: 'owner' }, state.secret, { algorithm: 'HS256', expiresIn: 600 })}`
+const cookie = `aiveos_session=${jwt.sign({ sub: 'owner' }, state.secret, { algorithm: 'HS256', expiresIn: 600 })}`
 const ca = fs.readFileSync(config.ca)
 const get = (url) =>
   new Promise((resolve, reject) => {

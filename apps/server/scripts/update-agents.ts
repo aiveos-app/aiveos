@@ -10,7 +10,7 @@
  * Versions come from `src/agents/manifest.ts`; this script cannot be pointed at
  * an arbitrary package or version.
  */
-import type { AgentRuntimeId } from '@vibemobile/protocol'
+import type { AgentRuntimeId } from '@aiveos/protocol'
 import { loadConfig } from '../src/config.js'
 import { agentStatuses, updateAgent } from '../src/agents/installer.js'
 import { AGENT_IDS, isAgentRuntimeId } from '../src/agents/manifest.js'

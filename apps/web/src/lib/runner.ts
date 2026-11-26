@@ -30,4 +30,4 @@ export const runnerBase = runnerId ? `/r/${runnerId}` : ''
 export const runnerPath = (path: string) => `${runnerBase}${path}`
 export const runnerStorageKey = (key: string) => (runnerId ? `${key}.${runnerId}` : key)
 
-export type { RunnerInfo } from '@vibemobile/protocol'
+export type { RunnerInfo } from '@aiveos/protocol'

@@ -26,9 +26,9 @@ describe('agent profile launch overrides', () => {
     expect(launch.args.join(' ')).not.toContain(profile.apiKey)
     expect(launch.args).toContain('model_provider="OpenAI"')
     expect(providerConfig(launch.args)).toMatchObject({
-      model_providers: { OpenAI: { env_key: 'VIBEMOBILE_CODEX_API_KEY', wire_api: 'responses' } },
+      model_providers: { OpenAI: { env_key: 'AIVEOS_CODEX_API_KEY', wire_api: 'responses' } },
     })
-    expect(launch.env.VIBEMOBILE_CODEX_API_KEY).toBe(profile.apiKey)
+    expect(launch.env.AIVEOS_CODEX_API_KEY).toBe(profile.apiKey)
     expect(codexProfileLaunch()).toEqual({ args: [], env: {} })
   })
 
@@ -62,8 +62,8 @@ describe('agent profile launch overrides', () => {
     const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? '')
     expect(config.mcp).toEqual(native.mcp)
     expect(config.provider.existing).toEqual(native.provider.existing)
-    expect(config.provider.vibemobile.options).toEqual({ baseURL: profile.baseUrl, apiKey: profile.apiKey })
-    expect(config.model).toBe('vibemobile/custom-model')
+    expect(config.provider.aiveos.options).toEqual({ baseURL: profile.baseUrl, apiKey: profile.apiKey })
+    expect(config.model).toBe('aiveos/custom-model')
     expect(opencodeProfileEnv(undefined, '{invalid')).toEqual({})
   })
 

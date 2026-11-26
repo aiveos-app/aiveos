@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import type { AgentItem, ItemStatus } from '@vibemobile/protocol'
+import type { AgentItem, ItemStatus } from '@aiveos/protocol'
 import Markdown, { type MarkdownProps } from './Markdown'
 import DiffView from './DiffView'
 import ImageViewer from './ImageViewer'

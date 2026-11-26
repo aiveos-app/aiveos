@@ -30,7 +30,7 @@
  * this file's job — the protocol stays free of any one agent's quirks, and this
  * pair of functions stays testable without spawning a CLI.
  */
-import type { ApprovalQuestion } from '@vibemobile/protocol'
+import type { ApprovalQuestion } from '@aiveos/protocol'
 
 /** Both spellings are live for the subagent tool; this one has a single name. */
 export const ASK_USER_TOOL = 'AskUserQuestion'

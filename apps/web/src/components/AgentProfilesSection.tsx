@@ -18,7 +18,7 @@ import type {
   AgentProfileId,
   ModelInfo,
   NativeAgentProfile,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { api } from '../lib/api'
 import { clearProviderSnapshot } from '../lib/providerSnapshot'
 import { agentProfileErrorLabel } from '../lib/agentProfileErrors'

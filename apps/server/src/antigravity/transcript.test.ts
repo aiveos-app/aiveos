@@ -1,5 +1,5 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
-import type { AgentEvent } from '@vibemobile/protocol'
+import type { AgentEvent } from '@aiveos/protocol'
 import { expect, it } from 'vitest'
 import { AgyTranscript } from './transcript.js'
 

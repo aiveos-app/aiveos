@@ -17,7 +17,7 @@ function write(relative: string, text: string | Buffer) {
 }
 
 beforeEach(() => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-codex-global-'))
+  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-codex-global-'))
   codexHome = path.join(directory, 'custom-codex')
   store = new CodexGlobalStore({ home: directory, env: { CODEX_HOME: codexHome } })
 })

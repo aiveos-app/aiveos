@@ -16,55 +16,55 @@ import type { Config } from '../config.js'
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url))
 const ca = fs.readFileSync(fixture('ca.pem'))
 const tlsEnv = {
-  VIBEMOBILE_HUB_TLS: 'on',
-  VIBEMOBILE_HUB_TLS_CERT_FILE: fixture('hub-cert.pem'),
-  VIBEMOBILE_HUB_TLS_KEY_FILE: fixture('hub-key.pem'),
-  VIBEMOBILE_HUB_CA_FILE: fixture('ca.pem'),
+  AIVEOS_HUB_TLS: 'on',
+  AIVEOS_HUB_TLS_CERT_FILE: fixture('hub-cert.pem'),
+  AIVEOS_HUB_TLS_KEY_FILE: fixture('hub-key.pem'),
+  AIVEOS_HUB_CA_FILE: fixture('ca.pem'),
 }
 
 describe('TLS configuration', () => {
   it('defaults to plain WS and supports explicitly disabling native TLS with existing file settings', () => {
     expect(loadHubTls({})).toBeUndefined()
-    expect(loadHubTls({ ...tlsEnv, VIBEMOBILE_HUB_TLS: 'off' })).toBeUndefined()
+    expect(loadHubTls({ ...tlsEnv, AIVEOS_HUB_TLS: 'off' })).toBeUndefined()
     expect(defaultRunnerTransport(5900, undefined, tlsEnv)).toEqual({
-      VIBEMOBILE_HUB_URL: 'ws://127.0.0.1:5900',
-      VIBEMOBILE_HUB_CA_FILE: '',
+      AIVEOS_HUB_URL: 'ws://127.0.0.1:5900',
+      AIVEOS_HUB_CA_FILE: '',
     })
   })
 
   it('loads the certificate pair and configures the default runner to trust the same private CA', () => {
     const tls = loadHubTls(tlsEnv)!
-    expect(tls.cert).toEqual(fs.readFileSync(tlsEnv.VIBEMOBILE_HUB_TLS_CERT_FILE))
+    expect(tls.cert).toEqual(fs.readFileSync(tlsEnv.AIVEOS_HUB_TLS_CERT_FILE))
     expect(defaultRunnerTransport(5900, tls, tlsEnv)).toEqual({
-      VIBEMOBILE_HUB_URL: 'wss://127.0.0.1:5900',
-      VIBEMOBILE_HUB_CA_FILE: fixture('ca.pem'),
+      AIVEOS_HUB_URL: 'wss://127.0.0.1:5900',
+      AIVEOS_HUB_CA_FILE: fixture('ca.pem'),
     })
     expect(
-      defaultRunnerTransport(5900, tls, { ...tlsEnv, VIBEMOBILE_DEFAULT_RUNNER_HUB_URL: 'wss://localhost:5900' })
-        .VIBEMOBILE_HUB_URL,
+      defaultRunnerTransport(5900, tls, { ...tlsEnv, AIVEOS_DEFAULT_RUNNER_HUB_URL: 'wss://localhost:5900' })
+        .AIVEOS_HUB_URL,
     ).toBe('wss://localhost:5900')
-    expect(() =>
-      defaultRunnerTransport(5900, tls, { VIBEMOBILE_DEFAULT_RUNNER_HUB_URL: 'ws://localhost:5900' }),
-    ).toThrow('TLS mode')
-    expect(
-      defaultRunnerTransport(5900, tls, { VIBEMOBILE_HUB_TLS_CERT_FILE: 'self-signed.pem' }).VIBEMOBILE_HUB_CA_FILE,
-    ).toBe('self-signed.pem')
+    expect(() => defaultRunnerTransport(5900, tls, { AIVEOS_DEFAULT_RUNNER_HUB_URL: 'ws://localhost:5900' })).toThrow(
+      'TLS mode',
+    )
+    expect(defaultRunnerTransport(5900, tls, { AIVEOS_HUB_TLS_CERT_FILE: 'self-signed.pem' }).AIVEOS_HUB_CA_FILE).toBe(
+      'self-signed.pem',
+    )
   })
 
   it('fails on missing, malformed or mismatched certificate settings before execution starts', () => {
-    expect(() => loadHubTls({ VIBEMOBILE_HUB_TLS: 'invalid' })).toThrow('on or off')
-    expect(() => loadHubTls({ VIBEMOBILE_HUB_TLS: 'on' })).toThrow('CERT_FILE')
-    expect(() => loadHubTls({ ...tlsEnv, VIBEMOBILE_HUB_TLS_KEY_FILE: 'missing-key.pem' })).toThrow()
-    expect(() => loadHubTls({ ...tlsEnv, VIBEMOBILE_HUB_TLS_CERT_FILE: fixture('untrusted-ca.pem') })).toThrow()
-    expect(() => loadRunnerCa('wss://hub.lan', { VIBEMOBILE_HUB_CA_FILE: fixture('README.md') })).toThrow(
+    expect(() => loadHubTls({ AIVEOS_HUB_TLS: 'invalid' })).toThrow('on or off')
+    expect(() => loadHubTls({ AIVEOS_HUB_TLS: 'on' })).toThrow('CERT_FILE')
+    expect(() => loadHubTls({ ...tlsEnv, AIVEOS_HUB_TLS_KEY_FILE: 'missing-key.pem' })).toThrow()
+    expect(() => loadHubTls({ ...tlsEnv, AIVEOS_HUB_TLS_CERT_FILE: fixture('untrusted-ca.pem') })).toThrow()
+    expect(() => loadRunnerCa('wss://hub.lan', { AIVEOS_HUB_CA_FILE: fixture('README.md') })).toThrow(
       'PEM certificates',
     )
-    expect(() => loadRunnerCa('wss://hub.lan', { VIBEMOBILE_HUB_CA_FILE: 'missing-ca.pem' })).toThrow()
+    expect(() => loadRunnerCa('wss://hub.lan', { AIVEOS_HUB_CA_FILE: 'missing-ca.pem' })).toThrow()
   })
 
   it('uses public trust by default for Nginx WSS and reads custom CA files only for WSS', () => {
     expect(loadRunnerCa('wss://public.example', {})).toBeUndefined()
-    expect(loadRunnerCa('ws://192.168.1.10:5900', { VIBEMOBILE_HUB_CA_FILE: 'unused.pem' })).toBeUndefined()
+    expect(loadRunnerCa('ws://192.168.1.10:5900', { AIVEOS_HUB_CA_FILE: 'unused.pem' })).toBeUndefined()
     expect(loadRunnerCa('wss://hub.lan', tlsEnv)).toEqual(ca)
   })
 })
@@ -86,7 +86,7 @@ const config: Config = {
   agentsDir: '',
   installDir: '',
   releaseDir: '',
-  update: { enabled: false, packageName: 'vibemobile', allowHttp: false, ttlMs: 0, downloadTimeoutMs: 0 },
+  update: { enabled: false, channel: 'stable', ttlMs: 0 },
   webDist: 'missing-test-web-dist',
   trustProxy: false,
   terminal: { enabled: true, shell: '', idleTimeoutMs: 60_000 },
@@ -216,7 +216,7 @@ describe('native HTTPS/WSS Hub', () => {
       [{ id: 'wrong-host', name: 'wrong-host', tokenHash: tokenHash(token) }],
       'wrong-host',
       undefined,
-      loadHubTls({ ...tlsEnv, VIBEMOBILE_HUB_TLS_CERT_FILE: fixture('wrong-host-cert.pem') }),
+      loadHubTls({ ...tlsEnv, AIVEOS_HUB_TLS_CERT_FILE: fixture('wrong-host-cert.pem') }),
     )
     let stop: (() => void) | undefined
     try {

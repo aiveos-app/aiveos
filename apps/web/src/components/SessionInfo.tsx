@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Info, Loader2 } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import type { ProviderId } from '@vibemobile/protocol'
+import type { ProviderId } from '@aiveos/protocol'
 import { api } from '../lib/api'
 import { currentProvider } from '../lib/currentProvider'
 import { runnerId } from '../lib/runner'

@@ -93,7 +93,7 @@ run([
   '-out',
   files.caCert,
   '-subj',
-  '/CN=VibeMobile Local CA',
+  '/CN=AiveOS Local CA',
   '-addext',
   'basicConstraints=critical,CA:TRUE,pathlen:0',
   '-addext',

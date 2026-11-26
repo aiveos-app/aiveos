@@ -1,4 +1,4 @@
-import type { AgentItem, TranscriptTurn } from '@vibemobile/protocol'
+import type { AgentItem, TranscriptTurn } from '@aiveos/protocol'
 
 export const DEFAULT_PAGE_ITEMS = 60
 export const PAGE_ITEM_BYTES = 512 * 1024

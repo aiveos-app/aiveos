@@ -4,12 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { getStaticTOMLValue, parseTOML } from 'toml-eslint-parser'
 import { isMap, parseDocument } from 'yaml'
-import type {
-  CodexGlobalCatalog,
-  CodexGlobalCategory,
-  CodexGlobalDocument,
-  CodexGlobalEntry,
-} from '@vibemobile/protocol'
+import type { CodexGlobalCatalog, CodexGlobalCategory, CodexGlobalDocument, CodexGlobalEntry } from '@aiveos/protocol'
 import { applyEol, detectEol, toLf } from '../files/eol.js'
 import { resolveInside, WorkspaceError } from '../files/workspace.js'
 
@@ -322,7 +317,7 @@ export class CodexGlobalStore {
   #write(root: Root, file: string, bytes: Buffer): void {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     resolveInside([root.directory], file)
-    const temporary = path.join(path.dirname(file), `.vibemobile-${crypto.randomBytes(12).toString('hex')}.tmp`)
+    const temporary = path.join(path.dirname(file), `.aiveos-${crypto.randomBytes(12).toString('hex')}.tmp`)
     try {
       const mode = fs.existsSync(file) ? fs.statSync(file).mode : 0o600
       fs.writeFileSync(temporary, bytes, { flag: 'wx', mode })

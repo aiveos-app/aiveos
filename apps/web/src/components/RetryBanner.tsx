@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@vibemobile/protocol'
+import type { AgentEvent } from '@aiveos/protocol'
 
 export function RetryBanner({ notice }: { notice: Extract<AgentEvent, { kind: 'error' }> | null }) {
   if (!notice) return null

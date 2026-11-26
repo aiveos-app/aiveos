@@ -1,12 +1,16 @@
 #!/bin/sh
 # Substituted by scripts/release.mjs when publishing a release.
 role=@ROLE@
-archive_url=@ARCHIVE_URL@
-archive_sha256=@ARCHIVE_SHA256@
+channel=@CHANNEL@
+repository=@REPOSITORY@
+manifest_url=@MANIFEST_URL@
+manager_url=@MANAGER_URL@
+manager_sha256=@MANAGER_SHA256@
+public_key=@MANIFEST_PUBLIC_KEY@
 node_version=@NODE_VERSION@
 
 die() {
-    printf 'VibeMobile: %s\n' "$*" >&2
+    printf 'AiveOS: %s\n' "$*" >&2
     exit 1
 }
 
@@ -49,7 +53,7 @@ ensure_node() {
     esac
 
     dist="node-$node_version-$platform-$arch"
-    runtime="${XDG_DATA_HOME:-$HOME/.local/share}/vibemobile/runtime"
+    runtime="${XDG_DATA_HOME:-$HOME/.local/share}/aiveos/runtime"
     if [ ! -x "$runtime/$dist/bin/node" ]; then
         printf 'Installing Node.js %s for the current user...\n' "$node_version"
         node_url="https://nodejs.org/dist/$node_version"
@@ -86,7 +90,7 @@ main() {
     export PATH
     if [ "${1:-}" = --help ]; then
         cat <<EOF
-VibeMobile $role installer
+AiveOS $role installer
   --target=<directory>       Installation directory
   --workspace=<directory>    Workspace (default: current directory)
   --yes                      Approve upgrades without prompting
@@ -106,24 +110,34 @@ EOF
         return
     fi
 
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/vibemobile-install.XXXXXX")
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/aiveos-install.XXXXXX")
     trap 'rm -rf -- "$tmp"' 0
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    printf 'Downloading VibeMobile %s...\n' "$role"
-    download "$archive_url" "$tmp/release.tar.gz"
-    verify "$tmp/release.tar.gz" "$archive_sha256"
-    mkdir "$tmp/package"
-    tar -xzf "$tmp/release.tar.gz" -C "$tmp/package"
+    printf 'Downloading AiveOS %s manager (%s)...\n' "$role" "$channel"
+    download "$manager_url" "$tmp/manager.tar.gz"
+    verify "$tmp/manager.tar.gz" "$manager_sha256"
+    mkdir "$tmp/manager"
+    tar -xzf "$tmp/manager.tar.gz" -C "$tmp/manager"
+    [ -f "$tmp/manager/manager.mjs" ] || die 'Invalid manager package.'
 
     ensure_node
+    case "$manifest_url" in
+        */releases/download/*) source=${manifest_url%%/releases/download/*} ;;
+        *) source=${manifest_url%/manifest.json} ;;
+    esac
+    # The manager is installed outside the application releases. The same
+    # command handles both a fresh installation and an interactive upgrade.
+    set -- install "$@" "--role=$role" "--channel=$channel" "--source=$source" "--manifest-url=$manifest_url" "--public-key=$public_key"
+    NODE_USE_ENV_PROXY=1
+    export NODE_USE_ENV_PROXY
     # In a curl | sh pipeline stdin carries the installer itself. Interactive
     # questions must read the controlling terminal, never the script stream.
     if ( : </dev/tty ) 2>/dev/null; then
-        node "$tmp/package/deploy/quick-install.mjs" "$@" </dev/tty
+        node "$tmp/manager/manager.mjs" "$@" </dev/tty
     else
-        node "$tmp/package/deploy/quick-install.mjs" "$@" </dev/null
+        node "$tmp/manager/manager.mjs" "$@" </dev/null
     fi
 }
 

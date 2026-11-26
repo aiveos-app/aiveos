@@ -18,7 +18,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: ubuntu-22.04-arm
+            target: linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/build-native.mjs "$RUNNER_TEMP/aiveos-native"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-node-pty-${{ matrix.target }}
+          path: ${{ runner.temp }}/aiveos-native/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
   build:
+    needs: native
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -48,8 +74,18 @@ jobs:
           npm run typecheck
           npm run test:deploy
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-node-pty-*
+          path: ${{ runner.temp }}/aiveos-native
+          merge-multiple: true
+
       - name: Test, build and package
-        run: node scripts/release.mjs --kind=all --release-url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/release.mjs --native-dir="$RUNNER_TEMP/aiveos-native" \
+            --release-url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
 
       - name: Verify release assets
         working-directory: release
@@ -103,8 +139,8 @@ jobs:
           Windows PowerShell:
 
           \`\`\`powershell
-          & ([scriptblock]::Create((curl.exe -LsSf '$base/hub-install.ps1' | Out-String)))
-          & ([scriptblock]::Create((curl.exe -LsSf '$base/runner-install.ps1' | Out-String)))
+          & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '$base/hub-install.ps1').RawContentStream.ToArray())))
+          & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '$base/runner-install.ps1').RawContentStream.ToArray())))
           \`\`\`
 
           Run the Hub command first. Create a runner in Settings and enter its Hub address and connection token on the runner machine. Run the same installer again to upgrade.

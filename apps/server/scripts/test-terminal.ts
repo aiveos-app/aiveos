@@ -8,8 +8,8 @@
  * the *process* (the same pid and the same cwd afterwards). A prompt that merely
  * looks right would pass the first and fail the second.
  *
- * Usage: tsx scripts/test-terminal.ts <PIN>   (or set VIBEMOBILE_PIN)
- * Needs the server running; VIBEMOBILE_URL picks which one.
+ * Usage: tsx scripts/test-terminal.ts <PIN>   (or set AIVEOS_PIN)
+ * Needs the server running; AIVEOS_URL picks which one.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
@@ -17,10 +17,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { WebSocket } from 'ws'
 
-const BASE = process.env.VIBEMOBILE_URL ?? 'http://127.0.0.1:3000'
-const PIN = process.env.VIBEMOBILE_PIN ?? process.argv[2]
+const BASE = process.env.AIVEOS_URL ?? 'http://127.0.0.1:3000'
+const PIN = process.env.AIVEOS_PIN ?? process.argv[2]
 if (!PIN) {
-  console.error('usage: tsx scripts/test-terminal.ts <PIN>   (or set VIBEMOBILE_PIN)')
+  console.error('usage: tsx scripts/test-terminal.ts <PIN>   (or set AIVEOS_PIN)')
   process.exit(2)
 }
 
@@ -28,7 +28,7 @@ const COLS = 100
 const ROWS = 40
 /** Two shells is enough for the isolation check; the cap is 4. */
 const MARKER = `VM_T_${Date.now()}`
-const TMP = mkdtempSync(path.join(tmpdir(), 'vibemobile-term-'))
+const TMP = mkdtempSync(path.join(tmpdir(), 'aiveos-term-'))
 /** Forward slashes: PowerShell and bash both take them inside quotes. */
 const TMP_POSIX = TMP.replace(/\\/g, '/')
 /**

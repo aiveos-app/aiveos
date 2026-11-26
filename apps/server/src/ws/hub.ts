@@ -3,11 +3,11 @@
  * client commands back into the provider.
  *
  * The browser only ever speaks the ClientMessage/ServerMessage protocol from
- * @vibemobile/protocol — it has no idea Codex or Claude exist.
+ * @aiveos/protocol — it has no idea Codex or Claude exist.
  */
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
-import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '@vibemobile/protocol'
+import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '@aiveos/protocol'
 import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
 import type { Config } from '../config.js'
 import { registry } from '../providers/registry.js'

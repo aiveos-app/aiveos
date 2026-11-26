@@ -1,4 +1,4 @@
-import type { AgentEvent, ApprovalRequest } from '@vibemobile/protocol'
+import type { AgentEvent, ApprovalRequest } from '@aiveos/protocol'
 import { beforeEach, expect, it } from 'vitest'
 import { receiveApprovals, useApprovalStore } from './approvals'
 import { createChatStore } from './store'

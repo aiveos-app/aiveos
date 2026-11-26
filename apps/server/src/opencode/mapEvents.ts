@@ -16,7 +16,7 @@
  *    runs hidden title/summary/compaction sessions and every subagent; letting
  *    their `session.status` through would put ghost "working" rows on the phone.
  */
-import type { AgentEvent, AgentItem, ApprovalRequest, SessionStatus, Usage } from '@vibemobile/protocol'
+import type { AgentEvent, AgentItem, ApprovalRequest, SessionStatus, Usage } from '@aiveos/protocol'
 import { liveReplayTail } from '../providers/page.js'
 import {
   answersToForm,

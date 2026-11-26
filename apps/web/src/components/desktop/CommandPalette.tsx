@@ -13,7 +13,7 @@ import {
   Settings,
   Terminal,
 } from 'lucide-react'
-import type { SessionSummary } from '@vibemobile/protocol'
+import type { SessionSummary } from '@aiveos/protocol'
 import { useWorkbenchStore } from '../../lib/workbench'
 import { api } from '../../lib/api'
 

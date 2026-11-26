@@ -134,6 +134,7 @@ export interface AgentProfileRequest {
 
 export type UpdateScope = 'hub' | 'runner' | 'standalone'
 export type UpdateManager = 'pm2' | 'docker' | 'nssm' | 'unknown'
+export type UpdateChannel = 'stable' | 'latest'
 export type UpdateStatusName = 'queued' | 'running' | 'succeeded' | 'failed' | 'rolled_back'
 export type UpdatePhase =
   | 'queued'
@@ -154,12 +155,15 @@ export interface UpdateCurrentInfo {
   webVersion: string | null
   commit: string | null
   dirty: boolean
+  channel: UpdateChannel
 }
 
 export interface UpdateTargetInfo {
   serverVersion: string
   webVersion: string
   commit: string | null
+  channel: UpdateChannel
+  tag: string
   file: string
   sha256: string
   bytes: number
@@ -169,9 +173,10 @@ export interface UpdateReleaseInfo {
   serverVersion: string
   webVersion: string
   commit: string | null
+  channel: UpdateChannel
+  tag: string
   createdAt: string | null
   artifact: {
-    role: 'hub' | 'runner'
     file: string
     sha256: string
     bytes: number
@@ -209,12 +214,20 @@ export interface UpdateStatus {
   reason: string | null
   manualCommand: string | null
   current: UpdateCurrentInfo
+  /** Channel currently being checked. It can differ from the installed channel. */
+  channel: UpdateChannel
   latest: UpdateReleaseInfo | null
   updateAvailable: boolean
   checking: boolean
   feedError: string | null
   job: UpdateJob | null
   logTail: string | null
+}
+
+export interface UpdateSelection {
+  channel: UpdateChannel
+  commit: string
+  tag: string
 }
 
 export interface ModelInfo {

@@ -12,7 +12,7 @@ import { hashPin } from '../config.js'
 import { signSession, COOKIE_NAME } from '../auth/jwt.js'
 import { createHub, parsePublicOrigins, tokenHash } from './hubApp.js'
 import { connectRunner, parseHubUrl } from './bridge.js'
-import { allowedPath, MAX_BODY, PROTOCOL } from './wire.js'
+import { allowedPath, MAX_BODY, PROTOCOL, TIMEOUT, requestTimeout } from './wire.js'
 import { assertFree, port } from './runtime.js'
 import { AgentProfileStore } from '../agents/profiles.js'
 import { registerAgentProfileRoutes } from '../routes/agentProfiles.js'
@@ -39,7 +39,7 @@ const config: Config = {
   agentsDir: '',
   installDir: '',
   releaseDir: '',
-  update: { enabled: false, packageName: 'vibemobile', allowHttp: false, ttlMs: 0, downloadTimeoutMs: 0 },
+  update: { enabled: false, channel: 'stable', ttlMs: 0 },
   webDist: 'missing-test-web-dist',
   trustProxy: false,
   terminal: { enabled: true, shell: '', idleTimeoutMs: 60_000 },
@@ -88,7 +88,7 @@ beforeAll(async () => {
     app.addHook('onRequest', async (req, reply) => {
       if (req.headers.authorization !== `Bearer ${serviceToken}`) return reply.code(401).send({ error: 'private' })
     })
-    const profileDir = mkdtempSync(path.join(os.tmpdir(), 'vbm-tunnel-profiles-'))
+    const profileDir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-tunnel-profiles-'))
     profileDirs.push(profileDir)
     for (const kind of ['download', 'video'] as const) {
       app.route<{ Querystring: { path: string } }>({
@@ -518,6 +518,14 @@ describe('distributed Hub and two reverse runners', () => {
     }
   })
 
+  it('gives signed release lookups and PM2 launches enough time across the tunnel', () => {
+    expect(requestTimeout('/api/system/update')).toBe(180_000)
+    expect(requestTimeout('/api/system/update?channel=stable')).toBe(180_000)
+    expect(requestTimeout('/api/system/update/check?channel=latest')).toBe(180_000)
+    expect(requestTimeout('/api/agents/codex/update')).toBe(TIMEOUT)
+    expect(requestTimeout('/api/system/other')).toBe(TIMEOUT)
+  })
+
   it('routes global document edits to the selected runner and requires Hub authentication', async () => {
     const catalog = await hub.inject({ url: '/r/r1/api/codex/global', headers: { cookie } })
     expect(catalog.statusCode).toBe(200)
@@ -637,7 +645,7 @@ describe('runner credential management', () => {
   let admin: Awaited<ReturnType<typeof createHub>>
 
   beforeAll(async () => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'vibemobile-hub-admin-'))
+    dir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-hub-admin-'))
     storeFile = path.join(dir, 'runners.json')
     admin = await createHub(
       config,

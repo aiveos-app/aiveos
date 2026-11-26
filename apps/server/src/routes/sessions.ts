@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
-import type { ApprovalPolicy, SandboxMode, SessionSummary } from '@vibemobile/protocol'
+import type { ApprovalPolicy, SandboxMode, SessionSummary } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
@@ -14,7 +14,7 @@ import { OPENCODE_PROFILE_PROVIDER, opencodeProfileModelId } from '../agents/pro
 /**
  * The sentinel `?provider=` value meaning "every provider, merged".
  *
- * Deliberately not in @vibemobile/protocol: that package is types-only (the
+ * Deliberately not in @aiveos/protocol: that package is types-only (the
  * server imports nothing from it at runtime, which is what keeps `rootDir: src`
  * building), and a shared runtime constant would break that.
  */

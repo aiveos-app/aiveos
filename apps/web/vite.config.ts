@@ -27,7 +27,7 @@ function buildInfoPlugin(builtAt: number | null): Plugin {
   }
   const resolved = `\0${BUILD_INFO_ID}`
   return {
-    name: 'vibemobile:build-info',
+    name: 'aiveos:build-info',
     resolveId: (id) => (id === BUILD_INFO_ID ? resolved : null),
     load: (id) => (id === resolved ? `export const BUILD = ${JSON.stringify(stamp)}` : null),
   }
@@ -36,8 +36,8 @@ function buildInfoPlugin(builtAt: number | null): Plugin {
 // 默认指向开发段的后端（5800），不是已部署服务的 3000。
 // 开发后端没起来时宁可连接被拒 —— 指向 3000 会静默代理到已部署的服务，
 // 界面一切正常但跑的是部署的旧构建产物。
-// 真要对着已部署的服务调前端，显式设 VIBEMOBILE_BACKEND 即可。
-const BACKEND = process.env.VIBEMOBILE_BACKEND ?? 'http://127.0.0.1:5800'
+// 真要对着已部署的服务调前端，显式设 AIVEOS_BACKEND 即可。
+const BACKEND = process.env.AIVEOS_BACKEND ?? 'http://127.0.0.1:5800'
 const backendUrl = new URL(BACKEND)
 // 本地 HTTP Hub 用 Host 校验浏览器 Origin。转发时保留预览地址，避免 POST 和 WebSocket 被拒绝。
 const changeOrigin =
@@ -50,7 +50,7 @@ export default defineConfig(({ command }) => ({
     host: true,
     // 5802 属于开发段（见 scripts/dev.mjs 顶部的端口分配表）。
     // 默认值只在绕过 dev.mjs 直接跑 vite 时生效；可覆盖，方便开第二份。
-    port: Number(process.env.VIBEMOBILE_DEV_WEB_PORT ?? 5802),
+    port: Number(process.env.AIVEOS_DEV_WEB_PORT ?? 5802),
     // 端口被占就报错退出，不要自动 +1。
     // 默认行为会悄悄换到 5803 并打印出来，而 dev.mjs 横幅上写的仍是 5802，
     // 两个地址对不上。更糟的是实测过：Vite 占着 5802 时，另一个 Node 监听器

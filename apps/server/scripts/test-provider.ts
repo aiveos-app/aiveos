@@ -6,7 +6,7 @@
  */
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SessionSummary } from '@vibemobile/protocol'
+import type { SessionSummary } from '@aiveos/protocol'
 import { CodexProvider } from '../src/codex/CodexProvider.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))

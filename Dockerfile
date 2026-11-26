@@ -1,4 +1,4 @@
-# Multi-stage build for VibeMobile monorepo
+# Multi-stage build for AiveOS monorepo
 # Stage 1: Builder
 # Full bookworm (buildpack-deps), not alpine or slim: node-pty publishes no
 # linux prebuilds, so `npm ci` below runs node-gyp, and this variant already
@@ -53,7 +53,7 @@ COPY apps/web ./apps/web
 COPY scripts/build-info.mjs scripts/build-info.d.mts ./scripts/
 
 # Build web frontend and server backend
-RUN npm run build --workspace=@vibemobile/web && npm run build --workspace=@vibemobile/server
+RUN npm run build --workspace=@aiveos/web && npm run build --workspace=@aiveos/server
 
 # Prune devDependencies for production runtime
 RUN npm prune --omit=dev
@@ -61,15 +61,15 @@ RUN npm prune --omit=dev
 # Stage 2: Runtime
 # Same base as the builder, so the node-pty binary compiled there matches the
 # runtime libc. bookworm (buildpack-deps) already ships git and bash, which
-# Codex's git operations and VIBEMOBILE_SHELL=/bin/bash need.
+# Codex's git operations and AIVEOS_SHELL=/bin/bash need.
 FROM node:22-bookworm AS runner
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
-ENV VIBEMOBILE_HOST=0.0.0.0
-ENV VIBEMOBILE_STATE_DIR=/app/data
+ENV AIVEOS_HOST=0.0.0.0
+ENV AIVEOS_STATE_DIR=/app/data
 
 # Copy workspace package definitions & node_modules
 COPY package.json ./

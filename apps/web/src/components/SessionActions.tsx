@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { SessionSummary } from '@vibemobile/protocol'
+import type { SessionSummary } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { api } from '../lib/api'

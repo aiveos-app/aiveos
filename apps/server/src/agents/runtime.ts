@@ -12,7 +12,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import type { AgentRuntimeId } from '@vibemobile/protocol'
+import type { AgentRuntimeId } from '@aiveos/protocol'
 import { AGENT_RUNTIMES } from './manifest.js'
 
 const require = createRequire(import.meta.url)

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { FileEntry, ProviderId, SessionStatus } from '@vibemobile/protocol'
+import type { FileEntry, ProviderId, SessionStatus } from '@aiveos/protocol'
 import { filePathKey } from './fileLink'
 import { runnerStorageKey } from './runner'
 
@@ -84,7 +84,7 @@ interface PersistedWorkbench extends TabSelection {
   activeTerminalId: string
 }
 
-const STORAGE_KEY = () => runnerStorageKey('vibemobile.workbench.v1')
+const STORAGE_KEY = () => runnerStorageKey('aiveos.workbench.v1')
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))

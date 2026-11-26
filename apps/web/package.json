@@ -1,6 +1,6 @@
 {
-  "name": "@vibemobile/web",
-  "version": "0.1.103",
+  "name": "@aiveos/web",
+  "version": "0.1.104",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -15,7 +15,7 @@
     "smoke": "node scripts/smoke-browser.mjs"
   },
   "dependencies": {
-    "@vibemobile/protocol": "*",
+    "@aiveos/protocol": "*",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "class-variance-authority": "^0.7.1",

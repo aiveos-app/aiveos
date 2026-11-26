@@ -47,7 +47,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
             height={64}
             className="mx-auto mb-5 size-16 rounded-2xl border border-border"
           />
-          <h1 className="text-3xl font-semibold tracking-tight text-foreground">VibeMobile</h1>
+          <h1 className="text-3xl font-semibold tracking-tight text-foreground">AiveOS 灵舵</h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">输入启动日志中的 PIN，连接你的开发机。</p>
         </div>
 

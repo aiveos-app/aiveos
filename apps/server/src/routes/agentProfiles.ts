@@ -6,7 +6,7 @@ import type {
   AntigravityConnectionRequest,
   AntigravityKeyStatus,
   ModelInfo,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import {
   AgentProfileError,

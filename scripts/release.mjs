@@ -1,318 +1,262 @@
-/**
- * Build the three distributable PM2 packages:
- *
- *   npm run release                       # release/
- *   npm run release -- --kind=runner      # only the runner package
- *   npm run release -- --allow-dirty      # include uncommitted work
- *   npm run release -- --skip-verify      # skip tests/build (not recommended)
- *   npm run release -- --release-url=https://github.com/owner/repo/releases/download/v1.0.0
- *   npm run release -- --build-id=123-1   # unique archive names for a rolling release
- *
- * Artifacts contain source only. `node_modules`, `dist` and every secret are
- * excluded, and the actual `npm ci` + build happens on the target machine so
- * that node-pty, the Codex CLI and the Claude CLI match that platform.
- */
+﻿/** Build the compiled application and independent installer/update manager. */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { dependencyFingerprint } from '../deploy/lib/release-format.mjs'
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const args = parseArgs()
-const outDir = path.resolve(ROOT, String(one(args.out) ?? 'release'))
-const kind = String(one(args.kind) ?? 'all')
+const outDir = path.resolve(ROOT, String(args.out ?? 'release'))
 const allowDirty = flag('allow-dirty')
 const skipVerify = flag('skip-verify')
 const force = flag('force')
-const keepStage = flag('keep-stage')
-const releaseUrl = one(args['release-url'])
-const buildId = one(args['build-id'])
-const targets = ['linux-x64', 'win32-x64', 'linux-arm64']
+const buildId = args['build-id']
+const defaultRepository = process.env.GITHUB_REPOSITORY ?? 'aiveos-app/aiveos'
+const releaseUrl = args['release-url'] ?? `https://github.com/${defaultRepository}/releases/download/latest`
+const nodeVersion = process.versions.node
+const signingKey = process.env.RELEASE_SIGNING_PRIVATE_KEY
+  ? crypto.createPrivateKey(process.env.RELEASE_SIGNING_PRIVATE_KEY)
+  : undefined
+if (signingKey && signingKey.asymmetricKeyType !== 'ed25519') fail('release signing requires an Ed25519 private key')
+const signingPublicKey = signingKey
+  ? crypto.createPublicKey(signingKey).export({ format: 'der', type: 'spki' }).toString('base64')
+  : ''
 
 if (buildId !== undefined && (typeof buildId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(buildId))) {
   fail('--build-id must contain 1–64 letters, digits, dots, underscores or hyphens')
 }
 
-let downloadBase
-if (releaseUrl !== undefined) {
-  try {
-    downloadBase = new URL(`${String(releaseUrl).replace(/\/+$/, '')}/`)
-    const localHttp =
-      downloadBase.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(downloadBase.hostname)
-    if (
-      (!localHttp && downloadBase.protocol !== 'https:') ||
-      downloadBase.username ||
-      downloadBase.password ||
-      downloadBase.search ||
-      downloadBase.hash
-    ) {
-      fail('--release-url must be an HTTPS release asset directory (HTTP is allowed on loopback for testing)')
-    }
-  } catch {
-    fail('invalid --release-url')
-  }
-}
+const downloadBase = releaseBase(releaseUrl)
+const github = /^\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/$/.exec(downloadBase.pathname)
+const repository = args.repository ?? github?.[1] ?? defaultRepository
+const tag = args.tag ?? github?.[2] ?? 'latest'
+const channel = tag === 'latest' ? 'latest' : 'stable'
+if (typeof repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) fail('invalid repository')
+if (typeof tag !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(tag)) fail('invalid release tag')
+if (github && (github[1] !== repository || github[2] !== tag)) fail('release URL disagrees with repository or tag')
 
-const HUB_ENTRIES = [
+const appFiles = [
   'package.json',
   'package-lock.json',
-  'README.md',
-  'LICENSE',
-  'SECURITY.md',
-  'CONTRIBUTING.md',
-  'CHANGELOG.md',
-  '.env.example',
-  '.nvmrc',
   'apps/server/package.json',
-  'apps/server/tsconfig.json',
-  'apps/server/tsconfig.build.json',
-  'apps/server/vitest.config.ts',
-  'apps/server/src',
   'apps/web/package.json',
-  'apps/web/tsconfig.json',
-  'apps/web/vite.config.ts',
-  'apps/web/index.html',
-  'apps/web/components.json',
-  'apps/web/public',
-  'apps/web/src',
   'packages/protocol/package.json',
   'packages/protocol/src',
-  'scripts/build-info.mjs',
-  'scripts/build-info.d.mts',
-  'scripts/generate-hub-certs.mjs',
-  'scripts/create-runner.mjs',
-  'deploy',
-  'docs/pm2-release.md',
-  'docs/quick-install.md',
-  'docs/hub-tls.md',
-  'docs/multi-runner.md',
-  'docs/architecture.md',
-  'docs/deployment.md',
-  'docs/app-update.md',
-  'docs/agent-runtime.md',
-  'docs/limitations.md',
-  'docs/releasing.md',
-  'docs/error-reporting.md',
-  'docs/Caddyfile.multi-runner.example',
+  'apps/server/dist',
+  'apps/web/dist',
+  'LICENSE',
 ]
-
-const RUNNER_ENTRIES = HUB_ENTRIES.filter((entry) => {
-  if (entry === 'apps/web/package.json') return true
-  return !entry.startsWith('apps/web/') && !entry.startsWith('docs/')
-})
-
-if (!['all', 'hub', 'update', 'runner'].includes(kind)) fail('--kind must be all, hub, update or runner')
-
-const serverPackage = readJson(path.join(ROOT, 'apps/server/package.json'))
-const webPackage = readJson(path.join(ROOT, 'apps/web/package.json'))
-const rootPackage = readJson(path.join(ROOT, 'package.json'))
-const serverVersion = String(serverPackage.version)
-const webVersion = String(webPackage.version)
-const codexVersion = String(rootPackage.devDependencies?.['@openai/codex'] ?? 'unknown')
+const managerFiles = {
+  'deploy/manager.mjs': 'manager.mjs',
+  'deploy/lib/common.mjs': 'lib/common.mjs',
+  'deploy/lib/job.mjs': 'lib/job.mjs',
+  'deploy/lib/windows-process.mjs': 'lib/windows-process.mjs',
+  'deploy/lib/release-format.mjs': 'lib/release-format.mjs',
+  'scripts/generate-hub-certs.mjs': 'scripts/generate-hub-certs.mjs',
+  LICENSE: 'LICENSE',
+}
+const serverVersion = readJson(path.join(ROOT, 'apps/server/package.json')).version
+const webVersion = readJson(path.join(ROOT, 'apps/web/package.json')).version
 
 step('Checking the source tree')
-if (!fs.existsSync(path.join(ROOT, 'package-lock.json')))
-  fail('package-lock.json is missing; npm ci cannot run on the target')
 const status = git(['status', '--porcelain'])
 const dirty = status !== null && status.trim().length > 0
-if (dirty && !allowDirty) {
-  fail(
-    `working tree is dirty:\n${status.trim()}\nCommit first, or pass --allow-dirty (the artifact name will be marked dirty).`,
-  )
-}
-const commit = git(['rev-parse', '--short=12', 'HEAD']) ?? 'nogit'
+if (dirty && !allowDirty) fail(`working tree is dirty:\n${status}\nCommit first or pass --allow-dirty.`)
+const commit = git(['rev-parse', 'HEAD'])
+if (!commit || !/^[a-f0-9]{40}$/.test(commit)) fail('a Git commit is required to package a release')
 const dirtySuffix = dirty ? `-dirty-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}` : ''
 ok(`commit ${commit}${dirty ? ' (dirty)' : ''}`)
-ok(`server ${serverVersion} / web ${webVersion} / codex ${codexVersion}`)
 
 if (!skipVerify) {
   step('Running tests and a full build')
   npm(['test'])
   npm(['run', 'build:all'])
 } else {
-  warn('--skip-verify: tests and build were not run')
+  ok('Using previously built application outputs')
 }
+
+const built = readJson(path.join(ROOT, 'apps/server/dist/version.json'))
+if (built.version !== serverVersion || typeof built.commit !== 'string' || !commit.startsWith(built.commit)) {
+  fail('server build stamp does not match the current Git commit or version')
+}
+if (!dirty && built.dirty) fail('server build stamp marks the application as dirty')
 
 fs.mkdirSync(outDir, { recursive: true })
-
-const artifacts = []
-const archiveStamp = `${commit}${buildId ? `-b${buildId}` : ''}${dirtySuffix}`
-const hubName = `vibemobile-hub-${serverVersion}-w${webVersion}-${archiveStamp}.tar.gz`
-const updateName = `vibemobile-update-${serverVersion}-w${webVersion}-${archiveStamp}.tar.gz`
-const runnerName = `vibemobile-runner-${serverVersion}-${archiveStamp}.tar.gz`
-
-const writeHub = kind === 'all' || kind === 'hub'
-const writeUpdate = kind === 'all' || kind === 'update'
-
-if (writeHub || writeUpdate) {
-  const stage = path.join(outDir, `.stage-hub-${process.pid}`)
-  try {
-    stagePackage(stage, 'hub')
-    writeReleaseJson(stage, 'hub')
-    let hubArchive
-    if (writeHub) {
-      hubArchive = path.join(outDir, hubName)
-      ensureNew(hubArchive)
-      archiveDirectory(stage, hubArchive)
-      artifacts.push({
-        key: 'hub',
-        file: hubName,
-        bytes: fs.statSync(hubArchive).size,
-        sha256: sha256(hubArchive),
-        contents: 'hub',
-      })
-      ok(`${hubName} (${formatBytes(fs.statSync(hubArchive).size)})`)
-    }
-    if (writeUpdate) {
-      const updateArchive = path.join(outDir, updateName)
-      ensureNew(updateArchive)
-      if (hubArchive) fs.copyFileSync(hubArchive, updateArchive)
-      else archiveDirectory(stage, updateArchive)
-      artifacts.push({
-        key: 'update',
-        file: updateName,
-        bytes: fs.statSync(updateArchive).size,
-        sha256: sha256(updateArchive),
-        contents: 'hub',
-        ...(hubArchive ? { identicalTo: 'hub' } : {}),
-      })
-      ok(`${updateName} (${hubArchive ? 'same bytes as hub' : 'complete hub payload'})`)
-    }
-  } finally {
-    if (!keepStage) fs.rmSync(stage, { recursive: true, force: true })
-  }
+const archiveStamp = `${commit.slice(0, 12)}${buildId ? `-b${buildId}` : ''}${dirtySuffix}`
+const metadata = {
+  format: 2,
+  generatedAt: new Date().toISOString(),
+  repository,
+  tag,
+  channel,
+  commit,
+  ...(buildId ? { buildId } : {}),
+  dirty,
+  nodeVersion,
+  serverVersion,
+  webVersion,
 }
 
-if (kind === 'all' || kind === 'runner') {
-  const stage = path.join(outDir, `.stage-runner-${process.pid}`)
-  try {
-    stagePackage(stage, 'runner')
-    writeReleaseJson(stage, 'runner')
-    const archive = path.join(outDir, runnerName)
-    ensureNew(archive)
-    archiveDirectory(stage, archive)
-    artifacts.push({
-      key: 'runner',
-      file: runnerName,
-      bytes: fs.statSync(archive).size,
-      sha256: sha256(archive),
-      contents: 'runner',
+const stage = fs.mkdtempSync(path.join(outDir, '.stage-app-'))
+let fingerprint
+let app
+try {
+  step('Staging the prebuilt application')
+  for (const entry of appFiles) copy(entry, path.join(ROOT, entry), path.join(stage, entry))
+  promoteRuntimeCodex(stage)
+  fingerprint = dependencyFingerprint(stage, nodeVersion)
+  // The packaged stamp uses the full source identity for restart reconciliation.
+  const stamp = path.join(stage, 'apps/server/dist/version.json')
+  writeJson(stamp, { ...readJson(stamp), commit, dirty })
+  writeJson(path.join(stage, 'RELEASE.json'), { ...metadata, dependencyFingerprint: fingerprint })
+  app = packageArchive(stage, `aiveos-app-${archiveStamp}.tar.gz`, [
+    './RELEASE.json',
+    './package-lock.json',
+    './apps/server/dist/distributed/hub.js',
+    './apps/server/dist/distributed/runner.js',
+    './apps/web/dist/index.html',
+  ])
+} finally {
+  fs.rmSync(stage, { recursive: true, force: true })
+}
+
+const managerStage = fs.mkdtempSync(path.join(outDir, '.stage-manager-'))
+let manager
+try {
+  step('Staging the independent manager')
+  for (const [source, target] of Object.entries(managerFiles)) {
+    copy(source, path.join(ROOT, source), path.join(managerStage, target))
+  }
+  manager = packageArchive(managerStage, `aiveos-manager-${archiveStamp}.tar.gz`, ['./manager.mjs'])
+} finally {
+  fs.rmSync(managerStage, { recursive: true, force: true })
+}
+
+const native = {}
+if (args['native-dir']) {
+  for (const name of fs.readdirSync(path.resolve(ROOT, String(args['native-dir'])))) {
+    const match = /^node-pty-([\w.]+)-(linux-(?:x64|arm64))-abi(\d+)\.tar\.gz$/.exec(name)
+    if (!match) continue
+    const [, nodePtyVersion, platform, nodeAbi] = match
+    const lockedVersion = readJson(path.join(ROOT, 'package-lock.json')).packages['node_modules/node-pty']?.version
+    if (nodePtyVersion !== lockedVersion || nodeAbi !== process.versions.modules)
+      fail(`native package mismatch: ${name}`)
+    const destination = path.join(outDir, `aiveos-native-${platform}-${archiveStamp}.tar.gz`)
+    ensureNew(destination)
+    fs.copyFileSync(path.join(path.resolve(ROOT, String(args['native-dir'])), name), destination)
+    validateArchive(destination, ['./node_modules/node-pty/build/Release/pty.node'], true)
+    native[platform] = { ...artifact(destination), nodeAbi, nodePtyVersion }
+  }
+  if (!native['linux-x64'] || !native['linux-arm64'])
+    fail('native directory must contain Linux x64 and arm64 node-pty packages')
+}
+
+const installers = {}
+step('Creating one-line installers')
+for (const role of ['hub', 'runner']) {
+  const variables = {
+    ROLE: role,
+    CHANNEL: channel,
+    REPOSITORY: repository,
+    MANIFEST_URL: new URL('manifest.json', downloadBase).href,
+    MANAGER_URL: manager.url,
+    MANAGER_SHA256: manager.sha256,
+    NODE_VERSION: `v${nodeVersion}`,
+    MANIFEST_PUBLIC_KEY: signingPublicKey,
+  }
+  for (const extension of ['sh', 'ps1']) {
+    const template = fs.readFileSync(path.join(ROOT, 'deploy', `bootstrap.${extension}`), 'utf8').replace(/\r\n/g, '\n')
+    const source = template.replace(/@([A-Z0-9_]+)@/g, (_, key) => {
+      if (!Object.hasOwn(variables, key)) fail(`unknown installer template variable: ${key}`)
+      const value = variables[key]
+      return extension === 'sh' ? `'${value.replace(/'/g, "'\"'\"'")}'` : `'${value.replace(/'/g, "''")}'`
     })
-    ok(`${runnerName} (${formatBytes(fs.statSync(archive).size)})`)
-  } finally {
-    if (!keepStage) fs.rmSync(stage, { recursive: true, force: true })
+    const file = `${role}-install.${extension}`
+    const destination = path.join(outDir, file)
+    fs.writeFileSync(destination, source, { mode: 0o755 })
+    installers[file] = artifact(destination)
+    ok(file)
   }
 }
 
-const installers = []
-if (downloadBase) {
-  step('Creating one-line installers')
-  for (const artifact of artifacts.filter(({ key }) => key === 'hub' || key === 'runner')) {
-    const variables = {
-      ROLE: artifact.key,
-      ARCHIVE_URL: new URL(encodeURIComponent(artifact.file), downloadBase).href,
-      ARCHIVE_SHA256: artifact.sha256,
-      NODE_VERSION: process.version,
-    }
-    for (const extension of ['sh', 'ps1']) {
-      const template = fs
-        .readFileSync(path.join(ROOT, 'deploy', `bootstrap.${extension}`), 'utf8')
-        .replace(/\r\n/g, '\n')
-      const source = template.replace(/@([A-Z0-9_]+)@/g, (_, key) => {
-        if (!Object.hasOwn(variables, key)) fail(`unknown installer template variable: ${key}`)
-        const value = variables[key]
-        return extension === 'sh' ? `'${value.replace(/'/g, "'\"'\"'")}'` : `'${value.replace(/'/g, "''")}'`
-      })
-      const file = `${artifact.key}-install.${extension}`
-      const destination = path.join(outDir, file)
-      fs.writeFileSync(destination, source, { mode: 0o755 })
-      installers.push({ file, bytes: fs.statSync(destination).size, sha256: sha256(destination) })
-      ok(file)
-    }
-  }
+const manifest = { ...metadata, dependencyFingerprint: fingerprint, artifacts: { app, manager, native }, installers }
+const manifestPath = path.join(outDir, 'manifest.json')
+writeJson(manifestPath, manifest)
+const entries = [app, manager, ...Object.values(native), ...Object.values(installers), artifact(manifestPath)]
+if (signingKey) {
+  const signaturePath = path.join(outDir, 'manifest.sig')
+  fs.writeFileSync(
+    signaturePath,
+    `${crypto.sign(null, fs.readFileSync(manifestPath), signingKey).toString('base64')}\n`,
+  )
+  entries.push(artifact(signaturePath))
 }
-
-const sums = [...artifacts, ...installers].map((artifact) => `${artifact.sha256}  ${artifact.file}`).join('\n')
-fs.writeFileSync(path.join(outDir, 'SHA256SUMS'), `${sums}\n`)
 fs.writeFileSync(
-  path.join(outDir, 'manifest.json'),
-  `${JSON.stringify(
-    {
-      format: 1,
-      generatedAt: new Date().toISOString(),
-      commit,
-      ...(buildId ? { buildId } : {}),
-      dirty,
-      serverVersion,
-      webVersion,
-      codexVersion,
-      targets,
-      artifacts: Object.fromEntries(artifacts.map((artifact) => [artifact.key, artifact])),
-      ...(installers.length
-        ? { installers: Object.fromEntries(installers.map((artifact) => [artifact.file, artifact])) }
-        : {}),
-      prerequisites: {
-        node: '>=20',
-        linuxNativeBuild: ['python3', 'make', 'g++'],
-        npmCiIncludesDev: true,
-      },
-    },
-    null,
-    2,
-  )}\n`,
+  path.join(outDir, 'SHA256SUMS'),
+  `${entries.map(({ sha256, file }) => `${sha256}  ${file}`).join('\n')}\n`,
 )
-
 step('Done')
-for (const artifact of artifacts) log(`    ${artifact.file}  sha256=${artifact.sha256.slice(0, 16)}…`)
-log(`    ${path.relative(process.cwd(), path.join(outDir, 'SHA256SUMS'))}`)
-log(`    ${path.relative(process.cwd(), path.join(outDir, 'manifest.json'))}`)
 
-// ------------------------------------------------------------------ helpers
-
-function parseArgs(argv = process.argv.slice(2)) {
+function parseArgs() {
   const values = {}
-  for (let index = 0; index < argv.length; index++) {
-    const token = argv[index]
+  for (const token of process.argv.slice(2)) {
     if (!token.startsWith('--')) fail(`unexpected argument: ${token}`)
     const eq = token.indexOf('=')
-    const name = token.slice(2, eq === -1 ? undefined : eq)
-    let value = eq === -1 ? undefined : token.slice(eq + 1)
-    if (value === undefined) {
-      const next = argv[index + 1]
-      if (next !== undefined && !next.startsWith('--')) {
-        value = next
-        index++
-      } else value = true
-    }
-    values[name] = value
+    values[token.slice(2, eq === -1 ? undefined : eq)] = eq === -1 ? true : token.slice(eq + 1)
   }
   return values
 }
-function one(value) {
-  return Array.isArray(value) ? value[value.length - 1] : value
-}
+
 function flag(name) {
   return args[name] === true || args[name] === 'true'
 }
-function log(message = '') {
-  process.stdout.write(`${message}\n`)
+
+function releaseBase(value) {
+  const url = new URL(`${String(value).replace(/\/+$/, '')}/`)
+  const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if ((!loopback && url.protocol !== 'https:') || url.username || url.password || url.search || url.hash) {
+    fail('--release-url must point to an HTTPS release asset directory (HTTP is allowed on loopback for testing)')
+  }
+  return url
 }
-function step(message) {
-  log(`\n==> ${message}`)
+
+function promoteRuntimeCodex(root) {
+  const pkgPath = path.join(root, 'package.json')
+  const lockPath = path.join(root, 'package-lock.json')
+  const pkg = readJson(pkgPath)
+  const lock = readJson(lockPath)
+  // Codex is a dev dependency in the source checkout for type generation. The
+  // deployment uses its pinned CLI as a production fallback as well.
+  const codex = pkg.devDependencies?.['@openai/codex'] ?? pkg.dependencies?.['@openai/codex']
+  if (!codex) fail('the app must declare a pinned Codex runtime')
+  pkg.dependencies = { ...pkg.dependencies, '@openai/codex': codex }
+  if (pkg.devDependencies) delete pkg.devDependencies['@openai/codex']
+  lock.packages[''].dependencies = pkg.dependencies
+  if (lock.packages[''].devDependencies) delete lock.packages[''].devDependencies['@openai/codex']
+  for (const key of Object.keys(lock.packages)) {
+    if (/^node_modules\/@openai\/codex(?:-|$)/.test(key)) delete lock.packages[key].dev
+  }
+  writeJson(pkgPath, pkg)
+  writeJson(lockPath, lock)
 }
-function ok(message) {
-  log(`    ${message}`)
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
 }
-function warn(message) {
-  log(`    ! ${message}`)
+function writeJson(file, data) {
+  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`)
 }
 function fail(message) {
   console.error(`release: ${message}`)
   process.exit(1)
 }
-function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, 'utf8'))
+function step(message) {
+  console.log(`\n==> ${message}`)
+}
+function ok(message) {
+  console.log(`    ${message}`)
 }
 function git(gitArgs) {
   const result = spawnSync('git', ['-C', ROOT, ...gitArgs], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
@@ -323,76 +267,39 @@ function npm(npmArgs) {
     process.env.npm_execpath,
     path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.join(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-    '/usr/lib/node_modules/npm/bin/npm-cli.js',
-    '/usr/local/lib/node_modules/npm/bin/npm-cli.js',
-  ].find((candidate) => candidate && candidate.endsWith('npm-cli.js') && fs.existsSync(candidate))
+  ].find((candidate) => candidate?.endsWith('npm-cli.js') && fs.existsSync(candidate))
   const result = cli
     ? spawnSync(process.execPath, [cli, ...npmArgs], { cwd: ROOT, stdio: 'inherit' })
     : spawnSync('npm', npmArgs, { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' })
   if (result.status !== 0) fail(`npm ${npmArgs.join(' ')} exited with ${result.status}`)
 }
-function sha256(file) {
-  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
-}
-function formatBytes(bytes) {
-  return bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`
+function artifact(filePath) {
+  const file = path.basename(filePath)
+  return {
+    file,
+    url: new URL(encodeURIComponent(file), downloadBase).href,
+    bytes: fs.statSync(filePath).size,
+    sha256: crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex'),
+  }
 }
 function ensureNew(file) {
   if (fs.existsSync(file) && !force) fail(`${path.relative(ROOT, file)} already exists; pass --force to replace it`)
 }
 
-function stagePackage(stage, contents) {
-  const entries = contents === 'runner' ? RUNNER_ENTRIES : HUB_ENTRIES
-  fs.rmSync(stage, { recursive: true, force: true })
-  fs.mkdirSync(stage, { recursive: true })
-  step(`Staging the ${contents} package`)
-  for (const entry of entries) {
-    const source = path.join(ROOT, entry)
-    if (!fs.existsSync(source)) {
-      if (entry === '.env.example') continue
-      fail(`whitelisted path is missing: ${entry}`)
-    }
-    copy(entry, source, path.join(stage, entry))
-  }
-  ok(`${entries.length} entries`)
-}
-
 function copy(relative, source, destination) {
-  const stat = fs.statSync(source)
+  const stat = fs.lstatSync(source)
+  if (stat.isSymbolicLink()) fail(`refusing to package a symbolic link: ${relative}`)
   if (stat.isDirectory()) {
     fs.mkdirSync(destination, { recursive: true })
     for (const child of fs.readdirSync(source, { withFileTypes: true })) {
-      if (child.name === 'node_modules' || child.name === 'dist' || child.name === '.git') continue
-      if (relative === 'packages/protocol/src' && child.name === 'generated') continue
-      if (relative === 'deploy' && (child.name === 'node_modules' || child.name.endsWith('.env'))) continue
-      // Tests and their fixtures are not part of the runtime; the fixture
-      // directory also contains a throwaway private key.
-      if (/\.test\.(ts|tsx|mts|mjs)$/.test(child.name)) continue
-      if (child.name === 'fixtures' && relative.endsWith('distributed')) continue
+      if (['node_modules', '.git', 'generated', 'fixtures'].includes(child.name)) continue
+      if (/\.test\.(ts|tsx|mts|mjs|js)$/.test(child.name)) continue
       copy(path.posix.join(relative, child.name), path.join(source, child.name), path.join(destination, child.name))
     }
   } else if (stat.isFile()) {
     fs.mkdirSync(path.dirname(destination), { recursive: true })
     fs.copyFileSync(source, destination)
   }
-}
-
-function writeReleaseJson(stage, contents) {
-  const release = {
-    format: 1,
-    contents,
-    targets,
-    serverVersion,
-    webVersion,
-    commit,
-    ...(buildId ? { buildId } : {}),
-    dirty,
-    packagedAt: new Date().toISOString(),
-    packagedFrom: { platform: process.platform, arch: process.arch, node: process.versions.node },
-    codexVersion,
-    nodeEngine: rootPackage.engines?.node ?? '>=20',
-  }
-  fs.writeFileSync(path.join(stage, 'RELEASE.json'), `${JSON.stringify(release, null, 2)}\n`)
 }
 
 function tarCommand() {
@@ -402,30 +309,33 @@ function tarCommand() {
     'tar',
   ].filter(Boolean)
   for (const candidate of candidates) {
-    const result = spawnSync(candidate, ['--version'], { encoding: 'utf8' })
-    if (result.status === 0) return candidate
+    if (spawnSync(candidate, ['--version'], { encoding: 'utf8' }).status === 0) return candidate
   }
-  fail('tar is required to create the archives')
+  fail('tar is required to create release archives')
 }
 
-function archiveDirectory(stage, archive) {
-  const tar = tarCommand()
-  // `-C stage .` keeps the archive target-neutral and relative.
-  const result = spawnSync(tar, ['-czf', archive, '-C', stage, '.'], { stdio: 'inherit' })
+function packageArchive(root, name, required) {
+  const destination = path.join(outDir, name)
+  ensureNew(destination)
+  const result = spawnSync(tarCommand(), ['-czf', destination, '-C', root, '.'], { stdio: 'inherit' })
   if (result.status !== 0) fail(`tar exited with ${result.status}`)
-  const list = spawnSync(tar, ['-tzf', archive], { encoding: 'utf8' })
+  validateArchive(destination, required)
+  const entry = artifact(destination)
+  ok(`${name} (${Math.round(entry.bytes / 1024)} KB)`)
+  return entry
+}
+
+function validateArchive(destination, required, nativeOnly = false) {
+  const list = spawnSync(tarCommand(), ['-tzf', destination], { encoding: 'utf8' })
   if (list.status !== 0) fail('the archive cannot be listed')
   const names = list.stdout.split(/\r?\n/).filter(Boolean)
   const forbidden = [
-    /(^|\/)node_modules\//,
-    /(^|\/)dist\//,
-    /(^|\/)\.vibemobile\//,
+    /(^|\/)\.aiveos\//,
     /(^|\/)\.multi-runner\//,
     /(^|\/)certs\//,
     /(^|\/)\.git\//,
-    /packages\/protocol\/src\/generated\//,
-    /(^|\/)ecosystem\.config\.cjs$/,
-    /(^|\/)vibemobile\.env$/,
+    /(^|\/)\.env(?:$|\.)/,
+    /(^|\/)aiveos\.env$/,
     /\.(pem|key|p12|pfx)$/,
     /(^|\/)runner-credentials\.json$/,
   ]
@@ -434,14 +344,23 @@ function archiveDirectory(stage, archive) {
       fail(`archive contains an unsafe path: ${name}`)
     }
     if (forbidden.some((pattern) => pattern.test(name))) fail(`archive contains a forbidden entry: ${name}`)
+    if (nativeOnly) {
+      if (
+        ![
+          './',
+          './node_modules/',
+          './node_modules/node-pty/',
+          './node_modules/node-pty/LICENSE',
+          './node_modules/node-pty/build/',
+          './node_modules/node-pty/build/Release/',
+          './node_modules/node-pty/build/Release/pty.node',
+          './node_modules/node-pty/build/Release/spawn-helper',
+        ].includes(name)
+      )
+        fail(`unexpected native asset: ${name}`)
+    } else if (/(^|\/)node_modules\//.test(name)) {
+      fail(`archive contains dependencies: ${name}`)
+    }
   }
-  for (const required of [
-    './RELEASE.json',
-    './deploy/install.mjs',
-    './deploy/update.mjs',
-    './deploy/quick-install.mjs',
-    './package-lock.json',
-  ]) {
-    if (!names.includes(required)) fail(`archive is missing ${required}`)
-  }
+  for (const name of required) if (!names.includes(name)) fail(`archive is missing ${name}`)
 }

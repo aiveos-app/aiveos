@@ -5,7 +5,7 @@
  * document. The output is plain Markdown (no HTML), which keeps it readable in
  * any editor and safe to open in a browser preview.
  */
-import type { AgentItem, SessionSummary, TranscriptTurn } from '@vibemobile/protocol'
+import type { AgentItem, SessionSummary, TranscriptTurn } from '@aiveos/protocol'
 import type { Stream } from './store'
 
 const PROVIDER_LABEL: Record<string, string> = {

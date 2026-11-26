@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentItem, SessionSummary, TranscriptTurn } from '@vibemobile/protocol'
+import type { AgentItem, SessionSummary, TranscriptTurn } from '@aiveos/protocol'
 import { conversationText, markdownFilename, sessionMarkdown, turnMarkdown } from './exportMarkdown'
 
 const session: SessionSummary = {

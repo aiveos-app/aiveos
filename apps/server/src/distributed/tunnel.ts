@@ -1,6 +1,15 @@
 import crypto from 'node:crypto'
 import { WebSocket } from 'ws'
-import { MAX_BODY, MAX_CHANNELS, TIMEOUT, parseFrame, rawBuffer, sendData, sendFrame, type Frame } from './wire.js'
+import {
+  MAX_BODY,
+  MAX_CHANNELS,
+  requestTimeout,
+  parseFrame,
+  rawBuffer,
+  sendData,
+  sendFrame,
+  type Frame,
+} from './wire.js'
 
 type Response = Extract<Frame, { type: 'response' }>
 
@@ -40,7 +49,7 @@ export class RunnerTunnel {
         this.pending.delete(id)
         sendFrame(this.socket, { type: 'close', id })
         reject(Object.assign(new Error('runner_timeout_result_unknown'), { statusCode: 504 }))
-      }, TIMEOUT)
+      }, requestTimeout(path))
       this.pending.set(id, { resolve, reject, timer })
       if (
         !sendFrame(this.socket, {

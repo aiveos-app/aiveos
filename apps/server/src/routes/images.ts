@@ -9,7 +9,7 @@
  * pictures.
  *
  * Auth is byte-identical to every other route (`requireAuth`), and under
- * `VIBEMOBILE_NO_AUTH` it is skipped like the rest. That matters more here than
+ * `AIVEOS_NO_AUTH` it is skipped like the rest. That matters more here than
  * elsewhere only because a browser is the client: the token is unguessable, but
  * it is not a secret and is not treated as one.
  */

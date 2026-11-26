@@ -5,7 +5,8 @@ import cookie from '@fastify/cookie'
 import websocket from '@fastify/websocket'
 import fastifyStatic from '@fastify/static'
 import type { Config } from '../config.js'
-import type { CreateRunnerRequest } from '@vibemobile/protocol'
+import { build } from '../buildInfo.js'
+import type { CreateRunnerRequest } from '@aiveos/protocol'
 import { COOKIE_NAME, verifySession } from '../auth/jwt.js'
 import { registerAuthRoutes } from '../routes/auth.js'
 import { registerSystemRoutes } from '../routes/system.js'
@@ -102,7 +103,15 @@ export async function createHub(
   registerAuthRoutes(app, config)
   registerSystemRoutes(app, config)
   const auth = { preHandler: requireAuth(config) }
-  app.get('/api/hub', () => ({ mode: 'hub', protocol: PROTOCOL }))
+  app.get('/api/hub', (_req, reply) => {
+    reply.header('cache-control', 'no-store')
+    return {
+      mode: 'hub',
+      protocol: PROTOCOL,
+      build,
+      defaultRunnerOnline: entries.get(defaultRunner)?.tunnel?.socket.readyState === 1,
+    }
+  })
   app.get('/api/runners', auth, () => ({
     default: defaultRunner,
     data: [...entries.values()].map(({ spec, tunnel, lastSeen }) => ({
@@ -162,7 +171,7 @@ export async function createHub(
       const id = req.params.id
       if (!entries.has(id) || !remoteIds.has(id))
         throw Object.assign(new Error('runner_not_found'), { statusCode: 404 })
-      // With VIBEMOBILE_DEFAULT_RUNNER=off the default is a stored runner;
+      // With AIVEOS_DEFAULT_RUNNER=off the default is a stored runner;
       // removing it would leave `specs` empty and the Hub without an executor.
       if (id === defaultRunner) throw Object.assign(new Error('runner_default'), { statusCode: 409 })
       write(() => store.remove(id))

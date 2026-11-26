@@ -9,7 +9,7 @@ import { registerAgentRoutes } from './agents.js'
 const dirs: string[] = []
 
 function tempConfig(): Config {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-agents-route-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-agents-route-'))
   dirs.push(dir)
   // Only the two fields these routes read are real; the rest never runs.
   return { authDisabled: true, agentsDir: dir } as unknown as Config

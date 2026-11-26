@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentItem } from '@vibemobile/protocol'
+import type { AgentItem } from '@aiveos/protocol'
 import { codexItemPage, type HistoryTurn } from './itemPage.js'
 
 const msg = (id: string, text = id): AgentItem => ({ kind: 'message', role: 'user', id, text })

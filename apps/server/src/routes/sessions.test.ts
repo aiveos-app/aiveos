@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ModelInfo, SessionSummary } from '@vibemobile/protocol'
+import type { ModelInfo, SessionSummary } from '@aiveos/protocol'
 import { loadConfig } from '../config.js'
 import { registry } from '../providers/registry.js'
 import type { AgentProvider, ListSessionsOptions } from '../providers/types.js'
@@ -162,8 +162,8 @@ if (!registry.get('alpha')) {
   registry.register(stub('codex', 'c', true))
   registry.register(
     stub('opencode', 'o', true, [
-      { id: 'vibemobile/first', displayName: 'First' },
-      { id: 'vibemobile/second', displayName: 'Second' },
+      { id: 'aiveos/first', displayName: 'First' },
+      { id: 'aiveos/second', displayName: 'Second' },
       { id: 'other/third', displayName: 'Third' },
     ]),
   )
@@ -194,7 +194,7 @@ describe('GET /api/providers/:provider/models', () => {
     await profiles.activate('opencode', profile.id)
     const res = await app.inject('/api/providers/opencode/models')
     expect(res.statusCode).toBe(200)
-    expect(res.json().data.map((model: ModelInfo) => model.id)).toEqual(['vibemobile/first', 'vibemobile/second'])
+    expect(res.json().data.map((model: ModelInfo) => model.id)).toEqual(['aiveos/first', 'aiveos/second'])
   })
 })
 

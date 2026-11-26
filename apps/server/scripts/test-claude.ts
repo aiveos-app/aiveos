@@ -22,7 +22,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import os from 'node:os'
 import path from 'node:path'
 import { ClaudeProvider } from '../src/claude/ClaudeProvider.js'
-import type { AgentEvent, ApprovalRequest, Transcript } from '@vibemobile/protocol'
+import type { AgentEvent, ApprovalRequest, Transcript } from '@aiveos/protocol'
 
 const results: { name: string; ok: boolean; detail?: string }[] = []
 const check = (name: string, ok: boolean, detail?: string): void => {
@@ -33,7 +33,7 @@ const check = (name: string, ok: boolean, detail?: string): void => {
 // A throwaway state directory, never the real one: that one holds the JWT
 // signing secret and the login PIN, and a test has no business reading or
 // rewriting it. Phase 7 needs it to prove the prefs survive a restart.
-const prefsDir = mkdtempSync(path.join(os.tmpdir(), 'vibemobile-prefs-'))
+const prefsDir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-prefs-'))
 const provider = new ClaudeProvider({ workspaceRoots: [process.cwd()], stateDir: prefsDir })
 await provider.start()
 
@@ -410,7 +410,7 @@ if (secondQuestion) {
     .join('\n')
   check(
     'an accept with no answers is declined, not turned into a silent allow',
-    /not answered from VibeMobile/.test(toolOutput),
+    /not answered from AiveOS/.test(toolOutput),
     toolOutput.slice(0, 160) || '(no tool output)',
   )
 } else if (!second) {
@@ -676,7 +676,7 @@ await provider.stop()
  */
 console.log('\n=== 6. a CLI with no credentials reports itself unauthenticated ===')
 const envBefore = { ...process.env }
-const cleanConfig = mkdtempSync(path.join(os.tmpdir(), 'vibemobile-noconfig-'))
+const cleanConfig = mkdtempSync(path.join(os.tmpdir(), 'aiveos-noconfig-'))
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('ANTHROPIC_')) delete process.env[key]
 }

@@ -7,7 +7,7 @@ import { AgentProfileError, AgentProfileStore } from './profiles.js'
 const dirs: string[] = []
 
 function temp(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-agent-profiles-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-agent-profiles-'))
   dirs.push(dir)
   return dir
 }

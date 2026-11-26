@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BuildInfo } from '@vibemobile/protocol'
+import type { BuildInfo } from '@aiveos/protocol'
 import { buildLabel, builtAtLabel, halvesDiverge, serverRestartPending, uptimeLabel } from './build'
 
 const at = (iso: string) => new Date(iso).getTime()

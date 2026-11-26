@@ -1,21 +1,21 @@
-name: vibemobile-runner
+name: aiveos-runner
 services:
   runner:
     build: .
-    image: ${VIBEMOBILE_IMAGE:-vibemobile:multi-runner}
+    image: ${AIVEOS_IMAGE:-aiveos:multi-runner}
     command: ["node", "apps/server/dist/distributed/runner.js"]
     init: true
     restart: unless-stopped
     # Outbound WS/WSS only. No published ports are needed.
     environment:
-      VIBEMOBILE_HUB_URL: ${VIBEMOBILE_HUB_URL:?Set ws:// or wss:// Hub URL}
-      VIBEMOBILE_RUNNER_ID: ${VIBEMOBILE_RUNNER_ID:?Set runner ID}
-      VIBEMOBILE_RUNNER_TOKEN: ${VIBEMOBILE_RUNNER_TOKEN:?Set runner token}
-      VIBEMOBILE_HUB_CA_FILE: ${RUNNER_HUB_CA_FILE:-}
-      VIBEMOBILE_STATE_DIR: /app/.multi-runner/state
-      VIBEMOBILE_RUNNER_MAX_BODY_MB: ${VIBEMOBILE_RUNNER_MAX_BODY_MB:-15}
-      VIBEMOBILE_ROOTS: /app/workspace
-      VIBEMOBILE_SHELL: /bin/bash
+      AIVEOS_HUB_URL: ${AIVEOS_HUB_URL:?Set ws:// or wss:// Hub URL}
+      AIVEOS_RUNNER_ID: ${AIVEOS_RUNNER_ID:?Set runner ID}
+      AIVEOS_RUNNER_TOKEN: ${AIVEOS_RUNNER_TOKEN:?Set runner token}
+      AIVEOS_HUB_CA_FILE: ${RUNNER_HUB_CA_FILE:-}
+      AIVEOS_STATE_DIR: /app/.multi-runner/state
+      AIVEOS_RUNNER_MAX_BODY_MB: ${AIVEOS_RUNNER_MAX_BODY_MB:-15}
+      AIVEOS_ROOTS: /app/workspace
+      AIVEOS_SHELL: /bin/bash
       ANTIGRAVITY_BIN: ${ANTIGRAVITY_BIN:-}
     volumes:
       - runner-data:/app/.multi-runner

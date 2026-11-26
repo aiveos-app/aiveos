@@ -7,7 +7,7 @@
  *   `[CSV](performance-recovery-20261014/performance-runs.csv)`       (Codex)
  *
  * A browser resolves every one of those against the page's own origin, so
- * tapping one asked the VibeMobile server for
+ * tapping one asked the AiveOS server for
  * `http://127.0.0.1:3000/D:/code/...` — a route that does not exist, which is
  * why a file reference could never be read. The same link is unambiguous here:
  * it is a path, and the session's cwd is what a relative one is relative to.

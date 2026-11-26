@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
-import type { ApprovalPolicy, SandboxMode } from '@vibemobile/protocol'
+import type { ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
 import {
   PERMISSION_MODES,
   asPermissionMode,

@@ -150,7 +150,7 @@ async function probeCodex() {
   const c = new Codex()
   await c.connect()
   await c.request('initialize', {
-    clientInfo: { name: 'vibemobile-probe', title: 'usage probe', version: '0.1.0' },
+    clientInfo: { name: 'aiveos-probe', title: 'usage probe', version: '0.1.0' },
     capabilities: { experimentalApi: true },
   })
   c.notify('initialized')

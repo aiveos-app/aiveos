@@ -26,9 +26,19 @@ import type {
   HealthResponse,
   ProviderStatus,
   RunnerInfo,
+  UpdateChannel,
+  UpdateSelection,
   UpdateStatus,
-} from '@vibemobile/protocol'
-import { errorLabel, jobRunning, phaseLabel, useSystemStore } from '../lib/system'
+} from '@aiveos/protocol'
+import {
+  channelLabel,
+  errorLabel,
+  jobRunning,
+  phaseLabel,
+  releaseLabel,
+  releaseSelection,
+  useSystemStore,
+} from '../lib/system'
 import CopyButton from '../components/CopyButton'
 import { Hint } from '../components/ui/tooltip'
 import { api } from '../lib/api'
@@ -75,7 +85,7 @@ const LOGIN_FOLLOW_UP: Record<string, string> = {
   // that quietly reverts to the CLI's built-in catalogue.
   claude:
     '并在其中完成登录；若走内网代理或网关，改在服务器上配置它的 ~/.claude/settings.json（ANTHROPIC_BASE_URL 与凭据）',
-  opencode: '并按提示选择要接入的模型提供方；VibeMobile 也可以直接使用无需凭据的免费模型',
+  opencode: '并按提示选择要接入的模型提供方；AiveOS 也可以直接使用无需凭据的免费模型',
 }
 
 /**
@@ -395,7 +405,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
               <p>
                 {projects.length
                   ? '代理可在这些根目录及其子目录内读写文件。'
-                  : '在执行机器的 VIBEMOBILE_ROOTS 环境变量中配置根目录。'}
+                  : '在执行机器的 AIVEOS_ROOTS 环境变量中配置根目录。'}
               </p>
             </InfoRow>
           </Section>
@@ -673,7 +683,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
             <div className="space-y-4 px-4 pt-2 pb-4">
               <p className="text-[13px] text-foreground/85">
                 「{runnerSheet.runner.name}」的旧令牌会立即失效，正在连接的执行机会断开。需要在执行机上更新
-                VIBEMOBILE_RUNNER_TOKEN 并重启容器。
+                AIVEOS_RUNNER_TOKEN 并重启容器。
               </p>
               {runnerSheetError && <p className="text-[12px] text-destructive">{runnerSheetError}</p>}
               <Button
@@ -736,11 +746,12 @@ const UPDATE_REASONS: Record<string, string> = {
   standalone: '不支持一键升级',
   update_disabled: '更新已关闭',
   update_via_hub: '随 Hub 升级',
+  manager_missing: '升级管理器未安装',
 }
 
 function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerName?: string }) {
   const { current, hub, loading, currentError, hubError, load, start } = useSystemStore()
-  const [confirming, setConfirming] = useState<'current' | 'hub' | null>(null)
+  const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
   const [starting, setStarting] = useState(false)
   const inRunner = Boolean(runnerId)
   const running = jobRunning(current?.job) || jobRunning(hub?.job)
@@ -760,12 +771,11 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
     return () => clearInterval(timer)
   }, [running, load, inRunner])
 
-  const target = confirming === 'hub' ? hub : current
-
   async function confirm() {
+    if (!confirming) return
     setStarting(true)
     try {
-      await start(confirming === 'hub')
+      await start(confirming.which === 'hub', confirming.selection)
       setConfirming(null)
     } catch {
       // The row renders the store's error.
@@ -785,7 +795,8 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
             error={currentError}
             loading={loading}
             onCheck={() => void load({ force: true })}
-            onUpgrade={() => setConfirming('current')}
+            onChannel={(channel) => void load({ force: true, channel })}
+            onUpgrade={(selection) => setConfirming({ which: 'current', selection })}
           />
         )}
         {inRunner && hub && (
@@ -795,17 +806,18 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
             error={hubError}
             loading={loading}
             onCheck={() => void load({ hub: true, force: true })}
-            onUpgrade={() => setConfirming('hub')}
+            onChannel={(channel) => void load({ hub: true, force: true, channel })}
+            onUpgrade={(selection) => setConfirming({ which: 'hub', selection })}
           />
         )}
       </Section>
 
-      {confirming && target && (
-        <Sheet title="升级 VibeMobile" onClose={() => setConfirming(null)} dismissable={!starting}>
+      {confirming && (
+        <Sheet title="升级 AiveOS 灵舵" onClose={() => setConfirming(null)} dismissable={!starting}>
           <div className="space-y-4 px-4 pt-2 pb-4">
             <p className="text-[13px] text-foreground/85">
-              将升级到 {target.latest?.serverVersion ?? '新版本'}
-              。服务会重启，正在执行的任务会中断；失败会自动回到原版本。
+              将安装{channelLabel(confirming.selection.channel)} {confirming.selection.commit.slice(0, 12)}。
+              服务会重启，正在执行的任务会中断；失败会自动回到原版本。
             </p>
             <Button
               type="button"
@@ -837,6 +849,7 @@ function UpdateRow({
   error,
   loading,
   onCheck,
+  onChannel,
   onUpgrade,
 }: {
   status: UpdateStatus
@@ -844,13 +857,15 @@ function UpdateRow({
   error: string | null
   loading: boolean
   onCheck: () => void
-  onUpgrade: () => void
+  onChannel: (channel: UpdateChannel) => void
+  onUpgrade: (selection: UpdateSelection) => void
 }) {
   const job = status.job
   const running = jobRunning(job)
   const failed = job?.status === 'failed' || job?.status === 'rolled_back'
-  const currentVersion = status.current.serverVersion
-  const latest = status.latest?.serverVersion
+  const currentVersion = `${status.current.serverVersion} / ${status.current.webVersion ?? '—'}${status.current.commit ? ` · ${status.current.commit.slice(0, 12)}` : ''}`
+  const latest = status.latest ? releaseLabel(status.latest) : null
+  const selection = releaseSelection(status.latest)
 
   let line: string
   if (status.sharedInstall) line = '跟随 Hub 更新'
@@ -874,7 +889,7 @@ function UpdateRow({
           !status.sharedInstall &&
           (running ? (
             <LoaderCircle aria-label="升级中" className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          ) : status.updateAvailable ? (
+          ) : status.updateAvailable && selection ? (
             <Hint content={`升级到 ${latest}`}>
               <Button
                 type="button"
@@ -882,7 +897,7 @@ function UpdateRow({
                 variant="ghost"
                 className="tap size-11 text-primary"
                 disabled={loading}
-                onClick={onUpgrade}
+                onClick={() => onUpgrade(selection)}
                 aria-label="升级"
               >
                 <ArrowUpCircle className="size-4" />
@@ -906,6 +921,24 @@ function UpdateRow({
         }
       >
         <Detail label="当前版本">{currentVersion}</Detail>
+        <Detail label="当前渠道">{channelLabel(status.current.channel)}</Detail>
+        {status.supported && !status.sharedInstall && (
+          <div className="flex items-center justify-between gap-3">
+            <label className="text-[12px] text-muted-foreground" htmlFor={`update-channel-${label}`}>
+              发布渠道
+            </label>
+            <select
+              id={`update-channel-${label}`}
+              className="max-w-[60%] rounded-lg border border-border bg-background px-2 py-1.5 text-[12px] text-foreground"
+              disabled={loading || running}
+              value={status.channel}
+              onChange={(event) => onChannel(event.target.value as UpdateChannel)}
+            >
+              <option value="stable">正式版</option>
+              <option value="latest">最新开发版</option>
+            </select>
+          </div>
+        )}
         <Detail label="更新状态">{line}</Detail>
         {latest && <Detail label="可用版本">{latest}</Detail>}
         {status.feedError === 'update_not_configured' && <p>请在执行机配置更新源。</p>}

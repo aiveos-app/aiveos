@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { errorLabel, jobRunning, phaseLabel, useSystemStore } from '../lib/system'
+import type { UpdateSelection } from '@aiveos/protocol'
+import {
+  channelLabel,
+  errorLabel,
+  jobRunning,
+  phaseLabel,
+  releaseLabel,
+  releaseSelection,
+  useSystemStore,
+} from '../lib/system'
 
 /**
  * A one-line strip in the app shell. Deliberately plain: it is imported by
@@ -10,7 +19,7 @@ import { errorLabel, jobRunning, phaseLabel, useSystemStore } from '../lib/syste
  */
 export default function UpdateBanner() {
   const { current, hub, load, start, currentError, hubError } = useSystemStore()
-  const [confirming, setConfirming] = useState(false)
+  const [confirming, setConfirming] = useState<UpdateSelection | null>(null)
   const [starting, setStarting] = useState(false)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const navigate = useNavigate()
@@ -20,8 +29,10 @@ export default function UpdateBanner() {
   const job = status?.job
   const running = jobRunning(job)
   const failed = job?.status === 'failed' || job?.status === 'rolled_back'
-  const version = status?.latest?.serverVersion ?? ''
-  const dismissKey = version ? `vibemobile.update.dismissed.${status?.scope}.${version}` : ''
+  const latest = status?.latest
+  const version = latest ? releaseLabel(latest) : ''
+  const identity = failed ? (job?.id ?? '') : latest ? `${latest.channel}.${latest.tag}.${latest.commit}` : ''
+  const dismissKey = identity ? `aiveos.update.dismissed.${status?.scope}.${identity}` : ''
 
   useEffect(() => {
     void load()
@@ -37,7 +48,16 @@ export default function UpdateBanner() {
     const timer = setInterval(() => {
       if (document.visibilityState !== 'hidden') void load(shared ? { hub: true } : undefined)
     }, 60_000)
-    return () => clearInterval(timer)
+    const refresh = () => {
+      if (document.visibilityState !== 'hidden') void load(shared ? { hub: true } : undefined)
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('online', refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('online', refresh)
+    }
   }, [load, shared])
 
   useEffect(() => {
@@ -51,17 +71,18 @@ export default function UpdateBanner() {
     setDismissed(sessionStorage.getItem(dismissKey))
   }, [dismissKey])
 
-  if (!status || !status.supported) return null
+  if (!status?.supported) return null
   if (!running && !failed && !status.updateAvailable) return null
-  if (!running && dismissed === version) return null
+  if (!running && dismissed === identity) return null
 
   const error = (shared ? hubError : currentError) ?? (failed ? errorLabel(job?.error) : null)
 
   async function confirm() {
+    if (!confirming) return
     setStarting(true)
     try {
-      await start(shared)
-      setConfirming(false)
+      await start(shared, confirming)
+      setConfirming(null)
     } catch {
       // The store keeps the error; the strip renders it below.
     } finally {
@@ -71,8 +92,8 @@ export default function UpdateBanner() {
 
   function dismiss() {
     if (!dismissKey) return
-    sessionStorage.setItem(dismissKey, version)
-    setDismissed(version)
+    sessionStorage.setItem(dismissKey, identity)
+    setDismissed(identity)
   }
 
   return (
@@ -82,7 +103,9 @@ export default function UpdateBanner() {
           {running
             ? `正在升级：${phaseLabel(job?.phase)}`
             : failed
-              ? '上次升级失败，已回到原版本'
+              ? job?.status === 'rolled_back'
+                ? '上次升级已回滚'
+                : '上次升级失败'
               : `有新版本 ${version}`}
         </span>
         {running ? (
@@ -97,10 +120,14 @@ export default function UpdateBanner() {
           <>
             <button
               type="button"
-              onClick={() => setConfirming(true)}
+              onClick={() => {
+                const selection = releaseSelection(latest)
+                if (status.updateAvailable && selection) setConfirming(selection)
+                else navigate('/settings')
+              }}
               className="tap shrink-0 rounded-lg bg-primary px-3 py-1 font-medium text-primary-foreground"
             >
-              {failed ? '重试' : '升级'}
+              {status.updateAvailable ? (failed ? '重试' : '升级') : '查看'}
             </button>
             <button
               type="button"
@@ -117,7 +144,8 @@ export default function UpdateBanner() {
       {confirming && !running && (
         <div className="mt-1.5 space-y-1.5">
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            升级会重启服务，正在执行的任务会中断；失败会自动回到原版本。
+            将安装{channelLabel(confirming.channel)} {confirming.commit.slice(0, 12)}
+            。升级会重启服务，正在执行的任务会中断；失败会自动回到原版本。
           </p>
           <div className="flex gap-2">
             <button
@@ -131,7 +159,7 @@ export default function UpdateBanner() {
             <button
               type="button"
               disabled={starting}
-              onClick={() => setConfirming(false)}
+              onClick={() => setConfirming(null)}
               className="tap flex-1 rounded-lg border border-border py-1.5 text-muted-foreground disabled:opacity-50"
             >
               取消

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { sha256 } from '../deploy/lib/common.mjs'
 
 const TAG = 'latest'
-const ROLES = ['hub', 'runner', 'update']
+const ARCHIVES = ['app', 'manager']
 const INSTALLERS = ['hub-install.sh', 'runner-install.sh', 'hub-install.ps1', 'runner-install.ps1']
 
 function runGh(args) {
@@ -15,12 +15,15 @@ function runGh(args) {
   return result.stdout
 }
 
-function readSnapshot(dir, commit) {
+function readSnapshot(dir, commit, repository) {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
   if (
+    manifest.format !== 2 ||
+    manifest.channel !== TAG ||
+    manifest.tag !== TAG ||
+    manifest.repository !== repository ||
     manifest.dirty !== false ||
-    !/^[a-f0-9]{12,40}$/.test(manifest.commit) ||
-    !commit.startsWith(manifest.commit) ||
+    manifest.commit !== commit ||
     !manifest.buildId
   ) {
     throw new Error('Latest release assets must come from the current workflow commit and include a build ID.')
@@ -33,13 +36,17 @@ function readSnapshot(dir, commit) {
     return { ...entry, path: file }
   }
 
-  const archives = ROLES.map((role) => {
-    const entry = verify(manifest.artifacts?.[role])
+  const native = Object.entries(manifest.artifacts?.native ?? {})
+  const archives = [
+    ...ARCHIVES.map((kind) => [kind, manifest.artifacts?.[kind]]),
+    ...native.map(([platform, entry]) => [`native-${platform}`, entry]),
+  ].map(([kind, source]) => {
+    const entry = verify(source)
     if (
-      !entry.file.startsWith(`vibemobile-${role}-`) ||
-      !entry.file.endsWith(`-${manifest.commit}-b${manifest.buildId}.tar.gz`)
+      !entry.file.startsWith(`aiveos-${kind}-`) ||
+      !entry.file.endsWith(`-${manifest.commit.slice(0, 12)}-b${manifest.buildId}.tar.gz`)
     ) {
-      throw new Error(`Invalid ${role} snapshot archive: ${entry.file}`)
+      throw new Error(`Invalid ${kind} snapshot archive: ${entry.file}`)
     }
     return entry
   })
@@ -48,7 +55,11 @@ function readSnapshot(dir, commit) {
     if (entry.file !== name) throw new Error(`Missing installer: ${name}`)
     return entry
   })
-  const indexes = ['SHA256SUMS', 'manifest.json'].map((file) => ({
+  const indexes = [
+    'SHA256SUMS',
+    ...(fs.existsSync(path.join(dir, 'manifest.sig')) ? ['manifest.sig'] : []),
+    'manifest.json',
+  ].map((file) => ({
     file,
     path: path.join(dir, file),
     sha256: sha256(path.join(dir, file)),
@@ -75,8 +86,8 @@ function releaseNotes({ repository, serverUrl, commit, manifest, runId }) {
     '',
     'Windows PowerShell',
     '```powershell',
-    `& ([scriptblock]::Create((curl.exe -LsSf '${base}/hub-install.ps1' | Out-String)))`,
-    `& ([scriptblock]::Create((curl.exe -LsSf '${base}/runner-install.ps1' | Out-String)))`,
+    `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '${base}/hub-install.ps1').RawContentStream.ToArray())))`,
+    `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '${base}/runner-install.ps1').RawContentStream.ToArray())))`,
     '```',
     '',
     'Install Hub first, then create a Runner connection token in Settings. Run the installer again to upgrade.',
@@ -87,7 +98,7 @@ function releaseNotes({ repository, serverUrl, commit, manifest, runId }) {
 }
 
 export function publishLatest({ dir, repository, commit, serverUrl, runId, gh = runGh }) {
-  const { manifest, archives, aliases } = readSnapshot(dir, commit)
+  const { manifest, archives, aliases } = readSnapshot(dir, commit, repository)
   const repoApi = `repos/${repository}`
   const api = (endpoint, ...args) => gh(['api', `${repoApi}/${endpoint}`, ...args])
   const get = (endpoint) => JSON.parse(api(endpoint))
@@ -100,7 +111,7 @@ export function publishLatest({ dir, repository, commit, serverUrl, runId, gh = 
     return false
   }
 
-  const title = `Latest main build (${manifest.commit})`
+  const title = `Latest main build (${manifest.commit.slice(0, 12)})`
   const notes = releaseNotes({ repository, serverUrl, commit, manifest, runId })
   let release = list('releases?per_page=100').find((entry) => entry.tag_name === TAG)
   if (release && (!release.prerelease || release.immutable)) {
@@ -132,6 +143,9 @@ export function publishLatest({ dir, repository, commit, serverUrl, runId, gh = 
 
   const assetsEndpoint = `releases/${release.id}/assets?per_page=100`
   const existing = list(assetsEndpoint)
+  if (existing.some(({ name }) => name === 'manifest.sig') && !aliases.some(({ file }) => file === 'manifest.sig')) {
+    throw new Error('The latest prerelease is signed. Configure its signing key before publishing a new snapshot.')
+  }
   const matching = (asset, entry) => asset?.state === 'uploaded' && asset.digest === `sha256:${entry.sha256}`
 
   function upload(entry, mutable = false) {
@@ -193,17 +207,25 @@ export function publishLatest({ dir, repository, commit, serverUrl, runId, gh = 
   )
 
   const currentNames = new Set(archives.map(({ file }) => file))
-  for (const role of ROLES) {
+  const archiveKinds = [
+    ...ARCHIVES,
+    ...Object.keys(manifest.artifacts?.native ?? {}).map((platform) => `native-${platform}`),
+  ]
+  for (const kind of archiveKinds) {
     const obsolete = publishedAssets
-      .filter(
-        ({ name }) => name.startsWith(`vibemobile-${role}-`) && name.endsWith('.tar.gz') && !currentNames.has(name),
-      )
+      .filter(({ name }) => name.startsWith(`aiveos-${kind}-`) && name.endsWith('.tar.gz') && !currentNames.has(name))
       .sort((a, b) => b.id - a.id)
     // Keep the previous archive for each role, including for clients that
     // fetched the installer immediately before this publication.
     const previous = obsolete.find(({ state }) => state === 'uploaded')
     for (const asset of obsolete) {
       if (asset.id !== previous?.id) api(`releases/assets/${asset.id}`, '--method', 'DELETE', '--silent')
+    }
+  }
+  // The precompiled release format replaces the old role-specific archives.
+  for (const asset of publishedAssets) {
+    if (/^aiveos-(?:hub|runner|update)-.*\.tar\.gz$/.test(asset.name)) {
+      api(`releases/assets/${asset.id}`, '--method', 'DELETE', '--silent')
     }
   }
   console.log(`Published latest prerelease for ${commit}.`)

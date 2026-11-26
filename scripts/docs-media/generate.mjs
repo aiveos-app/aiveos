@@ -19,9 +19,9 @@ const output = path.join(repo, 'docs/media')
 const serve = process.argv.includes('--serve')
 const args = process.argv.slice(2)
 if (args.some((arg) => arg !== '--serve')) throw new Error('Usage: npm run docs:media OR npm run docs:demo')
-const port = Number(process.env.VIBEMOBILE_DEMO_PORT ?? 0)
-assert(Number.isInteger(port) && port >= 0 && port <= 65535, 'VIBEMOBILE_DEMO_PORT must be 0..65535')
-const temporary = await mkdtemp(path.join(tmpdir(), 'vibemobile-docs-'))
+const port = Number(process.env.AIVEOS_DEMO_PORT ?? 0)
+assert(Number.isInteger(port) && port >= 0 && port <= 65535, 'AIVEOS_DEMO_PORT must be 0..65535')
+const temporary = await mkdtemp(path.join(tmpdir(), 'aiveos-docs-'))
 let mock
 let browser
 try {
@@ -36,7 +36,7 @@ try {
     root: path.join(repo, 'apps/web'),
     logLevel: 'error',
     plugins: [
-      ...config.plugins.flat().filter((plugin) => plugin.name !== 'vibemobile:build-info'),
+      ...config.plugins.flat().filter((plugin) => plugin.name !== 'aiveos:build-info'),
       {
         name: 'docs:fixed-build-info',
         resolveId: (id) => (id === 'virtual:build-info' ? '\0docs:build' : null),
@@ -58,13 +58,13 @@ try {
     })
   } else {
     const launch = { headless: true }
-    if (process.env.VIBEMOBILE_DEMO_BROWSER) launch.executablePath = process.env.VIBEMOBILE_DEMO_BROWSER
+    if (process.env.AIVEOS_DEMO_BROWSER) launch.executablePath = process.env.AIVEOS_DEMO_BROWSER
     else if (process.platform === 'win32') launch.channel = 'msedge'
     try {
       browser = await chromium.launch(launch)
     } catch (cause) {
       throw new Error(
-        'Browser unavailable. Run npx playwright install chromium; on Windows set VIBEMOBILE_DEMO_BROWSER to its executable if Edge is unavailable.',
+        'Browser unavailable. Run npx playwright install chromium; on Windows set AIVEOS_DEMO_BROWSER to its executable if Edge is unavailable.',
         { cause },
       )
     }
@@ -183,8 +183,8 @@ try {
     await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.includes('3 passed'))
     await frame(5, 2600, 'terminal')
     await page.goto(`${mock.origin}/r/demo-studio/settings`)
-    await page.getByText('Agent 配置', { exact: true }).waitFor()
-    await page.getByRole('group', { name: '选择 Agent' }).scrollIntoViewIfNeeded()
+    await page.getByRole('heading', { name: '代理', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Codex详情', exact: true }).click()
     await page.getByText('OpenAI 主账号', { exact: true }).waitFor()
     await frame(6, 3000, 'settings')
     gif.finish()

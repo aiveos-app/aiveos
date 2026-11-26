@@ -1,4 +1,4 @@
-import type { Transcript, TranscriptTurn } from '@vibemobile/protocol'
+import type { Transcript, TranscriptTurn } from '@aiveos/protocol'
 
 /** Walk opaque cursors, then join fragments of the same turn in chronological order. */
 export async function exportTurns(

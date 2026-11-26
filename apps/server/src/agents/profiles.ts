@@ -7,7 +7,7 @@ import type {
   AgentRuntimeId,
   AgentProfilesResponse,
   AntigravityConnectionRequest,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { AGENT_IDS } from './manifest.js'
 
 export interface StoredAgentProfile {

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-const APP_NAME = 'VibeMobile'
+const APP_NAME = 'AiveOS 灵舵'
 
 /**
  * Set the browser tab title to what the page is showing.

@@ -1,4 +1,4 @@
-import type { AgentProfilesResponse, ProviderId } from '@vibemobile/protocol'
+import type { AgentProfilesResponse, ProviderId } from '@aiveos/protocol'
 
 /** Resolve the runner's active configuration, rather than a saved turn's provider. */
 export function currentProvider(

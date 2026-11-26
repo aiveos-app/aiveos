@@ -33,7 +33,7 @@ describe('runner routing', () => {
     expect(fetch.mock.calls[2][0]).toBe('/api/auth/login')
     expect(imageUrl('hash.png')).toBe('/r/runner-b/api/images/hash.png')
     expect(scope.runnerPath('/ws/terminal')).toBe('/r/runner-b/ws/terminal')
-    expect(scope.runnerStorageKey('vibemobile.terminalId')).toBe('vibemobile.terminalId.runner-b')
+    expect(scope.runnerStorageKey('aiveos.terminalId')).toBe('aiveos.terminalId.runner-b')
   })
 
   it('keeps auth and runner management calls at the Hub level, not under /r/<id>', async () => {
@@ -84,6 +84,6 @@ describe('runner routing', () => {
     const scope = await import('./runner')
     expect(scope.runnerBase).toBe('')
     expect(scope.runnerPath('/api/files')).toBe('/api/files')
-    expect(scope.runnerStorageKey('vibemobile.defaultCwd')).toBe('vibemobile.defaultCwd')
+    expect(scope.runnerStorageKey('aiveos.defaultCwd')).toBe('aiveos.defaultCwd')
   })
 })

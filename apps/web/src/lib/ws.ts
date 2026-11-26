@@ -6,7 +6,7 @@ import type {
   ClientMessage,
   SandboxMode,
   ServerMessage,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { runnerPath } from './runner'
 import { receiveApprovals } from './approvals'
 

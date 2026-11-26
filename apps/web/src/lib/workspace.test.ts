@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Project } from '@vibemobile/protocol'
+import type { Project } from '@aiveos/protocol'
 import { chooseDefaultCwd, isPathInside, parentPath, workspaceRootFor } from './workspace'
 
 const projects: Project[] = [

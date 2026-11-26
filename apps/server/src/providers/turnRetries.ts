@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { AgentEvent, AgentItem } from '@vibemobile/protocol'
+import type { AgentEvent, AgentItem } from '@aiveos/protocol'
 
 type RetryItem = Extract<AgentItem, { kind: 'retry' }>
 

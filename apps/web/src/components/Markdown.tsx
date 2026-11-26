@@ -179,7 +179,7 @@ const Markdown = memo(
             /* The agents link their file references the way a webpage links a
                page — `[testing.md](rules/testing.md)`,
                `[测试规范](/D:/code/…/testing.md:10)` — and a browser resolves
-               both against this origin, so tapping one asked the VibeMobile
+               both against this origin, so tapping one asked the AiveOS
                server for a path it has no route for. Those open in the app
                instead; everything else (real http links, anchors, and any
                relative link we cannot resolve) keeps the old behaviour of

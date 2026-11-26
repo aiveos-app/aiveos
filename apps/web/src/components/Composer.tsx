@@ -12,7 +12,7 @@ import {
   Square,
   TriangleAlert,
 } from 'lucide-react'
-import type { AgentInput, ApprovalPolicy, ModelInfo, SandboxMode } from '@vibemobile/protocol'
+import type { AgentInput, ApprovalPolicy, ModelInfo, SandboxMode } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
@@ -711,7 +711,7 @@ const Composer = memo(function Composer({
                 >
                   {/* Radix renders an EMPTY trigger when `value` has no matching
                     item, and `effort` need not come from this model's list: it
-                    is restored from the session (`.vibemobile/*-sessions.json`)
+                    is restored from the session (`.aiveos/*-sessions.json`)
                     and can name a level the model on screen does not offer —
                     a stale value after the model was switched, or a session
                     opened on another device. Same guard as the model select

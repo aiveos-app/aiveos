@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FileContent, FileEntry } from '@vibemobile/protocol'
+import type { FileContent, FileEntry } from '@aiveos/protocol'
 import { api, ApiError } from './api'
 import {
   clearFileSnapshots,

@@ -21,7 +21,7 @@ import type {
   SessionSummary,
   Transcript,
   TurnStatus,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { resolveDirectory, resolveInside } from '../files/workspace.js'
 import { ImageStore } from '../images/store.js'
 import { readGitInfo } from '../providers/git.js'
@@ -234,7 +234,7 @@ export class AntigravityProvider implements AgentProvider {
         {
           protocolVersion: PROTOCOL_VERSION,
           clientCapabilities: useGateway ? { auth: { _meta: { gateway: true } } } : {},
-          clientInfo: { name: 'VibeMobile', version: '1' },
+          clientInfo: { name: 'AiveOS', version: '1' },
         },
         deadline(),
       )

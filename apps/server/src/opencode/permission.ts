@@ -17,13 +17,7 @@
  * Pure functions, no HTTP: the provider decides when to PATCH, this decides
  * what the PATCH says and how an answer maps back.
  */
-import type {
-  ApprovalDecision,
-  ApprovalPolicy,
-  ApprovalQuestion,
-  ApprovalRequest,
-  SandboxMode,
-} from '@vibemobile/protocol'
+import type { ApprovalDecision, ApprovalPolicy, ApprovalQuestion, ApprovalRequest, SandboxMode } from '@aiveos/protocol'
 import type { OpencodeForm, OpencodeFormField, OpencodePermissionRequest } from './types.js'
 
 export type OpencodeCard = 'ask' | 'unattended'

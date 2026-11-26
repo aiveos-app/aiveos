@@ -16,13 +16,13 @@
   Hub 地址，`ws://` 或 `wss://`。经反向代理时用 `wss://你的域名`。
 
 .PARAMETER RunnerId
-  在 Hub 设置页创建执行机时得到的 `VIBEMOBILE_RUNNER_ID`。
+  在 Hub 设置页创建执行机时得到的 `AIVEOS_RUNNER_ID`。
 
 .PARAMETER Token
-  对应的 `VIBEMOBILE_RUNNER_TOKEN`（一次性显示的那串）。
+  对应的 `AIVEOS_RUNNER_TOKEN`（一次性显示的那串）。
 
 .PARAMETER ServiceName
-  Windows 服务名，默认 VibeMobileRunner。
+  Windows 服务名，默认 AiveOSRunner。
 
 .PARAMETER RunAsUser
   服务运行账户，默认当前登录用户。应使用已经登录过 Codex / Claude 的账户。
@@ -43,7 +43,7 @@
   只打印将要执行的步骤，不碰系统。
 
 .EXAMPLE
-  .\install-runner-service.ps1 -HubUrl wss://vibemobile.example.com -RunnerId runner-ab12cd34 -Token 3f9a...
+  .\install-runner-service.ps1 -HubUrl wss://aiveos.example.com -RunnerId runner-ab12cd34 -Token 3f9a...
 
 .EXAMPLE
   .\install-runner-service.ps1 -HubUrl wss://... -RunnerId runner-ab12cd34 -Token ... -WorkspaceRoot D:\projects
@@ -53,7 +53,7 @@ param(
   [string]$HubUrl,
   [string]$RunnerId,
   [string]$Token,
-  [string]$ServiceName = 'VibeMobileRunner',
+  [string]$ServiceName = 'AiveOSRunner',
   [string]$RunAsUser,
   [string]$WorkspaceRoot,
   [string]$HubCaFile,
@@ -112,7 +112,7 @@ function Get-Nssm {
   }
 
   New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
-  $tmp = Join-Path $env:TEMP ("vibemobile-nssm-" + [guid]::NewGuid().ToString('N'))
+  $tmp = Join-Path $env:TEMP ("aiveos-nssm-" + [guid]::NewGuid().ToString('N'))
   try {
     npm install --prefix $tmp nssm-bin --no-save --no-package-lock --no-audit --no-fund --loglevel=error 2>&1 |
       ForEach-Object { Write-Verbose $_ }
@@ -160,7 +160,7 @@ if ($RunnerId -notmatch '^[a-zA-Z0-9_-]{1,64}$') { throw 'RunnerId 只能包含�
 if ($Token.Length -lt 32) { throw 'Token 看起来不完整，请在 Hub 设置页重新复制。' }
 
 Write-Host '========================================================' -ForegroundColor White
-Write-Host '   VibeMobile 远程 runner 服务安装' -ForegroundColor White
+Write-Host '   AiveOS 远程 runner 服务安装' -ForegroundColor White
 Write-Host '========================================================' -ForegroundColor White
 
 Write-Step '检查权限与环境'
@@ -210,7 +210,7 @@ try {
       if ($LASTEXITCODE -ne 0) { throw "npm ci 失败（退出码 $LASTEXITCODE）" }
     }
     Push-Location $repoRoot
-    try { npm run build --workspace=@vibemobile/server } finally { Pop-Location }
+    try { npm run build --workspace=@aiveos/server } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "server 构建失败（退出码 $LASTEXITCODE）" }
     if (-not (Test-Path $entry)) { throw "构建后仍找不到 $entry" }
     Write-Ok '构建完成'
@@ -239,17 +239,17 @@ try {
   if (-not $script:DryRun) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
 
   $envPairs = @(
-    "VIBEMOBILE_HUB_URL=$HubUrl",
-    "VIBEMOBILE_RUNNER_ID=$RunnerId",
-    "VIBEMOBILE_RUNNER_TOKEN=$Token",
-    "VIBEMOBILE_ROOTS=$WorkspaceRoot",
-    "VIBEMOBILE_STATE_DIR=$stateDir"
+    "AIVEOS_HUB_URL=$HubUrl",
+    "AIVEOS_RUNNER_ID=$RunnerId",
+    "AIVEOS_RUNNER_TOKEN=$Token",
+    "AIVEOS_ROOTS=$WorkspaceRoot",
+    "AIVEOS_STATE_DIR=$stateDir"
   )
-  if ($HubCaFile) { $envPairs += "VIBEMOBILE_HUB_CA_FILE=$HubCaFile" }
+  if ($HubCaFile) { $envPairs += "AIVEOS_HUB_CA_FILE=$HubCaFile" }
   Invoke-Nssm -Nssm $nssm -Arguments (@('set', $ServiceName, 'AppEnvironmentExtra') + $envPairs)
   foreach ($pair in $envPairs) {
     # Token 是凭据，只显示前两个变量与存在的环境变量名。
-    if ($pair -like 'VIBEMOBILE_RUNNER_TOKEN=*') { Write-Info 'VIBEMOBILE_RUNNER_TOKEN=******' }
+    if ($pair -like 'AIVEOS_RUNNER_TOKEN=*') { Write-Info 'AIVEOS_RUNNER_TOKEN=******' }
     else { Write-Info $pair }
   }
 

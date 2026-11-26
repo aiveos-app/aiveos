@@ -24,8 +24,8 @@ CLI version is pinned deliberately; do not upgrade it in a drive-by change.
 
   ```bash
   PORT=5900 \
-  VIBEMOBILE_STATE_DIR=/tmp/vibemobile-dev-state \
-  VIBEMOBILE_ROOTS=/path/to/workspace \
+  AIVEOS_STATE_DIR=/tmp/aiveos-dev-state \
+  AIVEOS_ROOTS=/path/to/workspace \
   CODEX_PORT=6900 \
   npx tsx apps/server/src/index.ts
   ```
@@ -118,7 +118,7 @@ npm run test:coverage  # 两个 workspace 各自输出 coverage/
   - 只改文档 / 注释不算
 - **不要顺手升级 Codex CLI**。它精确固定在 `0.166.0`，协议没有版本协商；
   升级需要单独评估并重跑 `npm run gen:codex-types`。
-- 不要在 PR 里提交 `.vibemobile/`、`certs/`、`release/`、`runner-credentials.json`
+- 不要在 PR 里提交 `.aiveos/`、`certs/`、`release/`、`runner-credentials.json`
   或任何真实凭据。
 
 ## 报告安全问题

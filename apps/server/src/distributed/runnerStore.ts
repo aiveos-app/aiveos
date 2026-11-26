@@ -112,7 +112,7 @@ function load(file: string): RunnerSpec[] {
     raw = fs.readFileSync(file, 'utf8')
   } catch (error) {
     // A missing file is the normal first run; both the default state-dir path
-    // and an explicit VIBEMOBILE_RUNNERS_FILE start empty and are created on
+    // and an explicit AIVEOS_RUNNERS_FILE start empty and are created on
     // the first mutation.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error

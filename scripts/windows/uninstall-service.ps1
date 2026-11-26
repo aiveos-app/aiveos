@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
-  停止并卸载 VibeMobile 的 Windows 服务。
+  停止并卸载 AiveOS 的 Windows 服务。
 
 .DESCRIPTION
-  只删服务本身，不动 .vibemobile/（登录 PIN、JWT 密钥、日志）和构建产物，
-  重装后可以直接续用原来的 PIN。想彻底清干净，卸载完手动删 .vibemobile 即可。
+  只删服务本身，不动 .aiveos/（登录 PIN、JWT 密钥、日志）和构建产物，
+  重装后可以直接续用原来的 PIN。想彻底清干净，卸载完手动删 .aiveos 即可。
 
 .PARAMETER ServiceName
-  服务名，默认 VibeMobile。
+  服务名，默认 AiveOS。
 
 .PARAMETER KeepNssm
   保留 scripts\windows\tools\nssm.exe（重装时省一次下载）。
@@ -17,7 +17,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$ServiceName = 'VibeMobile',
+  [string]$ServiceName = 'AiveOS',
   [switch]$KeepNssm
 )
 
@@ -37,7 +37,7 @@ function Assert-Administrator {
 }
 
 Write-Host '========================================================' -ForegroundColor White
-Write-Host '        VibeMobile Windows 服务卸载' -ForegroundColor White
+Write-Host '        AiveOS Windows 服务卸载' -ForegroundColor White
 Write-Host '========================================================' -ForegroundColor White
 
 Write-Step '检查权限'
@@ -87,6 +87,6 @@ if (-not $KeepNssm) {
 Write-Host ''
 Write-Host '  卸载完成。' -ForegroundColor Green
 Write-Host ''
-Write-Host '  .vibemobile\（PIN、密钥、日志）和构建产物都保留着，' -ForegroundColor Gray
-Write-Host '  重新安装会复用同一个 PIN。想彻底清干净就手动删掉 .vibemobile\。' -ForegroundColor Gray
+Write-Host '  .aiveos\（PIN、密钥、日志）和构建产物都保留着，' -ForegroundColor Gray
+Write-Host '  重新安装会复用同一个 PIN。想彻底清干净就手动删掉 .aiveos\。' -ForegroundColor Gray
 Write-Host ''

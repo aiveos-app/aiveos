@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { LoginResponse, MeResponse } from '@vibemobile/protocol'
+import type { LoginResponse, MeResponse } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { bumpSessionVersion, verifyPin } from '../config.js'
 import { cookieOptions, COOKIE_NAME, signSession, verifySession } from '../auth/jwt.js'
@@ -7,7 +7,7 @@ import { RateLimiter } from '../auth/rateLimit.js'
 import { requireAuth } from './guards.js'
 
 export function registerAuthRoutes(app: FastifyInstance, config: Config): void {
-  // A PIN chosen via VIBEMOBILE_PIN can be short, so it is only safe behind a throttle.
+  // A PIN chosen via AIVEOS_PIN can be short, so it is only safe behind a throttle.
   const limiter = new RateLimiter({ max: 5, windowMs: 60_000, blockMs: 5 * 60_000 })
   const sweep = setInterval(() => limiter.sweep(), 60_000)
   sweep.unref?.()

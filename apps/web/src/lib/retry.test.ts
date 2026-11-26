@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { collapseUnansweredRetries, retryInput } from './retry'
-import type { AgentItem } from '@vibemobile/protocol'
+import type { AgentItem } from '@aiveos/protocol'
 
 const prompt: AgentItem = { kind: 'message', id: 'u1', role: 'user', text: 'task' }
 const failure: AgentItem = { kind: 'error', id: 'e1', message: '500' }

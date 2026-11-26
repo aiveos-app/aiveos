@@ -1,12 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type {
-  UpdateCurrentInfo,
-  UpdateJob,
-  UpdateScope,
-  UpdateStatusName,
-  UpdateTargetInfo,
-} from '@vibemobile/protocol'
+import type { UpdateCurrentInfo, UpdateJob, UpdateScope, UpdateStatusName, UpdateTargetInfo } from '@aiveos/protocol'
 
 const FORMAT = 1
 const TERMINAL: UpdateStatusName[] = ['succeeded', 'failed', 'rolled_back']
@@ -21,10 +15,6 @@ export function logPath(stateDir: string): string {
 
 export function requestPath(stateDir: string): string {
   return path.join(stateDir, 'update-request.json')
-}
-
-export function lockPath(stateDir: string): string {
-  return path.join(stateDir, 'update.lock')
 }
 
 export function isTerminal(status: UpdateStatusName): boolean {
@@ -102,18 +92,26 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
+/** The manager uses a lock in the installation root, including during CLI preflight. */
+export function installLocked(installDir: string): boolean {
+  try {
+    const lock = JSON.parse(fs.readFileSync(path.join(installDir, 'install.lock'), 'utf8'))
+    return !Number.isInteger(lock?.pid) || lock.pid <= 0 || isPidAlive(lock.pid)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT'
+  }
+}
+
 /**
  * Turn a job left behind by a restart into something the UI can trust.
  *
- * The new process cannot see the updater, so it infers success from the one
- * fact both halves agree on: the running build. A dead worker or an ancient
- * job is a loss, not a hang.
+ * The independent manager checks the actual build and runner connectivity
+ * before marking success. A web request must not overwrite a running job or
+ * infer success while the manager still has a rollback decision to make.
  */
-export function reconcileJob(job: UpdateJob | null, buildVersion: string, now = Date.now()): UpdateJob | null {
+export function reconcileJob(job: UpdateJob | null, now = Date.now()): UpdateJob | null {
   if (!job || isTerminal(job.status)) return job
-  if ((job.phase === 'restarting' || job.phase === 'healthcheck') && job.target.serverVersion === buildVersion) {
-    return { ...job, status: 'succeeded', phase: 'done', updatedAt: now, finishedAt: now, error: null }
-  }
+  if (job.workerPid && isPidAlive(job.workerPid)) return job
   if (job.workerPid && !isPidAlive(job.workerPid) && now - job.updatedAt > 60_000) {
     return {
       ...job,

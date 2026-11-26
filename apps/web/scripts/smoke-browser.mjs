@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { WebSocket } from 'ws'
 
-const BASE = process.env.VIBEMOBILE_URL ?? 'http://127.0.0.1:3000'
-const PIN = process.env.VIBEMOBILE_PIN ?? process.argv[2]
+const BASE = process.env.AIVEOS_URL ?? 'http://127.0.0.1:3000'
+const PIN = process.env.AIVEOS_PIN ?? process.argv[2]
 const HEADED = process.argv.includes('--headed')
 const NO_AGENT = process.argv.includes('--no-agent')
 if (!PIN || PIN.startsWith('--')) {
@@ -36,7 +36,7 @@ if (!browserPath) {
 }
 
 const PORT = 9333
-const profile = mkdtempSync(path.join(tmpdir(), 'vibemobile-smoke-'))
+const profile = mkdtempSync(path.join(tmpdir(), 'aiveos-smoke-'))
 
 const browser = spawn(
   browserPath,
@@ -274,7 +274,7 @@ try {
   )
   if (marked) console.log(`  terminal ran: ${termMarker}`)
 
-  const terminalStorageKey = `('vibemobile.terminalId' + ((/^\\/r\\/([a-zA-Z0-9_-]+)(?:\\/|$)/.exec(location.pathname)?.[1]) ? '.' + /^\\/r\\/([a-zA-Z0-9_-]+)(?:\\/|$)/.exec(location.pathname)[1] : ''))`
+  const terminalStorageKey = `('aiveos.terminalId' + ((/^\\/r\\/([a-zA-Z0-9_-]+)(?:\\/|$)/.exec(location.pathname)?.[1]) ? '.' + /^\\/r\\/([a-zA-Z0-9_-]+)(?:\\/|$)/.exec(location.pathname)[1] : ''))`
   const idBefore = await evaluate(`sessionStorage.getItem(${terminalStorageKey})`)
   await send('Page.navigate', { url: `${BASE}/` })
   await waitFor(`document.body.innerText.includes('会话')`, 'sessions screen')

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, Columns2, Ellipsis, ListFilter, Plus, RefreshCw, Search, X } from 'lucide-react'
-import type { ProviderId, ProviderStatus, SessionSummary } from '@vibemobile/protocol'
+import type { ProviderId, ProviderStatus, SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from '../../lib/api'
 import { cachedSessionList, clearSessionLists, loadSessionList } from '../../lib/sessionLists'
 import { relativeTime } from '../../lib/format'

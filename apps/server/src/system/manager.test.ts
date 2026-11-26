@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BuildInfo } from '@vibemobile/protocol'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BuildInfo } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { deploymentInfo, readEnvFile } from './manager.js'
 
@@ -10,21 +10,29 @@ const dirs: string[] = []
 const built: BuildInfo = { version: '0.1.31', commit: 'abc', dirty: false, builtAt: 1 }
 
 function temp(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-manager-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-manager-'))
   dirs.push(dir)
   return dir
 }
 
 function config(installDir: string, enabled = true): Config {
+  const managerPath = path.join(installDir, 'manager.mjs')
+  fs.writeFileSync(managerPath, '')
   return {
     installDir,
-    update: { enabled, packageName: 'vibemobile', allowHttp: false, ttlMs: 0, downloadTimeoutMs: 0 },
+    update: { enabled, channel: 'stable', managerPath, ttlMs: 0 },
   } as unknown as Config
 }
 
 function writeEnv(dir: string, body: string): void {
-  fs.writeFileSync(path.join(dir, 'vibemobile.env'), body)
+  fs.writeFileSync(path.join(dir, 'aiveos.env'), body)
 }
+
+beforeEach(() => {
+  for (const name of ['AIVEOS_DEFAULT_RUNNER_CHILD', 'AIVEOS_PM2_NAME', 'pm_id', 'NODE_APP_INSTANCE']) {
+    vi.stubEnv(name, undefined)
+  }
+})
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -35,25 +43,33 @@ describe('readEnvFile', () => {
   it('reads the same minimal syntax as the deploy scripts', () => {
     const dir = temp()
     writeEnv(dir, '# comment\nA=1\nB="two words"\nC=\n')
-    expect(readEnvFile(path.join(dir, 'vibemobile.env'))).toEqual({ A: '1', B: 'two words', C: '' })
+    expect(readEnvFile(path.join(dir, 'aiveos.env'))).toEqual({ A: '1', B: 'two words', C: '' })
+  })
+
+  it('decodes paths, quotes and newlines written by the install manager', () => {
+    const dir = temp()
+    const value = 'C:\\Program Files\\AiveOS\\manager.mjs'
+    const text = 'one "quoted" line\nand another'
+    writeEnv(dir, `PATH=${JSON.stringify(value)}\nTEXT=${JSON.stringify(text)}\nSINGLE='literal value'\n`)
+    expect(readEnvFile(path.join(dir, 'aiveos.env'))).toEqual({ PATH: value, TEXT: text, SINGLE: 'literal value' })
   })
 })
 
 describe('deploymentInfo', () => {
   it('recognises a PM2 Hub and enables updates', () => {
-    vi.stubEnv('VIBEMOBILE_PM2_NAME', 'vibemobile')
+    vi.stubEnv('AIVEOS_PM2_NAME', 'aiveos')
     vi.stubEnv('NODE_APP_INSTANCE', '0')
     const dir = temp()
-    writeEnv(dir, 'VIBEMOBILE_ROLE=hub\n')
+    writeEnv(dir, 'AIVEOS_ROLE=hub\n')
     const info = deploymentInfo(config(dir), built, { docker: false })
     expect(info).toMatchObject({ manager: 'pm2', scope: 'hub', role: 'hub', supported: true, reason: null })
   })
 
   it('recognises a PM2 runner', () => {
-    vi.stubEnv('VIBEMOBILE_PM2_NAME', 'runner-a')
+    vi.stubEnv('AIVEOS_PM2_NAME', 'runner-a')
     vi.stubEnv('NODE_APP_INSTANCE', '0')
     const dir = temp()
-    writeEnv(dir, 'VIBEMOBILE_ROLE=runner\nVIBEMOBILE_HUB_URL=wss://hub.example\n')
+    writeEnv(dir, 'AIVEOS_ROLE=runner\nAIVEOS_HUB_URL=wss://hub.example\n')
     expect(deploymentInfo(config(dir), built, { docker: false })).toMatchObject({
       manager: 'pm2',
       scope: 'runner',
@@ -62,11 +78,11 @@ describe('deploymentInfo', () => {
   })
 
   it('marks the Hub default runner as shared and not independently updatable', () => {
-    vi.stubEnv('VIBEMOBILE_PM2_NAME', 'vibemobile')
+    vi.stubEnv('AIVEOS_PM2_NAME', 'aiveos')
     vi.stubEnv('NODE_APP_INSTANCE', '0')
-    vi.stubEnv('VIBEMOBILE_DEFAULT_RUNNER_CHILD', '1')
+    vi.stubEnv('AIVEOS_DEFAULT_RUNNER_CHILD', '1')
     const dir = temp()
-    writeEnv(dir, 'VIBEMOBILE_ROLE=hub\n')
+    writeEnv(dir, 'AIVEOS_ROLE=hub\n')
     expect(deploymentInfo(config(dir), built, { docker: false })).toMatchObject({
       scope: 'runner',
       sharedInstall: true,
@@ -76,10 +92,10 @@ describe('deploymentInfo', () => {
   })
 
   it('detects Docker even when PM2-looking env is present', () => {
-    vi.stubEnv('VIBEMOBILE_PM2_NAME', 'vibemobile')
+    vi.stubEnv('AIVEOS_PM2_NAME', 'aiveos')
     vi.stubEnv('NODE_APP_INSTANCE', '0')
     const dir = temp()
-    writeEnv(dir, 'VIBEMOBILE_ROLE=hub\n')
+    writeEnv(dir, 'AIVEOS_ROLE=hub\n')
     expect(deploymentInfo(config(dir), built, { docker: true })).toMatchObject({
       manager: 'docker',
       supported: false,
@@ -89,17 +105,17 @@ describe('deploymentInfo', () => {
 
   it('refuses to self-update outside PM2', () => {
     const dir = temp()
-    writeEnv(dir, 'VIBEMOBILE_ROLE=hub\n')
+    writeEnv(dir, 'AIVEOS_ROLE=hub\n')
     const info = deploymentInfo(config(dir), built, { docker: false })
     expect(info.supported).toBe(false)
     expect(info.manualCommand).toBeTruthy()
   })
 
   it('honours the off switch', () => {
-    vi.stubEnv('VIBEMOBILE_PM2_NAME', 'vibemobile')
+    vi.stubEnv('AIVEOS_PM2_NAME', 'aiveos')
     vi.stubEnv('NODE_APP_INSTANCE', '0')
     const dir = temp()
-    writeEnv(dir, 'VIBEMOBILE_ROLE=hub\n')
+    writeEnv(dir, 'AIVEOS_ROLE=hub\n')
     expect(deploymentInfo(config(dir, false), built, { docker: false })).toMatchObject({
       supported: false,
       reason: 'update_disabled',

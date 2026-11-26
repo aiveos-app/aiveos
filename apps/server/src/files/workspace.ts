@@ -10,7 +10,7 @@ import crypto from 'node:crypto'
 import { realpathSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import type { FileContent, FileEntry } from '@vibemobile/protocol'
+import type { FileContent, FileEntry } from '@aiveos/protocol'
 import { applyEol, detectEol, toLf } from './eol.js'
 
 export class WorkspaceError extends Error {

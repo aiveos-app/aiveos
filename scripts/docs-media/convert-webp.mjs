@@ -9,7 +9,7 @@ const run = promisify(execFile)
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const media = path.join(repo, 'docs', 'media')
 const output = path.join(media, 'webp')
-const ffmpeg = process.env.VIBEMOBILE_FFMPEG || 'ffmpeg'
+const ffmpeg = process.env.AIVEOS_FFMPEG || 'ffmpeg'
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const generatedPng = new Set([
   'approval.png',

@@ -12,7 +12,7 @@
  *   - `result.user_message_uuid` is the uuid we stamped on the pushed message
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentEvent, AgentItem } from '@vibemobile/protocol'
+import type { AgentEvent, AgentItem } from '@aiveos/protocol'
 import { ClaudeEventMapper } from './mapClaudeEvents.js'
 import {
   fileChangesFromInput,

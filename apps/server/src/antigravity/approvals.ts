@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { RequestPermissionRequest, RequestPermissionResponse } from '@agentclientprotocol/sdk'
-import type { AgentEvent, ApprovalDecision } from '@vibemobile/protocol'
+import type { AgentEvent, ApprovalDecision } from '@aiveos/protocol'
 import { UnknownApprovalError } from '../providers/types.js'
 import { toolItemId } from './transcript.js'
 

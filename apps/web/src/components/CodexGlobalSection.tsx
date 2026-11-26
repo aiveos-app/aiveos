@@ -11,7 +11,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react'
-import type { CodexGlobalCatalog, CodexGlobalCategory, CodexGlobalDocument } from '@vibemobile/protocol'
+import type { CodexGlobalCatalog, CodexGlobalCategory, CodexGlobalDocument } from '@aiveos/protocol'
 import { api, ApiError } from '../lib/api'
 import Sheet from './Sheet'
 import FileBody, { isRenderable, SourcePreviewToggle } from './FileBody'

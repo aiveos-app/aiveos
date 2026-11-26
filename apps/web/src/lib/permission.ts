@@ -1,4 +1,4 @@
-import type { ApprovalPolicy, ProviderId, SandboxMode } from '@vibemobile/protocol'
+import type { ApprovalPolicy, ProviderId, SandboxMode } from '@aiveos/protocol'
 
 /**
  * The permission cards, and the only place the front end defines them.

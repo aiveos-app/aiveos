@@ -4,7 +4,7 @@
  * This is a strictly larger capability than the agent itself — the agent at
  * least has a sandbox policy, whereas this is an unrestricted shell — so it
  * sits behind the same session cookie as everything else, is capped in
- * concurrency, and can be switched off entirely with VIBEMOBILE_TERMINAL=off.
+ * concurrency, and can be switched off entirely with AIVEOS_TERMINAL=off.
  *
  * The shell belongs to the *terminal*, not to the socket. A socket closing —
  * the phone navigated to another tab, the browser reloaded, the network
@@ -141,7 +141,7 @@ export async function terminalAvailability(config: Config): Promise<{
   enabled: boolean
   reason?: string
 }> {
-  if (!config.terminal.enabled) return { enabled: false, reason: '终端已在服务端关闭（VIBEMOBILE_TERMINAL=off）' }
+  if (!config.terminal.enabled) return { enabled: false, reason: '终端已在服务端关闭（AIVEOS_TERMINAL=off）' }
   try {
     // Both halves: without the mirror there is no snapshot, and a terminal that
     // silently loses its screen on every reattach is worse than a hidden tab.

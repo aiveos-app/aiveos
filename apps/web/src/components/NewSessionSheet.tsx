@@ -8,7 +8,7 @@ import type {
   ProviderStatus,
   SandboxMode,
   SessionSummary,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import Field from './Field'

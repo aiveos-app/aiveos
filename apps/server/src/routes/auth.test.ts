@@ -13,7 +13,7 @@ let dir: string
 let config: Config
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'vibemobile-auth-route-'))
+  dir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-auth-route-'))
   config = {
     host: '127.0.0.1',
     port: 0,
@@ -29,7 +29,7 @@ beforeEach(() => {
     agentsDir: dir,
     installDir: dir,
     releaseDir: dir,
-    update: { enabled: false, packageName: 'vibemobile', allowHttp: false, ttlMs: 0, downloadTimeoutMs: 0 },
+    update: { enabled: false, channel: 'stable', ttlMs: 0 },
     webDist: '',
     trustProxy: false,
     terminal: { enabled: false, shell: '', idleTimeoutMs: 1_000 },

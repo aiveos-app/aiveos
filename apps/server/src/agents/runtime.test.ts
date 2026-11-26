@@ -22,7 +22,7 @@ import {
 const dirs: string[] = []
 
 function temp(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-agents-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-agents-'))
   dirs.push(dir)
   return dir
 }

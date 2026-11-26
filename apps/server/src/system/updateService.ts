@@ -2,22 +2,25 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type {
+  UpdateChannel,
   UpdateCurrentInfo,
   UpdateJob,
   UpdateReleaseInfo,
+  UpdateSelection,
   UpdateStatus,
   UpdateTargetInfo,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { build } from '../buildInfo.js'
 import type { Config } from '../config.js'
 import { FeedError, UpdateFeed, type FeedRelease } from './feed.js'
-import { deploymentInfo, type DeploymentInfo } from './manager.js'
+import { deploymentInfo, readEnvFile, type DeploymentInfo } from './manager.js'
 import {
-  isPidAlive,
+  installLocked,
   isTerminal,
   jobPath,
   logPath,
   newJob,
+  patchJob,
   readJob,
   readLogTail,
   reconcileJob,
@@ -38,10 +41,8 @@ export class UpdateError extends Error {
 }
 
 export interface UpdateService {
-  status(force?: boolean): Promise<UpdateStatus>
-  start(): Promise<UpdateJob>
-  /** Remove a finished updater PM2 app; safe to call on every startup. */
-  cleanup(): void
+  status(force?: boolean, channel?: UpdateChannel): Promise<UpdateStatus>
+  start(selection?: UpdateSelection): Promise<UpdateJob>
 }
 
 export interface UpdateServiceOptions {
@@ -54,37 +55,45 @@ export interface UpdateServiceOptions {
 export function createUpdateService(config: Config, options: UpdateServiceOptions = {}): UpdateService {
   const buildVersion = options.buildVersion ?? build.version
   const deployment = options.deployment ?? deploymentInfo(config, build)
-  const feed = options.feed ?? new UpdateFeed(config, deployment.role)
+  const feed = options.feed ?? new UpdateFeed(config)
   const pm2 = options.runPm2 ?? runPm2
   let starting = false
+
+  const installedChannel = (): UpdateChannel => {
+    const channel = readEnvFile(path.join(config.installDir, 'aiveos.env')).AIVEOS_UPDATE_CHANNEL
+    return channel === 'stable' || channel === 'latest' ? channel : config.update.channel
+  }
 
   const currentInfo = (): UpdateCurrentInfo => ({
     serverVersion: buildVersion,
     webVersion: readWebVersion(config.releaseDir),
     commit: build.commit,
     dirty: build.dirty,
+    channel: installedChannel(),
   })
 
   const updaterName = (): string | null => (deployment.pm2Name ? `${deployment.pm2Name}-updater` : null)
 
-  async function status(force = false): Promise<UpdateStatus> {
-    const stored = readJob(config.stateDir)
-    const job = reconcileJob(stored, buildVersion)
-    if (job && job !== stored) writeJob(config.stateDir, job)
+  function getJob(): UpdateJob | null {
+    return reconcileJob(readJob(config.stateDir))
+  }
 
+  async function status(force = false, selectedChannel?: UpdateChannel): Promise<UpdateStatus> {
+    const job = getJob()
     const current = currentInfo()
+    const channel = selectedChannel ?? (!job || isTerminal(job.status) ? current.channel : job.target.channel)
     let latest: UpdateReleaseInfo | null = null
     let feedError: string | null = null
     let available = false
 
-    if (deployment.supported) {
+    // Polling an active job must not wait for another network request.
+    if (deployment.supported && (!job || isTerminal(job.status))) {
       if (!feed.configured()) {
         feedError = 'update_not_configured'
       } else {
         try {
-          const release = await feed.latest(force)
-          latest = release.info
-          available = updateAvailable(deployment.role, current, release.info)
+          latest = (await feed.latest(force, channel)).info
+          available = updateAvailable(current, latest)
         } catch (error) {
           feedError = error instanceof FeedError ? error.code : 'feed_unreachable'
         }
@@ -100,6 +109,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       reason: deployment.reason,
       manualCommand: deployment.manualCommand,
       current,
+      channel,
       latest,
       updateAvailable: available,
       checking: false,
@@ -109,52 +119,64 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     }
   }
 
-  async function start(): Promise<UpdateJob> {
+  async function start(selection?: UpdateSelection): Promise<UpdateJob> {
     if (starting) throw new UpdateError('update_running', 409)
     starting = true
+    let createdJobId: string | undefined
     try {
       if (!deployment.supported) {
         throw new UpdateError(deployment.reason === 'update_via_hub' ? 'update_via_hub' : 'update_not_supported', 409)
       }
-      const previous = reconcileJob(readJob(config.stateDir), buildVersion)
+      const previous = getJob()
       if (previous && !isTerminal(previous.status)) throw new UpdateError('update_running', 409)
       if (!feed.configured()) throw new UpdateError('update_not_configured', 503)
+      const current = currentInfo()
+      const channel = selection?.channel ?? current.channel
 
       let release: FeedRelease
       try {
-        release = await feed.latest(true)
+        release = await feed.latest(true, channel)
       } catch (error) {
         const code = error instanceof FeedError ? error.code : 'feed_unreachable'
         if (code === 'feed_dirty') throw new UpdateError('update_dirty_release', 409)
         throw new UpdateError('feed_unavailable', 503)
       }
-
-      const current = currentInfo()
-      if (!updateAvailable(deployment.role, current, release.info)) {
-        throw new UpdateError('update_not_available', 409)
+      if (selection && (selection.commit !== release.info.commit || selection.tag !== release.info.tag)) {
+        throw new UpdateError('update_target_changed', 409)
       }
-      const name = updaterName()
-      if (!name) throw new UpdateError('update_not_supported', 409)
+      if (!updateAvailable(current, release.info)) throw new UpdateError('update_not_available', 409)
 
-      const script = path.join(config.releaseDir, 'deploy', 'self-update.mjs')
-      if (!fs.existsSync(script)) throw new UpdateError('update_not_supported', 409)
+      const name = updaterName()
+      const script = config.update.managerPath
+      if (!name || !script || !fs.existsSync(script)) throw new UpdateError('update_not_supported', 409)
+
+      // A CLI update may have acquired the installation during the feed check.
+      const active = getJob()
+      if (installLocked(config.installDir) || (active && !isTerminal(active.status))) {
+        throw new UpdateError('update_running', 409)
+      }
 
       const id = crypto.randomUUID()
       const target: UpdateTargetInfo = {
         serverVersion: release.info.serverVersion,
         webVersion: release.info.webVersion,
         commit: release.info.commit,
+        channel,
+        tag: release.info.tag,
         file: release.info.artifact.file,
         sha256: release.info.artifact.sha256,
         bytes: release.info.artifact.bytes,
       }
       const job = newJob({ id, scope: deployment.scope, role: deployment.role, target, current })
+      // Record the job before launching the manager so the UI can track it.
       writeJob(config.stateDir, job)
+      createdJobId = id
 
       const requestFile = requestPath(config.stateDir)
       writeJsonAtomic(requestFile, {
-        format: 1,
+        format: 2,
         id,
+        channel,
         installDir: config.installDir,
         stateDir: config.stateDir,
         jobFile: jobPath(config.stateDir),
@@ -162,13 +184,6 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
         role: deployment.role,
         pm2Name: deployment.pm2Name,
         updaterName: name,
-        artifact: {
-          url: release.url,
-          file: release.info.artifact.file,
-          sha256: release.info.artifact.sha256,
-          bytes: release.info.artifact.bytes,
-        },
-        downloadTimeoutMs: config.update.downloadTimeoutMs,
         target,
         current,
       })
@@ -183,29 +198,27 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
         '--interpreter',
         process.execPath,
         '--',
+        'update',
+        `--target=${config.installDir}`,
         `--request-file=${requestFile}`,
       ])
-      if (result.code !== 0) {
-        throw new UpdateError('update_start_failed', 500)
-      }
+      if (result.code !== 0) throw new UpdateError('update_start_failed', 500)
       return job
     } catch (error) {
-      if (error instanceof UpdateError) {
-        // Nothing consumed the request if PM2 never started the worker.
-        try {
-          fs.rmSync(requestPath(config.stateDir), { force: true })
-        } catch {
-          // Best effort.
-        }
+      // A rejected request, including a duplicate click, has no right to
+      // change a job belonging to another request.
+      if (createdJobId) {
         const job = readJob(config.stateDir)
-        if (job && !isTerminal(job.status)) {
-          writeJob(config.stateDir, {
-            ...job,
+        if (job?.id === createdJobId && job.status === 'queued') {
+          try {
+            fs.rmSync(requestPath(config.stateDir), { force: true })
+          } catch {
+            // The manager might already have consumed it.
+          }
+          patchJob(config.stateDir, createdJobId, {
             status: 'failed',
             phase: 'failed',
-            error: error.code,
-            updatedAt: Date.now(),
-            finishedAt: Date.now(),
+            error: error instanceof UpdateError ? error.code : 'update_start_failed',
           })
         }
       }
@@ -215,24 +228,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     }
   }
 
-  function cleanup(): void {
-    // The Hub's default runner inherits the Hub's PM2 name; deleting
-    // `<hub>-updater` from this child would kill the Hub's worker.
-    if (deployment.sharedInstall) return
-    const name = updaterName()
-    if (!name) return
-    const job = readJob(config.stateDir)
-    const finished = !job || isTerminal(job.status) || !job.workerPid || !isPidAlive(job.workerPid)
-    if (!finished) return
-    const timer = setTimeout(() => {
-      void pm2(['delete', name])
-        .then(() => pm2(['save']))
-        .catch(() => undefined)
-    }, 15_000)
-    timer.unref()
-  }
-
-  return { status, start, cleanup }
+  return { status, start }
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {

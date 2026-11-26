@@ -25,7 +25,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AgentEvent } from '@vibemobile/protocol'
+import type { AgentEvent } from '@aiveos/protocol'
 import { CodexProvider } from '../src/codex/CodexProvider.js'
 import { ImageStore } from '../src/images/store.js'
 
@@ -35,7 +35,7 @@ const ROOT = path.resolve(__dirname, '../../..')
 // A 1x1 PNG. Small, but real bytes with a real hash.
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
-// A scratch state dir, so the run never touches `.vibemobile/` — and so the
+// A scratch state dir, so the run never touches `.aiveos/` — and so the
 // store under test is the only thing in it.
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vm-smoke-image-'))
 

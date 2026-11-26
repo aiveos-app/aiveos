@@ -22,7 +22,7 @@ import type {
   TranscriptTurn,
   ApprovalPolicy,
   SandboxMode,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { AppServerClient, type ServerRequestContext } from './AppServerClient.js'
 import { AppServerSupervisor } from './supervisor.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
@@ -1086,7 +1086,7 @@ export class CodexProvider extends EventEmitter {
     if (!known.includes(ctx.method)) {
       // Unhandled requests must be refused explicitly — dropping them would
       // hang the turn until the server-side timeout.
-      ctx.fail(-32601, `vibemobile does not implement ${ctx.method}`)
+      ctx.fail(-32601, `aiveos does not implement ${ctx.method}`)
       return
     }
 

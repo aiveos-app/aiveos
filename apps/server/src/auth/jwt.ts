@@ -12,7 +12,7 @@ export interface SessionClaims {
   exp: number
 }
 
-export const COOKIE_NAME = 'vibemobile_session'
+export const COOKIE_NAME = 'aiveos_session'
 
 export function signSession(config: Config): { token: string; expiresAt: number } {
   const expiresAt = Date.now() + config.sessionTtlMs
@@ -42,8 +42,8 @@ export function cookieOptions(config: Config, maxAgeMs: number) {
     // navigation to the app. The app is same-origin behind one port.
     sameSite: 'lax' as const,
     // No TLS on a LAN deployment; `secure` would silently break login there.
-    // Set VIBEMOBILE_SECURE_COOKIE=1 when terminating TLS in front.
-    secure: process.env.VIBEMOBILE_SECURE_COOKIE === '1',
+    // Set AIVEOS_SECURE_COOKIE=1 when terminating TLS in front.
+    secure: process.env.AIVEOS_SECURE_COOKIE === '1',
     path: '/',
     maxAge: Math.floor(maxAgeMs / 1000),
   }

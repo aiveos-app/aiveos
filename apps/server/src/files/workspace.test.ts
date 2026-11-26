@@ -13,7 +13,7 @@ afterEach(async () => {
 })
 
 async function fixture(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vibemobile-workspace-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aiveos-workspace-'))
   temporaryDirectories.push(root)
   await fs.mkdir(path.join(root, 'project', 'src'), { recursive: true })
   await fs.writeFile(path.join(root, 'project', 'file.txt'), 'content')

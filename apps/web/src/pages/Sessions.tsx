@@ -21,7 +21,7 @@ import type {
   ProviderStatus,
   SandboxMode,
   SessionSummary,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { api, ApiError } from '../lib/api'
 import { cachedSessionList, clearSessionLists, loadSessionList, withSessionStatus } from '../lib/sessionLists'
 import { getProviderSnapshot, readProviderSnapshot } from '../lib/providerSnapshot'
@@ -46,7 +46,7 @@ const FILTER_ICON: Record<ProviderFilter, { icon: LucideIcon; tone: string }> = 
   antigravity: { icon: Orbit, tone: 'text-emerald-400' },
 }
 
-const FILTER_STORAGE_KEY = 'vibemobile.sessionProviderFilter'
+const FILTER_STORAGE_KEY = 'aiveos.sessionProviderFilter'
 
 // Read at module scope, not in an effect, so the first paint already shows the
 // remembered filter. Reading it after mount would render "全部" and then swap

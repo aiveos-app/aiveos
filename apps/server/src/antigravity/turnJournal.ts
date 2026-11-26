@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-/** VibeMobile-owned record of prompts whose native termination is unconfirmed. */
+/** AiveOS-owned record of prompts whose native termination is unconfirmed. */
 export class AgyTurnJournal {
   #ids: Set<string> | undefined
 

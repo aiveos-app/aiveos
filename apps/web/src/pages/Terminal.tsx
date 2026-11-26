@@ -29,7 +29,7 @@ type Status = 'connecting' | 'open' | 'exited' | 'error'
  * phone and a laptop is a different feature, and the resize fight between two
  * viewers of different widths is not worth it.
  */
-const ID_KEY = runnerStorageKey('vibemobile.terminalId')
+const ID_KEY = runnerStorageKey('aiveos.terminalId')
 
 /** Reconnect attempts before giving up and showing the retry screen. */
 const MAX_ATTEMPTS = 5
@@ -64,7 +64,7 @@ export default function TerminalPage({
   visible = true,
   onStatusChange,
 }: TerminalPageProps = {}) {
-  const storageKey = terminalKey ? runnerStorageKey(`vibemobile.terminalId.${terminalKey}`) : ID_KEY
+  const storageKey = terminalKey ? runnerStorageKey(`aiveos.terminalId.${terminalKey}`) : ID_KEY
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
   const containerRef = useRef<HTMLDivElement>(null)

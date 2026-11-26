@@ -21,7 +21,7 @@ import type {
   SandboxMode,
   SessionSummary,
   Transcript,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 
 export interface ProviderProbe {
   id: string

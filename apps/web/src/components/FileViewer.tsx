@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { FileWarning, LoaderCircle, X } from 'lucide-react'
-import type { FileContent } from '@vibemobile/protocol'
+import type { FileContent } from '@aiveos/protocol'
 import { shortPath } from '../lib/format'
 import type { FileRef } from '../lib/fileLink'
 import FileBody, { SourcePreviewToggle, isRenderable } from './FileBody'

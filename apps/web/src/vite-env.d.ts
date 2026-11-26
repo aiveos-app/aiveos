@@ -8,6 +8,6 @@
  * 标识符会原样留在代码里（实测），于是开发模式会显示一个假的 "unknown"。
  */
 declare module 'virtual:build-info' {
-  import type { BuildInfo } from '@vibemobile/protocol'
+  import type { BuildInfo } from '@aiveos/protocol'
   export const BUILD: BuildInfo
 }

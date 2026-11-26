@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentEvent } from '@vibemobile/protocol'
+import type { AgentEvent } from '@aiveos/protocol'
 import { OpencodeEventMapper } from './mapEvents.js'
 import { FORM_REQUEST_PREFIX, PERMISSION_REQUEST_PREFIX } from './permission.js'
 import type { OpencodeEventFrame, OpencodeInboxUser } from './types.js'

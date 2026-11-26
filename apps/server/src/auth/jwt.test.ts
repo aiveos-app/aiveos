@@ -19,7 +19,7 @@ function config(sessionVersion: number): Config {
     agentsDir: '',
     installDir: '',
     releaseDir: '',
-    update: { enabled: false, packageName: 'vibemobile', allowHttp: false, ttlMs: 0, downloadTimeoutMs: 0 },
+    update: { enabled: false, channel: 'stable', ttlMs: 0 },
     webDist: '',
     trustProxy: false,
     terminal: { enabled: false, shell: '', idleTimeoutMs: 1_000 },

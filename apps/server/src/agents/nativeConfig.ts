@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { applyEdits, modify, parse as parseJson, type ParseError } from 'jsonc-parser'
 import { parseTOML, getStaticTOMLValue } from 'toml-eslint-parser'
-import type { AgentProfileRequest, AgentRuntimeId, NativeAgentProfile, NativeAgentProvider } from '@vibemobile/protocol'
+import type { AgentProfileRequest, AgentRuntimeId, NativeAgentProfile, NativeAgentProvider } from '@aiveos/protocol'
 import { AgentProfileError, cleanProfile } from './profiles.js'
 import { editTomlValue } from './nativeToml.js'
 

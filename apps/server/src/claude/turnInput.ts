@@ -1,5 +1,5 @@
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { AgentInput } from '@vibemobile/protocol'
+import type { AgentInput } from '@aiveos/protocol'
 
 export class TurnInput {
   #queue: SDKUserMessage[] = []

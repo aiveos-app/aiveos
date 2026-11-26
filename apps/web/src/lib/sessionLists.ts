@@ -1,4 +1,4 @@
-import type { SessionStatus, SessionSummary } from '@vibemobile/protocol'
+import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { api } from './api'
 
 type SessionQuery = NonNullable<Parameters<typeof api.sessions>[0]>

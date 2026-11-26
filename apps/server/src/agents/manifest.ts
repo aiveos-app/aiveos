@@ -1,4 +1,4 @@
-import type { AgentRuntimeId } from '@vibemobile/protocol'
+import type { AgentRuntimeId } from '@aiveos/protocol'
 
 export interface AgentRuntimeSpec {
   displayName: string

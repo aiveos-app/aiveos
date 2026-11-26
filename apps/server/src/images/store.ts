@@ -10,7 +10,7 @@
  *
  * The bytes therefore already exist on disk, twice over, in files that are NOT
  * ours to touch. So this store only ever READS from the agents' files and writes
- * to its own directory: `.vibemobile/images/`. Nothing here ever writes to
+ * to its own directory: `.aiveos/images/`. Nothing here ever writes to
  * `~/.codex` or `~/.claude`.
  *
  * ── Why content-addressed ───────────────────────────────────────────────────
@@ -49,7 +49,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { AgentInput } from '@vibemobile/protocol'
+import type { AgentInput } from '@aiveos/protocol'
 
 /** Extension (and therefore the token's suffix) for each mime we accept. */
 const EXTENSIONS: Record<string, { ext: string; mime: string }> = {
@@ -186,7 +186,7 @@ export class ImageStore {
    * Resolve a token to a file on disk.
    *
    * The token is validated as a whole before any path is built, so a request
-   * for `../../.vibemobile/state.json` fails the pattern and never reaches the
+   * for `../../.aiveos/state.json` fails the pattern and never reaches the
    * filesystem. Nothing that came from a client is ever joined onto a path.
    */
   get(id: string): { path: string; mime: string } | null {

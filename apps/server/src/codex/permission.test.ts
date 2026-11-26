@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ApprovalPolicy, SandboxMode } from '@vibemobile/protocol'
+import type { ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
 import {
   APPROVAL_POLICIES,
   SANDBOXES,

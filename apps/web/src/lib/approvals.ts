@@ -1,4 +1,4 @@
-import type { ApprovalRequest, ServerMessage } from '@vibemobile/protocol'
+import type { ApprovalRequest, ServerMessage } from '@aiveos/protocol'
 import { create } from 'zustand'
 
 /** Pending decisions belong to the runner connection and can arrive before Chat mounts. */

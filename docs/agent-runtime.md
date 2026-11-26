@@ -18,7 +18,7 @@
     current -> 2.3.0
 ```
 
-`stateDir` 默认 `.vibemobile/`；`VIBEMOBILE_AGENTS_DIR` 可整体覆盖。目录随 `stateDir` 持久化（Docker 下是 `vibemobile-data` 卷）。
+`stateDir` 默认 `.aiveos/`；`AIVEOS_AGENTS_DIR` 可整体覆盖。目录随 `stateDir` 持久化（Docker 下是 `aiveos-data` 卷）。
 
 ## 升级
 

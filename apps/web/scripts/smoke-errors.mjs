@@ -8,9 +8,9 @@ import { spawn } from 'node:child_process'
 import { WebSocket, WebSocketServer } from 'ws'
 
 const dist = path.resolve(process.argv[2] ?? 'apps/web/dist')
-const out = path.resolve(process.argv[3] ?? '.vibemobile/error-smoke')
+const out = path.resolve(process.argv[3] ?? '.aiveos/error-smoke')
 fs.mkdirSync(out, { recursive: true })
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'vibemobile-error-smoke-'))
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-error-smoke-'))
 const browserPath = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',

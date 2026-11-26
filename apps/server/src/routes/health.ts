@@ -1,11 +1,18 @@
 import type { FastifyInstance } from 'fastify'
-import type { HealthResponse } from '@vibemobile/protocol'
+import type { HealthResponse } from '@aiveos/protocol'
 import { build, buildOnDisk } from '../buildInfo.js'
 import type { Config } from '../config.js'
 import { registry } from '../providers/registry.js'
 import { terminalAvailability } from '../ws/terminal.js'
+import { runnerConnected } from '../distributed/runnerHealth.js'
 
 export function registerHealthRoutes(app: FastifyInstance, config: Config): void {
+  if (process.env.AIVEOS_RUNNER_SERVICE_TOKEN) {
+    app.get('/api/manager-health', async (_req, reply) => {
+      reply.header('cache-control', 'no-store')
+      return { ok: true, build, runnerConnected: runnerConnected() }
+    })
+  }
   // Unauthenticated on purpose: it exposes no secrets and makes "is the
   // server up?" answerable from a phone browser.
   app.get(

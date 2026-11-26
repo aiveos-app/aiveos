@@ -1,6 +1,6 @@
 # 多 Runner（Hub / Runner）
 
-VibeMobile 可以把「浏览器入口」和「真正执行代理的机器」分开：一台机器运行
+AiveOS 可以把「浏览器入口」和「真正执行代理的机器」分开：一台机器运行
 Hub，其他机器运行 runner 并主动连接 Hub。runner 不需要公网 IP，也不需要开放
 入站端口。原有的单机 `npm start` 继续可用。
 
@@ -60,8 +60,8 @@ npm run dev:hub
 npm run dev:runner
 ```
 
-Hub 使用已构建的前端。若使用 Vite，设置 `VIBEMOBILE_BACKEND=http://127.0.0.1:5900`，
-并给 Hub 设置对应 Vite 地址的 `VIBEMOBILE_PUBLIC_ORIGIN`。
+Hub 使用已构建的前端。若使用 Vite，设置 `AIVEOS_BACKEND=http://127.0.0.1:5900`，
+并给 Hub 设置对应 Vite 地址的 `AIVEOS_PUBLIC_ORIGIN`。
 
 开发真实 Agent 时，使用独立的 `CODEX_HOME`、`CLAUDE_CONFIG_DIR` 和工作区，防止
 与既有服务打开同一个 Agent 会话。
@@ -73,7 +73,7 @@ Hub 使用已构建的前端。若使用 Vite，设置 `VIBEMOBILE_BACKEND=http:
 关闭面板后令牌无法再次查看，丢失时在列表里「刷新令牌」重新生成（旧令牌立即失效、
 在线连接会断开）。删除执行机同样立即吊销令牌并断开连接。
 
-名单由 Hub 写入它的状态目录（未设置 `VIBEMOBILE_RUNNERS_FILE` 时是
+名单由 Hub 写入它的状态目录（未设置 `AIVEOS_RUNNERS_FILE` 时是
 `<stateDir>/runners.json`，Docker 下也就是 `hub-data` 卷），改动即时生效，不需要
 重启。**不要同时用命令行改同一个文件**：Hub 是唯一写入者，外部修改要等重启才可见，
 而且下一次页面操作会按内存里的名单重写文件。
@@ -85,16 +85,16 @@ node scripts/create-runner.mjs --id=runner-b --name=机器B --file=/path/to/runn
 ```
 
 明文 token 只输出一次，文件里只有 SHA-256。用这种方式新增/删除后需要重启 Hub。
-如果 `VIBEMOBILE_RUNNERS_FILE` 指向宿主挂载文件，该文件必须**可写**，否则页面上的
+如果 `AIVEOS_RUNNERS_FILE` 指向宿主挂载文件，该文件必须**可写**，否则页面上的
 创建/刷新/删除会返回 `runner_store_unwritable`。
 
 runner 机器上构建相同版本，设置：
 
 ```bash
-export VIBEMOBILE_HUB_URL="wss://vibe.example.com"
-export VIBEMOBILE_RUNNER_ID="runner-b"
-export VIBEMOBILE_RUNNER_TOKEN="<生成的独立 token>"
-export VIBEMOBILE_ROOTS="/srv/projects"
+export AIVEOS_HUB_URL="wss://vibe.example.com"
+export AIVEOS_RUNNER_ID="runner-b"
+export AIVEOS_RUNNER_TOKEN="<生成的独立 token>"
+export AIVEOS_ROOTS="/srv/projects"
 npm run start:runner
 ```
 
@@ -104,37 +104,37 @@ npm run start:runner
 本机执行服务另有随机私有 token，只有 bridge 持有；Hub 登录 Cookie、runner
 长期 token 都不会转发到该服务。
 
-局域网直接访问时，Hub 设置 `VIBEMOBILE_PUBLIC_ORIGIN=http://<hub-lan-ip>:5900`、
-`VIBEMOBILE_SECURE_COOKIE=0`。Docker Hub 额外设置 `HUB_BIND=0.0.0.0`。
+局域网直接访问时，Hub 设置 `AIVEOS_PUBLIC_ORIGIN=http://<hub-lan-ip>:5900`、
+`AIVEOS_SECURE_COOKIE=0`。Docker Hub 额外设置 `HUB_BIND=0.0.0.0`。
 
 ## 配置
 
 | 变量 | 默认 / 说明 |
 |---|---|
 | `PORT` | Hub 5900 |
-| `VIBEMOBILE_RUNNER_MAX_BODY_MB` | Hub 和 runner 单次转发的数据上限，默认 15 MiB，可设为 1–100 的整数 |
-| `VIBEMOBILE_RUNNER_PORT` | runner 私有 HTTP 5901 |
+| `AIVEOS_RUNNER_MAX_BODY_MB` | Hub 和 runner 单次转发的数据上限，默认 15 MiB，可设为 1–100 的整数 |
+| `AIVEOS_RUNNER_PORT` | runner 私有 HTTP 5901 |
 | `CODEX_PORT` | runner Codex 6900；分布式入口忽略外部 `CODEX_WS_URL` |
 | `OPENCODE_PORT` | runner OpenCode 6920；attach 模式仍可用 `OPENCODE_ATTACH_URL` |
-| `VIBEMOBILE_STATE_DIR` | Hub `.multi-runner/hub`；独立 runner `.multi-runner/runners/<id>` |
-| `VIBEMOBILE_DEFAULT_RUNNER_STATE_DIR` | Hub 托管默认 runner 的状态路径 |
-| `VIBEMOBILE_DEFAULT_RUNNER` | 默认启用；`off` 表示只运行 Hub |
-| `VIBEMOBILE_DEFAULT_RUNNER_ID` / `_NAME` | `local` / 本机 |
-| `VIBEMOBILE_RUNNERS_FILE` | 远程名单 JSON 文件 |
-| `VIBEMOBILE_HUB_URL` | runner 连接地址，`ws://` 或 `wss://` |
-| `VIBEMOBILE_PUBLIC_ORIGIN` | 浏览器入口源；逗号分隔的允许列表，不带尾部 `/` |
-| `VIBEMOBILE_SECURE_COOKIE` | HTTPS 部署设 `1` |
-| `VIBEMOBILE_HOST` | Hub 默认 `0.0.0.0`；runner 始终回环监听 |
-| `VIBEMOBILE_HUB_TLS` | `off`（默认）或 `on` |
-| `VIBEMOBILE_HUB_TLS_CERT_FILE` / `_KEY_FILE` | Hub 原生 TLS 的证书链和私钥 |
-| `VIBEMOBILE_HUB_CA_FILE` | runner 仅信任指定 PEM CA |
-| `VIBEMOBILE_DEFAULT_RUNNER_HUB_URL` | 默认 runner 使用的地址，协议必须匹配 Hub TLS 模式 |
+| `AIVEOS_STATE_DIR` | Hub `.multi-runner/hub`；独立 runner `.multi-runner/runners/<id>` |
+| `AIVEOS_DEFAULT_RUNNER_STATE_DIR` | Hub 托管默认 runner 的状态路径 |
+| `AIVEOS_DEFAULT_RUNNER` | 默认启用；`off` 表示只运行 Hub |
+| `AIVEOS_DEFAULT_RUNNER_ID` / `_NAME` | `local` / 本机 |
+| `AIVEOS_RUNNERS_FILE` | 远程名单 JSON 文件 |
+| `AIVEOS_HUB_URL` | runner 连接地址，`ws://` 或 `wss://` |
+| `AIVEOS_PUBLIC_ORIGIN` | 浏览器入口源；逗号分隔的允许列表，不带尾部 `/` |
+| `AIVEOS_SECURE_COOKIE` | HTTPS 部署设 `1` |
+| `AIVEOS_HOST` | Hub 默认 `0.0.0.0`；runner 始终回环监听 |
+| `AIVEOS_HUB_TLS` | `off`（默认）或 `on` |
+| `AIVEOS_HUB_TLS_CERT_FILE` / `_KEY_FILE` | Hub 原生 TLS 的证书链和私钥 |
+| `AIVEOS_HUB_CA_FILE` | runner 仅信任指定 PEM CA |
+| `AIVEOS_DEFAULT_RUNNER_HUB_URL` | 默认 runner 使用的地址，协议必须匹配 Hub TLS 模式 |
 
 同一机器运行多个 runner 时，HTTP 端口、Codex 端口、状态目录和必要的 Agent
 配置目录都要分别设置。runner 私有端口会拒绝 3000/8788，避免接入已有的单机
 服务。
 
-自定义传输上限时，Hub 和独立 runner 使用相同值。PM2 部署在各自安装目录的 `vibemobile.env` 中设置，
+自定义传输上限时，Hub 和独立 runner 使用相同值。PM2 部署在各自安装目录的 `aiveos.env` 中设置，
 再用各自的 `ecosystem.config.cjs` 重新加载配置；Docker Compose 部署在 `.env` 中设置后重新创建容器。
 Hub 管理的本机 runner 会继承 Hub 的值。该设置在进程启动时读取。
 
@@ -144,7 +144,7 @@ Hub 管理的本机 runner 会继承 Hub 的值。该设置在进程启动时读
 Nginx 证书。完整配置见 [hub-tls.md](hub-tls.md)。
 
 - **Hub**：`docker compose -f docker-compose.hub.yml up -d --build`。设置
-  `VIBEMOBILE_PIN`；默认仅发布宿主机回环 5900，前面使用 Caddy 或 nginx。
+  `AIVEOS_PIN`；默认仅发布宿主机回环 5900，前面使用 Caddy 或 nginx。
   示例见 [Caddyfile.multi-runner.example](Caddyfile.multi-runner.example)、
   [nginx.example.conf](nginx.example.conf)（含 X-Forwarded-For
   覆盖、登录限流与安全响应头）。
@@ -153,7 +153,7 @@ Nginx 证书。完整配置见 [hub-tls.md](hub-tls.md)。
 - **Windows 远程 runner**：运行 `scripts\windows\install-runner-service.bat`，用
   NSSM 注册成 Windows 服务 —— 没有命令行窗口、开机自启、崩溃自动拉起。脚本会
   依次询问 Hub 地址、runner ID 和 token（token 输入不回显）。卸载用
-  `nssm remove VibeMobileRunner confirm` 或 services.msc。
+  `nssm remove AiveOSRunner confirm` 或 services.msc。
 - 给容器中的默认 / 远程 runner 挂载各自的 Agent 配置目录，确保 CLI 已登录。
 - Docker Hub 加远程名单：默认无需配置，设置页写入 `hub-data` 卷里的
   `<stateDir>/runners.json`。要在宿主机保留副本时，先创建
@@ -164,12 +164,12 @@ Nginx 证书。完整配置见 [hub-tls.md](hub-tls.md)。
   `node apps/server/dist/distributed/runner.js`，使用对应账户运行，保证工作区和
   Agent 凭据可读。
 - HTTPS 入口只转发到 Hub，不直接开放 runner 端口；反代要允许 WebSocket。
-  默认不信任转发 IP 头；开启 `VIBEMOBILE_TRUST_PROXY` 时必须限制 Hub 只能由
+  默认不信任转发 IP 头；开启 `AIVEOS_TRUST_PROXY` 时必须限制 Hub 只能由
   可信反代访问。
 
 ## 传输约束
 
-- 协议版本 `vibemobile-runner-v1`。
+- 协议版本 `aiveos-runner-v1`。
 - 每 runner 最多 64 个并发 HTTP 和 64 个 WS。
 - HTTP 请求和响应默认各限 15 MiB；通道帧上限计入 Base64 编码和封包空间，发送缓冲上限为两帧。
 - HTTP 120 秒超时；只转发执行 API 和 `/ws`、`/ws/terminal`，不会转发任意地址、

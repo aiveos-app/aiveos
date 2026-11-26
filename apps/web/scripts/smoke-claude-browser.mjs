@@ -33,8 +33,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { WebSocket } from 'ws'
 
-const BASE = process.env.VIBEMOBILE_URL ?? 'http://127.0.0.1:3000'
-const PIN = process.env.VIBEMOBILE_PIN ?? process.argv[2]
+const BASE = process.env.AIVEOS_URL ?? 'http://127.0.0.1:3000'
+const PIN = process.env.AIVEOS_PIN ?? process.argv[2]
 const HEADED = process.argv.includes('--headed')
 if (!PIN || PIN.startsWith('--')) {
   console.error('usage: node scripts/smoke-claude-browser.mjs <PIN> [--headed]')
@@ -42,9 +42,9 @@ if (!PIN || PIN.startsWith('--')) {
 }
 
 /** Where the approval turn is told to write. Deleted at the end. */
-const PROBE = path.resolve('vibemobile-reload-probe.txt')
+const PROBE = path.resolve('aiveos-reload-probe.txt')
 /** Where the 完全访问 turn is told to write. Deleted at the end. */
-const OPEN_PROBE = path.resolve('vibemobile-full-access-probe.txt')
+const OPEN_PROBE = path.resolve('aiveos-full-access-probe.txt')
 
 const CANDIDATES = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -59,7 +59,7 @@ if (!browserPath) {
 }
 
 const PORT = 9334
-const profile = mkdtempSync(path.join(tmpdir(), 'vibemobile-claude-smoke-'))
+const profile = mkdtempSync(path.join(tmpdir(), 'aiveos-claude-smoke-'))
 
 const browser = spawn(
   browserPath,
@@ -428,7 +428,7 @@ try {
   console.log('\n=== 3. pending approval survives a reload ===')
   await waitFor(SEND_BUTTON, 'an idle composer', 60_000)
 
-  await evaluate(typeInto(`在目录 ${summary.cwd} 下创建文件 vibemobile-reload-probe.txt，内容只有一行 hello`))
+  await evaluate(typeInto(`在目录 ${summary.cwd} 下创建文件 aiveos-reload-probe.txt，内容只有一行 hello`))
   await new Promise((r) => setTimeout(r, 250))
   await evaluate(`document.querySelector('button[aria-label="发送"]')?.click()`)
 
@@ -660,9 +660,7 @@ try {
     const stillOpen = await evaluate(`document.querySelectorAll('[role="option"]').length`)
     check('and the menu closes without changing the selection', stillOpen === 0, `${stillOpen} options left open`)
 
-    await evaluate(
-      typeInto(`在目录 ${summary.cwd ?? ''} 下创建文件 vibemobile-full-access-probe.txt，内容只有一行 open`),
-    )
+    await evaluate(typeInto(`在目录 ${summary.cwd ?? ''} 下创建文件 aiveos-full-access-probe.txt，内容只有一行 open`))
     await new Promise((r) => setTimeout(r, 250))
     await evaluate(`document.querySelector('button[aria-label="发送"]')?.click()`)
 

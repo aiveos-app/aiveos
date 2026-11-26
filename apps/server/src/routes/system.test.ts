@@ -9,14 +9,14 @@ import { registerSystemRoutes } from './system.js'
 const dirs: string[] = []
 
 function tempConfig(): Config {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-system-route-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-system-route-'))
   dirs.push(dir)
   return {
     authDisabled: true,
     stateDir: dir,
     installDir: dir,
     releaseDir: dir,
-    update: { enabled: false, packageName: 'vibemobile', allowHttp: false, ttlMs: 0, downloadTimeoutMs: 0 },
+    update: { enabled: false, channel: 'stable', ttlMs: 0 },
   } as unknown as Config
 }
 

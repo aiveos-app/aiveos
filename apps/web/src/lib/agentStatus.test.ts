@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentRuntimeStatus, ProviderStatus } from '@vibemobile/protocol'
+import type { AgentRuntimeStatus, ProviderStatus } from '@aiveos/protocol'
 import { agentStatus } from './agentStatus'
 
 const missing: AgentRuntimeStatus = {

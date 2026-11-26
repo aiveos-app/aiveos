@@ -11,7 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
-import type { FileEntry } from '@vibemobile/protocol'
+import type { FileEntry } from '@aiveos/protocol'
 import { api } from '../../lib/api'
 import { filePathKey as pathKey } from '../../lib/fileLink'
 import FileActions from '../FileActions'

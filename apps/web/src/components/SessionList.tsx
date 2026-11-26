@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import type { SessionSummary } from '@vibemobile/protocol'
+import type { SessionSummary } from '@aiveos/protocol'
 import SessionRow from './SessionRow'
 
 export default memo(function SessionList({

@@ -17,7 +17,7 @@ import {
 const dirs: string[] = []
 
 function temp(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-opencode-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-opencode-'))
   dirs.push(dir)
   return dir
 }

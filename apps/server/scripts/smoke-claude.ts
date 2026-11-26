@@ -241,7 +241,7 @@ async function main() {
   // command and runs without ever consulting canUseTool, which produced a
   // false negative the first time this test was run.
   queue.push(
-    'Create a file named vibemobile-approval-probe.txt in the current directory containing exactly the text hello. Then tell me you are done.',
+    'Create a file named aiveos-approval-probe.txt in the current directory containing exactly the text hello. Then tell me you are done.',
   )
   const gotApproval = await waitForResults(() => approvals.length > before, 90_000)
 

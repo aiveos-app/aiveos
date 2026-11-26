@@ -4,7 +4,7 @@ import path from 'node:path'
 import cookie from '@fastify/cookie'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentProfilesResponse } from '@vibemobile/protocol'
+import type { AgentProfilesResponse } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { AgentProfileStore } from '../agents/profiles.js'
 import { registerAgentProfileRoutes } from './agentProfiles.js'
@@ -14,7 +14,7 @@ const dirs: string[] = []
 const apps: FastifyInstance[] = []
 
 async function build(authDisabled = true) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-profile-route-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-profile-route-'))
   dirs.push(dir)
   const app = Fastify()
   apps.push(app)

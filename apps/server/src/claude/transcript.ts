@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import type { AgentItem, TranscriptTurn } from '@vibemobile/protocol'
+import type { AgentItem, TranscriptTurn } from '@aiveos/protocol'
 import { MAX_PER_MESSAGE, type ImageStore } from '../images/store.js'
 import { applyToolResult, mapToolItem, toolResultText } from './mapUtils.js'
 import { retryDetails } from './retry.js'

@@ -1,4 +1,4 @@
-import type { AgentRuntimeStatus, ProviderStatus } from '@vibemobile/protocol'
+import type { AgentRuntimeStatus, ProviderStatus } from '@aiveos/protocol'
 
 export function agentStatus(
   agent: AgentRuntimeStatus | undefined,

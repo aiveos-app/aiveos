@@ -5,7 +5,7 @@ import { codexNativeModelProvider } from './codexNativeProvider.js'
 export type AgentConnection = () => StoredAgentProfile | undefined
 
 /** Stable provider id used for models supplied by a managed OpenCode profile. */
-export const OPENCODE_PROFILE_PROVIDER = 'vibemobile'
+export const OPENCODE_PROFILE_PROVIDER = 'aiveos'
 
 /** Profile fields historically stored a bare model id; accept API composite ids too. */
 export function opencodeProfileModelId(value?: string): string | undefined {
@@ -40,8 +40,8 @@ export function codexProfileLaunch(
       requires_openai_auth: false,
     }
     if (profile.apiKey) {
-      definition.env_key = 'VIBEMOBILE_CODEX_API_KEY'
-      env.VIBEMOBILE_CODEX_API_KEY = profile.apiKey
+      definition.env_key = 'AIVEOS_CODEX_API_KEY'
+      env.AIVEOS_CODEX_API_KEY = profile.apiKey
     }
     // Codex splits dotted -c paths literally, including quotes. An inline
     // TOML table preserves the exact provider key, including dots and casing.
@@ -86,7 +86,7 @@ export function opencodeProfileEnv(profile?: StoredAgentProfile, nativeContent?:
     ...native,
     provider: {
       ...native.provider,
-      vibemobile: {
+      aiveos: {
         name: profile.name,
         npm: '@ai-sdk/openai-compatible',
         options: { baseURL: profile.baseUrl, apiKey: profile.apiKey },

@@ -1,4 +1,4 @@
-import type { AgentItem } from '@vibemobile/protocol'
+import type { AgentItem } from '@aiveos/protocol'
 
 /** SDK stream-json uses api_retry/snake_case; persisted JSONL uses api_error/camelCase. */
 export function retryDetails(msg: any): Extract<AgentItem, { kind: 'retry' }>['attempts'][number] | null {

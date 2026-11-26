@@ -10,14 +10,14 @@ export interface HubHttpsOptions {
 }
 
 export function loadHubTls(env: Environment = process.env): HubHttpsOptions | undefined {
-  const mode = env.VIBEMOBILE_HUB_TLS?.trim() || 'off'
+  const mode = env.AIVEOS_HUB_TLS?.trim() || 'off'
   if (mode === 'off') return undefined
-  if (mode !== 'on') throw new Error('VIBEMOBILE_HUB_TLS must be on or off')
-  if (!env.VIBEMOBILE_HUB_TLS_CERT_FILE || !env.VIBEMOBILE_HUB_TLS_KEY_FILE)
-    throw new Error('native Hub TLS requires VIBEMOBILE_HUB_TLS_CERT_FILE and VIBEMOBILE_HUB_TLS_KEY_FILE')
+  if (mode !== 'on') throw new Error('AIVEOS_HUB_TLS must be on or off')
+  if (!env.AIVEOS_HUB_TLS_CERT_FILE || !env.AIVEOS_HUB_TLS_KEY_FILE)
+    throw new Error('native Hub TLS requires AIVEOS_HUB_TLS_CERT_FILE and AIVEOS_HUB_TLS_KEY_FILE')
   const options: HubHttpsOptions = {
-    cert: fs.readFileSync(env.VIBEMOBILE_HUB_TLS_CERT_FILE),
-    key: fs.readFileSync(env.VIBEMOBILE_HUB_TLS_KEY_FILE),
+    cert: fs.readFileSync(env.AIVEOS_HUB_TLS_CERT_FILE),
+    key: fs.readFileSync(env.AIVEOS_HUB_TLS_KEY_FILE),
     minVersion: 'TLSv1.2',
   }
   // Fail before starting the execution service if PEM files or the key pair are invalid.
@@ -26,22 +26,22 @@ export function loadHubTls(env: Environment = process.env): HubHttpsOptions | un
 }
 
 export function loadRunnerCa(hubUrl: string, env: Environment = process.env): Buffer | undefined {
-  if (new URL(hubUrl).protocol !== 'wss:' || !env.VIBEMOBILE_HUB_CA_FILE) return undefined
-  const ca = fs.readFileSync(env.VIBEMOBILE_HUB_CA_FILE)
+  if (new URL(hubUrl).protocol !== 'wss:' || !env.AIVEOS_HUB_CA_FILE) return undefined
+  const ca = fs.readFileSync(env.AIVEOS_HUB_CA_FILE)
   const certificates = ca.toString().match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)
-  if (!certificates?.length) throw new Error('VIBEMOBILE_HUB_CA_FILE must contain PEM certificates')
+  if (!certificates?.length) throw new Error('AIVEOS_HUB_CA_FILE must contain PEM certificates')
   for (const certificate of certificates) new X509Certificate(certificate)
   return ca
 }
 
 export function defaultRunnerTransport(port: number, tls: HubHttpsOptions | undefined, env: Environment = process.env) {
-  const hubUrl = env.VIBEMOBILE_DEFAULT_RUNNER_HUB_URL || `${tls ? 'wss' : 'ws'}://127.0.0.1:${port}`
+  const hubUrl = env.AIVEOS_DEFAULT_RUNNER_HUB_URL || `${tls ? 'wss' : 'ws'}://127.0.0.1:${port}`
   if (new URL(hubUrl).protocol !== (tls ? 'wss:' : 'ws:'))
     throw new Error('default runner URL must match the Hub TLS mode')
   return {
-    VIBEMOBILE_HUB_URL: hubUrl,
+    AIVEOS_HUB_URL: hubUrl,
     // For self-signed Hub certificates the public certificate itself is the trust anchor.
     // Private CA deployments supply the issuing CA explicitly.
-    VIBEMOBILE_HUB_CA_FILE: tls ? env.VIBEMOBILE_HUB_CA_FILE || env.VIBEMOBILE_HUB_TLS_CERT_FILE || '' : '',
+    AIVEOS_HUB_CA_FILE: tls ? env.AIVEOS_HUB_CA_FILE || env.AIVEOS_HUB_TLS_CERT_FILE || '' : '',
   }
 }

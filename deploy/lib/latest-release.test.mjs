@@ -6,14 +6,14 @@ import { test } from 'node:test'
 import { publishLatest } from '../../scripts/publish-latest.mjs'
 import { sha256 } from './common.mjs'
 
-const repo = 'test/vibemobile'
+const repo = 'test/aiveos'
 const serverUrl = 'https://github.com'
-const roles = ['hub', 'runner', 'update']
+const archiveKinds = ['app', 'manager']
 const installerNames = ['hub-install.sh', 'runner-install.sh', 'hub-install.ps1', 'runner-install.ps1']
 const commits = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]
 
-function snapshot(t, commit, buildId) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-latest-'))
+function snapshot(t, commit, buildId, options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-latest-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const short = commit.slice(0, 12)
   function file(name) {
@@ -22,16 +22,29 @@ function snapshot(t, commit, buildId) {
     return { file: name, sha256: sha256(target) }
   }
   const manifest = {
-    commit: short,
+    format: 2,
+    repository: repo,
+    tag: 'latest',
+    channel: 'latest',
+    commit,
     buildId,
     dirty: false,
     serverVersion: '1.0.0',
     webVersion: '1.0.0',
     artifacts: Object.fromEntries(
-      roles.map((role) => [role, file(`vibemobile-${role}-1.0.0-${short}-b${buildId}.tar.gz`)]),
+      archiveKinds.map((kind) => [kind, file(`aiveos-${kind}-${short}-b${buildId}.tar.gz`)]),
     ),
     installers: Object.fromEntries(installerNames.map((name) => [name, file(name)])),
   }
+  if (options.native) {
+    manifest.artifacts.native = Object.fromEntries(
+      ['linux-x64', 'linux-arm64'].map((platform) => [
+        platform,
+        file(`aiveos-native-${platform}-${short}-b${buildId}.tar.gz`),
+      ]),
+    )
+  }
+  if (options.signed) file('manifest.sig')
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest))
   fs.writeFileSync(
     path.join(dir, 'SHA256SUMS'),
@@ -146,8 +159,8 @@ test('publishes main as a separate prerelease after uploading all archives and i
   assert.equal(remote.latest.draft, false)
   assert.equal(remote.latest.prerelease, true)
   assert.equal(remote.stable.prerelease, false)
-  assert.equal(remote.assets.length, 9)
-  assert.deepEqual(remote.operations.slice(0, 4), [
+  assert.equal(remote.assets.length, 8)
+  assert.deepEqual(remote.operations.slice(0, 3), [
     'create-draft',
     ...first.archiveNames.map((name) => `upload:${name}`),
   ])
@@ -163,11 +176,11 @@ test('updates the rolling tag, keeps previous archives and reuses identical asse
   remote.main = commits[1]
   second.run(remote)
   assert.equal(remote.tag, commits[1])
-  assert.equal(remote.assets.length, 12)
+  assert.equal(remote.assets.length, 10)
   remote.main = commits[2]
   third.run(remote)
   assert.equal(remote.tag, commits[2])
-  assert.equal(remote.assets.length, 12)
+  assert.equal(remote.assets.length, 10)
   for (const name of first.archiveNames) assert.ok(!remote.assets.some((asset) => asset.name === name))
   for (const name of [...second.archiveNames, ...third.archiveNames]) {
     assert.ok(remote.assets.some((asset) => asset.name === name))
@@ -226,4 +239,18 @@ test('refuses to modify a stable release or invalid package', (t) => {
   fs.appendFileSync(path.join(first.dir, first.archiveNames[0]), 'corrupt')
   assert.throws(() => first.run(remote), /Checksum mismatch/)
   assert.deepEqual(remote.operations, [])
+})
+
+test('publishes native overlays, removes retired role archives and preserves signature requirements', (t) => {
+  const remote = remoteGitHub()
+  remote.latest = { id: 2, tag_name: 'latest', prerelease: true, draft: false }
+  remote.assets.push({ id: 100, name: 'aiveos-hub-legacy.tar.gz', state: 'uploaded' })
+  const first = snapshot(t, commits[0], '100-1', { native: true, signed: true })
+  assert.equal(first.run(remote), true)
+  assert.ok(remote.assets.some((asset) => asset.name === 'manifest.sig'))
+  assert.ok(remote.assets.some((asset) => asset.name.startsWith('aiveos-native-linux-arm64-')))
+  assert.ok(!remote.assets.some((asset) => asset.name === 'aiveos-hub-legacy.tar.gz'))
+  remote.main = commits[1]
+  const unsigned = snapshot(t, commits[1], '101-1', { native: true })
+  assert.throws(() => unsigned.run(remote), /prerelease is signed/)
 })

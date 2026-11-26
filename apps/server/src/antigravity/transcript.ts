@@ -1,5 +1,5 @@
 import type { ContentBlock, SessionUpdate, ToolCallUpdate } from '@agentclientprotocol/sdk'
-import type { AgentEvent, AgentInput, AgentItem, TranscriptTurn, TurnStatus } from '@vibemobile/protocol'
+import type { AgentEvent, AgentInput, AgentItem, TranscriptTurn, TurnStatus } from '@aiveos/protocol'
 import { capImages, type ImageStore } from '../images/store.js'
 import { PAGE_ITEM_BYTES } from '../providers/page.js'
 import { mergeToolCall, toolItem } from './tools.js'

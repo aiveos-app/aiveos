@@ -8,7 +8,7 @@ export function runnerConnectionToken(id: string, token: string): string {
 
 /** The two variables a remote runner needs, copied as one block. */
 export function runnerEnvBlock(id: string, token: string): string {
-  return `VIBEMOBILE_RUNNER_ID=${id}\nVIBEMOBILE_RUNNER_TOKEN=${token}`
+  return `AIVEOS_RUNNER_ID=${id}\nAIVEOS_RUNNER_TOKEN=${token}`
 }
 
 const ERROR_TEXT: Record<string, string> = {

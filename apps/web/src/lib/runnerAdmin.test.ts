@@ -8,9 +8,7 @@ describe('runner admin helpers', () => {
   })
 
   it('builds the exact env lines copied to the runner machine', () => {
-    expect(runnerEnvBlock('runner-abc', 'deadbeef')).toBe(
-      'VIBEMOBILE_RUNNER_ID=runner-abc\nVIBEMOBILE_RUNNER_TOKEN=deadbeef',
-    )
+    expect(runnerEnvBlock('runner-abc', 'deadbeef')).toBe('AIVEOS_RUNNER_ID=runner-abc\nAIVEOS_RUNNER_TOKEN=deadbeef')
   })
 
   it('translates stable server codes and falls back to the message', () => {

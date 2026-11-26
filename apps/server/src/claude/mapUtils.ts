@@ -1,4 +1,4 @@
-import type { AgentItem, FileChange, ItemStatus, PlanStep, Usage } from '@vibemobile/protocol'
+import type { AgentItem, FileChange, ItemStatus, PlanStep, Usage } from '@aiveos/protocol'
 
 export function parseExitCode(text: string): number | null {
   // Bash reports failures as `is_error: true` with the literal text

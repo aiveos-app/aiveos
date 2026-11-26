@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { dependencyFingerprint } from './release-format.mjs'
+import { readEnvFile, sha256 } from './common.mjs'
+
+const root = fileURLToPath(new URL('../..', import.meta.url))
+const manager = path.join(root, 'deploy', 'manager.mjs')
+
+async function fixture(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-manager-'))
+  const assets = path.join(directory, 'assets')
+  const target = path.join(directory, 'install')
+  fs.mkdirSync(assets)
+  const calls = path.join(directory, 'npm-calls')
+  const npm = path.join(directory, 'npm-cli.js')
+  fs.writeFileSync(
+    npm,
+    `const fs=require('node:fs'); const path=require('node:path');
+if (process.argv[2]==='ci') {
+  fs.appendFileSync(${JSON.stringify(calls)}, 'ci\\n')
+  fs.mkdirSync('node_modules/node-pty',{recursive:true})
+  fs.writeFileSync('node_modules/node-pty/index.js','module.exports={}')
+  fs.mkdirSync('node_modules/@openai/codex',{recursive:true})
+  fs.writeFileSync('node_modules/@openai/codex/package.json','{}')
+  fs.mkdirSync('apps/server/node_modules/toml-eslint-parser',{recursive:true})
+  fs.writeFileSync('apps/server/node_modules/toml-eslint-parser/index.js','module.exports={}')
+}
+`,
+  )
+  const bundle = path.join(directory, 'manager-bundle')
+  fs.mkdirSync(path.join(bundle, 'lib'), { recursive: true })
+  fs.copyFileSync(manager, path.join(bundle, 'manager.mjs'))
+  for (const file of ['common.mjs', 'job.mjs', 'windows-process.mjs', 'release-format.mjs'])
+    fs.copyFileSync(path.join(root, 'deploy', 'lib', file), path.join(bundle, 'lib', file))
+  const archive = (source, file) => {
+    assert.equal(spawnSync('tar', ['-czf', path.join(assets, file), '-C', source, '.']).status, 0)
+    return file
+  }
+  const managerFile = archive(bundle, 'manager.tar.gz')
+  let active
+  const server = http.createServer((req, res) => {
+    const file = new URL(req.url, 'http://localhost').pathname.split('/').at(-1)
+    if (file === 'manifest.json') {
+      res.end(JSON.stringify(active))
+    } else {
+      const item = path.join(assets, file)
+      if (!fs.existsSync(item)) {
+        res.statusCode = 404
+        res.end()
+        return
+      }
+      fs.createReadStream(item).pipe(res)
+    }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const source = `http://127.0.0.1:${server.address().port}/owner/repo`
+  t.after(() => {
+    server.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  })
+  const entry = (file, tag) => ({
+    file,
+    url: `${source}/releases/download/${tag}/${file}`,
+    sha256: sha256(path.join(assets, file)),
+    bytes: fs.statSync(path.join(assets, file)).size,
+  })
+  function release(channel, commit) {
+    const app = path.join(directory, commit)
+    const tag = channel === 'stable' ? 'v1.0.0-1.0.0' : 'latest'
+    const metadata = { format: 2, commit, dirty: false, serverVersion: '1.0.0', webVersion: '1.0.0' }
+    for (const rel of ['apps/server/dist/distributed', 'apps/web/dist', 'packages/protocol']) {
+      fs.mkdirSync(path.join(app, rel), { recursive: true })
+    }
+    for (const rel of ['', 'apps/server', 'apps/web', 'packages/protocol'])
+      fs.writeFileSync(path.join(app, rel, 'package.json'), '{"name":"fixture","version":"1.0.0"}')
+    fs.writeFileSync(path.join(app, 'package-lock.json'), '{"packages":{}}')
+    fs.writeFileSync(path.join(app, 'RELEASE.json'), JSON.stringify(metadata))
+    fs.writeFileSync(
+      path.join(app, 'apps/server/dist/version.json'),
+      JSON.stringify({ commit, version: '1.0.0', dirty: false }),
+    )
+    for (const rel of [
+      'apps/server/dist/distributed/hub.js',
+      'apps/server/dist/distributed/runner.js',
+      'apps/web/dist/index.html',
+    ])
+      fs.writeFileSync(path.join(app, rel), '')
+    const file = archive(app, `app-${commit}.tar.gz`)
+    active = {
+      ...metadata,
+      channel,
+      tag,
+      repository: 'owner/repo',
+      generatedAt: new Date().toISOString(),
+      nodeVersion: process.versions.node,
+      dependencyFingerprint: dependencyFingerprint(app, process.versions.node),
+      artifacts: { app: entry(file, tag), manager: entry(managerFile, tag) },
+    }
+    return active
+  }
+  function run(entry, args) {
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [entry, ...args], {
+        env: { ...process.env, npm_execpath: npm, AIVEOS_UPDATE_ALLOW_HTTP_TEST: '1' },
+        cwd: directory,
+        windowsHide: true,
+      })
+      let output = ''
+      child.stdout.on('data', (chunk) => {
+        output += chunk
+      })
+      child.stderr.on('data', (chunk) => {
+        output += chunk
+      })
+      child.on('close', (code) => resolve({ code, output }))
+    })
+  }
+  return { directory, target, source, calls, release, run }
+}
+
+test('manager installs a compiled app once and reuses its dependency cache for same-version main builds', async (t) => {
+  const f = await fixture(t)
+  const first = f.release('stable', '111111111111')
+  const install = await f.run(manager, [
+    'install',
+    '--role=hub',
+    '--channel=stable',
+    `--source=${f.source}`,
+    `--target=${f.target}`,
+    '--no-start',
+    '--allow-root',
+  ])
+  assert.equal(install.code, 0, install.output)
+  const readActive = () => JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8'))
+  const readEnv = () => readEnvFile(path.join(f.target, 'aiveos.env'))
+  const before = readActive()
+  assert.equal(before.commit, first.commit)
+  assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'stable')
+  const stateDir = readEnv().AIVEOS_STATE_DIR
+  const saved = path.join(stateDir, 'saved-data')
+  fs.writeFileSync(saved, 'persistent')
+  const launcher = path.join(f.target, 'manager', 'manager.mjs')
+  const second = f.release('latest', '222222222222')
+  const check = await f.run(launcher, ['check', `--target=${f.target}`, '--channel=latest'])
+  assert.equal(check.code, 0, check.output)
+  assert.equal(JSON.parse(check.output).commit, second.commit)
+  const update = await f.run(launcher, ['update', `--target=${f.target}`, '--channel=latest', '--no-start', '--yes'])
+  assert.equal(update.code, 0, update.output)
+  assert.equal(readActive().commit, second.commit)
+  assert.equal(readActive().previous, before.active)
+  assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'latest')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'update-job.json'), 'utf8')).status, 'succeeded')
+  assert.equal(fs.readFileSync(saved, 'utf8'), 'persistent')
+  assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\n')
+  // A process may stop after replacing the config or active-release files but
+  // before committing the transaction. Recover before starting another update.
+  const files = ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json']
+  const snapshot = Object.fromEntries(files.map((file) => [file, fs.readFileSync(path.join(f.target, file), 'utf8')]))
+  const previous = readActive()
+  const journal = path.join(f.target, 'transaction.json')
+  fs.writeFileSync(journal, JSON.stringify({ old: snapshot, previous }))
+  fs.writeFileSync(path.join(f.target, 'active-release.json'), JSON.stringify({ ...previous, commit: 'aaaaaaaaaaaa' }))
+  fs.writeFileSync(
+    path.join(f.target, 'aiveos.env'),
+    snapshot['aiveos.env'].replace('UPDATE_CHANNEL=latest', 'UPDATE_CHANNEL=stable'),
+  )
+  const bad = f.release('latest', '333333333333')
+  bad.artifacts.app.sha256 = crypto.randomBytes(32).toString('hex')
+  const failure = await f.run(launcher, ['update', `--target=${f.target}`, '--no-start', '--yes'])
+  assert.notEqual(failure.code, 0)
+  assert.match(failure.output, /update_checksum_mismatch/)
+  assert.equal(readActive().commit, second.commit)
+  assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'latest')
+  assert.equal(fs.existsSync(journal), false)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'update-job.json'), 'utf8')).status, 'failed')
+})
+
+test('runner installs credentials and the independent manager handles a selected web update', async (t) => {
+  const f = await fixture(t)
+  const installed = f.release('stable', '111111111111')
+  const token = 'x'.repeat(48)
+  const credential = path.join(f.directory, 'token')
+  fs.writeFileSync(credential, `remote:${token}`)
+  const result = await f.run(manager, [
+    'install',
+    '--role=runner',
+    `--source=${f.source}`,
+    `--target=${f.target}`,
+    '--no-start',
+    '--hub-url=https://hub.example.com:3000',
+    `--runner-token-file=${credential}`,
+  ])
+  assert.equal(result.code, 0, result.output)
+  const env = readEnvFile(path.join(f.target, 'aiveos.env'))
+  assert.equal(env.AIVEOS_HUB_URL, 'wss://hub.example.com:3000')
+  assert.equal(env.AIVEOS_RUNNER_ID, 'remote')
+  assert.equal(env.AIVEOS_RUNNER_TOKEN, token)
+  const stateDir = env.AIVEOS_STATE_DIR
+  const jobFile = path.join(stateDir, 'update-job.json')
+  const logFile = path.join(stateDir, 'update-job.log')
+  const requestFile = path.join(stateDir, 'update-request.json')
+  const release = f.release('latest', '222222222222')
+  const { serverVersion, webVersion, commit, channel, tag } = release
+  const { file, sha256, bytes } = release.artifacts.app
+  const target = { serverVersion, webVersion, commit, channel, tag, file, sha256, bytes }
+  const current = { serverVersion, webVersion, commit: installed.commit, channel: 'stable', dirty: false }
+  const id = crypto.randomUUID()
+  const now = Date.now()
+  fs.writeFileSync(
+    jobFile,
+    JSON.stringify({
+      format: 1,
+      id,
+      scope: 'runner',
+      role: 'runner',
+      status: 'queued',
+      phase: 'queued',
+      target,
+      current,
+      startedAt: now,
+      updatedAt: now,
+      workerPid: null,
+      error: null,
+      finishedAt: null,
+    }),
+  )
+  fs.writeFileSync(
+    requestFile,
+    JSON.stringify({
+      format: 2,
+      id,
+      role: 'runner',
+      channel,
+      installDir: f.target,
+      stateDir,
+      jobFile,
+      logFile,
+      target,
+      current,
+    }),
+  )
+  const update = await f.run(path.join(f.target, 'manager', 'manager.mjs'), [
+    'update',
+    `--target=${f.target}`,
+    `--request-file=${requestFile}`,
+    '--no-start',
+  ])
+  assert.equal(update.code, 0, update.output)
+  assert.equal(fs.existsSync(requestFile), false)
+  const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'))
+  assert.equal(job.id, id)
+  assert.equal(job.status, 'succeeded')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8')).commit, commit)
+  assert.equal(readEnvFile(path.join(f.target, 'aiveos.env')).AIVEOS_RUNNER_TOKEN, token)
+  assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\n')
+})

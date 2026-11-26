@@ -9,7 +9,7 @@
  * subprocess per turn to check four lines of mapping.
  */
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
-import type { ApprovalPolicy, SandboxMode } from '@vibemobile/protocol'
+import type { ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
 
 /**
  * The permission ladder, in ONE place.

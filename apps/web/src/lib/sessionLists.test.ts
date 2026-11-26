@@ -1,4 +1,4 @@
-import type { SessionSummary } from '@vibemobile/protocol'
+import type { SessionSummary } from '@aiveos/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from './api'
 import { cachedSessionList, clearSessionLists, loadSessionList, updateSessionListsStatus } from './sessionLists'

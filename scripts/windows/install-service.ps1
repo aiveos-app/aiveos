@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  把 VibeMobile 安装成真正的 Windows 服务（SCM 注册，出现在 services.msc 里）。
+  把 AiveOS 安装成真正的 Windows 服务（SCM 注册，出现在 services.msc 里）。
 
 .DESCRIPTION
   用 NSSM 把 `node apps/server/dist/index.js` 包装成一个 Windows 服务：
@@ -18,21 +18,21 @@
   必须由包装器代持。
 
 .PARAMETER ServiceName
-  服务名，默认 VibeMobile。
+  服务名，默认 AiveOS。
 
 .PARAMETER Port
   HTTP 监听端口，默认 3000。
 
 .PARAMETER Pin
   固定的登录 PIN。不传则首次启动自动生成 16 位强密码（大小写字母、数字与符号）
-  并写进 .vibemobile/state.json。
+  并写进 .aiveos/state.json。
 
 .PARAMETER RunAsUser
   服务运行账户，默认取当前登录用户。必须是已经跑过 `codex login` 的那个账户，
   否则 Codex 找不到登录态。
 
 .PARAMETER WorkspaceRoot
-  Codex 可操作的目录白名单（对应 VIBEMOBILE_ROOTS），默认仓库根目录。
+  Codex 可操作的目录白名单（对应 AIVEOS_ROOTS），默认仓库根目录。
 
 .PARAMETER Terminal
   是否开启浏览器里的终端直连，on / off，默认 on。
@@ -61,7 +61,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$ServiceName = 'VibeMobile',
+  [string]$ServiceName = 'AiveOS',
   [int]$Port = 3000,
   [string]$Pin,
   [string]$RunAsUser,
@@ -136,7 +136,7 @@ function Get-Nssm {
   Write-Info '未找到 nssm.exe，正在从 npm 源获取 nssm-bin ...'
   New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
 
-  $tmp = Join-Path $env:TEMP ("vibemobile-nssm-" + [guid]::NewGuid().ToString('N'))
+  $tmp = Join-Path $env:TEMP ("aiveos-nssm-" + [guid]::NewGuid().ToString('N'))
   try {
     npm install --prefix $tmp nssm-bin --no-save --no-package-lock --no-audit --no-fund --loglevel=error 2>&1 |
       ForEach-Object { Write-Verbose $_ }
@@ -180,9 +180,9 @@ function Invoke-Nssm {
 
 Write-Host '========================================================' -ForegroundColor White
 if ($script:DryRun) {
-  Write-Host '     VibeMobile Windows 服务安装（预演，不改动系统）' -ForegroundColor Yellow
+  Write-Host '     AiveOS Windows 服务安装（预演，不改动系统）' -ForegroundColor Yellow
 } else {
-  Write-Host '        VibeMobile Windows 服务安装' -ForegroundColor White
+  Write-Host '        AiveOS Windows 服务安装' -ForegroundColor White
 }
 Write-Host '========================================================' -ForegroundColor White
 
@@ -199,7 +199,7 @@ Write-Ok "node：$nodeExe ($(& $nodeExe -v))"
 
 $entry = Join-Path $repoRoot 'apps\server\dist\index.js'
 if (-not (Test-Path $entry)) {
-  throw "找不到服务端入口 $entry。请先执行：npm run build --workspace=@vibemobile/server"
+  throw "找不到服务端入口 $entry。请先执行：npm run build --workspace=@aiveos/server"
 }
 
 # Codex 凭据所在的账户就是服务该运行的账户，否则 app-server 会以未登录状态启动。
@@ -219,8 +219,8 @@ if (Test-Path (Join-Path $codexHome 'auth.json')) {
 if (-not $WorkspaceRoot) { $WorkspaceRoot = $repoRoot }
 Write-Ok "工作区白名单：$WorkspaceRoot"
 
-$logDir = Join-Path $WorkspaceRoot '.vibemobile\logs'
-$stateDir = Join-Path $WorkspaceRoot '.vibemobile'
+$logDir = Join-Path $WorkspaceRoot '.aiveos\logs'
+$stateDir = Join-Path $WorkspaceRoot '.aiveos'
 
 # --------------------------------------------------------- 先收密码，再动系统
 #
@@ -261,12 +261,12 @@ try {
 
     Write-Info '构建 web ...'
     Push-Location $repoRoot
-    try { npm run build --workspace=@vibemobile/web } finally { Pop-Location }
+    try { npm run build --workspace=@aiveos/web } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "web 构建失败（退出码 $LASTEXITCODE）" }
 
     Write-Info '构建 server ...'
     Push-Location $repoRoot
-    try { npm run build --workspace=@vibemobile/server } finally { Pop-Location }
+    try { npm run build --workspace=@aiveos/server } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "server 构建失败（退出码 $LASTEXITCODE）" }
 
     Write-Ok '构建完成'
@@ -311,13 +311,13 @@ try {
 
   $envPairs = @(
     "PORT=$Port",
-    'VIBEMOBILE_HOST=0.0.0.0',
-    'VIBEMOBILE_LOG=info',
-    "VIBEMOBILE_TERMINAL=$Terminal",
-    "VIBEMOBILE_ROOTS=$WorkspaceRoot",
-    "VIBEMOBILE_STATE_DIR=$stateDir"
+    'AIVEOS_HOST=0.0.0.0',
+    'AIVEOS_LOG=info',
+    "AIVEOS_TERMINAL=$Terminal",
+    "AIVEOS_ROOTS=$WorkspaceRoot",
+    "AIVEOS_STATE_DIR=$stateDir"
   )
-  if ($Pin) { $envPairs += "VIBEMOBILE_PIN=$Pin" }
+  if ($Pin) { $envPairs += "AIVEOS_PIN=$Pin" }
 
   Invoke-Nssm -Nssm $nssm -Arguments (@('set', $ServiceName, 'AppEnvironmentExtra') + $envPairs)
   foreach ($pair in $envPairs) { Write-Info $pair }

@@ -7,7 +7,7 @@ import { SessionPrefsStore } from './sessionPrefs.js'
 let dir: string
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'vibemobile-prefs-test-'))
+  dir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-prefs-test-'))
 })
 
 afterEach(() => {

@@ -39,27 +39,14 @@ jobs:
       - name: Build both workspaces
         run: npm run build:all
 
-      - name: Package latest main build
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: |
-          node scripts/release.mjs --kind=all --skip-verify \
-            --build-id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --release-url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/latest"
-
-      - name: Verify latest assets
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        working-directory: release
-        run: |
-          sha256sum -c SHA256SUMS
-          sh -n hub-install.sh
-          sh -n runner-install.sh
-
-      - name: Upload latest assets
+      - name: Upload compiled application
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: latest-assets
-          path: release/
+          name: compiled-application
+          path: |
+            apps/server/dist/
+            apps/web/dist/
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -76,8 +63,73 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  native:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: ubuntu-22.04-arm
+            target: linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/build-native.mjs "$RUNNER_TEMP/aiveos-native"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-node-pty-${{ matrix.target }}
+          path: ${{ runner.temp }}/aiveos-native/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  package-latest:
+    needs: [verify, native]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-application
+          path: apps/
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-node-pty-*
+          path: ${{ runner.temp }}/aiveos-native
+          merge-multiple: true
+      - name: Package latest main build
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/release.mjs --skip-verify \
+            --build-id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --native-dir="$RUNNER_TEMP/aiveos-native" \
+            --release-url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/latest"
+      - name: Verify latest assets
+        working-directory: release
+        run: |
+          sha256sum -c SHA256SUMS
+          sh -n hub-install.sh
+          sh -n runner-install.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: latest-assets
+          path: release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   publish-latest:
-    needs: verify
+    needs: package-latest
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15

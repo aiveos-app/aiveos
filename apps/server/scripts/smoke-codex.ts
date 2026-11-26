@@ -9,7 +9,7 @@
  *      spread over time (proving token-by-token streaming, not one blob)
  *   4. `turn/completed` arrives with status "completed"
  *
- * Usage: npm run smoke --workspace=@vibemobile/server
+ * Usage: npm run smoke --workspace=@aiveos/server
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -231,7 +231,7 @@ async function main() {
 
   // 1. handshake
   const init = await c.request('initialize', {
-    clientInfo: { name: 'vibemobile-smoke', title: 'VibeMobile Smoke', version: '0.1.0' },
+    clientInfo: { name: 'aiveos-smoke', title: 'AiveOS Smoke', version: '0.1.0' },
     capabilities: { experimentalApi: true },
   })
   console.log(`[smoke] initialize OK -> userAgent=${init.userAgent} platformOs=${init.platformOs}`)

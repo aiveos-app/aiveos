@@ -1,4 +1,4 @@
-import type { AgentItem, TranscriptTurn } from '@vibemobile/protocol'
+import type { AgentItem, TranscriptTurn } from '@aiveos/protocol'
 import { describe, expect, it } from 'vitest'
 import { liveReplayTail, PAGE_ITEM_BYTES, transcriptPage, type PageRequest } from './page.js'
 

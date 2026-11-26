@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { AgentRuntimeId, AgentsResponse } from '@vibemobile/protocol'
+import type { AgentRuntimeId, AgentsResponse } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { agentStatuses, latestAvailableVersion, startAgentUpdate } from '../agents/installer.js'
 import { isAgentRuntimeId } from '../agents/manifest.js'

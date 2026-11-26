@@ -1,6 +1,6 @@
 {
-  "name": "@vibemobile/server",
-  "version": "0.1.62",
+  "name": "@aiveos/server",
+  "version": "0.1.63",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -23,7 +23,7 @@
     "@fastify/static": "^10.1.6",
     "@fastify/websocket": "^11.0.2",
     "@opencode/cli": "2.3.0",
-    "@vibemobile/protocol": "*",
+    "@aiveos/protocol": "*",
     "@xterm/addon-serialize": "^0.13.0",
     "@xterm/headless": "^5.5.0",
     "diff": "^9.0.0",

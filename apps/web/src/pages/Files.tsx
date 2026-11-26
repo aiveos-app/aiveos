@@ -41,7 +41,7 @@ import {
 import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FileContent, FileEntry } from '@vibemobile/protocol'
+import type { FileContent, FileEntry } from '@aiveos/protocol'
 import { api, ApiError, fileDownloadUrl } from '../lib/api'
 import { formatBytes, shortPath } from '../lib/format'
 import {

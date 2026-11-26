@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ApprovalDecision, ApprovalQuestion, ApprovalRequest } from '@vibemobile/protocol'
+import type { ApprovalDecision, ApprovalQuestion, ApprovalRequest } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import Sheet from './Sheet'

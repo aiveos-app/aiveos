@@ -1,5 +1,5 @@
 @echo off
-title VibeMobile Service - Uninstall
+title AiveOS Service - Uninstall
 
 rem NOTE: keep this file pure ASCII. See the note in install-service.bat --
 rem cmd.exe parses batch files using the ANSI code page, so UTF-8 multibyte

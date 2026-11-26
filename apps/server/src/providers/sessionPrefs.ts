@@ -67,7 +67,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ApprovalPolicy, SandboxMode } from '@vibemobile/protocol'
+import type { ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
 
 export interface SessionPrefs {
   /** A runner-local title override for agents with no rename operation. */

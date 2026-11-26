@@ -1,4 +1,4 @@
-import type { ApprovalRequest } from '@vibemobile/protocol'
+import type { ApprovalRequest } from '@aiveos/protocol'
 import type { FileRef } from '../lib/fileLink'
 import ApprovalSheet from './ApprovalSheet'
 import { UnifiedDiff } from './DiffView'

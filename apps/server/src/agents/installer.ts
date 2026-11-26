@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { AgentRuntimeId, AgentRuntimeStatus } from '@vibemobile/protocol'
+import type { AgentRuntimeId, AgentRuntimeStatus } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { AGENT_IDS, AGENT_RUNTIMES, isAgentRuntimeId } from './manifest.js'
 import { activeAgent, currentPackPath, hasBinary, installedPacks, readPackVersion, satisfiesRange } from './runtime.js'

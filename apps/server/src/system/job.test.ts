@@ -7,7 +7,7 @@ import { isTerminal, logPath, newJob, patchJob, readJob, readLogTail, reconcileJ
 const dirs: string[] = []
 
 function temp(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-job-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-job-'))
   dirs.push(dir)
   return dir
 }
@@ -20,11 +20,19 @@ const target = {
   serverVersion: '0.1.32',
   webVersion: '0.1.58',
   commit: 'abc',
+  channel: 'stable' as const,
+  tag: 'v0.1.32-0.1.58',
   file: 'x.tar.gz',
   sha256: 'a'.repeat(64),
   bytes: 10,
 }
-const current = { serverVersion: '0.1.31', webVersion: '0.1.57', commit: 'def', dirty: false }
+const current = {
+  serverVersion: '0.1.31',
+  webVersion: '0.1.57',
+  commit: 'def',
+  dirty: false,
+  channel: 'stable' as const,
+}
 
 describe('update job file', () => {
   it('round-trips a job and stamps a terminal finish time', () => {
@@ -39,16 +47,16 @@ describe('update job file', () => {
     expect(patchJob(dir, 'other-job', { status: 'failed' })).toBeNull()
   })
 
-  it('infers success after a restart from the running build', () => {
+  it('leaves the manager authoritative during restart and health checks', () => {
     const dir = temp()
     const job = { ...newJob({ id: 'job-2', scope: 'hub', role: 'hub', target, current }), phase: 'restarting' as const }
-    const reconciled = reconcileJob(job, '0.1.32')
-    expect(reconciled).toMatchObject({ status: 'succeeded', phase: 'done', error: null })
+    const reconciled = reconcileJob(job)
+    expect(reconciled).toMatchObject({ status: 'queued', phase: 'restarting' })
   })
 
   it('does not infer success while the old build is still running', () => {
     const job = { ...newJob({ id: 'job-3', scope: 'hub', role: 'hub', target, current }), phase: 'restarting' as const }
-    expect(reconcileJob(job, '0.1.31')?.status).not.toBe('succeeded')
+    expect(reconcileJob(job)?.status).not.toBe('succeeded')
   })
 
   it('marks a dead worker as lost, but only after the grace period', () => {
@@ -57,10 +65,10 @@ describe('update job file', () => {
       workerPid: 999_999,
       updatedAt: Date.now() - 120_000,
     }
-    expect(reconcileJob(job, '0.1.31')).toMatchObject({ status: 'failed', error: 'update_lost' })
+    expect(reconcileJob(job)).toMatchObject({ status: 'failed', error: 'update_lost' })
 
     const fresh = { ...job, updatedAt: Date.now() }
-    expect(reconcileJob(fresh, '0.1.31')?.status).not.toBe('failed')
+    expect(reconcileJob(fresh)?.status).not.toBe('failed')
   })
 
   it('reads only the tail of the updater log', () => {

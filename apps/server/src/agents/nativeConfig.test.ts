@@ -8,7 +8,7 @@ import { AgentProfileStore } from './profiles.js'
 
 const dirs: string[] = []
 function setup(env: NodeJS.ProcessEnv = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbm-native-config-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-native-config-'))
   dirs.push(dir)
   const write = (relative: string, text: string) => {
     const file = path.join(dir, relative)

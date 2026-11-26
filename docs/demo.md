@@ -21,7 +21,7 @@
 
 - 要求：Node.js 20+、npm；Windows 默认使用已安装的 Edge。
 - 其他系统先运行 `npx playwright install chromium`。
-- Windows 无 Edge：设置 `VIBEMOBILE_DEMO_BROWSER` 为 Chromium / Chrome 可执行文件路径。
+- Windows 无 Edge：设置 `AIVEOS_DEMO_BROWSER` 为 Chromium / Chrome 可执行文件路径。
 
 ```bash
 npm ci
@@ -30,7 +30,7 @@ npm run docs:media:webp
 ```
 
 - 输出：`docs/media/webp/`；覆盖同名素材并清理代码生成的 PNG；手工提供的理念配图和架构图也会转换到该目录，缺失的 PNG 自动忽略；不修改业务源码、生产 `dist/`、本机服务或 Git 暂存区。
-- `docs:media:webp` 默认调用 PATH 中的 `ffmpeg`，使用 `-quality 95`；未加入 PATH 时，将 `VIBEMOBILE_FFMPEG` 设置为 ffmpeg 可执行文件路径。
+- `docs:media:webp` 默认调用 PATH 中的 `ffmpeg`，使用 `-quality 95`；未加入 PATH 时，将 `AIVEOS_FFMPEG` 设置为 ffmpeg 可执行文件路径。
 - [manifest.json](media/manifest.json)：固定时间、视口、分镜时长、fixture 哈希、产物尺寸与 SHA-256。
 - 流程、文字、数据固定；浏览器 / 系统字体版本不同可能改变像素与文件哈希，不保证跨平台逐字节相同。
 
@@ -48,7 +48,7 @@ npm run docs:demo
 ```
 
 - 打开命令打印的本地地址；只监听回环接口；`Ctrl+C` 关闭并清理临时构建。
-- 可设 `VIBEMOBILE_DEMO_PORT`（0–65535，默认 0 自动分配端口）。
+- 可设 `AIVEOS_DEMO_PORT`（0–65535，默认 0 自动分配端口）。
 - 支持：打开“修复购物车总价” → 发任务 → 授权 → Diff → 源码 → 终端 → 设置页切换 Provider。
 - 设置页展示 Codex、Claude Code、OpenCode 及 GPT-6.1-Sol；模型和连接配置可按项目调整。
 

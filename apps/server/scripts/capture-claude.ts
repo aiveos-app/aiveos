@@ -27,7 +27,7 @@ import path from 'node:path'
 
 // A scratch cwd keeps the capture out of the repo. Sessions are stored per
 // encoded cwd, so a dedicated directory also keeps `getSessionMessages` clean.
-const CWD = path.join(os.tmpdir(), 'vibemobile-claude-capture')
+const CWD = path.join(os.tmpdir(), 'aiveos-claude-capture')
 fs.mkdirSync(CWD, { recursive: true })
 
 const OUT = process.env.CAPTURE_OUT ?? path.resolve(process.cwd(), 'claude-capture.jsonl')

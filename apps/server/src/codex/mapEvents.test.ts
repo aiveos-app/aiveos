@@ -186,7 +186,7 @@ describe('normalizeItem', () => {
       type: 'commandExecution',
       id: 'cmd_1',
       command: 'npm test',
-      cwd: 'D:\\code\\vibemobile',
+      cwd: 'D:\\code\\aiveos',
       status: 'completed',
       aggregatedOutput: 'ok\n',
       exitCode: 0,
@@ -196,7 +196,7 @@ describe('normalizeItem', () => {
       kind: 'command',
       id: 'cmd_1',
       command: 'npm test',
-      cwd: 'D:\\code\\vibemobile',
+      cwd: 'D:\\code\\aiveos',
       status: 'done',
       output: 'ok\n',
       exitCode: 0,
@@ -359,7 +359,7 @@ describe('normalizeApproval', () => {
       threadId: THREAD,
       turnId: TURN,
       command: 'rm -rf build',
-      cwd: 'D:\\code\\vibemobile',
+      cwd: 'D:\\code\\aiveos',
       availableDecisions: ['accept', 'decline'],
     })
     expect(approval.availableDecisions).toEqual(['accept', 'decline'])
@@ -394,10 +394,10 @@ describe('normalizeApproval', () => {
   it('describes a file-change approval by the root it grants access to', () => {
     const approval = normalizeApproval('item/fileChange/requestApproval', {
       threadId: THREAD,
-      grantRoot: 'D:\\code\\vibemobile',
+      grantRoot: 'D:\\code\\aiveos',
       reason: 'write access',
     })
-    expect(approval).toMatchObject({ type: 'fileChange', cwd: 'D:\\code\\vibemobile' })
+    expect(approval).toMatchObject({ type: 'fileChange', cwd: 'D:\\code\\aiveos' })
   })
 })
 

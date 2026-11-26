@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentProfilesResponse, NativeAgentProfile } from '@vibemobile/protocol'
+import type { AgentProfilesResponse, NativeAgentProfile } from '@aiveos/protocol'
 import { currentProvider } from './currentProvider'
 
 function fixture(): AgentProfilesResponse {

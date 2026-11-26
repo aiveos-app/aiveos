@@ -1,31 +1,31 @@
-name: vibemobile
+name: aiveos
 services:
-  vibemobile:
-    image: ${VIBEMOBILE_IMAGE:-vibemobile:local}
+  aiveos:
+    image: ${AIVEOS_IMAGE:-aiveos:local}
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: vibemobile
+    container_name: aiveos
     restart: unless-stopped
     ports:
       - "${PORT:-3000}:3000"
     environment:
       - PORT=3000
-      - VIBEMOBILE_HOST=0.0.0.0
-      - VIBEMOBILE_PIN=${VIBEMOBILE_PIN:-}
-      - VIBEMOBILE_NO_AUTH=${VIBEMOBILE_NO_AUTH:-}
-      - VIBEMOBILE_ROOTS=${VIBEMOBILE_ROOTS:-/app/workspace}
-      - VIBEMOBILE_LOG=${VIBEMOBILE_LOG:-info}
-      - VIBEMOBILE_TERMINAL=${VIBEMOBILE_TERMINAL:-on}
-      - VIBEMOBILE_SHELL=/bin/bash
+      - AIVEOS_HOST=0.0.0.0
+      - AIVEOS_PIN=${AIVEOS_PIN:-}
+      - AIVEOS_NO_AUTH=${AIVEOS_NO_AUTH:-}
+      - AIVEOS_ROOTS=${AIVEOS_ROOTS:-/app/workspace}
+      - AIVEOS_LOG=${AIVEOS_LOG:-info}
+      - AIVEOS_TERMINAL=${AIVEOS_TERMINAL:-on}
+      - AIVEOS_SHELL=/bin/bash
       - CODEX_WS_URL=${CODEX_WS_URL:-}
       - OPENCODE_ATTACH_URL=${OPENCODE_ATTACH_URL:-}
       - OPENCODE_SERVER_PASSWORD=${OPENCODE_SERVER_PASSWORD:-}
       - OPENCODE_PORT=${OPENCODE_PORT:-6820}
       - ANTIGRAVITY_BIN=${ANTIGRAVITY_BIN:-}
     volumes:
-      # 持久化 vibemobile 的登录 PIN 和 JWT 密钥
-      - vibemobile-data:/app/data
+      # 持久化 aiveos 的登录 PIN 和 JWT 密钥
+      - aiveos-data:/app/data
       # 挂载宿主机工作区（供三个代理操作）
       - ${HOST_WORKSPACE_DIR:-.}:/app/workspace
       # 可选：三个代理的登录态都不在镜像里，要在容器内用哪个就挂哪个
@@ -34,4 +34,4 @@ services:
       # - ~/.config/opencode:/root/.config/opencode
       # - ~/.local/share/opencode:/root/.local/share/opencode
 volumes:
-  vibemobile-data:
+  aiveos-data:

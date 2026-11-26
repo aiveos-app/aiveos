@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react'
 import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
 import { Copy, Download, Ellipsis, Pencil, Trash2 } from 'lucide-react'
-import type { FileEntry } from '@vibemobile/protocol'
+import type { FileEntry } from '@aiveos/protocol'
 import { api, ApiError, fileDownloadUrl } from '../lib/api'
 import { hasFileEdits, invalidateDirectorySnapshot, invalidateFileSnapshot } from '../lib/fileSnapshots'
 import { filePathKey } from '../lib/fileLink'

@@ -6,7 +6,7 @@
  * exports and copies still see the full turn.
  */
 import { create } from 'zustand'
-import type { AgentItem } from '@vibemobile/protocol'
+import type { AgentItem } from '@aiveos/protocol'
 
 export interface DisplayPrefs {
   hideReasoning: boolean
@@ -58,7 +58,7 @@ export const DISPLAY_OPTIONS: DisplayOption[] = [
   { key: 'hideCompaction', label: '不显示压缩提示' },
 ]
 
-const STORAGE_KEY = 'vibemobile.displayPrefs'
+const STORAGE_KEY = 'aiveos.displayPrefs'
 
 function load(): DisplayPrefs {
   if (typeof localStorage === 'undefined') return { ...DEFAULT_PREFS }

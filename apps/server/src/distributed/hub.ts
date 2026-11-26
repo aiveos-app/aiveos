@@ -9,24 +9,24 @@ import { assertFree, port, statePath } from './runtime.js'
 import { defaultRunnerTransport, loadHubTls } from './tls.js'
 
 const hubPort = port(process.env.PORT, 5900, 'hub')
-const withDefault = process.env.VIBEMOBILE_DEFAULT_RUNNER !== 'off'
-const defaultId = process.env.VIBEMOBILE_DEFAULT_RUNNER_ID?.trim() || 'local'
-const runnerPort = port(process.env.VIBEMOBILE_RUNNER_PORT, 5901)
+const withDefault = process.env.AIVEOS_DEFAULT_RUNNER !== 'off'
+const defaultId = process.env.AIVEOS_DEFAULT_RUNNER_ID?.trim() || 'local'
+const runnerPort = port(process.env.AIVEOS_RUNNER_PORT, 5901)
 const codexPort = port(process.env.CODEX_PORT, 6900)
 const https = loadHubTls()
 const defaultTransport = withDefault ? defaultRunnerTransport(hubPort, https) : undefined
-if (https) process.env.VIBEMOBILE_SECURE_COOKIE = '1'
+if (https) process.env.AIVEOS_SECURE_COOKIE = '1'
 await assertFree(withDefault ? [hubPort, runnerPort, codexPort] : [hubPort])
 // The state dir has to be known before the runners file: when no explicit
-// VIBEMOBILE_RUNNERS_FILE is set, UI-created credentials live inside it (and
+// AIVEOS_RUNNERS_FILE is set, UI-created credentials live inside it (and
 // therefore inside the hub-data volume).
 // `??` is not enough: Docker Compose writes `${HUB_RUNNERS_FILE:-}` as an
 // *empty string* on the container, and an empty path made the store write a
 // temp file into /app and then rename it to "" — every create failed as
 // `runner_store_unwritable` while the volume itself was writable.
-const stateDir = process.env.VIBEMOBILE_STATE_DIR?.trim() || statePath('hub')
-process.env.VIBEMOBILE_STATE_DIR = stateDir
-const runnersFile = process.env.VIBEMOBILE_RUNNERS_FILE?.trim() || path.join(stateDir, 'runners.json')
+const stateDir = process.env.AIVEOS_STATE_DIR?.trim() || statePath('hub')
+process.env.AIVEOS_STATE_DIR = stateDir
+const runnersFile = process.env.AIVEOS_RUNNERS_FILE?.trim() || path.join(stateDir, 'runners.json')
 const runnerStore = new RunnerStore(runnersFile)
 // Validate *after* prepending the default runner. The remote list may be
 // empty while the default runner is enabled — validating it alone would reject
@@ -40,7 +40,7 @@ if (withDefault) {
   specs = [
     {
       id: defaultId,
-      name: process.env.VIBEMOBILE_DEFAULT_RUNNER_NAME?.trim() || '本机',
+      name: process.env.AIVEOS_DEFAULT_RUNNER_NAME?.trim() || '本机',
       tokenHash: tokenHash(defaultToken),
     },
     ...configured,
@@ -53,7 +53,7 @@ const app = await createHub(
   config,
   specs,
   withDefault ? defaultId : specs[0].id,
-  process.env.VIBEMOBILE_PUBLIC_ORIGIN,
+  process.env.AIVEOS_PUBLIC_ORIGIN,
   https,
   runnerStore,
 )
@@ -72,15 +72,14 @@ if (withDefault) {
       windowsHide: true,
       env: {
         ...process.env,
-        VIBEMOBILE_STATE_DIR:
-          process.env.VIBEMOBILE_DEFAULT_RUNNER_STATE_DIR?.trim() || statePath('runners', defaultId),
+        AIVEOS_STATE_DIR: process.env.AIVEOS_DEFAULT_RUNNER_STATE_DIR?.trim() || statePath('runners', defaultId),
         ...defaultTransport,
-        VIBEMOBILE_RUNNER_ID: defaultId,
+        AIVEOS_RUNNER_ID: defaultId,
         // It shares the Hub's install and must never update on its own; the
         // update service turns this into `update_via_hub`.
-        VIBEMOBILE_DEFAULT_RUNNER_CHILD: '1',
-        VIBEMOBILE_RUNNER_TOKEN: defaultToken,
-        VIBEMOBILE_RUNNER_PORT: String(runnerPort),
+        AIVEOS_DEFAULT_RUNNER_CHILD: '1',
+        AIVEOS_RUNNER_TOKEN: defaultToken,
+        AIVEOS_RUNNER_PORT: String(runnerPort),
         CODEX_PORT: String(codexPort),
       },
     },

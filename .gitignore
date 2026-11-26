@@ -3,6 +3,7 @@
 # Holds the JWT signing secret, the scrypt PIN hash, AND the auto-generated PIN
 # in plaintext. Committing it would hand anyone with repo access a working login
 # to a service that runs arbitrary shell commands on this machine.
+.aiveos/
 .vibemobile/
 
 .env

@@ -1,4 +1,4 @@
-import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@vibemobile/protocol'
+import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
 import { ChevronRight, ListChecks } from 'lucide-react'
 import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'

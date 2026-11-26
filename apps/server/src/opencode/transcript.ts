@@ -11,7 +11,7 @@
  * page fetcher as an argument, so grouping and paging can be tested without a
  * server.
  */
-import type { AgentItem, ItemStatus, TranscriptTurn, TurnStatus } from '@vibemobile/protocol'
+import type { AgentItem, ItemStatus, TranscriptTurn, TurnStatus } from '@aiveos/protocol'
 import { transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
 import { toolItem } from './tools.js'
 import type {

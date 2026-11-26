@@ -1,4 +1,4 @@
-import type { AgentInput, AgentItem } from '@vibemobile/protocol'
+import type { AgentInput, AgentItem } from '@aiveos/protocol'
 
 /** Keep one prompt bubble across failed attempts that produced no reply or work. */
 export function collapseUnansweredRetries(

@@ -1,0 +1,1017 @@
+/** Independent installation and upgrade manager. Installed outside the application release tree. */
+import { spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
+import os from 'node:os'
+import path from 'node:path'
+import readline from 'node:readline'
+import { Writable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { fileURLToPath } from 'node:url'
+import {
+  checkPort,
+  ecosystemSource,
+  ensureDir,
+  fail,
+  generatedPin,
+  hasCommand,
+  isWindows,
+  one,
+  parseArgs,
+  pm2Delete,
+  pm2Describe,
+  portIsFree,
+  publicOrigins,
+  readEnvFile,
+  readJson,
+  run,
+  runNpm,
+  runPm2,
+  sha256,
+  waitForPortsFree,
+  writeAtomic,
+  writeEnvFile,
+} from './lib/common.mjs'
+import { isPidAlive, isTerminal, lockInstall, readJob, updateJob, writeJob } from './lib/job.mjs'
+import { dependencyFingerprint } from './lib/release-format.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const command = process.argv[2]
+const args = parseArgs(process.argv.slice(3))
+const option = (name) => one(args[name])
+const flag = (name) => option(name) === true || option(name) === 'true'
+const noStart = flag('noStart')
+const dataHome = isWindows ? process.env.LOCALAPPDATA : process.env.XDG_DATA_HOME
+const defaultTarget = (role) => path.join(dataHome || path.join(os.homedir(), '.local', 'share'), 'aiveos', role)
+const validChannel = (channel) => channel === 'stable' || channel === 'latest'
+const json = (file, value) => writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`)
+const HTTP_TEST = flag('allowHttpTest') || process.env.AIVEOS_UPDATE_ALLOW_HTTP_TEST === '1'
+const isLocal = (value) => ['127.0.0.1', 'localhost', '[::1]'].includes(value.hostname)
+const VERSION = /^\d+\.\d+\.\d+$/
+const SHA = /^[a-f0-9]{64}$/
+const COMMIT = /^[a-f0-9]{7,40}$/
+
+function trustedUrl(value) {
+  const url = new URL(value)
+  if (
+    (url.protocol !== 'https:' && !(HTTP_TEST && url.protocol === 'http:' && isLocal(url))) ||
+    url.username ||
+    url.password ||
+    url.hash
+  )
+    fail('Invalid HTTPS release URL')
+  return url
+}
+
+function sourceUrl(value) {
+  const url = trustedUrl(value)
+  if (url.search || !/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(url.pathname))
+    fail('Update source must be a repository URL')
+  if (url.hostname !== 'github.com' && !(HTTP_TEST && isLocal(url))) fail('Unsupported update source')
+  return url.href.replace(/\/+$/, '')
+}
+
+function channelManifest(source, channel) {
+  if (!validChannel(channel)) fail('Invalid update channel')
+  return `${source}/releases/${channel === 'stable' ? 'latest/download' : 'download/latest'}/manifest.json`
+}
+
+function verifyEntry(artifact, base) {
+  if (
+    !artifact ||
+    typeof artifact.file !== 'string' ||
+    !/^[A-Za-z0-9._-]+$/.test(artifact.file) ||
+    !SHA.test(artifact.sha256) ||
+    !Number.isSafeInteger(artifact.bytes) ||
+    artifact.bytes <= 0 ||
+    artifact.url !== `${base}/${encodeURIComponent(artifact.file)}`
+  )
+    fail('feed_invalid: invalid release artifact')
+  trustedUrl(artifact.url)
+}
+
+async function request(url, timeout = 30000) {
+  let current = trustedUrl(url)
+  const signal = AbortSignal.timeout(timeout)
+  for (let count = 0; count <= 5; count++) {
+    const response = await new Promise((resolve, reject) => {
+      const client = current.protocol === 'https:' ? https : http
+      // npm and tar are blocking children. Avoid reusing a connection that
+      // may have been closed by the server while the event loop was blocked.
+      const req = client.get(current, { signal, headers: { Connection: 'close' } }, resolve)
+      req.on('error', reject)
+    })
+    if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
+      const location = response.headers.location
+      response.destroy()
+      if (!location) fail('Invalid download redirect')
+      current = trustedUrl(new URL(location, current))
+      continue
+    }
+    if (response.statusCode !== 200) {
+      response.destroy()
+      fail(`feed_unreachable: HTTP ${response.statusCode}`)
+    }
+    return response
+  }
+  fail('Too many download redirects')
+}
+
+// Windows PowerShell uses the system proxy configuration. Node's HTTP client may
+// be unable to reach a release network that PowerShell can access successfully.
+function windowsDownload(url, destination, timeout) {
+  trustedUrl(url)
+  const script = `
+$ErrorActionPreference = 'Stop'
+$next = [uri]$env:AIVEOS_DOWNLOAD_URL
+$timeout = [int]$env:AIVEOS_DOWNLOAD_TIMEOUT
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+for ($i = 0; $i -le 5; $i++) {
+  if ($next.Scheme -ne 'https' -or $next.UserInfo -or $next.Fragment) { throw 'Invalid HTTPS redirect' }
+  $request = [Net.WebRequest]::Create($next)
+  $request.AllowAutoRedirect = $false
+  $request.Timeout = $timeout
+  $request.ReadWriteTimeout = $timeout
+  $request.UserAgent = 'AiveOS manager'
+  $response = $request.GetResponse()
+  try {
+    if ([int]$response.StatusCode -in @(301,302,303,307,308)) {
+      if (!$response.Headers['Location']) { throw 'Invalid download redirect' }
+      $next = [uri]::new($next, $response.Headers['Location'])
+      continue
+    }
+    if ([int]$response.StatusCode -ne 200) { throw 'Download failed' }
+    $output = [IO.File]::Open($env:AIVEOS_DOWNLOAD_FILE, [IO.FileMode]::CreateNew)
+    try { $response.GetResponseStream().CopyTo($output) } finally { $output.Dispose() }
+    exit 0
+  } finally { $response.Dispose() }
+}
+throw 'Too many download redirects'
+`
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    timeout,
+    encoding: 'utf8',
+    windowsHide: true,
+    env: {
+      ...process.env,
+      AIVEOS_DOWNLOAD_URL: url,
+      AIVEOS_DOWNLOAD_FILE: destination,
+      AIVEOS_DOWNLOAD_TIMEOUT: String(timeout),
+    },
+  })
+  if (result.error || result.status !== 0) fail('feed_unreachable: Windows system proxy download failed')
+}
+
+async function downloadUrl(url, destination, timeout = 30000) {
+  const useFallback = isWindows && trustedUrl(url).protocol === 'https:'
+  try {
+    const response = await request(url, useFallback ? Math.min(timeout, 15000) : timeout)
+    await pipeline(response, fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 }))
+  } catch (error) {
+    if (!useFallback || error.message.startsWith('feed_unreachable: HTTP')) throw error
+    fs.rmSync(destination, { force: true })
+    windowsDownload(url, destination, timeout)
+  }
+}
+
+async function readDownload(url) {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-manifest-'))
+  try {
+    const file = path.join(temp, 'manifest')
+    await downloadUrl(url, file)
+    if (fs.statSync(file).size > 1024 * 1024) fail('feed_invalid: oversized manifest')
+    return fs.readFileSync(file)
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+async function readManifest(source, channel, pinned, publicKey) {
+  const url = pinned || channelManifest(source, channel)
+  trustedUrl(url)
+  const expected = channelManifest(source, channel)
+  if (
+    url !== expected &&
+    !(
+      channel === 'stable' &&
+      url.startsWith(`${source}/releases/download/v`) &&
+      url.endsWith('/manifest.json') &&
+      /^v[0-9.]+(?:-[w0-9.]+)?$/.test(url.split('/').at(-2))
+    )
+  )
+    fail('Unexpected manifest URL')
+  const raw = await readDownload(url)
+  if (publicKey) {
+    const signature = Buffer.from(
+      (await readDownload(url.replace(/manifest\.json$/, 'manifest.sig'))).toString('utf8'),
+      'base64',
+    )
+    const key = crypto.createPublicKey({ key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' })
+    if (key.asymmetricKeyType !== 'ed25519' || !crypto.verify(null, raw, key, signature))
+      fail('feed_invalid: signature mismatch')
+  }
+  const manifest = JSON.parse(raw.toString('utf8'))
+  if (
+    manifest?.format !== 2 ||
+    manifest.channel !== channel ||
+    manifest.dirty !== false ||
+    manifest.repository !== new URL(source).pathname.slice(1) ||
+    !COMMIT.test(manifest.commit) ||
+    !VERSION.test(manifest.serverVersion) ||
+    !VERSION.test(manifest.webVersion) ||
+    !VERSION.test(manifest.nodeVersion) ||
+    !SHA.test(manifest.dependencyFingerprint) ||
+    !Number.isFinite(Date.parse(manifest.generatedAt)) ||
+    (channel === 'latest' ? manifest.tag !== 'latest' : !/^v\d+\.\d+\.\d+(?:-w?\d+\.\d+\.\d+)?$/.test(manifest.tag))
+  )
+    fail('feed_invalid: invalid release manifest')
+  const base = `${source}/releases/download/${manifest.tag}`
+  if (pinned && pinned !== expected && pinned !== `${base}/manifest.json`) fail('feed_invalid: release tag mismatch')
+  verifyEntry(manifest.artifacts?.app, base)
+  verifyEntry(manifest.artifacts?.manager, base)
+  for (const native of Object.values(manifest.artifacts?.native ?? {})) verifyEntry(native, base)
+  return manifest
+}
+
+async function download(artifact, dest) {
+  await downloadUrl(artifact.url, dest, 10 * 60 * 1000)
+  if (fs.statSync(dest).size !== artifact.bytes || sha256(dest) !== artifact.sha256) fail('update_checksum_mismatch')
+}
+
+function extract(archive, target) {
+  const names = run('tar', ['-tzf', archive], { capture: true }).stdout
+  const listing = run('tar', ['-tvzf', archive], { capture: true }).stdout
+  for (const name of names.split(/\r?\n/).filter(Boolean)) {
+    if (name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.split('/').includes('..'))
+      fail('update_archive_unsafe_path')
+  }
+  // Release packages contain regular files and directories only. Reject links and devices before extraction.
+  if (
+    listing
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .some((entry) => !['-', 'd'].includes(entry[0]))
+  )
+    fail('update_archive_unsafe_type')
+  ensureDir(target)
+  run('tar', ['-xzf', archive, '-C', target])
+}
+
+function sameCommit(left, right) {
+  return (
+    typeof left === 'string' &&
+    typeof right === 'string' &&
+    COMMIT.test(left) &&
+    COMMIT.test(right) &&
+    (left.startsWith(right) || right.startsWith(left))
+  )
+}
+
+function validateApp(root, manifest) {
+  const release = readJson(path.join(root, 'RELEASE.json'))
+  const built = readJson(path.join(root, 'apps/server/dist/version.json'))
+  if (
+    release?.format !== 2 ||
+    release.dirty !== false ||
+    release.commit !== manifest.commit ||
+    release.serverVersion !== manifest.serverVersion ||
+    release.webVersion !== manifest.webVersion ||
+    !sameCommit(built?.commit, manifest.commit) ||
+    built?.version !== manifest.serverVersion ||
+    built.dirty === true ||
+    dependencyFingerprint(root, manifest.nodeVersion) !== manifest.dependencyFingerprint
+  )
+    fail('update_release_version')
+  for (const file of [
+    'apps/server/dist/distributed/hub.js',
+    'apps/server/dist/distributed/runner.js',
+    'apps/web/dist/index.html',
+  ])
+    if (!fs.statSync(path.join(root, file)).isFile()) fail('update_release_incomplete')
+}
+
+function ensureBuildTools() {
+  if (process.platform !== 'linux' || ['python3', 'make', 'g++'].every(hasCommand)) return
+  const managers = [
+    ['apt-get', ['install', '-y', 'build-essential', 'python3']],
+    ['dnf', ['install', '-y', 'gcc-c++', 'make', 'python3']],
+    ['yum', ['install', '-y', 'gcc-c++', 'make', 'python3']],
+    ['apk', ['add', '--no-cache', 'build-base', 'python3']],
+  ]
+  const manager = managers.find(([name]) => hasCommand(name))
+  const root = process.getuid?.() === 0
+  if (!manager || (!root && !hasCommand('sudo'))) fail('Linux native build requires python3, make and g++')
+  const exec = (argv) => (root ? run(manager[0], argv) : run('sudo', [manager[0], ...argv]))
+  if (manager[0] === 'apt-get') exec(['update'])
+  exec(manager[1])
+}
+
+const WORKSPACES = ['apps/server', 'apps/web', 'packages/protocol']
+
+function linkDirectory(source, link) {
+  fs.mkdirSync(path.dirname(link), { recursive: true })
+  fs.symlinkSync(source, link, isWindows ? 'junction' : 'dir')
+}
+
+function existingEntries(root, prefix) {
+  return fs
+    .readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && (entry.name === prefix || entry.name.startsWith(`${prefix}-`)))
+    .map((entry) => path.join(root, entry.name))
+}
+
+function probeDependencies(dir) {
+  if (!fs.existsSync(path.join(dir, 'apps', 'server'))) return false
+  return (
+    run(
+      process.execPath,
+      [
+        '-e',
+        "require('node-pty'); require.resolve('@openai/codex/package.json'); require.resolve('toml-eslint-parser')",
+      ],
+      {
+        cwd: path.join(dir, 'apps', 'server'),
+        capture: true,
+        allowFailure: true,
+      },
+    ).status === 0
+  )
+}
+
+const NPM_ENV = {
+  unset: ['NODE_ENV', 'npm_config_production', 'npm_config_omit', 'npm_config_build_from_source', 'npm_config_prefix'],
+}
+
+async function prepareDependencies(target, app, manifest, temp, note) {
+  const fingerprint = crypto
+    .createHash('sha256')
+    .update([manifest.dependencyFingerprint, process.versions.node, process.platform, process.arch].join(':'))
+    .digest('hex')
+  const cacheRoot = path.join(target, 'dependencies')
+  ensureDir(cacheRoot)
+  const entries = existingEntries(cacheRoot, fingerprint)
+  for (const entry of entries) {
+    if (readJson(path.join(entry, 'ready.json'))?.fingerprint === fingerprint && probeDependencies(entry)) return entry
+  }
+  // Damaged caches may be referenced by an active or previous release. Build a fresh copy.
+  const cache = path.join(cacheRoot, entries.length ? `${fingerprint}-${crypto.randomUUID()}` : fingerprint)
+  // npm writes absolute workspace junctions on Windows and native binaries may
+  // prevent directory renames. An unpublished directory remains invisible to
+  // releases until its ready marker has been written.
+  fs.mkdirSync(cache)
+  const stage = cache
+  {
+    for (const rel of [
+      'package.json',
+      'package-lock.json',
+      'apps/server/package.json',
+      'apps/web/package.json',
+      'packages/protocol/package.json',
+    ]) {
+      const destination = path.join(stage, rel)
+      fs.mkdirSync(path.dirname(destination), { recursive: true })
+      fs.copyFileSync(path.join(app, rel), destination)
+    }
+    const protocol = path.join(app, 'packages/protocol/src')
+    if (fs.existsSync(protocol)) fs.cpSync(protocol, path.join(stage, 'packages/protocol/src'), { recursive: true })
+    const native = manifest.artifacts.native?.[`${process.platform}-${process.arch}`]
+    const lock = readJson(path.join(stage, 'package-lock.json'))
+    const canUsePrebuilt =
+      native?.nodeAbi === process.versions.modules &&
+      native.nodePtyVersion === lock?.packages?.['node_modules/node-pty']?.version
+    const options = { cwd: stage, ...NPM_ENV }
+    if (!canUsePrebuilt) ensureBuildTools()
+    note('Installing locked runtime dependencies from npm')
+    runNpm(
+      [
+        'ci',
+        '--omit=dev',
+        '--include=optional',
+        '--workspace=@aiveos/server',
+        '--include-workspace-root',
+        '--no-audit',
+        '--no-fund',
+        ...(canUsePrebuilt ? ['--ignore-scripts'] : []),
+      ],
+      options,
+    )
+    if (canUsePrebuilt) {
+      const archive = path.join(temp, native.file)
+      await download(native, archive)
+      extract(archive, stage)
+      runNpm(['rebuild', '@opencode/cli'], options)
+      if (!probeDependencies(stage)) {
+        note('Building node-pty locally for this Node.js or Linux distribution')
+        ensureBuildTools()
+        runNpm(['rebuild', 'node-pty'], options)
+      }
+    }
+    if (!probeDependencies(stage)) fail('Runtime dependency validation failed')
+    json(path.join(cache, 'ready.json'), { fingerprint })
+    return cache
+  }
+}
+
+async function stageApp(target, manifest, temp, phase, note) {
+  const artifact = manifest.artifacts.app
+  const releaseRoot = path.join(target, 'releases')
+  ensureDir(releaseRoot)
+  const entries = existingEntries(releaseRoot, artifact.sha256)
+  for (const entry of entries) {
+    if (readJson(path.join(entry, '.ready.json'))?.sha256 === artifact.sha256 && probeDependencies(entry)) {
+      try {
+        validateApp(entry, manifest)
+        return entry
+      } catch {
+        // A modified release must be downloaded again without disturbing a running process.
+      }
+    }
+  }
+  const dir = path.join(releaseRoot, entries.length ? `${artifact.sha256}-${crypto.randomUUID()}` : artifact.sha256)
+  const archive = path.join(temp, artifact.file)
+  phase('downloading')
+  await download(artifact, archive)
+  phase('verifying')
+  fs.mkdirSync(dir)
+  const stage = dir
+  {
+    phase('extracting')
+    extract(archive, stage)
+    validateApp(stage, manifest)
+    phase('installing')
+    const dependencies = await prepareDependencies(target, stage, manifest, temp, note)
+    for (const workspace of ['', ...WORKSPACES]) {
+      const modules = path.join(workspace, 'node_modules')
+      const source = path.join(dependencies, modules)
+      if (fs.existsSync(source)) linkDirectory(source, path.join(stage, modules))
+    }
+    if (!probeDependencies(stage)) fail('Prepared application dependencies are invalid')
+    json(path.join(stage, '.ready.json'), { sha256: artifact.sha256, dependencies })
+    return dir
+  }
+}
+
+// A stable entry point can launch a newer manager version without replacing files
+// used by the current worker. Keep the manager's modules outside releases/.
+const LAUNCHER = `import fs from 'node:fs'
+import path from 'node:path'
+import {fileURLToPath, pathToFileURL} from 'node:url'
+const dir = path.dirname(fileURLToPath(import.meta.url))
+const current = JSON.parse(fs.readFileSync(path.join(dir, 'current.json'),'utf8'))
+if (!/^[a-f0-9]{64}$/.test(current.sha256)) throw new Error('Invalid manager pointer')
+const version = current.directory ?? current.sha256
+if (version !== current.sha256 && !new RegExp('^'+current.sha256+'-[a-f0-9-]{36}$').test(version)) throw new Error('Invalid manager directory')
+await import(pathToFileURL(path.join(dir,'versions',version,'manager.mjs')).href)
+`
+
+async function stageManager(target, manifest, temp) {
+  const artifact = manifest.artifacts.manager
+  const root = path.join(target, 'manager')
+  const versions = path.join(root, 'versions')
+  ensureDir(versions)
+  const entries = existingEntries(versions, artifact.sha256)
+  let dir = entries.find(
+    (entry) =>
+      run(process.execPath, [path.join(entry, 'manager.mjs'), '--version'], { capture: true, allowFailure: true })
+        .status === 0,
+  )
+  if (!dir) {
+    dir = path.join(versions, entries.length ? `${artifact.sha256}-${crypto.randomUUID()}` : artifact.sha256)
+    const archive = path.join(temp, artifact.file)
+    await download(artifact, archive)
+    const stage = fs.mkdtempSync(path.join(versions, '.staging-'))
+    try {
+      extract(archive, stage)
+      run(process.execPath, [path.join(stage, 'manager.mjs'), '--version'], { capture: true })
+      fs.renameSync(stage, dir)
+    } finally {
+      fs.rmSync(stage, { recursive: true, force: true })
+    }
+  }
+  if (!fs.existsSync(path.join(root, 'manager.mjs'))) writeAtomic(path.join(root, 'manager.mjs'), LAUNCHER)
+  return { sha256: artifact.sha256, directory: path.basename(dir) }
+}
+
+async function question(prompt, secret = false) {
+  if (!process.stdin.isTTY) fail('Interactive input requires a terminal. Supply command-line options.')
+  const output = secret
+    ? new Writable({
+        write(_chunk, _encoding, done) {
+          done()
+        },
+      })
+    : process.stdout
+  if (secret) process.stdout.write(prompt)
+  try {
+    return await new Promise((resolve, reject) => {
+      const reader = readline.createInterface({ input: process.stdin, output, terminal: true, historySize: 0 })
+      let answered = false
+      reader.on('SIGINT', () => reader.close())
+      reader.on('close', () => {
+        if (!answered) reject(new Error('Installation cancelled'))
+      })
+      reader.question(secret ? '' : prompt, (answer) => {
+        answered = true
+        reader.close()
+        resolve(answer.trim())
+      })
+    })
+  } finally {
+    if (secret) process.stdout.write('\n')
+  }
+}
+
+async function initialEnv(target, role, source, channel) {
+  if (role === 'hub' && process.getuid?.() === 0 && !flag('allowRoot'))
+    fail('Install as a normal user, or pass --allow-root')
+  const workspaces = String(option('workspace') ?? process.cwd())
+    .split(isWindows ? ';' : ':')
+    .map((p) => path.resolve(p))
+  for (const workspace of workspaces) if (!fs.statSync(workspace).isDirectory()) fail('Invalid workspace')
+  const data = path.join(target, 'data')
+  const stateDir = path.join(data, role === 'hub' ? 'hub' : 'state')
+  const env = {
+    AIVEOS_ROLE: role,
+    AIVEOS_INSTALL_DIR: target,
+    AIVEOS_PM2_NAME: String(option('pm2Name') ?? (role === 'hub' ? 'aiveos' : 'aiveos-runner')),
+    AIVEOS_STATE_DIR: stateDir,
+    AIVEOS_ROOTS: workspaces.join(isWindows ? ';' : ':'),
+    AIVEOS_TERMINAL: flag('noTerminal') ? 'off' : 'on',
+    AIVEOS_LOG: 'info',
+    AIVEOS_MANAGER: path.join(target, 'manager', 'manager.mjs'),
+    AIVEOS_UPDATE_SOURCE: source,
+    AIVEOS_UPDATE_CHANNEL: channel,
+    AIVEOS_UPDATE: 'on',
+    ...(HTTP_TEST ? { AIVEOS_UPDATE_ALLOW_HTTP_TEST: '1' } : {}),
+    NODE_USE_ENV_PROXY: '1',
+    PM2_HOME: isWindows ? process.env.PM2_HOME || path.join(os.homedir(), '.pm2') : path.join(target, 'manager', 'pm2'),
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(env.AIVEOS_PM2_NAME)) fail('Invalid PM2 name')
+  const hubPort = checkPort(Number(option('port') ?? 3000), 'hub port')
+  env.AIVEOS_RUNNER_PORT = String(
+    checkPort(Number(option('runnerPort') ?? (role === 'hub' ? hubPort + 1 : 5901)), 'runner port'),
+  )
+  env.CODEX_PORT = String(checkPort(Number(option('codexPort') ?? 6900), 'Codex port'))
+  env.OPENCODE_PORT = String(checkPort(Number(option('opencodePort') ?? 6920), 'OpenCode port'))
+  if (role === 'hub') {
+    const tls = flag('tls')
+    Object.assign(env, {
+      PORT: String(hubPort),
+      AIVEOS_HOST: '0.0.0.0',
+      AIVEOS_DEFAULT_RUNNER: 'on',
+      AIVEOS_DEFAULT_RUNNER_ID: 'local',
+      AIVEOS_DEFAULT_RUNNER_STATE_DIR: path.join(data, 'default-runner'),
+      AIVEOS_RUNNERS_FILE: path.join(data, 'runners', 'runners.json'),
+      AIVEOS_HUB_TLS: tls ? 'on' : 'off',
+      AIVEOS_SECURE_COOKIE: tls ? '1' : '0',
+    })
+    const pin = option('pinFile')
+      ? fs.readFileSync(path.resolve(String(option('pinFile'))), 'utf8').trim()
+      : option('pin')
+    if (pin) env.AIVEOS_PIN = String(pin)
+    if (tls) {
+      const certDir = path.join(data, 'certs')
+      env.AIVEOS_HUB_TLS_CERT_FILE = path.join(certDir, 'hub-cert.pem')
+      env.AIVEOS_HUB_TLS_KEY_FILE = path.join(certDir, 'hub-key.pem')
+      env.AIVEOS_HUB_CA_FILE = path.join(certDir, 'ca.pem')
+      const files = [env.AIVEOS_HUB_TLS_CERT_FILE, env.AIVEOS_HUB_TLS_KEY_FILE, env.AIVEOS_HUB_CA_FILE]
+      if (!files.every((file) => fs.existsSync(file))) {
+        const hosts = [args.publicHost ?? []].flat().map((host) => `--san=${host}`)
+        run(process.execPath, [path.join(HERE, 'scripts', 'generate-hub-certs.mjs'), `--out=${certDir}`, ...hosts])
+      }
+    }
+    if (option('publicOrigin')) env.AIVEOS_PUBLIC_ORIGIN = String(option('publicOrigin'))
+    else if (tls) env.AIVEOS_PUBLIC_ORIGIN = publicOrigins(hubPort, [], 'https').join(',')
+  } else {
+    const address = String(option('hubUrl') ?? (await question('Hub address: ')))
+    const url = new URL(address.includes('://') ? address : `ws://${address}`)
+    if (url.protocol === 'http:') url.protocol = 'ws:'
+    if (url.protocol === 'https:') url.protocol = 'wss:'
+    if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password) fail('Invalid Hub address')
+    const credential = option('runnerTokenFile')
+      ? fs.readFileSync(path.resolve(String(option('runnerTokenFile'))), 'utf8').trim()
+      : await question('Connection token (ID:token or token): ', true)
+    const pair = /^([A-Za-z0-9_-]{1,64}):([^\r\n]+)$/.exec(credential)
+    const token = pair?.[2] ?? credential
+    const id = String(option('runnerId') ?? pair?.[1] ?? (await question('Runner ID: ')))
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || (pair && pair[1] !== id) || token.length < 32 || /\s/.test(token))
+      fail('Invalid Runner connection credential')
+    env.AIVEOS_HUB_URL = `${url.protocol}//${url.host}`
+    env.AIVEOS_RUNNER_ID = id
+    env.AIVEOS_RUNNER_TOKEN = token
+    let ca = option('hubCa')
+    if (!ca && url.protocol === 'wss:' && process.stdin.isTTY)
+      ca = await question('Private CA certificate path (Enter for public CA): ')
+    if (ca) {
+      const cert = path.join(data, 'hub-ca.pem')
+      ensureDir(data)
+      fs.copyFileSync(path.resolve(String(ca)), cert)
+      env.AIVEOS_HUB_CA_FILE = cert
+    }
+  }
+  ensureDir(stateDir)
+  if (!noStart) {
+    const ports = servicePorts(env)
+    if (new Set(ports).size !== ports.length) fail('Service ports must be different')
+    for (const port of ports) if (!(await portIsFree(port))) fail(`Port ${port} is already in use`)
+  }
+  return env
+}
+
+function servicePorts(env) {
+  return [
+    ...(env.AIVEOS_ROLE === 'hub' ? [Number(env.PORT)] : []),
+    Number(env.AIVEOS_RUNNER_PORT),
+    Number(env.CODEX_PORT),
+    Number(env.OPENCODE_PORT),
+  ]
+}
+
+function preparePm2(target, env) {
+  const prefix = path.join(target, 'manager', 'tools')
+  process.env.npm_config_prefix = prefix
+  process.env.PM2_HOME = env.PM2_HOME
+  const bin = path.join(prefix, ...(isWindows ? [] : ['lib']), 'node_modules', 'pm2', 'bin', 'pm2')
+  if (!noStart && !fs.existsSync(bin)) runNpm(['install', '-g', '--prefix', prefix, 'pm2@6', '--no-audit', '--no-fund'])
+  env.AIVEOS_PM2_BIN = bin
+  env.npm_config_prefix = prefix
+  if (!noStart && !fs.existsSync(bin)) fail('PM2 installation failed')
+  if (!noStart) {
+    const existing = pm2Describe(env.AIVEOS_PM2_NAME)
+    const owner = existing?.pm2_env?.AIVEOS_INSTALL_DIR ?? existing?.pm2_env?.env?.AIVEOS_INSTALL_DIR
+    if (existing && (!owner || path.relative(target, owner))) fail('PM2 app name belongs to another installation')
+  }
+}
+
+function getHealth(env) {
+  const hub = env.AIVEOS_ROLE === 'hub'
+  const tls = hub && env.AIVEOS_HUB_TLS === 'on'
+  const port = Number(hub ? env.PORT : env.AIVEOS_RUNNER_PORT)
+  return new Promise((resolve, reject) => {
+    const client = tls ? https : http
+    const req = client.get(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: hub ? '/api/hub' : '/api/manager-health',
+        timeout: 3000,
+        ...(tls ? { ca: fs.readFileSync(env.AIVEOS_HUB_CA_FILE) } : {}),
+      },
+      (response) => {
+        let body = ''
+        response.on('data', (chunk) => {
+          body += chunk
+          if (body.length > 65536) req.destroy(new Error('Invalid health response'))
+        })
+        response.on('end', () => {
+          try {
+            resolve(response.statusCode === 200 && JSON.parse(body))
+          } catch (error) {
+            reject(error)
+          }
+        })
+        response.on('error', reject)
+      },
+    )
+    req.on('timeout', () => req.destroy(new Error('Health request timed out')))
+    req.on('error', reject)
+  })
+}
+
+function startService(target, env, dir) {
+  runPm2(['start', path.join(target, 'ecosystem.config.cjs'), '--update-env'], { cwd: target })
+  const app = pm2Describe(env.AIVEOS_PM2_NAME)
+  if (!app || path.relative(dir, app.pm2_env?.pm_cwd ?? '') !== '')
+    fail('PM2 did not start the expected application release')
+}
+
+async function healthy(env, release, timeout = 60000) {
+  const deadline = Date.now() + timeout
+  let connected = 0
+  while (Date.now() < deadline) {
+    try {
+      const result = await getHealth(env)
+      const ok =
+        env.AIVEOS_ROLE === 'hub'
+          ? result.mode === 'hub' && result.defaultRunnerOnline === true
+          : result.ok === true && result.runnerConnected === true
+      if (ok && result.build?.version === release.serverVersion && sameCommit(result.build?.commit, release.commit)) {
+        // Observe two consecutive successful health checks before committing the transaction.
+        if (++connected >= 2) return
+      } else connected = 0
+    } catch {
+      connected = 0
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  fail('Updated service did not become healthy with the expected commit')
+}
+
+function ecosystem(target, dir, env) {
+  const logs = path.join(target, 'data', 'logs')
+  ensureDir(logs)
+  return ecosystemSource({
+    name: env.AIVEOS_PM2_NAME,
+    cwd: dir,
+    script: `apps/server/dist/distributed/${env.AIVEOS_ROLE}.js`,
+    envFile: path.join(target, 'aiveos.env'),
+    outFile: path.join(logs, 'stdout.log'),
+    errorFile: path.join(logs, 'stderr.log'),
+  })
+}
+
+const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null)
+const restoreFile = (file, data) => (data === null ? fs.rmSync(file, { force: true }) : writeAtomic(file, data))
+
+async function switchRelease(target, dir, env, manifest, managerVersion, phase) {
+  const name = env.AIVEOS_PM2_NAME
+  const files = ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json']
+  const old = Object.fromEntries(files.map((file) => [file, readText(path.join(target, file))]))
+  const previous = old['active-release.json'] ? JSON.parse(old['active-release.json']) : null
+  const journal = path.join(target, 'transaction.json')
+  json(journal, { old, previous })
+  try {
+    phase('restarting')
+    if (!noStart && previous) pm2Delete(name)
+    if (!noStart) await waitForPortsFree(servicePorts(env))
+    writeEnvFile(path.join(target, 'aiveos.env'), env)
+    const file = path.join(target, 'ecosystem.config.cjs')
+    writeAtomic(file, ecosystem(target, dir, env))
+    if (!noStart) {
+      startService(target, env, dir)
+      phase('healthcheck')
+      await healthy(env, manifest)
+    }
+    json(path.join(target, 'active-release.json'), {
+      active: dir,
+      previous: previous?.active === dir ? previous.previous : (previous?.active ?? null),
+      commit: manifest.commit,
+      serverVersion: manifest.serverVersion,
+      webVersion: manifest.webVersion,
+      channel: manifest.channel,
+      tag: manifest.tag,
+      generatedAt: manifest.generatedAt,
+      appSha256: manifest.artifacts.app.sha256,
+      manager: noStart ? 'none' : 'pm2',
+      updatedAt: Date.now(),
+    })
+    json(path.join(target, 'manager', 'current.json'), managerVersion)
+    if (!noStart) runPm2(['save'])
+    fs.rmSync(journal, { force: true })
+    phase('done', 'succeeded')
+  } catch (error) {
+    phase('rolling_back')
+    try {
+      if (!noStart) pm2Delete(name)
+      for (const file of files) restoreFile(path.join(target, file), old[file])
+      if (!noStart && previous && old['ecosystem.config.cjs']) {
+        await waitForPortsFree(servicePorts(env))
+        const previousEnv = readEnvFile(path.join(target, 'aiveos.env'))
+        startService(target, previousEnv, previous.active)
+        await healthy(previousEnv, previous)
+        runPm2(['save'])
+      }
+      fs.rmSync(journal, { force: true })
+      phase(previous ? 'rolled_back' : 'failed', previous ? 'rolled_back' : 'failed', error.message)
+    } catch (rollbackError) {
+      phase('failed', 'failed', 'rollback_failed')
+      throw new Error(`Upgrade and rollback failed: ${error.message}; ${rollbackError.message}`)
+    }
+    throw error
+  }
+}
+
+async function recover(target, env) {
+  const file = path.join(target, 'transaction.json')
+  const journal = readJson(file)
+  if (!journal) return
+  // The transaction's final marker was never removed. Restore the last committed release.
+  if (!noStart && env?.AIVEOS_PM2_NAME) pm2Delete(env.AIVEOS_PM2_NAME)
+  for (const name of ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json'])
+    restoreFile(path.join(target, name), journal.old[name])
+  if (!noStart && journal.previous && journal.old['ecosystem.config.cjs']) {
+    const previousEnv = readEnvFile(path.join(target, 'aiveos.env'))
+    await waitForPortsFree(servicePorts(previousEnv))
+    startService(target, previousEnv, journal.previous.active)
+    await healthy(previousEnv, journal.previous)
+    runPm2(['save'])
+  }
+  fs.rmSync(file, { force: true })
+}
+
+function checkRequest(request, manifest, env, target) {
+  if (
+    request.format !== 2 ||
+    path.resolve(request.installDir) !== target ||
+    request.role !== env.AIVEOS_ROLE ||
+    request.channel !== manifest.channel
+  )
+    fail('Invalid update request')
+  const requested = request.target
+  for (const field of ['commit', 'serverVersion', 'webVersion', 'channel', 'tag'])
+    if (requested[field] !== manifest[field]) fail('The selected release has changed. Check for updates again.')
+  for (const field of ['file', 'sha256', 'bytes'])
+    if (requested[field] !== manifest.artifacts.app[field]) fail('The selected release asset has changed. Check again.')
+}
+
+async function main() {
+  if (command === '--version') {
+    console.log('AiveOS manager format 2')
+    return
+  }
+  if (!['install', 'update', 'check'].includes(command)) fail('Usage: manager.mjs install|update|check [options]')
+  const role = String(option('role') ?? '')
+  if (command === 'install' && !['hub', 'runner'].includes(role)) fail('--role=hub|runner is required')
+  if (command !== 'install' && !option('target')) fail('--target is required')
+  const target = path.resolve(String(option('target') ?? defaultTarget(role)))
+  const envFile = path.join(target, 'aiveos.env')
+  let env = readEnvFile(envFile)
+  let installed = Boolean(env.AIVEOS_ROLE)
+  if (command !== 'install' && !installed) fail('Update installation not found')
+  if (installed && command === 'install' && env.AIVEOS_ROLE !== role) fail('Existing installation has a different role')
+  if (installed && !env.AIVEOS_MANAGER) fail('Installation was not created by this manager')
+  const source = sourceUrl(env.AIVEOS_UPDATE_SOURCE ?? option('source') ?? 'https://github.com/aiveos-app/aiveos')
+  if (installed && option('source') && source !== sourceUrl(option('source')))
+    fail('Installed update source is different')
+  const publicKey = String(env.AIVEOS_UPDATE_PUBLIC_KEY ?? '')
+  const suppliedKey = String(option('publicKey') ?? '')
+  if (installed && suppliedKey && suppliedKey !== publicKey)
+    fail('Installed update signing key cannot be changed by an upgrade')
+  const pinnedKey = installed ? publicKey : suppliedKey
+  const requestFile = option('requestFile')
+  const request = requestFile ? readJson(path.resolve(String(requestFile))) : null
+  if (requestFile && !request) {
+    if (process.env.pm_id !== undefined || process.env.NODE_APP_INSTANCE !== undefined) return
+    fail('Update request not found')
+  }
+  let channel = String(request?.channel ?? option('channel') ?? env.AIVEOS_UPDATE_CHANNEL ?? 'stable')
+  if (command === 'check') {
+    const manifest = await readManifest(source, channel, undefined, pinnedKey)
+    console.log(JSON.stringify(manifest))
+    return
+  }
+  if (
+    !installed &&
+    fs.existsSync(target) &&
+    fs.readdirSync(target).length &&
+    !fs.existsSync(path.join(target, '.installing'))
+  )
+    fail('Installation directory is not empty. Choose a dedicated directory.')
+  ensureDir(target)
+  const stateDir = installed ? env.AIVEOS_STATE_DIR : undefined
+  const jobFile = stateDir ? path.join(stateDir, 'update-job.json') : null
+  const logFile = stateDir ? path.join(stateDir, 'update-job.log') : null
+  let jobId = null
+  if (
+    request &&
+    (!stateDir ||
+      path.resolve(String(requestFile)) !== path.join(stateDir, 'update-request.json') ||
+      path.resolve(request.jobFile) !== jobFile ||
+      path.resolve(request.logFile) !== logFile ||
+      readJob(jobFile)?.id !== request.id)
+  )
+    fail('Invalid update job')
+  const phase = (value, status = 'running', error = null) => {
+    if (jobId) updateJob(jobFile, jobId, { status, phase: value, workerPid: process.pid, error })
+  }
+  const note = (text) => {
+    console.log(text)
+    if (jobId) fs.appendFileSync(logFile, `${text}\n`)
+  }
+  let temp
+  try {
+    lockInstall(target)
+    const lockedEnv = readEnvFile(envFile)
+    if (
+      Boolean(lockedEnv.AIVEOS_ROLE) !== installed ||
+      (installed && JSON.stringify(lockedEnv) !== JSON.stringify(env))
+    )
+      fail('The installation changed while waiting for its lock. Retry the command.')
+    if (request) {
+      if (readJob(jobFile)?.id !== request.id) fail('Update job changed before it began')
+      jobId = request.id
+      fs.rmSync(path.resolve(String(requestFile)), { force: true })
+      fs.writeFileSync(logFile, '', { mode: 0o600 })
+      phase('downloading')
+    } else if (installed) {
+      const previousJob = readJob(jobFile)
+      if (previousJob && !isTerminal(previousJob.status)) {
+        const alive = isPidAlive(previousJob.workerPid)
+        const queued = !previousJob.workerPid && Date.now() - previousJob.startedAt < 120000
+        if (alive || queued) fail('An update job is already in progress')
+      }
+    }
+    if (installed) {
+      preparePm2(target, env)
+      await recover(target, env)
+      env = readEnvFile(envFile)
+      if (!env.AIVEOS_ROLE) {
+        if (command !== 'install' || request) fail('Installation recovery requires rerunning the installer')
+        installed = false
+      }
+    } else if (fs.existsSync(path.join(target, 'transaction.json'))) {
+      await recover(target, env)
+    }
+    channel = String(request?.channel ?? option('channel') ?? env.AIVEOS_UPDATE_CHANNEL ?? 'stable')
+    if (!installed) fs.writeFileSync(path.join(target, '.installing'), '', { mode: 0o600 })
+    const manifest = await readManifest(source, channel, option('manifestUrl'), pinnedKey)
+    if (request) checkRequest(request, manifest, env, target)
+    if (installed && !request && !flag('yes')) {
+      const current = readJson(path.join(target, 'active-release.json'))
+      console.log(`Installed: ${current?.serverVersion ?? 'unknown'} (${current?.commit ?? 'unknown'})`)
+      console.log(`Release: ${manifest.serverVersion} (${manifest.commit})`)
+      if (!/^y(es)?$/i.test(await question('Upgrade this installation? [y/N] '))) {
+        console.log('Installation kept as is.')
+        return
+      }
+    }
+    temp = fs.mkdtempSync(path.join(target, '.update-'))
+    if (installed) {
+      if (!request) {
+        const current = readJson(path.join(target, 'active-release.json'))
+        if (!current) fail('Active release metadata is missing')
+        jobId = crypto.randomUUID()
+        const now = Date.now()
+        const { serverVersion, webVersion, commit, tag } = manifest
+        const { file, sha256, bytes } = manifest.artifacts.app
+        writeJob(jobFile, {
+          format: 1,
+          id: jobId,
+          role: env.AIVEOS_ROLE,
+          scope: env.AIVEOS_ROLE,
+          status: 'running',
+          phase: 'downloading',
+          target: { serverVersion, webVersion, commit, tag, channel, file, sha256, bytes },
+          current: {
+            serverVersion: current.serverVersion,
+            webVersion: current.webVersion,
+            commit: current.commit,
+            dirty: false,
+            channel: current.channel,
+          },
+          workerPid: process.pid,
+          startedAt: now,
+          updatedAt: now,
+          finishedAt: null,
+          error: null,
+        })
+        fs.writeFileSync(logFile, '', { mode: 0o600 })
+      }
+    } else {
+      env = await initialEnv(target, role, source, channel)
+      preparePm2(target, env)
+    }
+    env.AIVEOS_UPDATE_CHANNEL = channel
+    if (pinnedKey) env.AIVEOS_UPDATE_PUBLIC_KEY = pinnedKey
+    const dir = await stageApp(target, manifest, temp, phase, note)
+    const managerSha = await stageManager(target, manifest, temp)
+    const current = readJson(path.join(target, 'active-release.json'))
+    const managerVersion = readJson(path.join(target, 'manager', 'current.json'))
+    let alreadyActive =
+      current?.active === dir &&
+      current.channel === channel &&
+      managerVersion?.sha256 === managerSha.sha256 &&
+      managerVersion?.directory === managerSha.directory
+    if (alreadyActive && !noStart) {
+      try {
+        await healthy(env, manifest, 3000)
+      } catch {
+        alreadyActive = false
+      }
+    }
+    if (alreadyActive) phase('done', 'succeeded')
+    else await switchRelease(target, dir, env, manifest, managerSha, phase)
+    fs.rmSync(path.join(target, '.installing'), { force: true })
+    if (!noStart && env.AIVEOS_ROLE === 'hub') {
+      console.log(`Open: ${env.AIVEOS_HUB_TLS === 'on' ? 'https' : 'http'}://localhost:${env.PORT}`)
+      const pin = generatedPin(env.AIVEOS_STATE_DIR)
+      if (pin) console.log(`PIN: ${pin}`)
+    }
+    console.log(`Installed ${manifest.serverVersion} (${manifest.commit}) [${channel}]`)
+  } catch (error) {
+    if (jobId && !isTerminal(readJob(jobFile)?.status)) phase('failed', 'failed', error.message)
+    if (!jobId && request) {
+      const queued = readJob(jobFile)
+      if (queued?.id === request.id && queued.status === 'queued') {
+        updateJob(jobFile, request.id, { status: 'failed', phase: 'failed', error: error.message })
+        if (readJson(path.resolve(String(requestFile)))?.id === request.id)
+          fs.rmSync(path.resolve(String(requestFile)), { force: true })
+      }
+    }
+    note(error.message)
+    throw error
+  } finally {
+    if (temp) fs.rmSync(temp, { recursive: true, force: true })
+    // PM2 leaves this no-autorestart worker stopped. The next web update
+    // removes it, and a consumed request is harmless after PM2 resurrect.
+  }
+}
+
+try {
+  await main()
+} catch (error) {
+  console.error(`AiveOS manager: ${error.message}`)
+  process.exitCode = 1
+}

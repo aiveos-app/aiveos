@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Check, Folder, HardDrive } from 'lucide-react'
-import type { FileEntry, Project } from '@vibemobile/protocol'
+import type { FileEntry, Project } from '@aiveos/protocol'
 import { api } from '../lib/api'
 import { parentPath, workspaceRootFor } from '../lib/workspace'
 import { Button } from './ui/button'

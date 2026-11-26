@@ -64,7 +64,7 @@ import type {
   SessionSummary,
   Transcript,
   TranscriptTurn,
-} from '@vibemobile/protocol'
+} from '@aiveos/protocol'
 import { UnknownApprovalError } from '../providers/types.js'
 import type { AgentProvider, CreateSessionOptions, ListSessionsOptions, ProviderProbe } from '../providers/types.js'
 import { liveReplayTail, transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
@@ -125,7 +125,7 @@ export interface ClaudeProviderOptions {
    * For the few lines an operator should see at the default log level. `onLog`
    * is a diagnostic firehose — it carries the CLI's stderr straight through —
    * so the deployment routes it to `debug`, which means anything written there
-   * is invisible unless someone opted into `VIBEMOBILE_LOG=debug`. Restoring a
+   * is invisible unless someone opted into `AIVEOS_LOG=debug`. Restoring a
    * session that may act unattended is not that kind of message.
    */
   onNotice?: (line: string) => void
@@ -346,7 +346,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       // Settle every outstanding approval first: a `canUseTool` promise that
       // never resolves keeps the CLI's event loop alive and the process will
       // not exit.
-      this.#settleApprovals(session, null, 'The VibeMobile server shut down.')
+      this.#settleApprovals(session, null, 'The AiveOS server shut down.')
       if (session.run) {
         // `close()` is synchronous — it sends the child its stdin EOF and
         // returns; the process itself exits afterwards. So there is nothing to
@@ -365,7 +365,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
         }
         session.run = null
       }
-      session.mapper.finish('interrupted', 'The VibeMobile server shut down.')
+      session.mapper.finish('interrupted', 'The AiveOS server shut down.')
     }
   }
 
@@ -1453,7 +1453,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
         // answer while the phone shows a tap that looked like it worked.
         approval.resolve({
           behavior: 'deny',
-          message: 'The question was not answered from VibeMobile.',
+          message: 'The question was not answered from AiveOS.',
         })
       } else if (accepting) {
         approval.resolve({
@@ -1471,7 +1471,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       } else {
         approval.resolve({
           behavior: 'deny',
-          message: decision === 'cancel' ? 'Cancelled from VibeMobile.' : 'Declined from VibeMobile.',
+          message: decision === 'cancel' ? 'Cancelled from AiveOS.' : 'Declined from AiveOS.',
         })
       }
 

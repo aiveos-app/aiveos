@@ -81,7 +81,7 @@ export class AppServerClient extends EventEmitter {
   constructor(opts: AppServerClientOptions) {
     super()
     this.#opts = {
-      clientName: 'vibemobile',
+      clientName: 'aiveos',
       clientVersion: '0.1.0',
       experimentalApi: true,
       requestTimeoutMs: 60_000,
@@ -154,7 +154,7 @@ export class AppServerClient extends EventEmitter {
     const res = (await this.request('initialize', {
       clientInfo: {
         name: this.#opts.clientName,
-        title: 'VibeMobile',
+        title: 'AiveOS',
         version: this.#opts.clientVersion,
       },
       capabilities: {
@@ -226,7 +226,7 @@ export class AppServerClient extends EventEmitter {
       }
     }
     // Never silently drop: the server would hang waiting on us.
-    ctx.fail(-32601, `Method not supported by vibemobile: ${msg.method}`)
+    ctx.fail(-32601, `Method not supported by aiveos: ${msg.method}`)
   }
 
   #onClose() {

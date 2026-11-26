@@ -61,7 +61,7 @@ const app = Fastify({
   logger: {
     level: config.logLevel === 'silent' ? 'silent' : config.logLevel === 'debug' ? 'debug' : 'info',
   },
-  // Opt-in (VIBEMOBILE_TRUST_PROXY), because the login throttle keys on
+  // Opt-in (AIVEOS_TRUST_PROXY), because the login throttle keys on
   // `req.ip` and this is what decides whether that is the socket address or a
   // header the client wrote. See the field comment in `config.ts`: with it on
   // unconditionally, a rotating `X-Forwarded-For` defeats the throttle
@@ -75,9 +75,14 @@ await app.register(websocket)
 
 // A distributed runner's loopback API accepts only its bridge's private token.
 // Browser cookies and public runner credentials never enter this local service.
-const serviceToken = process.env.VIBEMOBILE_RUNNER_SERVICE_TOKEN
+const serviceToken = process.env.AIVEOS_RUNNER_SERVICE_TOKEN
 if (serviceToken) {
   app.addHook('onRequest', async (req, reply) => {
+    // Only a local release manager can call the minimal readiness probe. This
+    // route contains no workspace/user data and is excluded by the tunnel's
+    // explicit execution API allowlist.
+    if (req.method === 'GET' && req.url === '/api/manager-health' && req.raw.socket.remoteAddress === '127.0.0.1')
+      return
     if (req.headers.authorization !== `Bearer ${serviceToken}`) return reply.code(401).send({ error: 'unauthorized' })
   })
 }
@@ -266,7 +271,7 @@ function printBanner(log: typeof app.log) {
   const lan = lanAddresses()
 
   lines.push('')
-  lines.push('  VibeMobile is running')
+  lines.push('  AiveOS is running')
   lines.push('')
   for (const addr of lan) lines.push(`    phone  ->  http://${addr}:${config.port}`)
   if (!lan.length) lines.push(`    local  ->  http://localhost:${config.port}`)
@@ -278,9 +283,9 @@ function printBanner(log: typeof app.log) {
     const generated = readGeneratedPin(config.stateDir)
     if (generated) {
       lines.push(`  PIN:  ${generated}`)
-      lines.push('  (auto-generated; set VIBEMOBILE_PIN to choose your own)')
+      lines.push('  (auto-generated; set AIVEOS_PIN to choose your own)')
     } else {
-      lines.push('  PIN:  as configured via VIBEMOBILE_PIN')
+      lines.push('  PIN:  as configured via AIVEOS_PIN')
     }
   }
 

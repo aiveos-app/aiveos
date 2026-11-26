@@ -2,13 +2,21 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $role = @ROLE@
-$archiveUrl = @ARCHIVE_URL@
-$archiveSha256 = @ARCHIVE_SHA256@
+$channel = @CHANNEL@
+$repository = @REPOSITORY@
+$manifestUrl = @MANIFEST_URL@
+$managerUrl = @MANAGER_URL@
+$managerSha256 = @MANAGER_SHA256@
+$publicKey = @MANIFEST_PUBLIC_KEY@
 $nodeVersion = @NODE_VERSION@
 
 function Receive-File($Url, $Destination) {
-    & curl.exe -fLsS --retry 3 --connect-timeout 15 -o $Destination $Url
-    if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -TimeoutSec 180
+    } catch {
+        & curl.exe -fLsS --retry 2 --connect-timeout 15 --max-time 180 -o $Destination $Url
+        if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
+    }
 }
 
 function Assert-Checksum($File, $Hash) {
@@ -32,7 +40,7 @@ function Find-Node {
         default { throw 'Install Node.js 22 or newer with npm first on this architecture.' }
     }
     $dist = "node-$nodeVersion-win-$arch"
-    $runtime = Join-Path $env:LOCALAPPDATA 'vibemobile\runtime'
+    $runtime = Join-Path $env:LOCALAPPDATA 'aiveos\runtime'
     $nodeDir = Join-Path $runtime $dist
     $nodeExe = Join-Path $nodeDir 'node.exe'
     if (-not (Test-Path -LiteralPath $nodeExe)) {
@@ -56,21 +64,26 @@ function Find-Node {
     return $nodeExe
 }
 
-$tempInstall = Join-Path ([System.IO.Path]::GetTempPath()) ("vibemobile-install-" + [guid]::NewGuid().ToString('N'))
+$tempInstall = Join-Path ([System.IO.Path]::GetTempPath()) ("aiveos-install-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempInstall | Out-Null
 try {
-    Write-Host "Downloading VibeMobile $role..."
-    $archive = Join-Path $tempInstall 'release.tar.gz'
-    $package = Join-Path $tempInstall 'package'
-    Receive-File $archiveUrl $archive
-    Assert-Checksum $archive $archiveSha256
+    Write-Host "Downloading AiveOS $role manager ($channel)..."
+    $archive = Join-Path $tempInstall 'manager.tar.gz'
+    $package = Join-Path $tempInstall 'manager'
+    Receive-File $managerUrl $archive
+    Assert-Checksum $archive $managerSha256
     New-Item -ItemType Directory -Path $package | Out-Null
     & tar.exe -xzf $archive -C $package
-    if ($LASTEXITCODE -ne 0) { throw 'Could not extract the release package.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not extract the manager package.' }
+    $manager = Join-Path $package 'manager.mjs'
+    if (-not (Test-Path -LiteralPath $manager)) { throw 'Invalid manager package.' }
 
     $node = Find-Node
-    & $node (Join-Path $package 'deploy\quick-install.mjs') @args
-    if ($LASTEXITCODE -ne 0) { throw 'VibeMobile installation failed.' }
+    $source = $manifestUrl -replace '/releases/download/.*$', ''
+    if ($source -eq $manifestUrl) { $source = $manifestUrl -replace '/manifest\.json$', '' }
+    $env:NODE_USE_ENV_PROXY = '1'
+    & $node $manager install @args "--role=$role" "--channel=$channel" "--source=$source" "--manifest-url=$manifestUrl" "--public-key=$publicKey"
+    if ($LASTEXITCODE -ne 0) { throw 'AiveOS installation failed.' }
 } finally {
     # This path was created above with an unpredictable name under the system temporary directory.
     Remove-Item -LiteralPath $tempInstall -Recurse -Force

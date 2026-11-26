@@ -64,10 +64,10 @@ function arg(name) {
   return hit ? hit.slice(name.length + 3) : undefined
 }
 
-const SERVER_PORT = Number(arg('server-port') ?? process.env.VIBEMOBILE_DEV_PORT ?? 5800)
-const CODEX_PORT = Number(arg('codex-port') ?? process.env.VIBEMOBILE_DEV_CODEX_PORT ?? 6800)
-const OPENCODE_PORT = Number(arg('opencode-port') ?? process.env.VIBEMOBILE_DEV_OPENCODE_PORT ?? 6820)
-const WEB_PORT = Number(arg('web-port') ?? process.env.VIBEMOBILE_DEV_WEB_PORT ?? 5802)
+const SERVER_PORT = Number(arg('server-port') ?? process.env.AIVEOS_DEV_PORT ?? 5800)
+const CODEX_PORT = Number(arg('codex-port') ?? process.env.AIVEOS_DEV_CODEX_PORT ?? 6800)
+const OPENCODE_PORT = Number(arg('opencode-port') ?? process.env.AIVEOS_DEV_OPENCODE_PORT ?? 6820)
+const WEB_PORT = Number(arg('web-port') ?? process.env.AIVEOS_DEV_WEB_PORT ?? 5802)
 
 const only = arg('only') ?? ''
 const wantServer = only !== 'web'
@@ -204,7 +204,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 console.log('')
-console.log('  VibeMobile 开发模式')
+console.log('  AiveOS 开发模式')
 console.log('')
 if (wantServer) {
   console.log(`    后端   http://localhost:${SERVER_PORT}   (codex :${CODEX_PORT}, opencode :${OPENCODE_PORT})`)
@@ -224,7 +224,7 @@ if (wantServer) {
 
 if (wantWeb) {
   start('web', path.join(ROOT, 'apps', 'web'), [VITE_CLI], {
-    VIBEMOBILE_BACKEND: `http://127.0.0.1:${SERVER_PORT}`,
-    VIBEMOBILE_DEV_WEB_PORT: String(WEB_PORT),
+    AIVEOS_BACKEND: `http://127.0.0.1:${SERVER_PORT}`,
+    AIVEOS_DEV_WEB_PORT: String(WEB_PORT),
   })
 }

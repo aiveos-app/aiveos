@@ -3,12 +3,13 @@ import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dependencyFingerprint } from './release-format.mjs'
-import { readEnvFile, sha256 } from './common.mjs'
+import { portIsFree, readEnvFile, sha256, writeEnvFile } from './common.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const manager = path.join(root, 'deploy', 'manager.mjs')
@@ -105,10 +106,10 @@ if (process.argv[2]==='ci') {
     }
     return active
   }
-  function run(entry, args) {
+  function run(entry, args, environment = {}) {
     return new Promise((resolve) => {
       const child = spawn(process.execPath, [entry, ...args], {
-        env: { ...process.env, npm_execpath: npm, AIVEOS_UPDATE_ALLOW_HTTP_TEST: '1' },
+        env: { ...process.env, npm_execpath: npm, AIVEOS_UPDATE_ALLOW_HTTP_TEST: '1', ...environment },
         cwd: directory,
         windowsHide: true,
       })
@@ -128,21 +129,38 @@ if (process.argv[2]==='ci') {
 test('manager installs a compiled app once and reuses its dependency cache for same-version main builds', async (t) => {
   const f = await fixture(t)
   const first = f.release('stable', '111111111111')
-  const install = await f.run(manager, [
-    'install',
-    '--role=hub',
-    '--channel=stable',
-    `--source=${f.source}`,
-    `--target=${f.target}`,
-    '--no-start',
-    '--allow-root',
-  ])
+  const install = await f.run(
+    manager,
+    [
+      'install',
+      '--role=hub',
+      '--channel=stable',
+      `--source=${f.source}`,
+      `--target=${f.target}`,
+      '--no-start',
+      '--allow-root',
+    ],
+    { NO_PROXY: 'localhost,127.0.0.1,initial.internal', no_proxy: 'localhost,127.0.0.1,initial.internal' },
+  )
   assert.equal(install.code, 0, install.output)
   const readActive = () => JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8'))
   const readEnv = () => readEnvFile(path.join(f.target, 'aiveos.env'))
   const before = readActive()
   assert.equal(before.commit, first.commit)
   assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'stable')
+  assert.equal(readEnv().NO_PROXY, readEnv().no_proxy)
+  for (const exclusion of ['initial.internal', 'localhost', '127.0.0.1', '::1', '[::1]']) {
+    assert.ok(readEnv().NO_PROXY.split(',').includes(exclusion))
+  }
+  const ports = (env) => [env.PORT, env.AIVEOS_RUNNER_PORT, env.CODEX_PORT, env.OPENCODE_PORT]
+  const initialPorts = ports(readEnv())
+  assert.equal(new Set(initialPorts).size, 4)
+  assert.ok(initialPorts.every((port) => Number(port) >= 24770 && Number(port) <= 24999))
+  const oldEnv = readEnv()
+  // Emulate an installation created before the loopback exclusions were mandatory.
+  oldEnv.NO_PROXY = 'old.internal'
+  oldEnv.no_proxy = 'old.internal'
+  writeEnvFile(path.join(f.target, 'aiveos.env'), oldEnv)
   const stateDir = readEnv().AIVEOS_STATE_DIR
   const saved = path.join(stateDir, 'saved-data')
   fs.writeFileSync(saved, 'persistent')
@@ -151,11 +169,19 @@ test('manager installs a compiled app once and reuses its dependency cache for s
   const check = await f.run(launcher, ['check', `--target=${f.target}`, '--channel=latest'])
   assert.equal(check.code, 0, check.output)
   assert.equal(JSON.parse(check.output).commit, second.commit)
-  const update = await f.run(launcher, ['update', `--target=${f.target}`, '--channel=latest', '--no-start', '--yes'])
+  const update = await f.run(launcher, ['update', `--target=${f.target}`, '--channel=latest', '--no-start', '--yes'], {
+    NO_PROXY: 'localhost,127.0.0.1,new.internal',
+    no_proxy: 'localhost,127.0.0.1,new.internal',
+  })
   assert.equal(update.code, 0, update.output)
   assert.equal(readActive().commit, second.commit)
   assert.equal(readActive().previous, before.active)
   assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'latest')
+  assert.deepEqual(ports(readEnv()), initialPorts)
+  assert.equal(readEnv().NO_PROXY, readEnv().no_proxy)
+  for (const exclusion of ['old.internal', 'new.internal', 'localhost', '127.0.0.1', '::1', '[::1]']) {
+    assert.ok(readEnv().NO_PROXY.split(',').includes(exclusion))
+  }
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'update-job.json'), 'utf8')).status, 'succeeded')
   assert.equal(fs.readFileSync(saved, 'utf8'), 'persistent')
   assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\n')
@@ -202,6 +228,12 @@ test('runner installs credentials and the independent manager handles a selected
   assert.equal(env.AIVEOS_HUB_URL, 'wss://hub.example.com:3000')
   assert.equal(env.AIVEOS_RUNNER_ID, 'remote')
   assert.equal(env.AIVEOS_RUNNER_TOKEN, token)
+  assert.ok(
+    [env.AIVEOS_RUNNER_PORT, env.CODEX_PORT, env.OPENCODE_PORT].every(
+      (port) => Number(port) >= 24770 && Number(port) <= 24999,
+    ),
+  )
+  assert.equal(new Set([env.AIVEOS_RUNNER_PORT, env.CODEX_PORT, env.OPENCODE_PORT]).size, 3)
   const stateDir = env.AIVEOS_STATE_DIR
   const jobFile = path.join(stateDir, 'update-job.json')
   const logFile = path.join(stateDir, 'update-job.log')
@@ -260,4 +292,80 @@ test('runner installs credentials and the independent manager handles a selected
   assert.equal(JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8')).commit, commit)
   assert.equal(readEnvFile(path.join(f.target, 'aiveos.env')).AIVEOS_RUNNER_TOKEN, token)
   assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\n')
+})
+
+test('fresh installs choose available uncommon ports and reject invalid explicit ports before npm', async (t) => {
+  const f = await fixture(t)
+  f.release('stable', '111111111111')
+  const busyPort = 24770
+  if (await portIsFree(busyPort)) {
+    const busy = net.createServer()
+    await new Promise((resolve, reject) => busy.once('error', reject).listen(busyPort, '127.0.0.1', resolve))
+    t.after(() => busy.close())
+  }
+  const ephemeral = net.createServer()
+  await new Promise((resolve, reject) => ephemeral.once('error', reject).listen(0, '127.0.0.1', resolve))
+  const explicitPort = ephemeral.address().port
+  await new Promise((resolve) => ephemeral.close(resolve))
+  const args = ['install', '--role=hub', `--source=${f.source}`, `--target=${f.target}`, '--no-start', '--allow-root']
+  for (const [extra, expected] of [
+    [[`--port=${busyPort}`], /already in use or unavailable/],
+    [[`--port=${explicitPort}`, `--runner-port=${explicitPort}`], /ports must be different/],
+    [['--port=2.5e4'], /must be an integer port/],
+    [['--runner-port=3000'], /reserved for the Hub/],
+    [['--opencode-port=8788'], /reserved for the single-process deployment/],
+  ]) {
+    const failed = await f.run(manager, [...args, ...extra])
+    assert.notEqual(failed.code, 0)
+    assert.match(failed.output, expected)
+    assert.equal(fs.existsSync(f.calls), false)
+  }
+  const install = await f.run(manager, args)
+  assert.equal(install.code, 0, install.output)
+  const env = readEnvFile(path.join(f.target, 'aiveos.env'))
+  const selected = [env.PORT, env.AIVEOS_RUNNER_PORT, env.CODEX_PORT, env.OPENCODE_PORT].map(Number)
+  assert.ok(!selected.includes(busyPort))
+  assert.equal(new Set(selected).size, 4)
+  assert.ok(selected.every((port) => port >= 24770 && port <= 24999))
+})
+
+test('local health probes bypass a configured HTTP proxy', async (t) => {
+  let proxied = 0
+  const proxy = http.createServer((_req, res) => {
+    proxied++
+    res.writeHead(502).end()
+  })
+  const health = http.createServer((_req, res) => res.end(JSON.stringify({ mode: 'hub', defaultRunnerOnline: true })))
+  for (const server of [proxy, health]) {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => server.close())
+  }
+  const url = `http://127.0.0.1:${proxy.address().port}`
+  const healthUrl = `http://127.0.0.1:${health.address().port}/api/hub`
+  const code = `import {requestLoopback} from ${JSON.stringify(pathToFileURL(path.join(root, 'deploy/lib/common.mjs')).href)}; console.log(JSON.stringify(await requestLoopback(${JSON.stringify(healthUrl)})))`
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+    env: {
+      ...process.env,
+      NODE_USE_ENV_PROXY: '1',
+      HTTP_PROXY: url,
+      http_proxy: url,
+      HTTPS_PROXY: url,
+      https_proxy: url,
+      NO_PROXY: '',
+      no_proxy: '',
+    },
+    windowsHide: true,
+  })
+  let output = ''
+  let stderr = ''
+  child.stdout.on('data', (chunk) => {
+    output += chunk
+  })
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk
+  })
+  const exit = await new Promise((resolve) => child.on('close', resolve))
+  assert.equal(exit, 0, output + stderr)
+  assert.equal(proxied, 0)
+  assert.equal(JSON.parse(JSON.parse(output).body).defaultRunnerOnline, true)
 })

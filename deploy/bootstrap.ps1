@@ -10,6 +10,31 @@ $managerSha256 = @MANAGER_SHA256@
 $publicKey = @MANIFEST_PUBLIC_KEY@
 $nodeVersion = @NODE_VERSION@
 
+if ($args.Count -gt 0 -and $args[0] -eq '--help') {
+    Write-Output @"
+AiveOS $role installer
+  --target=<directory>       Installation directory
+  --workspace=<directory>    Workspace (default: current directory)
+  --yes                      Approve upgrades without prompting
+  --pm2-name=<name>          PM2 application name
+  --port=<port>              Hub HTTP port (default: 24770)
+  --runner-port=<port>       Private runner service port (Hub: 24771, Runner: 24780)
+  --codex-port=<port>        Codex sidecar port (Hub: 24772, Runner: 24781)
+  --opencode-port=<port>     OpenCode sidecar port (Hub: 24773, Runner: 24782)
+  --tls                      Enable native Hub HTTPS
+  --public-origin=<origins>  Allowed browser origins for Hub (comma-separated, first install)
+  --no-start                 Prepare the deployment without starting PM2
+  --hub-url=<url>             Hub address for a runner
+  --runner-id=<id>            Runner ID
+  --runner-token-file=<file>  Read runner credentials from a private file
+  --hub-ca=<file>             CA certificate for a private Hub CA
+
+Unspecified occupied ports are replaced with available ports in 24770-24999.
+Explicit ports must be available and distinct. Upgrades retain configured ports.
+"@
+    return
+}
+
 function Receive-File($Url, $Destination) {
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -TimeoutSec 180

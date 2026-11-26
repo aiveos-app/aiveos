@@ -31,9 +31,11 @@ curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-ins
 & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/aiveos-app/aiveos/releases/latest/download/hub-install.ps1').RawContentStream.ToArray())))
 ```
 
-首次安装会下载独立管理器及已构建的应用包，准备依赖并启动 Hub 和本机 Runner，默认浏览器端口为 `3000`。终端会输出访问方式及 PIN。可先在 Hub 机器打开 `http://127.0.0.1:3000`，手机或其他机器使用 Hub 的局域网地址访问。
+首次安装会下载独立管理器及已构建的应用包，准备依赖并启动 Hub 和本机 Runner，默认浏览器端口为 `24770`。终端会输出实际访问地址及 PIN。默认端口可用时，可在 Hub 机器打开 `http://127.0.0.1:24770`，手机或其他机器使用 Hub 的局域网地址访问。
 
 在受信任的局域网或 VPN 内使用。HTTPS 可在首次安装时通过 `--tls` 启用，也可配置 HTTPS 反向代理。详见 [Hub TLS 部署](hub-tls.md)。
+
+使用 Nginx 终结 HTTPS 时，首次安装可传入 `--public-origin=https://hub.example.com`，并按 [Nginx 部署配置](hub-tls.md#3-公网由-nginx-提供-tls) 设置 Hub 的公网访问地址和安全 Cookie。已安装的 Hub 直接修改安装目录中的 `aiveos.env`，然后通过 PM2 重新加载配置。
 
 ## 安装 Runner（默认正式发行版）
 
@@ -52,7 +54,7 @@ curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-ins
    & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.ps1').RawContentStream.ToArray())))
    ```
 
-3. 按终端提示输入 Runner 可以访问的 Hub 地址（例如 `http://192.168.1.10:3000` 或 `https://hub.example.com`），然后粘贴刚复制的连接令牌并按 Enter。令牌输入过程隐藏内容。
+3. 按终端提示输入 Runner 可以访问的 Hub 实际地址（例如 `http://192.168.1.10:24770` 或 `https://hub.example.com`），然后粘贴刚复制的连接令牌并按 Enter。令牌输入过程隐藏内容。
 
    ```text
    Hub address:
@@ -61,7 +63,20 @@ curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-ins
 
    安装器将 HTTP/HTTPS 地址转换为 WS/WSS。旧版独立 token 还需填写 Runner ID。HTTPS Hub 使用公开受信任的证书时，在 CA 路径提示处按 Enter。使用私有 CA 时，填写 Runner 机器上的 CA 公钥证书路径。
 
-4. 安装器自动准备并启动 Runner。回到 Hub 执行机器列表，确认新执行机显示「在线」。Runner 主动连接 Hub，默认私有服务端口为 `5901`，无需为远程 Runner 开放入站端口。
+4. 安装器自动准备并启动 Runner。回到 Hub 执行机器列表，确认新执行机显示「在线」。Runner 主动连接 Hub，默认私有服务端口为 `24780`，无需为远程 Runner 开放入站端口。
+
+## 安装端口与网络代理
+
+| 服务 | Hub 安装 | 远程 Runner 安装 |
+| --- | --- | --- |
+| Hub 浏览器入口 | `24770` | — |
+| Runner 私有服务 | `24771` | `24780` |
+| Codex 私有端口 | `24772` | `24781` |
+| OpenCode 私有端口 | `24773` | `24782` |
+
+首次安装时，未显式指定的默认端口被占用后，安装器在 `24770–24999` 范围内自动选择空闲且互不重复的端口。显式指定的端口必须可用，重复或占用时安装会报错。实际端口写入安装目录的 `aiveos.env`，之后升级沿用该配置。
+
+管理器直接连接本机服务进行健康检查，并在服务配置的 `NO_PROXY` / `no_proxy` 中补充回环地址，合并已有例外项。外部网络连接继续使用已有代理配置。
 
 ## 安装主分支开发版（latest）
 
@@ -121,6 +136,10 @@ Linux/macOS 可在管道末端使用 `sh -s --` 传入选项。
 curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-install.sh | sh -s -- \
   --workspace=/srv/projects --port=8080 --tls
 
+# Nginx 终结 HTTPS 的 Hub，安装后按 Hub TLS 部署指南配置反向代理
+curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-install.sh | sh -s -- \
+  --workspace=/srv/projects --public-origin=https://hub.example.com
+
 curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.sh | sh -s -- \
   --hub-url=https://hub.example.com --runner-token-file=/path/to/connection-token
 
@@ -141,9 +160,10 @@ PowerShell 可在安装命令后追加相同参数。
 | `--target` | 安装根目录 |
 | `--workspace` | 首次安装的工作区，多目录用 `:`（Windows 用 `;`）分隔 |
 | `--pm2-name` | 自定义 PM2 应用名称 |
-| `--port` | Hub 浏览器端口 |
-| `--runner-port` / `--codex-port` / `--opencode-port` | 私有端口，默认 Hub 本机 Runner 为 Hub 端口 + 1，远程 Runner 为 `5901`，Codex 为 `6900`，OpenCode 为 `6920` |
+| `--port` | Hub 浏览器端口，默认 `24770` |
+| `--runner-port` / `--codex-port` / `--opencode-port` | 私有端口，Hub 默认 `24771` / `24772` / `24773`，远程 Runner 默认 `24780` / `24781` / `24782` |
 | `--tls` / `--public-host` | Hub 原生 TLS 及附加域名 |
+| `--public-origin` | Hub 首次安装时允许的浏览器 Origin，多个地址用逗号分隔，例如 `https://hub.example.com` |
 | `--hub-url` / `--runner-id` / `--runner-token-file` / `--hub-ca` | Runner 首装配置 |
 | `--yes` | 自动确认升级 |
 | `--no-start` | 只准备部署文件 |
@@ -164,6 +184,7 @@ PowerShell 可在安装命令后追加相同参数。
 | --- | --- |
 | 安装脚本下载返回 HTTP `404` | 在 [GitHub Releases](https://github.com/aiveos-app/aiveos/releases) 确认对应渠道已发布，正式版使用默认地址，主分支开发版使用 `download/latest`。维护者可查看 [发布流程](releasing.md)。 |
 | 提示 `Interactive input requires a terminal` | 在具备交互能力的终端运行。自动升级使用 `--yes`，Runner 无人值守安装使用 `--hub-url` 与 `--runner-token-file` 等选项。 |
-| 端口已被使用 | 通过 `--port`、`--runner-port`、`--codex-port`、`--opencode-port` 选择空闲且互不重复的端口。 |
+| 端口已被使用 | 首次安装时未指定的默认端口会自动避让。如显式指定的端口被占用，通过 `--port`、`--runner-port`、`--codex-port`、`--opencode-port` 选择可用且互不重复的端口。升级使用原有端口。 |
+| Nginx 反向代理后首页可访问，但 JS/CSS 返回 `403` | 检查请求响应是否为 `origin_not_allowed`，按 [Nginx 部署配置](hub-tls.md#3-公网由-nginx-提供-tls) 设置实际公网 Origin 并重启 Hub。 |
 | 依赖安装或构建失败 | 检查 GitHub、npm registry、Node.js 下载源的网络连通性及系统构建工具链。 |
 | Runner 已启动但在 Hub 中显示离线 | 确认 Hub 地址能从 Runner 访问、连接令牌有效、HTTPS 证书受信任，按 [PM2 部署](pm2-release.md) 查看 Runner 日志。 |

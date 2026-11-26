@@ -26,6 +26,7 @@ import {
   publicOrigins,
   readEnvFile,
   readJson,
+  requestLoopback,
   run,
   runNpm,
   runPm2,
@@ -52,6 +53,83 @@ const isLocal = (value) => ['127.0.0.1', 'localhost', '[::1]'].includes(value.ho
 const VERSION = /^\d+\.\d+\.\d+$/
 const SHA = /^[a-f0-9]{64}$/
 const COMMIT = /^[a-f0-9]{7,40}$/
+const PORT_MIN = 24770
+const PORT_MAX = 24999
+
+const rolePorts = {
+  hub: [
+    ['PORT', 'port', 24770],
+    ['AIVEOS_RUNNER_PORT', 'runnerPort', 24771],
+    ['CODEX_PORT', 'codexPort', 24772],
+    ['OPENCODE_PORT', 'opencodePort', 24773],
+  ],
+  runner: [
+    ['AIVEOS_RUNNER_PORT', 'runnerPort', 24780],
+    ['CODEX_PORT', 'codexPort', 24781],
+    ['OPENCODE_PORT', 'opencodePort', 24782],
+  ],
+}
+
+async function selectPorts(role) {
+  if (role === 'runner' && option('port') !== undefined) fail('--port is for Hub installations. Use --runner-port.')
+  const values = {}
+  const used = new Set()
+  const pending = []
+  // Explicit settings take priority over every automatically selected port.
+  for (const [key, argument, preferred] of rolePorts[role]) {
+    const input = option(argument)
+    if (input === undefined) {
+      pending.push([key, preferred])
+      continue
+    }
+    if (typeof input !== 'string' || !/^\d+$/.test(input)) {
+      const flagName = argument.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+      fail(`--${flagName} must be an integer port`)
+    }
+    const port = checkPort(Number(input), key)
+    if (key !== 'PORT' && port === 3000) fail(`${key}: port 3000 is reserved for the Hub`)
+    if (used.has(port)) fail('Service ports must be different')
+    if (!(await portIsFree(port))) fail(`Port ${port} is already in use or unavailable`)
+    used.add(port)
+    values[key] = String(port)
+  }
+  const fallback = []
+  for (const [key, preferred] of pending) {
+    if (!used.has(preferred) && (await portIsFree(preferred))) {
+      used.add(preferred)
+      values[key] = String(preferred)
+    } else fallback.push(key)
+  }
+  let candidate = PORT_MIN
+  for (const key of fallback) {
+    while (candidate <= PORT_MAX && (used.has(candidate) || !(await portIsFree(candidate)))) candidate++
+    if (candidate > PORT_MAX) fail(`No free service port in ${PORT_MIN}–${PORT_MAX}`)
+    values[key] = String(candidate)
+    used.add(candidate++)
+  }
+  return values
+}
+
+function ensureLoopbackNoProxy(env) {
+  const value = [
+    ...new Set([
+      ...[env.NO_PROXY, env.no_proxy, process.env.NO_PROXY, process.env.no_proxy].flatMap((entry) =>
+        (entry ?? '')
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean),
+      ),
+      'localhost',
+      '127.0.0.1',
+      '::1',
+      '[::1]',
+    ]),
+  ].join(',')
+  const changed = env.NO_PROXY !== value || env.no_proxy !== value
+  env.NO_PROXY = value
+  env.no_proxy = value
+  return changed
+}
 
 function trustedUrl(value) {
   const url = new URL(value)
@@ -549,16 +627,10 @@ async function initialEnv(target, role, source, channel) {
     PM2_HOME: isWindows ? process.env.PM2_HOME || path.join(os.homedir(), '.pm2') : path.join(target, 'manager', 'pm2'),
   }
   if (!/^[A-Za-z0-9_-]+$/.test(env.AIVEOS_PM2_NAME)) fail('Invalid PM2 name')
-  const hubPort = checkPort(Number(option('port') ?? 3000), 'hub port')
-  env.AIVEOS_RUNNER_PORT = String(
-    checkPort(Number(option('runnerPort') ?? (role === 'hub' ? hubPort + 1 : 5901)), 'runner port'),
-  )
-  env.CODEX_PORT = String(checkPort(Number(option('codexPort') ?? 6900), 'Codex port'))
-  env.OPENCODE_PORT = String(checkPort(Number(option('opencodePort') ?? 6920), 'OpenCode port'))
+  Object.assign(env, await selectPorts(role))
   if (role === 'hub') {
     const tls = flag('tls')
     Object.assign(env, {
-      PORT: String(hubPort),
       AIVEOS_HOST: '0.0.0.0',
       AIVEOS_DEFAULT_RUNNER: 'on',
       AIVEOS_DEFAULT_RUNNER_ID: 'local',
@@ -583,7 +655,7 @@ async function initialEnv(target, role, source, channel) {
       }
     }
     if (option('publicOrigin')) env.AIVEOS_PUBLIC_ORIGIN = String(option('publicOrigin'))
-    else if (tls) env.AIVEOS_PUBLIC_ORIGIN = publicOrigins(hubPort, [], 'https').join(',')
+    else if (tls) env.AIVEOS_PUBLIC_ORIGIN = publicOrigins(Number(env.PORT), [], 'https').join(',')
   } else {
     const address = String(option('hubUrl') ?? (await question('Hub address: ')))
     const url = new URL(address.includes('://') ? address : `ws://${address}`)
@@ -612,11 +684,6 @@ async function initialEnv(target, role, source, channel) {
     }
   }
   ensureDir(stateDir)
-  if (!noStart) {
-    const ports = servicePorts(env)
-    if (new Set(ports).size !== ports.length) fail('Service ports must be different')
-    for (const port of ports) if (!(await portIsFree(port))) fail(`Port ${port} is already in use`)
-  }
   return env
 }
 
@@ -645,39 +712,13 @@ function preparePm2(target, env) {
   }
 }
 
-function getHealth(env) {
+async function getHealth(env) {
   const hub = env.AIVEOS_ROLE === 'hub'
   const tls = hub && env.AIVEOS_HUB_TLS === 'on'
   const port = Number(hub ? env.PORT : env.AIVEOS_RUNNER_PORT)
-  return new Promise((resolve, reject) => {
-    const client = tls ? https : http
-    const req = client.get(
-      {
-        hostname: '127.0.0.1',
-        port,
-        path: hub ? '/api/hub' : '/api/manager-health',
-        timeout: 3000,
-        ...(tls ? { ca: fs.readFileSync(env.AIVEOS_HUB_CA_FILE) } : {}),
-      },
-      (response) => {
-        let body = ''
-        response.on('data', (chunk) => {
-          body += chunk
-          if (body.length > 65536) req.destroy(new Error('Invalid health response'))
-        })
-        response.on('end', () => {
-          try {
-            resolve(response.statusCode === 200 && JSON.parse(body))
-          } catch (error) {
-            reject(error)
-          }
-        })
-        response.on('error', reject)
-      },
-    )
-    req.on('timeout', () => req.destroy(new Error('Health request timed out')))
-    req.on('error', reject)
-  })
+  const url = `${tls ? 'https' : 'http'}://127.0.0.1:${port}${hub ? '/api/hub' : '/api/manager-health'}`
+  const response = await requestLoopback(url, tls ? env.AIVEOS_HUB_CA_FILE : undefined, 3000)
+  return { status: response.status, result: response.status === 200 ? JSON.parse(response.body) : null }
 }
 
 function startService(target, env, dir) {
@@ -690,23 +731,40 @@ function startService(target, env, dir) {
 async function healthy(env, release, timeout = 60000) {
   const deadline = Date.now() + timeout
   let connected = 0
+  let lastProbe = 'No health response'
   while (Date.now() < deadline) {
     try {
-      const result = await getHealth(env)
+      const { status, result } = await getHealth(env)
       const ok =
         env.AIVEOS_ROLE === 'hub'
-          ? result.mode === 'hub' && result.defaultRunnerOnline === true
-          : result.ok === true && result.runnerConnected === true
-      if (ok && result.build?.version === release.serverVersion && sameCommit(result.build?.commit, release.commit)) {
+          ? result?.mode === 'hub' && result.defaultRunnerOnline === true
+          : result?.ok === true && result.runnerConnected === true
+      const versionMatches =
+        result?.build?.version === release.serverVersion && sameCommit(result?.build?.commit, release.commit)
+      if (ok && versionMatches) {
         // Observe two consecutive successful health checks before committing the transaction.
         if (++connected >= 2) return
-      } else connected = 0
-    } catch {
+      } else {
+        connected = 0
+        lastProbe =
+          status !== 200
+            ? `HTTP ${status}`
+            : !versionMatches
+              ? 'unexpected build version or commit'
+              : 'Runner is not connected'
+      }
+    } catch (error) {
       connected = 0
+      lastProbe =
+        typeof error.code === 'string' && /^[A-Z0-9_]+$/.test(error.code)
+          ? error.code
+          : 'invalid or missing health response'
     }
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
-  fail('Updated service did not become healthy with the expected commit')
+  fail(
+    `Updated service did not become healthy with the expected commit (${lastProbe}). Logs: ${path.join(env.AIVEOS_INSTALL_DIR, 'data', 'logs', 'stderr.log')}`,
+  )
 }
 
 function ecosystem(target, dir, env) {
@@ -964,6 +1022,7 @@ async function main() {
       preparePm2(target, env)
     }
     env.AIVEOS_UPDATE_CHANNEL = channel
+    const proxyChanged = ensureLoopbackNoProxy(env)
     if (pinnedKey) env.AIVEOS_UPDATE_PUBLIC_KEY = pinnedKey
     const dir = await stageApp(target, manifest, temp, phase, note)
     const managerSha = await stageManager(target, manifest, temp)
@@ -973,7 +1032,8 @@ async function main() {
       current?.active === dir &&
       current.channel === channel &&
       managerVersion?.sha256 === managerSha.sha256 &&
-      managerVersion?.directory === managerSha.directory
+      managerVersion?.directory === managerSha.directory &&
+      !proxyChanged
     if (alreadyActive && !noStart) {
       try {
         await healthy(env, manifest, 3000)

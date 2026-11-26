@@ -105,7 +105,7 @@ Windows PowerShell
 & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/aiveos-app/aiveos/releases/latest/download/hub-install.ps1').RawContentStream.ToArray())))
 ```
 
-首次运行会安装独立管理器、下载预编译应用并准备所需依赖，随后启动 Hub 和本机 Runner。默认浏览器端口为 `3000`。终端会显示访问方式和 PIN，使用 Hub 所在机器的地址登录。
+首次运行会安装独立管理器、下载预编译应用并准备所需依赖，随后启动 Hub 和本机 Runner。默认浏览器端口为 `24770`。未显式指定的端口被占用时，安装器会在 `24770–24999` 范围内自动选择空闲端口。终端会显示实际访问地址和 PIN，使用 Hub 所在机器的地址登录。
 
 #### 2. 添加远程 Runner
 
@@ -243,7 +243,7 @@ environment running on a computer or server. It supports **Codex**, **Claude
 Code**, **OpenCode**, and **Google Antigravity CLI** with streaming output, approval sheets, file diffs, a
 persistent terminal, and image input.
 
-Install Hub from the latest stable GitHub Release, then add a remote Runner in Settings and run its installer on the remote machine. Both installers support interactive upgrades on repeated runs. Developers can explicitly choose the rolling `latest` prerelease built from `main`. See the [one-line installation guide](docs/quick-install.md) for Linux, macOS and Windows commands.
+Install Hub from the latest stable GitHub Release, then add a remote Runner in Settings and run its installer on the remote machine. Hub defaults to port `24770`. The installer selects an available port in `24770–24999` if an unspecified default port is occupied. Both installers support interactive upgrades on repeated runs and retain the configured ports. Developers can explicitly choose the rolling `latest` prerelease built from `main`. See the [one-line installation guide](docs/quick-install.md) for Linux, macOS and Windows commands.
 
 The Node backend is not optional: `codex app-server` rejects WebSocket upgrades
 that carry an `Origin` header, and browsers always send one, so the backend acts

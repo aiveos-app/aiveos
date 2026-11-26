@@ -372,17 +372,20 @@ export function assertOrigin(origin) {
   return origin
 }
 
-export function portIsFree(port) {
+function canBind(port, host) {
   return new Promise((resolve) => {
-    const socket = net.connect(port, '127.0.0.1')
-    const finish = (occupied) => {
-      socket.destroy()
-      resolve(!occupied)
-    }
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
-    socket.setTimeout(800, () => finish(true))
+    const server = net.createServer()
+    server.once('error', () => resolve(false))
+    server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(true)))
   })
+}
+
+export async function portIsFree(port) {
+  // Windows permits a wildcard bind when another listener is already bound
+  // to a specific interface. Check wildcard and the Hub/Runner local interfaces.
+  const hosts = ['0.0.0.0', '127.0.0.1', ...(isWindows ? lanAddresses() : [])]
+  for (const host of hosts) if (!(await canBind(port, host))) return false
+  return true
 }
 
 export function checkPort(port, label) {
@@ -412,19 +415,26 @@ export async function waitForPortListening(port, timeoutMs = 30_000) {
   fail(`nothing is listening on 127.0.0.1:${port} after ${timeoutMs / 1000}s`)
 }
 
-function request(url, caPath) {
+export function requestLoopback(url, caPath, timeout = 4000) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url)
+    if (parsed.hostname !== '127.0.0.1') fail('Health checks must target the local service')
     const client = parsed.protocol === 'https:' ? https : http
-    const options = { host: parsed.hostname, port: parsed.port, path: parsed.pathname, timeout: 4000 }
+    const options = { host: parsed.hostname, port: parsed.port, path: parsed.pathname, timeout, agent: false }
     if (parsed.protocol === 'https:') {
       options.ca = caPath ? fs.readFileSync(caPath) : undefined
       options.rejectUnauthorized = true
     }
     const req = client.get(options, (response) => {
       const chunks = []
-      response.on('data', (chunk) => chunks.push(chunk))
+      let bytes = 0
+      response.on('data', (chunk) => {
+        bytes += chunk.length
+        if (bytes > 65536) req.destroy(new Error('Invalid health response'))
+        else chunks.push(chunk)
+      })
       response.on('end', () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString() }))
+      response.on('error', reject)
     })
     req.on('timeout', () => req.destroy(new Error('timeout')))
     req.on('error', reject)
@@ -442,7 +452,7 @@ export async function waitForHub({ port, tls, caPath, timeoutMs = 30_000 }) {
   let lastError
   while (Date.now() < deadline) {
     try {
-      const response = await request(url, caPath)
+      const response = await requestLoopback(url, caPath)
       const body = JSON.parse(response.body)
       if (response.status === 200 && body.mode === 'hub') return body
       lastError = new Error(`unexpected response ${response.status}: ${response.body}`)

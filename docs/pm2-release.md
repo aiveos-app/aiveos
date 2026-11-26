@@ -18,7 +18,9 @@
 
 ## Hub 与 Runner
 
-Hub 和远程 Runner 使用同一份预编译应用包。首次安装由角色安装入口完成配置，Hub 默认监听 3000 并启动本机 Runner。远程 Runner 输入 Hub 地址与连接令牌，主动连接 Hub。可在 [安装指南](quick-install.md) 中查看 Linux/macOS 与 Windows 命令、TLS 及自定义参数。
+Hub 和远程 Runner 使用同一份预编译应用包。首次安装由角色安装入口完成配置，Hub 默认监听 `24770` 并启动本机 Runner（私有服务 `24771`，Codex / OpenCode 默认 `24772` / `24773`）。远程 Runner 私有服务默认 `24780`，Codex / OpenCode 默认 `24781` / `24782`，输入 Hub 地址与连接令牌后主动连接 Hub。
+
+未显式指定的默认端口被占用时，安装器会在 `24770–24999` 范围内寻找可用端口。显式指定的端口必须空闲且互不重复。实际端口写入 `aiveos.env` 并在升级时保留。管理器的本机健康检查绕过网络代理，服务配置中合并已有 `NO_PROXY` / `no_proxy` 和回环地址。可在 [安装指南](quick-install.md) 中查看 Linux/macOS 与 Windows 命令、TLS 及自定义参数。
 
 ## 管理服务
 

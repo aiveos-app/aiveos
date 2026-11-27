@@ -35,7 +35,7 @@ import {
   type ProviderProbe,
 } from '../providers/types.js'
 import { AgyApprovals } from './approvals.js'
-import { closeCli, connectCli, deadline } from './connection.js'
+import { closeCli, connectCli, deadline, type nativeApiKeyConnection } from './connection.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
 import { acpModelId, startModelGateway, supplierModels } from './modelGateway.js'
 import { AgyTranscript, promptBlocks } from './transcript.js'
@@ -77,6 +77,7 @@ interface ProviderOptions {
   workspaceRoots: string[]
   stateDir?: string
   profile?: AgentConnection
+  nativeConnection?: typeof nativeApiKeyConnection
   connect?: typeof connectCli
 }
 
@@ -227,12 +228,13 @@ export class AntigravityProvider implements AgentProvider {
     const cwd = this.opts.workspaceRoots[0]
     if (!cwd) throw new Error('Antigravity 需要至少一个工作区。')
     const useGateway = models.length > 0
+    const credentials = profile ?? this.opts.nativeConnection?.()
     connection = await (this.opts.connect ?? connectCli)(
       app,
       cwd,
       this.opts.bin,
-      profile?.apiKey,
-      profile?.baseUrl,
+      credentials?.apiKey,
+      credentials?.baseUrl,
       useGateway,
       unattended,
       !recovery,
@@ -268,13 +270,13 @@ export class AntigravityProvider implements AgentProvider {
           },
           deadline(),
         )
-      } else if (profile?.apiKey) {
+      } else if (credentials?.apiKey) {
         if (!info.authMethods?.some((method) => method.id === 'gemini-api-key'))
           throw new Error('此 Antigravity CLI 不支持 Gemini API Key 登录，请更新 agy。')
         try {
           await connection.agent.request('authenticate', { methodId: 'gemini-api-key' }, deadline())
         } catch {
-          throw new Error('Antigravity 无法使用已保存的 Gemini API Key，请在设置中检查密钥。')
+          throw new Error('Antigravity 无法使用当前 Gemini API Key，请检查执行机配置或供应商设置。')
         }
       }
       void connection.closed.then(async () => {

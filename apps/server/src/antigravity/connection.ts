@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import { parseEnv } from 'node:util'
 import { ndJsonStream, type ClientApp, type ClientConnection } from '@agentclientprotocol/sdk'
 
 const cliShutdowns = new WeakMap<ClientConnection, Promise<void>>()
@@ -28,6 +29,27 @@ export function findCli(override?: string): string | undefined {
       .map((dir) => path.join(dir, name)),
     installed,
   ].find(existsSync)
+}
+
+/** ACP does not load the CLI's Gemini key from its native dotenv file. */
+export function nativeApiKeyConnection(homeDir = os.homedir(), env = process.env) {
+  const dir = path.join(homeDir, '.gemini')
+  try {
+    const settings = JSON.parse(readFileSync(path.join(dir, 'settings.json'), 'utf8'))
+    const authType = settings?.security?.auth?.selectedType
+    if (authType && authType !== 'gemini-api-key') return undefined
+  } catch {
+    // An installation may configure an API key without a settings file.
+  }
+  let nativeEnv: NodeJS.ProcessEnv = {}
+  try {
+    nativeEnv = parseEnv(readFileSync(path.join(dir, '.env'), 'utf8'))
+  } catch {
+    // The service may already inherit the API key from its environment.
+  }
+  const apiKey = env.GEMINI_API_KEY ?? nativeEnv.GEMINI_API_KEY
+  if (!apiKey?.trim()) return undefined
+  return { apiKey: apiKey.trim(), baseUrl: env.GOOGLE_GEMINI_BASE_URL ?? nativeEnv.GOOGLE_GEMINI_BASE_URL }
 }
 
 export async function connectCli(

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -14,6 +14,7 @@ import {
 import type { AgentEvent } from '@aiveos/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AntigravityProvider } from './AntigravityProvider.js'
+import { nativeApiKeyConnection } from './connection.js'
 import { acpModelId } from './modelGateway.js'
 import { AgyTurnJournal } from './turnJournal.js'
 
@@ -24,6 +25,7 @@ let provider: AntigravityProvider
 let connection: ClientConnection
 let events: AgentEvent[]
 let apiKey: string
+let nativeConnection: ReturnType<typeof nativeApiKeyConnection>
 let launchKeys: (string | undefined)[]
 let baseUrl: string
 let models: string[]
@@ -60,6 +62,7 @@ function mockAgent(canDelete = false) {
 }
 beforeEach(() => {
   apiKey = ''
+  nativeConnection = undefined
   launchKeys = []
   baseUrl = ''
   models = []
@@ -77,6 +80,7 @@ beforeEach(() => {
       apiKey
         ? { apiKey, baseUrl, name: 'Gemini', id: 'gemini', updatedAt: 1, models, model: models[0] ?? '' }
         : undefined,
+    nativeConnection: () => nativeConnection,
     connect: async (client, _cwd, _bin, key, url, _gateway, unattended, workerMode) => {
       launchKeys.push(key)
       launchUrls.push(url)
@@ -512,6 +516,40 @@ describe('Antigravity ACP session lifecycle', () => {
     await expect(provider.createSession({ cwd })).rejects.toThrow('agy acp --login')
     const missing = new AntigravityProvider({ bin: path.join(cwd, 'missing-agy'), workspaceRoots: [cwd] })
     await expect(missing.probe()).resolves.toMatchObject({ available: false })
+  })
+
+  it('uses native Gemini dotenv credentials for history and prefers an active managed profile', async () => {
+    const dir = path.join(cwd, '.gemini')
+    mkdirSync(dir)
+    writeFileSync(
+      path.join(dir, '.env'),
+      'GEMINI_API_KEY="native-key"\nGOOGLE_GEMINI_BASE_URL=https://native.example.test\n',
+    )
+    writeFileSync(
+      path.join(dir, 'settings.json'),
+      JSON.stringify({ security: { auth: { selectedType: 'gemini-api-key' } } }),
+    )
+    nativeConnection = nativeApiKeyConnection(cwd, {})
+    expect(nativeConnection).toEqual({ apiKey: 'native-key', baseUrl: 'https://native.example.test' })
+    expect(nativeApiKeyConnection(cwd, { GEMINI_API_KEY: 'env-key' })?.apiKey).toBe('env-key')
+    const authenticate = vi.fn(() => ({}))
+    agent.onRequest('authenticate', authenticate)
+    agent.onRequest('session/list', () => ({ sessions: [{ sessionId: 'native-history', cwd }] }))
+    expect((await provider.listSessions()).map((session) => session.id)).toEqual(['agy:native-history'])
+    expect(launchKeys).toEqual(['native-key'])
+    expect(launchUrls).toEqual(['https://native.example.test'])
+    expect(authenticate).toHaveBeenCalledTimes(1)
+    await provider.stop()
+    apiKey = 'managed-key'
+    baseUrl = 'https://managed.example.test'
+    await provider.listSessions()
+    expect(launchKeys).toEqual(['native-key', 'managed-key'])
+    expect(launchUrls).toEqual(['https://native.example.test', 'https://managed.example.test'])
+    writeFileSync(
+      path.join(dir, 'settings.json'),
+      JSON.stringify({ security: { auth: { selectedType: 'oauth-personal' } } }),
+    )
+    expect(nativeApiKeyConnection(cwd, {})).toBeUndefined()
   })
 
   it('lists and resumes CLI history using the native id, scoped to allowed workspaces', async () => {

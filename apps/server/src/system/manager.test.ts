@@ -103,6 +103,21 @@ describe('deploymentInfo', () => {
     })
   })
 
+  it('enables updates for an independently installed PM2 runner inside a container', () => {
+    vi.stubEnv('AIVEOS_PM2_NAME', 'aiveos-runner')
+    vi.stubEnv('NODE_APP_INSTANCE', '0')
+    const dir = temp()
+    const runner = config(dir)
+    writeEnv(dir, 'AIVEOS_ROLE=runner\nAIVEOS_PM2_NAME=aiveos-runner\nAIVEOS_MANAGER=manager.mjs\n')
+    expect(deploymentInfo(runner, built, { docker: true })).toMatchObject({
+      manager: 'pm2',
+      scope: 'runner',
+      supported: true,
+      reason: null,
+      manualCommand: expect.stringContaining('manager.mjs'),
+    })
+  })
+
   it('refuses to self-update outside PM2', () => {
     const dir = temp()
     writeEnv(dir, 'AIVEOS_ROLE=hub\n')

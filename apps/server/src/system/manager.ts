@@ -68,26 +68,33 @@ export function deploymentInfo(config: Config, build: BuildInfo, options: { dock
   // Injectable because the test suite itself runs inside a Docker container in
   // CI; `/.dockerenv` would otherwise turn every manager test into "docker".
   const docker = options.docker ?? isDocker()
+  const installedByManager =
+    (env.AIVEOS_ROLE === 'hub' || env.AIVEOS_ROLE === 'runner') &&
+    env.AIVEOS_PM2_NAME === pm2Name &&
+    Boolean(env.AIVEOS_MANAGER)
 
   let manager: UpdateManager = 'unknown'
-  if (docker) manager = 'docker'
-  else if (pm2Name && pm2Detected) manager = 'pm2'
+  // A one-line installation inside a development container is still managed
+  // by its own PM2 instance. Image-based deployments retain host-side updates.
+  if (pm2Name && pm2Detected && (!docker || installedByManager)) manager = 'pm2'
+  else if (docker) manager = 'docker'
   else if (process.platform === 'win32') manager = 'nssm'
 
   const scope: UpdateScope = sharedInstall || role === 'runner' ? 'runner' : pm2Name ? 'hub' : 'standalone'
 
-  const manualCommand = docker
-    ? 'docker compose pull && docker compose up -d'
-    : config.update.managerPath && fs.existsSync(config.update.managerPath)
-      ? `node "${config.update.managerPath}" update --target="${config.installDir}"`
-      : process.platform === 'win32'
-        ? 'scripts\\windows\\update-service.bat'
-        : 'npm ci && npm run build:all'
+  const manualCommand =
+    manager === 'docker'
+      ? 'docker compose pull && docker compose up -d'
+      : config.update.managerPath && fs.existsSync(config.update.managerPath)
+        ? `node "${config.update.managerPath}" update --target="${config.installDir}"`
+        : process.platform === 'win32'
+          ? 'scripts\\windows\\update-service.bat'
+          : 'npm ci && npm run build:all'
   const managerReady = Boolean(config.update.managerPath && fs.existsSync(config.update.managerPath))
 
   let reason: string | null = null
   if (sharedInstall) reason = 'update_via_hub'
-  else if (docker) reason = 'docker'
+  else if (manager === 'docker') reason = 'docker'
   else if (!config.update.enabled) reason = 'update_disabled'
   else if (manager === 'pm2') reason = managerReady ? null : 'manager_missing'
   else if (build.builtAt === null) reason = 'development_mode'

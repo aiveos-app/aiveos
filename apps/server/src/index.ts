@@ -12,7 +12,7 @@ import { CodexProvider } from './codex/CodexProvider.js'
 import { ClaudeProvider } from './claude/ClaudeProvider.js'
 import { OpencodeProvider } from './opencode/OpencodeProvider.js'
 import { AntigravityProvider } from './antigravity/AntigravityProvider.js'
-import { findCli } from './antigravity/connection.js'
+import { findCli, nativeApiKeyConnection } from './antigravity/connection.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { registerFileRoutes } from './routes/files.js'
@@ -150,6 +150,7 @@ const antigravity = agyBin
   ? new AntigravityProvider({
       bin: agyBin,
       profile: () => agentProfiles.current('antigravity'),
+      nativeConnection: nativeApiKeyConnection,
       workspaceRoots: config.workspaceRoots,
       stateDir: config.stateDir,
     })

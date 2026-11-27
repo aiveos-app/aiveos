@@ -5,6 +5,7 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type ClientConnection,
+  type ContentBlock,
   type InitializeResponse,
   type SessionConfigOption,
   type SessionModeState,
@@ -49,6 +50,14 @@ type AcpClient = {
 type Controls = { configOptions?: SessionConfigOption[] | null; modes?: SessionModeState | null }
 type TurnOptions = NonNullable<Parameters<AgentProvider['startTurn']>[2]>
 type PageOptions = NonNullable<Parameters<AgentProvider['getTranscript']>[1]>
+type PromptOutcome = { status: 'completed' | 'interrupted' | 'failed'; error?: string; reported?: boolean }
+interface ActiveTurn {
+  submitted: number
+  pending: number
+  latestOutcome?: PromptOutcome
+  cancelling: boolean
+  cancelled: boolean
+}
 interface OpenSession {
   client: AcpClient
   nativeId: string
@@ -58,6 +67,7 @@ interface OpenSession {
   mode?: SessionModeState | null
   commands: string[]
   starting: boolean
+  activeTurn?: ActiveTurn
   touched: number
   stale?: boolean
   revision?: string
@@ -366,6 +376,7 @@ export class AntigravityProvider implements AgentProvider {
       await Promise.all(
         running.map(async (session) => {
           try {
+            if (session.activeTurn) session.activeTurn.cancelling = true
             await session.client.connection.agent.notify('session/cancel', { sessionId: session.nativeId })
             await this.#closeNative(session)
             this.#journal.clear(session.summary.id)
@@ -924,11 +935,58 @@ export class AntigravityProvider implements AgentProvider {
   }
 
   #finish(session: OpenSession, status: TurnStatus, error?: string) {
+    session.activeTurn = undefined
     session.history.finish(status, error)
     session.history.live = false
     this.#approvals.clear(session.summary.id)
     session.summary.updatedAt = session.touched = Date.now()
     this.#status(session.summary.id)
+  }
+
+  #submitPrompt(session: OpenSession, turn: ActiveTurn, prompt: ContentBlock[]) {
+    session.history.userInput(prompt)
+    const sequence = ++turn.submitted
+    turn.pending++
+    // AGY steers via a concurrent session/prompt. An earlier request may
+    // return end_turn or cancelled while the latest prompt is still running.
+    // Keep the logical turn alive until every submitted prompt has settled.
+    void session.client.connection.agent.request('session/prompt', { sessionId: session.nativeId, prompt }).then(
+      ({ stopReason }) =>
+        this.#settlePrompt(session, turn, sequence, {
+          status: stopReason === 'cancelled' ? 'interrupted' : 'completed',
+        }),
+      (err: unknown) =>
+        this.#settlePrompt(session, turn, sequence, {
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+        }),
+    )
+  }
+
+  #settlePrompt(session: OpenSession, turn: ActiveTurn, sequence: number, outcome: PromptOutcome) {
+    if (session.activeTurn !== turn || !session.history.live) return
+    if (session.client.connection.signal.aborted) {
+      this.#finish(session, 'failed', 'Antigravity CLI 已断开连接。')
+      return
+    }
+    turn.pending--
+    if (outcome.error && (turn.pending > 0 || sequence !== turn.submitted)) {
+      session.history.error(outcome.error)
+      outcome.reported = true
+    }
+    if (sequence === turn.submitted) turn.latestOutcome = outcome
+    if (turn.cancelling && outcome.status === 'interrupted') turn.cancelled = true
+    if (turn.pending > 0) return
+
+    const result = turn.latestOutcome ?? outcome
+    if (result.status !== 'failed') {
+      try {
+        this.#journal.clear(session.summary.id)
+      } catch {
+        /* Recover the unconfirmed entry later. */
+      }
+    }
+    this.#finish(session, turn.cancelled ? 'interrupted' : result.status, result.reported ? undefined : result.error)
   }
 
   async #selectForTurn(session: OpenSession, opts: TurnOptions) {
@@ -1006,25 +1064,13 @@ export class AntigravityProvider implements AgentProvider {
       session.client.gateway?.enableGeneration()
       session.history.live = true
       const turnId = session.history.begin()
-      session.history.userInput(prompt)
+      const turn: ActiveTurn = { submitted: 0, pending: 0, cancelling: false, cancelled: false }
+      session.activeTurn = turn
       session.summary.updatedAt = Date.now()
       session.summary.preview = input.find((p) => p.type === 'text')?.text.slice(0, 180) ?? ''
       if (!session.summary.title) session.summary.title = session.summary.preview.slice(0, 80)
       this.#status(id)
-      void connection.agent.request('session/prompt', { sessionId: session.nativeId, prompt }).then(
-        ({ stopReason }) => {
-          if (!session.history.live || session.history.turn?.id !== turnId) return
-          try {
-            this.#journal.clear(id)
-          } catch {
-            /* Recover the unconfirmed entry later. */
-          }
-          this.#finish(session, stopReason === 'cancelled' ? 'interrupted' : 'completed')
-        },
-        (err: Error) => {
-          if (session.history.live && session.history.turn?.id === turnId) this.#finish(session, 'failed', err.message)
-        },
-      )
+      this.#submitPrompt(session, turn, prompt)
       return { turnId }
     } finally {
       session.starting = false
@@ -1033,22 +1079,34 @@ export class AntigravityProvider implements AgentProvider {
 
   #running(id: string, turnId: string) {
     const session = this.#opened.get(id)
-    if (!session?.history.live || session.history.turn?.id !== turnId || session.client.connection.signal.aborted)
+    if (
+      !session?.activeTurn ||
+      !session.history.live ||
+      session.history.turn?.id !== turnId ||
+      session.client.connection.signal.aborted
+    )
       throw clientError('Antigravity 回合已结束。', 409)
-    return { session, ...session.client }
+    return { session, turn: session.activeTurn, ...session.client }
   }
 
   async steer(id: string, turnId: string, input: AgentInput[]) {
-    const { session, info, connection } = this.#running(id, turnId)
+    const { session, info, turn } = this.#running(id, turnId)
+    if (turn.cancelling || this.#stopping) throw clientError('Antigravity 回合正在停止，请稍后重试。', 409)
     const prompt = promptBlocks(input, Boolean(info.agentCapabilities?.promptCapabilities?.image))
-    session.history.userInput(prompt)
-    await connection.agent.request('session/prompt', { sessionId: session.nativeId, prompt })
+    this.#submitPrompt(session, turn, prompt)
   }
 
   async interrupt(id: string, turnId: string) {
-    const { session, connection } = this.#running(id, turnId)
-    await connection.agent.notify('session/cancel', { sessionId: session.nativeId })
-    this.#approvals.clear(id)
+    const { session, turn, connection } = this.#running(id, turnId)
+    if (turn.cancelling) return
+    turn.cancelling = true
+    try {
+      await connection.agent.notify('session/cancel', { sessionId: session.nativeId })
+    } catch (error) {
+      turn.cancelling = false
+      throw error
+    }
+    if (session.activeTurn === turn) this.#approvals.clear(id)
   }
 
   async answerApproval(id: string, decision: ApprovalDecision) {

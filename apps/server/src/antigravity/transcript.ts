@@ -141,11 +141,7 @@ export class AgyTranscript {
       }
     }
     this.#tools.clear()
-    if (error) {
-      const item: AgentItem = { kind: 'error', id: this.#id(), message: error }
-      turn.items.push(item)
-      this.#item('item.completed', item)
-    }
+    if (error) this.error(error)
     turn.status = status
     if (this.live) {
       turn.completedAt = Date.now()
@@ -158,6 +154,13 @@ export class AgyTranscript {
         ...(error ? { error: { message: error } } : {}),
       })
     }
+  }
+
+  error(message: string) {
+    this.#endMessage()
+    const item: AgentItem = { kind: 'error', id: this.#id(), message }
+    this.#currentTurn().items.push(item)
+    this.#item('item.completed', item)
   }
 
   page(opts: { targetItems?: number; limit?: number; cursor?: string }) {

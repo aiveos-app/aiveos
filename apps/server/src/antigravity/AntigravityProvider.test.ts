@@ -666,6 +666,99 @@ describe('Antigravity ACP session lifecycle', () => {
     )
   })
 
+  it('keeps the turn active when AGY completes earlier prompts during successive steers', async () => {
+    const pending: ((response: PromptResponse) => void)[] = []
+    const received: string[] = []
+    const cancel = vi.fn(() => {
+      for (const finish of pending) finish({ stopReason: 'cancelled' })
+    })
+    const close = vi.fn(() => ({}))
+    agent.onRequest('session/new', () => ({ sessionId: 'steered' }))
+    agent.onNotification('session/cancel', cancel)
+    agent.onRequest('session/close', close)
+    agent.onRequest('session/prompt', async ({ params, client }) => {
+      const text = params.prompt[0]
+      if (text.type !== 'text') throw new Error('Expected text prompt')
+      received.push(text.text)
+      const previous = pending.at(-1)
+      const response = new Promise<PromptResponse>((resolve) => pending.push(resolve))
+      if (previous) {
+        previous({ stopReason: received.length === 2 ? 'end_turn' : 'cancelled' })
+        // Model the native acknowledgement arriving before the steered output.
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+      await client.notify('session/update', {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `running ${text.text}` } },
+      })
+      return response
+    })
+
+    const { id } = await provider.createSession({ cwd })
+    const { turnId } = await provider.startTurn(id, [{ type: 'text', text: 'first' }])
+    const journal = () => new AgyTurnJournal(path.join(cwd, 'antigravity-active-turns.json')).pending()
+    await vi.waitFor(() => expect(received).toEqual(['first']))
+
+    for (const text of ['second', 'third']) {
+      await provider.steer(id, turnId, [{ type: 'text', text }])
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(expect.objectContaining({ kind: 'delta', turnId, text: `running ${text}` })),
+      )
+      expect(provider.hasActiveTurn).toBe(true)
+      expect((await provider.resumeSession(id))?.status).toBe('working')
+      expect((await provider.getTranscript(id))?.turns[0]).toMatchObject({ id: turnId, status: 'inProgress' })
+      expect(journal()).toEqual([id])
+      expect(events.filter((event) => event.kind === 'turn.completed')).toHaveLength(0)
+    }
+    expect(received).toEqual(['first', 'second', 'third'])
+    expect(cancel).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+
+    pending.at(-1)?.({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    expect(journal()).toEqual([])
+    expect(events.filter((event) => event.kind === 'turn.started')).toHaveLength(1)
+    expect(events.filter((event) => event.kind === 'turn.completed')).toEqual([
+      expect.objectContaining({ turnId, status: 'completed' }),
+    ])
+    const items = (await provider.getTranscript(id))?.turns[0]?.items ?? []
+    expect(items.filter((item) => item.kind === 'message' && item.role === 'user')).toEqual(
+      ['first', 'second', 'third'].map((text) => expect.objectContaining({ text })),
+    )
+  })
+
+  it('keeps earlier work active when a steer is rejected and permits another steer', async () => {
+    let finish: ((response: PromptResponse) => void) | undefined
+    agent.onRequest('session/new', () => ({ sessionId: 'steer-error' }))
+    agent.onRequest('session/prompt', ({ params }) => {
+      const input = params.prompt[0]
+      if (input.type === 'text' && input.text === 'rejected') throw new RequestError(-32603, 'steer rejected')
+      finish?.({ stopReason: 'end_turn' })
+      return new Promise<PromptResponse>((resolve) => {
+        finish = resolve
+      })
+    })
+    agent.onNotification('session/cancel', () => finish?.({ stopReason: 'cancelled' }))
+    const { id } = await provider.createSession({ cwd })
+    const { turnId } = await provider.startTurn(id, [{ type: 'text', text: 'first' }])
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    const first = finish
+    await provider.steer(id, turnId, [{ type: 'text', text: 'rejected' }])
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(
+        expect.objectContaining({ kind: 'item.completed', turnId, item: expect.objectContaining({ kind: 'error' }) }),
+      ),
+    )
+    expect(provider.hasActiveTurn).toBe(true)
+    await provider.steer(id, turnId, [{ type: 'text', text: 'retry' }])
+    await vi.waitFor(() => expect(finish).not.toBe(first))
+    finish?.({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    expect(events.filter((event) => event.kind === 'turn.completed')).toEqual([
+      expect.objectContaining({ turnId, status: 'completed' }),
+    ])
+  })
+
   it('replays newer native history when a user continues in the terminal between phone visits', async () => {
     let revision = 1
     let loads = 0

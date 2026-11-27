@@ -1,9 +1,12 @@
-import { Activity, AlertTriangle, GitBranch, X } from 'lucide-react'
+import { Activity, AlertTriangle, Clock3, GitBranch, X } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { useApprovalStore } from '../../lib/approvals'
 import { useMountedChat } from '../../lib/store'
 import { useWorkbenchStore } from '../../lib/workbench'
+import { sidebarSessionTitle } from '../../lib/desktopSessions'
+import { relativeTime } from '../../lib/format'
 import PlanCard from '../PlanCard'
+import ProviderIcon from '../ProviderIcon'
 
 export default function InspectorPane({
   sessions,
@@ -33,6 +36,11 @@ export default function InspectorPane({
   const activeAgents = sessions.filter(
     (s) => s.status === 'working' || s.status === 'waitingApproval' || s.status === 'waitingInput',
   )
+  const activeIds = new Set(activeAgents.map((session) => session.id))
+  const recentAgents = sessions
+    .filter((session) => !session.archived && !activeIds.has(session.id))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 5)
 
   return (
     <aside
@@ -119,6 +127,40 @@ export default function InspectorPane({
                       }`}
                     />
                     <span className="min-w-0 flex-1 truncate text-xs text-foreground">{agent.title || '未命名'}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="space-y-2" aria-label="最近 Agent">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <Clock3 className="size-3.5" strokeWidth={1.5} />
+            最近 Agent
+          </div>
+          {recentAgents.length === 0 ? (
+            <p className="rounded-lg border border-border/60 bg-background/40 px-2.5 py-2 text-[11px] text-muted-foreground">
+              {loading ? '正在读取最近会话…' : error ? '暂时无法读取最近会话。' : '暂无最近会话。'}
+            </p>
+          ) : (
+            <ul className="space-y-0.5">
+              {recentAgents.map((agent) => (
+                <li key={agent.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectSession(agent)}
+                    title={`${agent.title || '未命名会话'} · ${agent.cwd}`}
+                    aria-current={agent.id === threadId || undefined}
+                    className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${agent.id === threadId ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
+                  >
+                    <ProviderIcon provider={agent.provider} className="size-4" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs text-foreground/90">{sidebarSessionTitle(agent)}</span>
+                      <span className="block truncate text-[10px] leading-tight text-muted-foreground">
+                        {relativeTime(agent.updatedAt)}
+                      </span>
+                    </span>
                   </button>
                 </li>
               ))}

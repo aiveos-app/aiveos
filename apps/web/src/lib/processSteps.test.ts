@@ -18,8 +18,48 @@ const read = (id: string, path: string): Extract<AgentItem, { kind: 'tool' }> =>
   input: { file_path: path },
   status: 'done',
 })
+const reasoning = (id: string, text = 'Review results'): Extract<AgentItem, { kind: 'reasoning' }> => ({
+  kind: 'reasoning',
+  id,
+  summary: [text],
+  content: [],
+})
 
 describe('automatically folded process steps', () => {
+  it('folds alternating reasoning, edits, reads and commands into one ordered block', () => {
+    const items: AgentItem[] = [
+      reasoning('thought-1'),
+      { kind: 'fileChange', id: 'edit', status: 'done', changes: [] },
+      reasoning('thought-2'),
+      command('command-1'),
+      reasoning('empty', ''),
+      read('read', '/src/a.ts'),
+      reasoning('thought-3'),
+      command('command-2'),
+    ]
+    const groups = groupProcessSteps(items)
+    expect(groups.map((group) => group.map((item) => item.id))).toEqual([
+      ['thought-1', 'edit', 'thought-2', 'command-1', 'read', 'thought-3', 'command-2'],
+    ])
+    expect(processGroupSummary(groups[0])).toBe('思考 3 次 · 已读取 1 个文件 · 已运行 2 条命令 · 1 次文件修改')
+  })
+
+  it('keeps streaming reasoning and failed commands independently visible until they finish', () => {
+    const items = [command('first'), reasoning('live'), command('failed', 1), reasoning('last'), command('second')]
+    expect(groupProcessSteps(items, new Set(['live'])).map((group) => group.map((item) => item.id))).toEqual([
+      ['first'],
+      ['live'],
+      ['failed'],
+      ['last', 'second'],
+    ])
+    expect(groupProcessSteps(items).map((group) => group.map((item) => item.id))).toEqual([
+      ['first', 'live'],
+      ['failed'],
+      ['last', 'second'],
+    ])
+    expect(groupProcessSteps([reasoning('empty', ' ')])).toEqual([])
+  })
+
   it('joins successful steps, stops at messages and plans, and keeps errors and active commands separate', () => {
     const items: AgentItem[] = [
       command('1'),

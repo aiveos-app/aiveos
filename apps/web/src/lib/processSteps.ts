@@ -39,16 +39,23 @@ export function commandStepKind(item: Extract<AgentItem, { kind: 'command' }>) {
   return 'command'
 }
 
-function completedStep(item: AgentItem) {
+function hasReasoningText(item: Extract<AgentItem, { kind: 'reasoning' }>) {
+  return [...item.summary, ...item.content].some((part) => part.trim().length > 0)
+}
+
+function completedStep(item: AgentItem, activeReasoning: ReadonlySet<string>) {
+  if (item.kind === 'reasoning') return !activeReasoning.has(item.id) && hasReasoningText(item)
   return ['command', 'tool', 'mcpTool', 'webSearch', 'fileChange'].includes(item.kind) && stepStatus(item) === 'done'
 }
 
-/** Join adjacent successful steps within a turn, keeping messages, plans and errors in order. */
-export function groupProcessSteps(items: AgentItem[]): AgentItem[][] {
+/** Join adjacent successful steps and completed reasoning within a turn. */
+export function groupProcessSteps(items: AgentItem[], activeReasoning: ReadonlySet<string> = new Set()): AgentItem[][] {
   const groups: AgentItem[][] = []
   for (const item of items) {
+    // Older transcripts may contain reasoning placeholders with no visible text.
+    if (item.kind === 'reasoning' && !activeReasoning.has(item.id) && !hasReasoningText(item)) continue
     const last = groups.at(-1)
-    if (last && completedStep(last[0]) && completedStep(item)) last.push(item)
+    if (last && completedStep(last[0], activeReasoning) && completedStep(item, activeReasoning)) last.push(item)
     else groups.push([item])
   }
   return groups
@@ -75,13 +82,18 @@ export function readGroupSummary(items: AgentItem[]) {
 
 export function processGroupSummary(items: AgentItem[]) {
   const reads: AgentItem[] = []
+  let thoughts = 0
   let commands = 0
   let searches = 0
   let skills = 0
   let tools = 0
   let changes = 0
   for (const item of items) {
-    if ((item.kind === 'tool' && isReadTool(item)) || (item.kind === 'command' && commandStepKind(item) === 'read'))
+    if (item.kind === 'reasoning') thoughts++
+    else if (
+      (item.kind === 'tool' && isReadTool(item)) ||
+      (item.kind === 'command' && commandStepKind(item) === 'read')
+    )
       reads.push(item)
     else if (
       item.kind === 'webSearch' ||
@@ -95,6 +107,7 @@ export function processGroupSummary(items: AgentItem[]) {
     else tools++
   }
   return [
+    thoughts && `思考 ${thoughts} 次`,
     reads.length && readGroupSummary(reads),
     commands && `已运行 ${commands} 条命令`,
     searches && `已检索 ${searches} 次`,

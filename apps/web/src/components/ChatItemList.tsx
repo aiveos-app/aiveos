@@ -50,6 +50,14 @@ const ChatItemList = memo(function ChatItemList({
       canHaveRetries ? Object.keys(state.streams).filter((id) => state.streams[id].text.trim()) : NO_REPLIES,
     ),
   )
+  const activeReasoning = useStore(
+    chatStore,
+    useShallow((state) =>
+      prefs.autoCollapse
+        ? Object.keys(state.streams).filter((id) => state.streams[id].channel === 'reasoning')
+        : NO_REPLIES,
+    ),
+  )
 
   const visibleGroups = useMemo(() => {
     const groups: { turnId: string; items: AgentItem[] }[] = []
@@ -71,6 +79,7 @@ const ChatItemList = memo(function ChatItemList({
   }, [items, chatStore, canHaveRetries, replies, prefs])
 
   const rendered = useMemo(() => {
+    const activeReasoningIds = new Set(activeReasoning)
     return visibleGroups.map(({ group, visible }, index) => {
       // The last turn is still being written while `running`: offering export
       // or copy there would capture a partial answer, so the actions appear
@@ -79,31 +88,33 @@ const ChatItemList = memo(function ChatItemList({
       return (
         <div key={group.items[0]?.id ?? group.turnId}>
           <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
-            {(prefs.autoCollapse ? groupProcessSteps(visible) : visible.map((item) => [item])).map((steps) => {
-              const cards = steps.map((item) => (
-                <TranscriptItem
-                  key={item.id}
-                  item={item}
-                  chatStore={chatStore}
-                  cwd={cwd}
-                  onOpenFile={onOpenFile}
-                  desktop={desktop}
-                  autoCollapse={prefs.autoCollapse}
-                />
-              ))
-              if (steps.length === 1) return cards[0]
-              return (
-                <Collapsible
-                  key={steps[0].id}
-                  title={processGroupSummary(steps)}
-                  status="done"
-                  desktop={desktop}
-                  autoCollapse
-                >
-                  <div className="space-y-1 p-2">{cards}</div>
-                </Collapsible>
-              )
-            })}
+            {(prefs.autoCollapse ? groupProcessSteps(visible, activeReasoningIds) : visible.map((item) => [item])).map(
+              (steps) => {
+                const cards = steps.map((item) => (
+                  <TranscriptItem
+                    key={item.id}
+                    item={item}
+                    chatStore={chatStore}
+                    cwd={cwd}
+                    onOpenFile={onOpenFile}
+                    desktop={desktop}
+                    autoCollapse={prefs.autoCollapse}
+                  />
+                ))
+                if (steps.length === 1) return cards[0]
+                return (
+                  <Collapsible
+                    key={steps[0].id}
+                    title={processGroupSummary(steps)}
+                    status="done"
+                    desktop={desktop}
+                    autoCollapse
+                  >
+                    <div className="space-y-1 p-2">{cards}</div>
+                  </Collapsible>
+                )
+              },
+            )}
           </div>
           {group.turnId && !inProgress && (
             // After the turn's last card, not above it: the export belongs to
@@ -119,7 +130,18 @@ const ChatItemList = memo(function ChatItemList({
         </div>
       )
     })
-  }, [visibleGroups, chatStore, turnTimes, cwd, running, onOpenFile, onDownloadTurn, desktop, prefs.autoCollapse])
+  }, [
+    visibleGroups,
+    chatStore,
+    turnTimes,
+    cwd,
+    running,
+    onOpenFile,
+    onDownloadTurn,
+    desktop,
+    prefs.autoCollapse,
+    activeReasoning,
+  ])
 
   return <div className={desktop ? 'space-y-6 pb-3' : 'space-y-4 pb-4'}>{rendered}</div>
 })

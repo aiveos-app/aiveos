@@ -514,7 +514,18 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
     setSessionsLoading(true)
     setSessionsError(false)
     const statuses = new Map<string, SessionSummary['status']>()
+    const completedAt = new Map<string, number>()
     const unsubscribe = socket.onEvent((event) => {
+      if (event.kind === 'turn.completed' && event.status !== 'inProgress') {
+        const time = Math.max(completedAt.get(event.threadId) ?? 0, event.at ?? Date.now())
+        completedAt.set(event.threadId, time)
+        setSessions((current) =>
+          current.map((session) =>
+            session.id === event.threadId ? { ...session, updatedAt: Math.max(session.updatedAt, time) } : session,
+          ),
+        )
+        return
+      }
       if (event.kind !== 'session.status') return
       statuses.set(event.threadId, event.status)
       setSessions((current) =>
@@ -525,7 +536,13 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
       .sessions({ provider: 'all', limit: 80 })
       .then(({ data }) => {
         if (cancelled) return
-        setSessions(data.map((session) => ({ ...session, status: statuses.get(session.id) ?? session.status })))
+        setSessions(
+          data.map((session) => ({
+            ...session,
+            status: statuses.get(session.id) ?? session.status,
+            updatedAt: Math.max(session.updatedAt, completedAt.get(session.id) ?? 0),
+          })),
+        )
       })
       .catch(() => {
         if (!cancelled) setSessionsError(true)
@@ -597,6 +614,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
 
   const handleSelectSession = useCallback(
     (session: SessionSummary) => {
+      setSessions((current) => (current.some((item) => item.id === session.id) ? current : [...current, session]))
       const targetPane = browsePane.current
       browsePane.current = undefined
       openChatTab(

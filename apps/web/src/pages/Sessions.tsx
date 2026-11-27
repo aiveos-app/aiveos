@@ -585,10 +585,9 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
         )}
 
         {projects.length > 1 && (
-          <div
-            role="group"
+          <fieldset
             aria-label="筛选项目"
-            className="scroll-x flex items-stretch gap-1 px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="scroll-x flex min-w-0 items-stretch gap-1 border-0 px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <Chip active={activeProject === null} onClick={() => setActiveProject(null)}>
               全部项目
@@ -605,7 +604,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
                 )}
               </Chip>
             ))}
-          </div>
+          </fieldset>
         )}
 
         {unavailable.length > 0 && (

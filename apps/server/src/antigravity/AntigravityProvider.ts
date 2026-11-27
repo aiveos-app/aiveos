@@ -35,7 +35,7 @@ import {
   type ProviderProbe,
 } from '../providers/types.js'
 import { AgyApprovals } from './approvals.js'
-import { closeCli, connectCli, deadline, type nativeApiKeyConnection } from './connection.js'
+import { closeCli, connectCli, deadline, nativeHistoryRevision, type nativeApiKeyConnection } from './connection.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
 import { acpModelId, startModelGateway, supplierModels } from './modelGateway.js'
 import { AgyTranscript, promptBlocks } from './transcript.js'
@@ -71,6 +71,7 @@ interface OpenSession {
   touched: number
   stale?: boolean
   revision?: string
+  historyRevision?: string
 }
 interface ProviderOptions {
   bin: string
@@ -78,6 +79,7 @@ interface ProviderOptions {
   stateDir?: string
   profile?: AgentConnection
   nativeConnection?: typeof nativeApiKeyConnection
+  historyRevision?: (nativeId: string) => string | undefined
   connect?: typeof connectCli
 }
 
@@ -563,11 +565,16 @@ export class AntigravityProvider implements AgentProvider {
       commands: [],
       starting: false,
       revision: this.#revisions.get(summary.id),
+      historyRevision: this.#historyRevision(summary.id.slice(4)),
       touched: Date.now(),
       history: new AgyTranscript(summary.id, this.#emit, this.#images),
     }
     this.#opened.set(summary.id, session)
     return session
+  }
+
+  #historyRevision(nativeId: string) {
+    return (this.opts.historyRevision ?? nativeHistoryRevision)(nativeId)
   }
 
   #controls(session: OpenSession, data: Controls) {
@@ -735,7 +742,7 @@ export class AntigravityProvider implements AgentProvider {
     this.#controls(session, result)
   }
 
-  async #load(id: string): Promise<OpenSession> {
+  async #load(id: string, checkHistory = true): Promise<OpenSession> {
     if (this.#recovering) await this.#recovering
     const owner = this.#opened.get(id)
     if (
@@ -748,6 +755,16 @@ export class AntigravityProvider implements AgentProvider {
     const loading = this.#loading.get(id)
     if (loading) return loading
     const existing = this.#opened.get(id)
+    if (
+      checkHistory &&
+      existing &&
+      !existing.starting &&
+      !existing.history.live &&
+      (existing.history.turns.length || this.#revisions.has(id))
+    ) {
+      const revision = this.#historyRevision(existing.nativeId)
+      if (revision && revision !== existing.historyRevision) existing.stale = true
+    }
     if (
       existing &&
       !existing.client.connection.signal.aborted &&
@@ -787,6 +804,7 @@ export class AntigravityProvider implements AgentProvider {
         summary.sandbox = 'workspace-write'
         this.#prefs.set(id, { approvalPolicy: 'on-request', sandbox: 'workspace-write' })
       }
+      session.historyRevision = this.#historyRevision(session.nativeId)
       this.#prune(session)
       return session
     } catch (err) {
@@ -826,7 +844,7 @@ export class AntigravityProvider implements AgentProvider {
 
   async getTranscript(id: string, opts: PageOptions = {}): Promise<Transcript | null> {
     if (!(await this.getSession(id))) return null
-    const session = await this.#load(id)
+    const session = await this.#load(id, !opts.cursor)
     return { session: session.summary, ...session.history.page(opts) }
   }
 
@@ -940,6 +958,7 @@ export class AntigravityProvider implements AgentProvider {
     session.activeTurn = undefined
     session.history.finish(status, error)
     session.history.live = false
+    session.historyRevision = this.#historyRevision(session.nativeId)
     this.#approvals.clear(session.summary.id)
     session.summary.updatedAt = session.touched = Date.now()
     this.#status(session.summary.id)

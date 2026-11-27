@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -50,6 +50,23 @@ export function nativeApiKeyConnection(homeDir = os.homedir(), env = process.env
   const apiKey = env.GEMINI_API_KEY ?? nativeEnv.GEMINI_API_KEY
   if (!apiKey?.trim()) return undefined
   return { apiKey: apiKey.trim(), baseUrl: env.GOOGLE_GEMINI_BASE_URL ?? nativeEnv.GOOGLE_GEMINI_BASE_URL }
+}
+
+/** AGY's session/list summary can lag behind the persisted conversation. */
+export function nativeHistoryRevision(nativeId: string, homeDir = os.homedir()): string | undefined {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(nativeId)) return undefined
+  const file = path.join(homeDir, '.gemini', 'antigravity-cli', 'conversations', `${nativeId}.db`)
+  const revision = (name: string) => {
+    try {
+      const stat = statSync(name)
+      return stat.isFile() ? `${stat.ino}:${stat.size}:${stat.mtimeMs}` : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const database = revision(file)
+  if (!database) return undefined
+  return `${database}:${revision(`${file}-wal`) ?? ''}`
 }
 
 export async function connectCli(

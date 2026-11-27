@@ -14,7 +14,7 @@ import {
 import type { AgentEvent } from '@aiveos/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AntigravityProvider } from './AntigravityProvider.js'
-import { nativeApiKeyConnection } from './connection.js'
+import { nativeApiKeyConnection, nativeHistoryRevision } from './connection.js'
 import { acpModelId } from './modelGateway.js'
 import { AgyTurnJournal } from './turnJournal.js'
 
@@ -81,6 +81,7 @@ beforeEach(() => {
         ? { apiKey, baseUrl, name: 'Gemini', id: 'gemini', updatedAt: 1, models, model: models[0] ?? '' }
         : undefined,
     nativeConnection: () => nativeConnection,
+    historyRevision: (id) => nativeHistoryRevision(id, cwd),
     connect: async (client, _cwd, _bin, key, url, _gateway, unattended, workerMode) => {
       launchKeys.push(key)
       launchUrls.push(url)
@@ -823,6 +824,59 @@ describe('Antigravity ACP session lifecycle', () => {
     expect((await provider.getTranscript('agy:shared'))?.turns).toHaveLength(2)
     expect(loads).toBe(2)
     expect(events.some((e) => e.kind.startsWith('item.'))).toBe(false)
+  })
+
+  it('refreshes persisted history even when ACP reports the same session revision', async () => {
+    const dir = path.join(cwd, '.gemini', 'antigravity-cli', 'conversations')
+    mkdirSync(dir, { recursive: true })
+    const database = path.join(dir, 'shared.db')
+    writeFileSync(database, 'initial')
+    let nativeTurns = 1
+    let loads = 0
+    let finish: ((result: PromptResponse) => void) | undefined
+    nextAgent = () => {
+      const snapshot = nativeTurns
+      return mockAgent()
+        .onRequest('session/list', () => ({
+          sessions: [{ sessionId: 'shared', cwd, updatedAt: '2026-01-01T00:00:00Z' }],
+        }))
+        .onRequest('session/close', () => ({}))
+        .onRequest('session/load', async ({ client }) => {
+          loads++
+          for (let i = 1; i <= snapshot; i++) {
+            for (const sessionUpdate of ['user_message_chunk', 'agent_message_chunk'] as const)
+              await client.notify('session/update', {
+                sessionId: 'shared',
+                update: { sessionUpdate, content: { type: 'text', text: String(i) } },
+              })
+          }
+          return {}
+        })
+        .onRequest('session/prompt', () => new Promise<PromptResponse>((resolve) => (finish = resolve)))
+    }
+    expect((await provider.getTranscript('agy:shared'))?.turns).toHaveLength(1)
+    const original = connection
+    nativeTurns = 2
+    writeFileSync(database, 'expanded history')
+    // A reconnect can fetch the transcript directly without an open request.
+    expect((await provider.getTranscript('agy:shared'))?.turns).toHaveLength(2)
+    expect(original.signal.aborted).toBe(true)
+    await provider.resumeSession('agy:shared')
+    expect(loads).toBe(2)
+    nativeTurns = 3
+    writeFileSync(`${database}-wal`, 'latest external turn')
+    await provider.refreshSession('agy:shared')
+    expect((await provider.getTranscript('agy:shared'))?.turns).toHaveLength(3)
+    expect(loads).toBe(3)
+    const running = connection
+    await provider.startTurn('agy:shared', [{ type: 'text', text: 'continue working' }])
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    writeFileSync(`${database}-wal`, 'new active turn writes')
+    expect((await provider.getTranscript('agy:shared'))?.turns.at(-1)?.status).toBe('inProgress')
+    expect(connection).toBe(running)
+    expect(loads).toBe(3)
+    finish?.({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
   })
 
   it('reopens only a changed native revision without interrupting another active session', async () => {

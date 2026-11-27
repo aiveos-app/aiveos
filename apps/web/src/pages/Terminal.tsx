@@ -53,13 +53,15 @@ const KEYS: { label: string; seq: string }[] = [
 
 export interface TerminalPageProps {
   terminalKey?: string
+  initialCwd?: string
   embedded?: boolean
   visible?: boolean
-  onStatusChange?: (status: Status, label: string) => void
+  onStatusChange?: (status: Status, label: string, cwd: string) => void
 }
 
 export default function TerminalPage({
   terminalKey,
+  initialCwd,
   embedded = false,
   visible = true,
   onStatusChange,
@@ -67,6 +69,10 @@ export default function TerminalPage({
   const storageKey = terminalKey ? runnerStorageKey(`aiveos.terminalId.${terminalKey}`) : ID_KEY
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
+  const launchCwd = useRef(initialCwd)
+  if (embedded && !launchCwd.current) launchCwd.current = initialCwd || defaultCwd
+  const reportedCwd = useRef('')
+  const requestedCwd = embedded ? launchCwd.current || defaultCwd : defaultCwd
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
@@ -90,6 +96,7 @@ export default function TerminalPage({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [shell, setShell] = useState('')
+  const [cwd, setCwd] = useState('')
   const [ctrlArmed, setCtrlArmed] = useState(false)
   /** Flips once the first fit has produced a real geometry. */
   const [sized, setSized] = useState(false)
@@ -196,13 +203,13 @@ export default function TerminalPage({
   // --------------------------------------------------------------- socket
 
   useEffect(() => {
-    if (!sized || !workspaceLoaded || !defaultCwd) return
+    if (!sized || !workspaceLoaded || !requestedCwd) return
     let disposed = false
     exitedRef.current = false
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const query = new URLSearchParams({
-      cwd: defaultCwd,
+      cwd: embedded ? reportedCwd.current || requestedCwd : requestedCwd,
       cols: String(sizeRef.current.cols),
       rows: String(sizeRef.current.rows),
     })
@@ -243,6 +250,8 @@ export default function TerminalPage({
             sessionStorage.setItem(storageKey, msg.id)
           }
           setShell(msg.shell)
+          reportedCwd.current = msg.cwd
+          setCwd(msg.cwd)
           // Only a brand-new shell gets the banner: writing into a restored
           // screen would put a line on it that the server's mirror does not
           // have, and the two drift apart from then on.
@@ -316,7 +325,7 @@ export default function TerminalPage({
       socket.close()
       socketRef.current = null
     }
-  }, [sized, generation, defaultCwd, workspaceLoaded])
+  }, [sized, generation, requestedCwd, workspaceLoaded, embedded])
 
   // Keepalive: phones drop idle sockets aggressively, and a shell that looks
   // alive but is not is worse than one that reconnects.
@@ -357,8 +366,8 @@ export default function TerminalPage({
   }, [send, retryNow])
 
   useEffect(() => {
-    onStatusChange?.(status, error ?? notice ?? shell?.split(/[\\/]/).pop() ?? '…')
-  }, [status, error, notice, shell, onStatusChange])
+    onStatusChange?.(status, error ?? notice ?? shell?.split(/[\\/]/).pop() ?? '…', cwd)
+  }, [status, error, notice, shell, cwd, onStatusChange])
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background">
@@ -411,7 +420,7 @@ export default function TerminalPage({
         </header>
       )}
 
-      {!embedded && (status === 'error' || status === 'exited') && (
+      {(status === 'error' || status === 'exited') && (
         <div
           role="status"
           className="flex shrink-0 items-center gap-3 border-b border-border bg-card px-3 py-2 text-xs text-muted-foreground"

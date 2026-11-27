@@ -29,6 +29,7 @@ import { SerializeAddon } from '@xterm/addon-serialize'
 import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
 import type { Config } from '../config.js'
 import { resolveDirectory } from '../files/workspace.js'
+import { terminalEnvironment } from './terminalEnv.js'
 
 type PtyModule = typeof import('node-pty')
 
@@ -198,7 +199,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
       cwd,
       // ConPTY reports TERM poorly; setting it here gives the shell (and
       // anything it launches) colour support.
-      env: { ...process.env, TERM: 'xterm-256color' } as Record<string, string>,
+      env: terminalEnvironment(config),
       // Windows only. The bundled conpty.dll takes the kill path that closes
       // the input handle, instead of the one that forks a helper process to
       // enumerate console PIDs. That helper fails with "AttachConsole failed"
@@ -352,7 +353,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
           .filter((record) => record.conns.size === 0)
           .sort((a, b) => a.lastActivity - b.lastActivity)[0]
         if (!idlest) {
-          fail(`同时最多 ${MAX_SESSIONS} 个终端，请先在别的设备上退出`)
+          fail(`同时最多 ${MAX_SESSIONS} 个终端，请先关闭其他终端后重连`)
           return
         }
         app.log.info({ id: idlest.id }, 'terminal evicted to make room')

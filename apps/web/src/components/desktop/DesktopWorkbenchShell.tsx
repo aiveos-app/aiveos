@@ -163,7 +163,12 @@ const WorkbenchPane = memo(function WorkbenchPane({
   }, [path, fileName, tab.kind])
   const handleSessionMeta = useCallback(
     (session: SessionSummary, status: SessionStatus) => {
-      updateChatTabMeta(session.id, { title: session.title || '对话', provider: session.provider, status })
+      updateChatTabMeta(session.id, {
+        title: session.title || '对话',
+        provider: session.provider,
+        status,
+        cwd: session.cwd,
+      })
     },
     [updateChatTabMeta],
   )
@@ -537,6 +542,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
           title: session.title || '对话',
           provider: session.provider,
           status: session.status,
+          cwd: session.cwd,
         },
         { targetPane },
       )
@@ -549,7 +555,13 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const handleSplitSession = useCallback(
     (session: SessionSummary) => {
       openChatTab(
-        { threadId: session.id, title: session.title, provider: session.provider, status: session.status },
+        {
+          threadId: session.id,
+          title: session.title,
+          provider: session.provider,
+          status: session.status,
+          cwd: session.cwd,
+        },
         {
           split: true,
         },

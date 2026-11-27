@@ -250,6 +250,47 @@ describe('useWorkbenchStore', () => {
     expect(useWorkbenchStore.getState().terminalHeight).toBe(TERMINAL_MIN)
   })
 
+  it('retains chat working directories and switches between independent directory terminals', () => {
+    const store = useWorkbenchStore.getState()
+    store.openChatTab({ threadId: 'left', cwd: '/nb/hexllmv2' })
+    store.openChatTab({ threadId: 'right' }, { split: true })
+    store.updateChatTabMeta('right', { cwd: '/nb/stable-diffusion.cpp' })
+    store.openChatTab({ threadId: 'right', title: 'updated' })
+    expect(useWorkbenchStore.getState().tabs).toMatchObject([
+      { threadId: 'left', cwd: '/nb/hexllmv2' },
+      { threadId: 'right', cwd: '/nb/stable-diffusion.cpp' },
+    ])
+
+    store.updateTerminalCwd('term-1', '/nb/hexllmv2')
+    store.setTerminalFollowPane(true)
+    store.openTerminalFor('/nb/stable-diffusion.cpp')
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      terminalFollowPane: true,
+      activeTerminalId: 'term-2',
+      terminals: [{ cwd: '/nb/hexllmv2' }, { cwd: '/nb/stable-diffusion.cpp' }],
+    })
+    store.openTerminalFor('/nb/hexllmv2/')
+    expect(useWorkbenchStore.getState().activeTerminalId).toBe('term-1')
+    store.openTerminalFor('/nb/stable-diffusion.cpp')
+    expect(useWorkbenchStore.getState().activeTerminalId).toBe('term-2')
+    expect(useWorkbenchStore.getState().terminals).toHaveLength(2)
+  })
+
+  it('does not reattach a closed shell when a terminal tab number is reused', () => {
+    const removeItem = vi.fn()
+    vi.stubGlobal('sessionStorage', { removeItem })
+    try {
+      const store = useWorkbenchStore.getState()
+      store.addTerminal('/first')
+      store.closeTerminal('term-2')
+      store.addTerminal('/second')
+      expect(removeItem).toHaveBeenLastCalledWith('aiveos.terminalId.term-2')
+      expect(useWorkbenchStore.getState().terminals[1]).toMatchObject({ id: 'term-2', cwd: '/second' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('supports four independent panes, swapping content and preserving open tabs', () => {
     const store = useWorkbenchStore.getState()
     store.openChatTab({ threadId: 'a' })

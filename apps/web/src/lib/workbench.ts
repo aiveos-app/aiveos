@@ -11,6 +11,7 @@ export type WorkbenchTab =
       title: string
       provider?: ProviderId
       status?: SessionStatus
+      cwd?: string
     }
   | {
       id: string
@@ -34,6 +35,8 @@ export type WorkbenchTab =
 export interface TerminalTab {
   id: string
   title: string
+  /** The shell's launch directory, confirmed by the server once attached. */
+  cwd?: string
 }
 
 export type SidebarTab = 'agents' | 'files'
@@ -78,6 +81,7 @@ interface PersistedWorkbench extends TabSelection {
   sidebarTab: SidebarTab
   sidebarWidth: number
   terminalOpen: boolean
+  terminalFollowPane: boolean
   terminalHeight: number
   inspectorOpen: boolean
   terminals: TerminalTab[]
@@ -144,6 +148,7 @@ function defaultState(): PersistedWorkbench {
     sidebarTab: 'agents',
     sidebarWidth: SIDEBAR_DEFAULT,
     terminalOpen: false,
+    terminalFollowPane: false,
     terminalHeight: TERMINAL_DEFAULT,
     inspectorOpen: false,
     terminals: [first],
@@ -194,6 +199,7 @@ function loadPersisted(): PersistedWorkbench {
       sidebarTab: parsed.sidebarTab === 'files' ? 'files' : 'agents',
       sidebarWidth: clamp(parsed.sidebarWidth ?? SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),
       terminalOpen: Boolean(parsed.terminalOpen),
+      terminalFollowPane: Boolean(parsed.terminalFollowPane),
       terminalHeight: clamp(parsed.terminalHeight ?? TERMINAL_DEFAULT, TERMINAL_MIN, TERMINAL_MAX),
       inspectorOpen: Boolean(parsed.inspectorOpen),
       terminals,
@@ -232,6 +238,7 @@ function pickPersisted(s: WorkbenchState): PersistedWorkbench {
     sidebarTab: s.sidebarTab,
     sidebarWidth: s.sidebarWidth,
     terminalOpen: s.terminalOpen,
+    terminalFollowPane: s.terminalFollowPane,
     terminalHeight: s.terminalHeight,
     inspectorOpen: s.inspectorOpen,
     terminals: s.terminals,
@@ -244,13 +251,16 @@ export interface WorkbenchState extends PersistedWorkbench {
   commandPaletteOpen: boolean
 
   openChatTab: (
-    chat: { threadId: string; title?: string; provider?: ProviderId; status?: SessionStatus },
+    chat: { threadId: string; title?: string; provider?: ProviderId; status?: SessionStatus; cwd?: string },
     opts?: OpenTabOptions,
   ) => void
   openFileTab: (file: { path: string; title?: string; line?: number }, opts?: OpenTabOptions) => void
   openDiffTab: (diff?: { path?: string; title?: string }, opts?: OpenTabOptions) => void
   openSettingsTab: () => void
-  updateChatTabMeta: (threadId: string, meta: { title?: string; provider?: ProviderId; status?: SessionStatus }) => void
+  updateChatTabMeta: (
+    threadId: string,
+    meta: { title?: string; provider?: ProviderId; status?: SessionStatus; cwd?: string },
+  ) => void
   closeTab: (id: string) => void
   closeAllTabs: (id: string) => void
   fileChanged: (path: string, replacement?: FileEntry) => void
@@ -275,7 +285,10 @@ export interface WorkbenchState extends PersistedWorkbench {
   setTerminalOpen: (open: boolean) => void
   setTerminalHeight: (height: number) => void
   toggleTerminalMaximized: () => void
-  addTerminal: () => void
+  addTerminal: (cwd?: string) => void
+  openTerminalFor: (cwd: string) => void
+  updateTerminalCwd: (id: string, cwd: string) => void
+  setTerminalFollowPane: (follow: boolean) => void
   closeTerminal: (id: string) => void
   setActiveTerminal: (id: string) => void
 
@@ -432,6 +445,22 @@ function resizePanes(state: WorkbenchState, count: PaneCount) {
   return orderMixed(state.tabs, panes, focused, state.agentPanePosition)
 }
 
+function createTerminal(state: WorkbenchState, cwd?: string): Partial<WorkbenchState> {
+  const nextNum =
+    state.terminals.reduce((max, term) => {
+      const match = term.id.match(/^term-(\d+)$/)
+      return match ? Math.max(max, Number(match[1])) : max
+    }, 0) + 1
+  const created: TerminalTab = { id: `term-${nextNum}`, title: `终端 ${nextNum}`, cwd }
+  // A closed tab's ID may be reused; it must never attach its predecessor's shell.
+  try {
+    globalThis.sessionStorage?.removeItem(runnerStorageKey(`aiveos.terminalId.${created.id}`))
+  } catch {
+    // Storage may be unavailable.
+  }
+  return { terminals: [...state.terminals, created], activeTerminalId: created.id, terminalOpen: true }
+}
+
 export const useWorkbenchStore = create<WorkbenchState>((set) => {
   const initial = loadPersisted()
 
@@ -450,7 +479,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
     terminalMaximized: false,
     commandPaletteOpen: false,
 
-    openChatTab: ({ threadId, title, provider, status }, opts) =>
+    openChatTab: ({ threadId, title, provider, status, cwd }, opts) =>
       commit((state) => {
         const id = `chat:${threadId}`
         const existing = state.tabs.find((t) => t.id === id)
@@ -464,6 +493,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
             title: resolvedTitle,
             provider: provider ?? (existing?.kind === 'chat' ? existing.provider : undefined),
             status: status ?? (existing?.kind === 'chat' ? existing.status : undefined),
+            cwd: cwd ?? (existing?.kind === 'chat' ? existing.cwd : undefined),
           },
           opts,
         )
@@ -496,9 +526,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
           const nextTitle = meta.title ?? tab.title
           const nextProvider = meta.provider ?? tab.provider
           const nextStatus = meta.status ?? tab.status
-          if (nextTitle === tab.title && nextProvider === tab.provider && nextStatus === tab.status) return tab
+          const nextCwd = meta.cwd ?? tab.cwd
+          if (
+            nextTitle === tab.title &&
+            nextProvider === tab.provider &&
+            nextStatus === tab.status &&
+            nextCwd === tab.cwd
+          )
+            return tab
           changed = true
-          return { ...tab, title: nextTitle, provider: nextProvider, status: nextStatus }
+          return { ...tab, title: nextTitle, provider: nextProvider, status: nextStatus, cwd: nextCwd }
         })
         return changed ? { tabs } : {}
       }),
@@ -678,19 +715,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
     setTerminalHeight: (height) => commit(() => ({ terminalHeight: clamp(height, TERMINAL_MIN, TERMINAL_MAX) })),
     toggleTerminalMaximized: () => set((state) => ({ terminalMaximized: !state.terminalMaximized })),
 
-    addTerminal: () =>
+    setTerminalFollowPane: (follow) => commit(() => ({ terminalFollowPane: follow })),
+    addTerminal: (cwd) => commit((state) => createTerminal(state, cwd)),
+    openTerminalFor: (cwd) =>
       commit((state) => {
-        const nextNum =
-          state.terminals.reduce((max, t) => {
-            const match = t.id.match(/^term-(\d+)$/)
-            return match ? Math.max(max, Number(match[1])) : max
-          }, 0) + 1
-        const created: TerminalTab = { id: `term-${nextNum}`, title: `终端 ${nextNum}` }
-        return {
-          terminals: [...state.terminals, created],
-          activeTerminalId: created.id,
-          terminalOpen: true,
-        }
+        const key = filePathKey(cwd)
+        const current = state.terminals.find(
+          (term) => term.id === state.activeTerminalId && term.cwd && filePathKey(term.cwd) === key,
+        )
+        const existing = current ?? state.terminals.find((term) => term.cwd && filePathKey(term.cwd) === key)
+        return existing ? { activeTerminalId: existing.id, terminalOpen: true } : createTerminal(state, cwd)
+      }),
+    updateTerminalCwd: (id, cwd) =>
+      commit((state) => {
+        const terminal = state.terminals.find((term) => term.id === id)
+        if (!terminal || terminal.cwd === cwd) return {}
+        return { terminals: state.terminals.map((term) => (term.id === id ? { ...term, cwd } : term)) }
       }),
 
     closeTerminal: (id) =>

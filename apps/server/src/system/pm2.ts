@@ -60,6 +60,67 @@ export interface Pm2Result {
   stderr: string
 }
 
+/** Remove metadata injected by PM2 while retaining the caller's configuration. */
+export function stripPm2Metadata(env: NodeJS.ProcessEnv): void {
+  if (env.pm_id === undefined && env.NODE_APP_INSTANCE === undefined && !env.pm_exec_path) return
+  const metadata = new Set([
+    'name',
+    'namespace',
+    'cwd',
+    'script',
+    'args',
+    'interpreter',
+    'exec_interpreter',
+    'exec_mode',
+    'node_args',
+    'instances',
+    'instance_var',
+    'NODE_APP_INSTANCE',
+    'status',
+    'created_at',
+    'version',
+    'username',
+    'time',
+    'unique_id',
+    'windowsHide',
+    'autorestart',
+    'autostart',
+    'max_restarts',
+    'restart_delay',
+    'restart_time',
+    'unstable_restarts',
+    'prev_restart_delay',
+    'kill_timeout',
+    'kill_retry_time',
+    'shutdown_with_message',
+    'treekill',
+    'merge_logs',
+    'log_date_format',
+    'out_file',
+    'error_file',
+    'log_file',
+    'watch',
+    'ignore_watch',
+    'watch_options',
+    'versioning',
+    'vizion',
+    'vizion_running',
+    'pmx',
+    'pmx_module',
+    'automation',
+    'exit_code',
+    'filter_env',
+    'stop_exit_codes',
+    'max_memory_restart',
+    'min_uptime',
+    'wait_ready',
+    'listen_timeout',
+  ])
+  for (const key of Object.keys(env)) {
+    if (metadata.has(key) || key.startsWith('pm_') || key.startsWith('axm_')) delete env[key]
+  }
+}
+
 export function runPm2(args: string[], timeoutMs = 30_000): Promise<Pm2Result> {
   const bin = pm2Bin()
   if (!bin) return Promise.reject(new Error('pm2_not_found'))
@@ -67,68 +128,11 @@ export function runPm2(args: string[], timeoutMs = 30_000): Promise<Pm2Result> {
   // name, script or process metadata. The worker loads its installation config
   // from disk, and PM2_HOME/PATH/proxy settings are retained.
   const env = { ...process.env }
-  if (process.env.pm_id !== undefined || process.env.NODE_APP_INSTANCE !== undefined || process.env.pm_exec_path) {
-    const metadata = new Set([
-      'name',
-      'namespace',
-      'cwd',
-      'script',
-      'args',
-      'interpreter',
-      'exec_interpreter',
-      'exec_mode',
-      'node_args',
-      'instances',
-      'instance_var',
-      'NODE_APP_INSTANCE',
-      'status',
-      'created_at',
-      'version',
-      'username',
-      'time',
-      'unique_id',
-      'windowsHide',
-      'autorestart',
-      'autostart',
-      'max_restarts',
-      'restart_delay',
-      'restart_time',
-      'unstable_restarts',
-      'prev_restart_delay',
-      'kill_timeout',
-      'kill_retry_time',
-      'shutdown_with_message',
-      'treekill',
-      'merge_logs',
-      'log_date_format',
-      'out_file',
-      'error_file',
-      'log_file',
-      'watch',
-      'ignore_watch',
-      'watch_options',
-      'versioning',
-      'vizion',
-      'vizion_running',
-      'pmx',
-      'pmx_module',
-      'automation',
-      'exit_code',
-      'filter_env',
-      'stop_exit_codes',
-      'max_memory_restart',
-      'min_uptime',
-      'wait_ready',
-      'listen_timeout',
-    ])
+  const managed = env.pm_id !== undefined || env.NODE_APP_INSTANCE !== undefined || env.pm_exec_path
+  stripPm2Metadata(env)
+  if (managed && args[0] === 'start') {
     for (const key of Object.keys(env)) {
-      if (
-        metadata.has(key) ||
-        key.startsWith('pm_') ||
-        key.startsWith('axm_') ||
-        (args[0] === 'start' && key.startsWith('AIVEOS_'))
-      )
-        delete env[key]
+      if (key.startsWith('AIVEOS_')) delete env[key]
     }
   }
   return new Promise((resolve, reject) => {

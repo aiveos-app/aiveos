@@ -1,6 +1,9 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronDown, Maximize2, Minimize2, Plus, Terminal as TerminalIcon, X } from 'lucide-react'
+import { ChevronDown, FolderOpen, Maximize2, Minimize2, Plus, Terminal as TerminalIcon, X } from 'lucide-react'
 import { TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore } from '../../lib/workbench'
+import { shortPath } from '../../lib/format'
+import { filePathKey } from '../../lib/fileLink'
+import { parentPath, useWorkspaceStore, workspaceRootFor } from '../../lib/workspace'
 import type { TerminalPageProps } from '../../pages/Terminal'
 
 const TerminalPage = lazy(() => import('../../pages/Terminal'))
@@ -9,19 +12,21 @@ type TerminalStatus = Parameters<NonNullable<TerminalPageProps['onStatusChange']
 const TerminalPane = memo(function TerminalPane({
   id,
   active,
+  initialCwd,
   onStatusChange,
 }: {
   id: string
   active: boolean
-  onStatusChange: (id: string, status: TerminalStatus, label: string) => void
+  initialCwd?: string
+  onStatusChange: (id: string, status: TerminalStatus, label: string, cwd: string) => void
 }) {
   const reportStatus = useCallback(
-    (status: TerminalStatus, label: string) => onStatusChange(id, status, label),
+    (status: TerminalStatus, label: string, cwd: string) => onStatusChange(id, status, label, cwd),
     [id, onStatusChange],
   )
   return (
     <div hidden={!active} inert={!active} className="h-full w-full">
-      <TerminalPage terminalKey={id} embedded visible={active} onStatusChange={reportStatus} />
+      <TerminalPage terminalKey={id} initialCwd={initialCwd} embedded visible={active} onStatusChange={reportStatus} />
     </div>
   )
 })
@@ -38,6 +43,27 @@ export default function TerminalDrawer() {
   const addTerminal = useWorkbenchStore((s) => s.addTerminal)
   const closeTerminal = useWorkbenchStore((s) => s.closeTerminal)
   const setActiveTerminal = useWorkbenchStore((s) => s.setActiveTerminal)
+  const followPane = useWorkbenchStore((s) => s.terminalFollowPane)
+  const setFollowPane = useWorkbenchStore((s) => s.setTerminalFollowPane)
+  const openTerminalFor = useWorkbenchStore((s) => s.openTerminalFor)
+  const updateTerminalCwd = useWorkbenchStore((s) => s.updateTerminalCwd)
+  const activeTab = useWorkbenchStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId))
+  const workspace = useWorkspaceStore((s) => s.defaultCwd)
+  const projects = useWorkspaceStore((s) => s.projects)
+  const contextCwd =
+    activeTab?.kind === 'chat'
+      ? activeTab.cwd
+      : activeTab?.kind === 'file'
+        ? parentPath(activeTab.path)
+        : activeTab?.kind === 'diff' && activeTab.path
+          ? workspaceRootFor(projects, activeTab.path)?.path
+          : activeTab?.kind === 'settings'
+            ? undefined
+            : workspace
+  const activeTerminal = terminals.find((term) => term.id === activeTerminalId)
+  const differentDirectory = Boolean(
+    contextCwd && activeTerminal?.cwd && filePathKey(contextCwd) !== filePathKey(activeTerminal.cwd),
+  )
 
   const [statusMap, setStatusMap] = useState<Record<string, { status: TerminalStatus; label: string }>>({})
   const [visited, setVisited] = useState<string[]>([])
@@ -51,6 +77,10 @@ export default function TerminalDrawer() {
       setVisited((previous) => (previous.includes(activeTerminalId) ? previous : [...previous, activeTerminalId]))
   }, [terminalOpen, activeTerminalId])
 
+  useEffect(() => {
+    if (terminalOpen && followPane && contextCwd) openTerminalFor(contextCwd)
+  }, [terminalOpen, followPane, contextCwd, openTerminalFor])
+
   useEffect(
     () => () => {
       if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
@@ -58,12 +88,18 @@ export default function TerminalDrawer() {
     [],
   )
 
-  const reportStatus = useCallback((id: string, status: TerminalStatus, label: string) => {
-    setStatusMap((previous) => {
-      const current = previous[id]
-      return current?.status === status && current.label === label ? previous : { ...previous, [id]: { status, label } }
-    })
-  }, [])
+  const reportStatus = useCallback(
+    (id: string, status: TerminalStatus, label: string, cwd: string) => {
+      if (cwd) updateTerminalCwd(id, cwd)
+      setStatusMap((previous) => {
+        const current = previous[id]
+        return current?.status === status && current.label === label
+          ? previous
+          : { ...previous, [id]: { status, label } }
+      })
+    },
+    [updateTerminalCwd],
+  )
 
   function removeTerminal(id: string) {
     if (terminals.length > 1) {
@@ -140,6 +176,7 @@ export default function TerminalDrawer() {
                 key={term.id}
                 role="tab"
                 aria-selected={active}
+                title={term.cwd ? `${term.title} · 启动目录 ${term.cwd}` : term.title}
                 tabIndex={active ? 0 : -1}
                 onClick={() => setActiveTerminal(term.id)}
                 onKeyDown={(e) => {
@@ -168,7 +205,7 @@ export default function TerminalDrawer() {
                 }`}
               >
                 <TerminalIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
-                <span>{term.title}</span>
+                <span className="max-w-40 truncate">{term.cwd ? shortPath(term.cwd, 1) : term.title}</span>
                 <span
                   title={meta?.status === 'open' ? '已连接' : meta?.status === 'connecting' ? '连接中' : '未连接'}
                   className={`size-1.5 rounded-full ${
@@ -201,8 +238,8 @@ export default function TerminalDrawer() {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={addTerminal}
-            title="新建终端"
+            onClick={() => addTerminal(contextCwd || workspace)}
+            title={contextCwd ? `在 ${contextCwd} 新建终端` : '新建终端'}
             aria-label="新建终端"
             className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
           >
@@ -233,6 +270,38 @@ export default function TerminalDrawer() {
         </div>
       </div>
 
+      <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-[var(--workbench-toolbar)] px-3 py-1 text-[11px] text-muted-foreground">
+        <TerminalIcon className="size-3.5 shrink-0" strokeWidth={1.6} />
+        <span className="shrink-0">启动目录</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-foreground/80" title={activeTerminal?.cwd}>
+          {activeTerminal?.cwd || '正在连接…'}
+        </span>
+        {differentDirectory && (
+          <button
+            type="button"
+            onClick={() => contextCwd && openTerminalFor(contextCwd)}
+            title={`切换到活跃分屏目录 ${contextCwd}`}
+            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-warning hover:bg-secondary"
+          >
+            <FolderOpen className="size-3.5" strokeWidth={1.6} /> 当前分屏 · {shortPath(contextCwd || '', 1)}
+          </button>
+        )}
+        <button
+          type="button"
+          aria-pressed={followPane}
+          onClick={() => setFollowPane(!followPane)}
+          title="切换分屏时自动选择或新建对应启动目录的终端（保留已有 Shell）"
+          className={`flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] hover:bg-secondary ${followPane ? 'text-foreground' : ''}`}
+        >
+          <span className={`relative h-3 w-5 rounded-full ${followPane ? 'bg-success' : 'bg-muted-foreground/40'}`}>
+            <span
+              className={`absolute top-0.5 left-0 size-2 rounded-full bg-card transition-transform ${followPane ? 'translate-x-2.5' : 'translate-x-0.5'}`}
+            />
+          </span>
+          跟随分屏
+        </button>
+      </div>
+
       {/* Keep mounted terminals alive so switching tabs preserves PTY state */}
       <div className="relative min-h-0 flex-1">
         <Suspense
@@ -247,6 +316,7 @@ export default function TerminalDrawer() {
                 key={term.id}
                 id={term.id}
                 active={terminalOpen && term.id === activeTerminalId}
+                initialCwd={term.cwd || contextCwd || workspace}
                 onStatusChange={reportStatus}
               />
             ))}

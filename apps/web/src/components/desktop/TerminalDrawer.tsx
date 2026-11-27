@@ -1,46 +1,77 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, FolderOpen, Maximize2, Minimize2, Plus, Terminal as TerminalIcon, X } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  CornerDownRight,
+  FolderOpen,
+  Link2,
+  Maximize2,
+  Minimize2,
+  Pin,
+  Plus,
+  X,
+} from 'lucide-react'
 import { TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore } from '../../lib/workbench'
-import { shortPath } from '../../lib/format'
 import { filePathKey } from '../../lib/fileLink'
 import { useWorkspaceStore } from '../../lib/workspace'
 import { runnerStorageKey } from '../../lib/runner'
+import { api } from '../../lib/api'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import type { TerminalPageProps } from '../../pages/Terminal'
 
 const TerminalPage = lazy(() => import('../../pages/Terminal'))
 type TerminalStatus = Parameters<NonNullable<TerminalPageProps['onStatusChange']>>[0]
+type TerminalMeta = { status: TerminalStatus; label: string; shell: string; pid?: number }
+
+const toolbarButton =
+  'flex h-6 shrink-0 items-center justify-center gap-1 rounded px-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground'
+
+function directoryName(cwd: string) {
+  return cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd || '工作区'
+}
+
+function shellName(shell: string) {
+  return (
+    shell
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/\.exe$/i, '') || 'Shell'
+  )
+}
 
 const TerminalPane = memo(function TerminalPane({
   id,
   active,
   initialCwd,
+  initialShell,
   onStatusChange,
 }: {
   id: string
   active: boolean
   initialCwd?: string
-  onStatusChange: (id: string, status: TerminalStatus, label: string, cwd: string) => void
+  initialShell?: string
+  onStatusChange: (id: string, status: TerminalStatus, label: string, cwd: string, shell: string, pid?: number) => void
 }) {
   const reportStatus = useCallback(
-    (status: TerminalStatus, label: string, cwd: string) => onStatusChange(id, status, label, cwd),
+    (status: TerminalStatus, label: string, cwd: string, shell: string, pid?: number) =>
+      onStatusChange(id, status, label, cwd, shell, pid),
     [id, onStatusChange],
   )
   return (
     <div hidden={!active} inert={!active} className="h-full w-full">
-      <TerminalPage terminalKey={id} initialCwd={initialCwd} embedded visible={active} onStatusChange={reportStatus} />
+      <TerminalPage
+        terminalKey={id}
+        initialCwd={initialCwd}
+        initialShell={initialShell}
+        embedded
+        visible={active}
+        onStatusChange={reportStatus}
+      />
     </div>
   )
 })
 
-export default function TerminalDrawer({
-  contextCwd,
-  focusedPane,
-  paneCount,
-}: {
-  contextCwd?: string
-  focusedPane: number
-  paneCount: number
-}) {
+export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) {
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const terminalMaximized = useWorkbenchStore((s) => s.terminalMaximized)
@@ -50,6 +81,7 @@ export default function TerminalDrawer({
   const setTerminalHeight = useWorkbenchStore((s) => s.setTerminalHeight)
   const toggleTerminalMaximized = useWorkbenchStore((s) => s.toggleTerminalMaximized)
   const addTerminal = useWorkbenchStore((s) => s.addTerminal)
+  const renameTerminal = useWorkbenchStore((s) => s.renameTerminal)
   const closeTerminal = useWorkbenchStore((s) => s.closeTerminal)
   const setActiveTerminal = useWorkbenchStore((s) => s.setActiveTerminal)
   const followPane = useWorkbenchStore((s) => s.terminalFollowPane)
@@ -57,12 +89,31 @@ export default function TerminalDrawer({
   const openTerminalFor = useWorkbenchStore((s) => s.openTerminalFor)
   const updateTerminalCwd = useWorkbenchStore((s) => s.updateTerminalCwd)
   const workspace = useWorkspaceStore((s) => s.defaultCwd)
+  const projects = useWorkspaceStore((s) => s.projects)
+  const tabs = useWorkbenchStore((s) => s.tabs)
   const activeTerminal = terminals.find((term) => term.id === activeTerminalId)
-  const differentDirectory = Boolean(
-    contextCwd && activeTerminal?.cwd && filePathKey(contextCwd) !== filePathKey(activeTerminal.cwd),
-  )
+  const scopeCwd = activeTerminal?.cwd || contextCwd || workspace
+  const scopeKey = filePathKey(scopeCwd)
+  const scopedTerminals = terminals.filter((term) => filePathKey(term.cwd || scopeCwd) === scopeKey)
+  const scopes = [
+    ...new Map(
+      [
+        scopeCwd,
+        ...terminals.map((term) => term.cwd),
+        contextCwd,
+        workspace,
+        ...projects.map((project) => project.path),
+        ...tabs.map((tab) => (tab.kind === 'chat' ? tab.cwd : undefined)),
+      ]
+        .filter((cwd): cwd is string => Boolean(cwd))
+        .map((cwd) => [filePathKey(cwd), cwd]),
+    ).values(),
+  ]
+  const differentDirectory = Boolean(contextCwd && scopeCwd && filePathKey(contextCwd) !== scopeKey)
 
-  const [statusMap, setStatusMap] = useState<Record<string, { status: TerminalStatus; label: string }>>({})
+  const [statusMap, setStatusMap] = useState<Record<string, TerminalMeta>>({})
+  const [shells, setShells] = useState<string[]>([])
+  const [editing, setEditing] = useState<{ id: string; title: string } | null>(null)
   const [visited, setVisited] = useState<string[]>([])
   const panel = useRef<HTMLElement>(null)
   const drag = useRef<{ y: number; height: number } | null>(null)
@@ -88,14 +139,27 @@ export default function TerminalDrawer({
       setVisited((previous) => (previous.includes(activeTerminalId) ? previous : [...previous, activeTerminalId]))
   }, [terminalOpen, activeTerminalId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (terminalOpen && followPane && contextCwd) openTerminalFor(contextCwd)
   }, [terminalOpen, followPane, contextCwd, openTerminalFor])
 
-  function selectTerminal(id: string) {
-    const cwd = terminals.find((terminal) => terminal.id === id)?.cwd
-    if (followPane && (!cwd || !contextCwd || filePathKey(cwd) !== filePathKey(contextCwd))) setFollowPane(false)
-    setActiveTerminal(id)
+  useEffect(() => {
+    if (!terminalOpen) return
+    let disposed = false
+    void api
+      .features()
+      .then((features) => {
+        if (!disposed) setShells(features.terminalShells ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      disposed = true
+    }
+  }, [terminalOpen])
+
+  function selectScope(cwd: string) {
+    setFollowPane(false)
+    openTerminalFor(cwd)
   }
 
   useEffect(
@@ -106,19 +170,20 @@ export default function TerminalDrawer({
   )
 
   const reportStatus = useCallback(
-    (id: string, status: TerminalStatus, label: string, cwd: string) => {
+    (id: string, status: TerminalStatus, label: string, cwd: string, shell: string, pid?: number) => {
       if (cwd) updateTerminalCwd(id, cwd)
       setStatusMap((previous) => {
         const current = previous[id]
-        return current?.status === status && current.label === label
+        return current?.status === status && current.label === label && current.shell === shell && current.pid === pid
           ? previous
-          : { ...previous, [id]: { status, label } }
+          : { ...previous, [id]: { status, label, shell, pid } }
       })
     },
     [updateTerminalCwd],
   )
 
   function removeTerminal(id: string) {
+    if (id === activeTerminalId && scopedTerminals.length === 1 && terminals.length > 1) setFollowPane(false)
     if (terminals.length > 1) {
       setVisited((previous) => previous.filter((terminalId) => terminalId !== id))
       setStatusMap((previous) => {
@@ -147,7 +212,7 @@ export default function TerminalDrawer({
       ref={panel}
       aria-label="终端面板"
       style={{ height: terminalMaximized ? '65vh' : `var(--terminal-drag-height, ${terminalHeight}px)` }}
-      className={`relative ${terminalOpen ? 'flex' : 'hidden'} max-h-[70%] shrink-0 flex-col border-t border-border bg-background`}
+      className={`relative ${terminalOpen ? 'mt-2.5 flex' : 'hidden'} max-h-[70%] shrink-0 flex-col border-t border-[#262932] bg-background`}
     >
       {/* Drag resizer */}
       {!terminalMaximized && (
@@ -182,126 +247,168 @@ export default function TerminalDrawer({
         />
       )}
 
-      {/* Terminal tab bar */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-[var(--workbench-toolbar)] px-2.5">
-        <div role="tablist" aria-label="终端标签" className="scroll-x flex min-w-0 flex-1 items-center gap-1">
-          {terminals.map((term, index) => {
+      <div
+        role="toolbar"
+        className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border bg-[var(--workbench-toolbar)] px-2"
+        aria-label="终端工具栏"
+      >
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className={`${toolbarButton} max-w-36 font-medium text-foreground/85`}
+              title={scopeCwd}
+              aria-label="终端工作区"
+            >
+              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
+              <span className="truncate">{directoryName(scopeCwd)}</span>
+              <ChevronDown className="size-3 shrink-0 opacity-65" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="start" className="max-w-[min(420px,90vw)]">
+            {scopes.map((cwd) => (
+              <DropdownMenuItem key={filePathKey(cwd)} onSelect={() => selectScope(cwd)} title={cwd}>
+                <FolderOpen className="size-4" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs">{directoryName(cwd)}</div>
+                  <div className="truncate font-mono text-[10px] text-muted-foreground">{cwd}</div>
+                </div>
+                {filePathKey(cwd) === scopeKey && <Check className="size-3.5" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+        <div role="tablist" aria-label="终端标签" className="scroll-x flex min-w-0 items-center gap-0.5">
+          {scopedTerminals.map((term, index) => {
             const active = term.id === activeTerminalId
             const meta = statusMap[term.id]
+            const shell = meta?.shell || term.shell || shells[0] || ''
+            const title = term.customTitle || `${shellName(shell)} #${term.id.replace(/^term-/, '')}`
+            const tooltip = [shellName(shell), term.cwd || scopeCwd, meta?.pid && `PID ${meta.pid}`, meta?.label]
+              .filter(Boolean)
+              .join(' · ')
             return (
               <div
                 key={term.id}
                 role="tab"
                 aria-selected={active}
-                title={term.cwd ? `${term.title} · 启动目录 ${term.cwd}` : term.title}
+                aria-label={title}
+                title={tooltip}
                 tabIndex={active ? 0 : -1}
-                onClick={() => selectTerminal(term.id)}
+                onClick={() => setActiveTerminal(term.id)}
+                onDoubleClick={() => setEditing({ id: term.id, title })}
                 onKeyDown={(e) => {
                   if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return
                   const targetIndex = {
-                    ArrowLeft: (index + terminals.length - 1) % terminals.length,
-                    ArrowRight: (index + 1) % terminals.length,
+                    ArrowLeft: (index + scopedTerminals.length - 1) % scopedTerminals.length,
+                    ArrowRight: (index + 1) % scopedTerminals.length,
                     Home: 0,
-                    End: terminals.length - 1,
+                    End: scopedTerminals.length - 1,
                   }[e.key]
                   if (targetIndex !== undefined) {
                     e.preventDefault()
-                    const target =
-                      e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')[targetIndex]
-                    selectTerminal(terminals[targetIndex].id)
-                    target?.focus()
+                    setActiveTerminal(scopedTerminals[targetIndex].id)
+                    e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')[targetIndex]?.focus()
                   } else if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
-                    selectTerminal(term.id)
+                    setActiveTerminal(term.id)
+                  } else if (e.key === 'F2') {
+                    e.preventDefault()
+                    setEditing({ id: term.id, title })
                   }
                 }}
-                className={`group flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors select-none ${
+                className={`group flex h-6 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded px-2 text-xs transition-colors ${
                   active
                     ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'
+                    : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
                 }`}
               >
-                <TerminalIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
-                <span className="max-w-40 truncate">{term.cwd ? shortPath(term.cwd, 1) : term.title}</span>
-                <span
-                  title={meta?.status === 'open' ? '已连接' : meta?.status === 'connecting' ? '连接中' : '未连接'}
-                  className={`size-1.5 rounded-full ${
-                    meta?.status === 'open'
-                      ? 'bg-success'
-                      : meta?.status === 'connecting'
-                        ? 'bg-warning'
-                        : 'bg-muted-foreground/50'
-                  }`}
-                />
-                {terminals.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label={`关闭 ${term.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      removeTerminal(term.id)
-                    }}
-                    tabIndex={active ? 0 : -1}
-                    className={`flex size-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-raised hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 ${active ? 'opacity-100' : 'opacity-0'}`}
-                  >
-                    <X className="size-3" strokeWidth={1.75} />
-                  </button>
+                {meta?.status === 'error' && (
+                  <span className="size-1.5 shrink-0 rounded-full bg-destructive" title="终端连接异常" />
                 )}
+                {editing?.id === term.id ? (
+                  <input
+                    ref={(input) => input?.focus()}
+                    aria-label="终端名称"
+                    className="w-24 min-w-0 rounded bg-background px-1 outline-none ring-1 ring-ring/40"
+                    value={editing.title}
+                    maxLength={64}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setEditing({ id: term.id, title: event.target.value })}
+                    onClick={(event) => event.stopPropagation()}
+                    onBlur={() => {
+                      renameTerminal(term.id, editing.title)
+                      setEditing(null)
+                    }}
+                    onKeyDown={(event) => {
+                      event.stopPropagation()
+                      if (event.key === 'Enter') event.currentTarget.blur()
+                      if (event.key === 'Escape') setEditing(null)
+                    }}
+                  />
+                ) : (
+                  <span className="max-w-32 truncate">{title}</span>
+                )}
+                <button
+                  type="button"
+                  aria-label={`关闭 ${title}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    removeTerminal(term.id)
+                  }}
+                  tabIndex={active ? 0 : -1}
+                  className={`flex size-4 items-center justify-center rounded text-muted-foreground hover:bg-raised hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 ${active ? 'opacity-100' : 'opacity-0'}`}
+                >
+                  <X className="size-3" strokeWidth={1.7} />
+                </button>
               </div>
             )
           })}
         </div>
-
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center">
           <button
             type="button"
-            onClick={() => addTerminal(contextCwd || workspace)}
-            title={contextCwd ? `在 ${contextCwd} 新建终端` : '新建终端'}
+            className={toolbarButton}
+            onClick={() => addTerminal(scopeCwd)}
+            title="新建终端"
             aria-label="新建终端"
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
           >
-            <Plus className="size-3.5" strokeWidth={1.75} />
+            <Plus className="size-4" strokeWidth={1.6} />
           </button>
-          <button
-            type="button"
-            onClick={toggleTerminalMaximized}
-            title={terminalMaximized ? '还原终端高度' : '最大化终端'}
-            aria-label={terminalMaximized ? '还原终端高度' : '最大化终端'}
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-          >
-            {terminalMaximized ? (
-              <Minimize2 className="size-3.5" strokeWidth={1.5} />
-            ) : (
-              <Maximize2 className="size-3.5" strokeWidth={1.5} />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTerminalOpen(false)}
-            title={`收起终端 (${/Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl+'}J)`}
-            aria-label="收起终端"
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-          >
-            <ChevronDown className="size-4" strokeWidth={1.5} />
-          </button>
+          {shells.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="flex h-6 items-center rounded px-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  title="选择 Shell"
+                  aria-label="选择 Shell"
+                >
+                  <ChevronDown className="size-3" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="end">
+                {shells.map((shell, index) => (
+                  <DropdownMenuItem key={shell} onSelect={() => addTerminal(scopeCwd, shell)} title={shell}>
+                    <span>{shellName(shell)}</span>
+                    {index === 0 && <span className="ml-auto text-xs text-muted-foreground">默认</span>}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
-      </div>
-
-      <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-[var(--workbench-toolbar)] px-3 py-1 text-[11px] text-muted-foreground">
-        <TerminalIcon className="size-3.5 shrink-0" strokeWidth={1.6} />
-        <span className="shrink-0">{followPane ? '启动目录' : '固定终端目录'}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-foreground/80" title={activeTerminal?.cwd}>
-          {activeTerminal?.cwd || '正在连接…'}
-        </span>
-        {differentDirectory && (
+        <div className="min-w-0 flex-1" />
+        {!followPane && differentDirectory && (
           <button
             type="button"
             onClick={() => contextCwd && openTerminalFor(contextCwd)}
-            title={`切换到活跃分屏目录 ${contextCwd}`}
-            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-warning hover:bg-secondary"
+            title={`切换至 ${contextCwd}`}
+            className={`${toolbarButton} max-w-32 bg-secondary/40`}
           >
-            <FolderOpen className="size-3.5" strokeWidth={1.6} />{' '}
-            {paneCount > 1 ? `分屏 ${focusedPane + 1}` : '当前分屏'} · {shortPath(contextCwd || '', 1)}
+            <CornerDownRight className="size-3.5 shrink-0" strokeWidth={1.6} />
+            <span className="truncate">切至 {directoryName(contextCwd || '')}</span>
           </button>
         )}
         <button
@@ -309,15 +416,38 @@ export default function TerminalDrawer({
           aria-pressed={followPane}
           aria-label="跟随分屏"
           onClick={() => setFollowPane(!followPane)}
-          title="切换分屏时自动选择或新建对应启动目录的终端（保留已有 Shell）"
-          className={`flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] hover:bg-secondary ${followPane ? 'text-foreground' : ''}`}
+          title={followPane ? '跟随分屏（点击固定）' : '固定终端目录（点击跟随）'}
+          className={`${toolbarButton} ${followPane ? 'text-[var(--workbench-focus)]' : ''}`}
         >
-          <span className={`relative h-3 w-5 rounded-full ${followPane ? 'bg-success' : 'bg-muted-foreground/40'}`}>
-            <span
-              className={`absolute top-0.5 left-0 size-2 rounded-full bg-card transition-transform ${followPane ? 'translate-x-2.5' : 'translate-x-0.5'}`}
-            />
-          </span>
-          {followPane && paneCount > 1 ? `跟随分屏 ${focusedPane + 1}` : '跟随分屏'}
+          {followPane ? (
+            <Link2 className="size-3.5" strokeWidth={1.7} />
+          ) : (
+            <Pin className="size-3.5" strokeWidth={1.6} />
+          )}
+          <span>{followPane ? '跟随' : '固定'}</span>
+        </button>
+        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={toggleTerminalMaximized}
+          title={terminalMaximized ? '还原终端高度' : '最大化终端'}
+          aria-label={terminalMaximized ? '还原终端高度' : '最大化终端'}
+          className={toolbarButton}
+        >
+          {terminalMaximized ? (
+            <Minimize2 className="size-3.5" strokeWidth={1.5} />
+          ) : (
+            <Maximize2 className="size-3.5" strokeWidth={1.5} />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTerminalOpen(false)}
+          title="收起终端"
+          aria-label="收起终端"
+          className={toolbarButton}
+        >
+          <ChevronDown className="size-4" strokeWidth={1.5} />
         </button>
       </div>
 
@@ -335,7 +465,8 @@ export default function TerminalDrawer({
                 key={term.id}
                 id={term.id}
                 active={terminalOpen && term.id === activeTerminalId}
-                initialCwd={term.cwd || contextCwd || workspace}
+                initialCwd={term.cwd || scopeCwd}
+                initialShell={term.shell}
                 onStatusChange={reportStatus}
               />
             ))}

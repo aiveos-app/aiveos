@@ -204,6 +204,24 @@ describe('normalizeItem', () => {
     })
   })
 
+  it('preserves parsed command actions for transcript step summaries', () => {
+    expect(
+      normalizeItem({
+        type: 'commandExecution',
+        id: 'cmd_actions',
+        command: 'cat a.ts',
+        status: 'completed',
+        commandActions: [
+          { type: 'read', path: '/src/a.ts', name: 'a.ts' },
+          { type: 'unknown', command: 'other' },
+        ],
+      }),
+    ).toMatchObject({
+      kind: 'command',
+      actions: [{ type: 'read', path: '/src/a.ts' }, { type: 'unknown' }],
+    })
+  })
+
   it('resolves the image of an echoed user message', () => {
     // The WIRE shape, verbatim from a 0.162.1 `item/completed` (captured by
     // `smoke-image.ts`). Note `url` — the same item is written to the rollout

@@ -6,6 +6,16 @@ import ImageViewer from './ImageViewer'
 import { imageUrl } from '../lib/api'
 import { formatClock, formatTokens, shortPath } from '../lib/format'
 import CopyButton from './CopyButton'
+import PlanCard from './PlanCard'
+import { ChevronRight } from 'lucide-react'
+import {
+  commandStepKind,
+  isReadTool,
+  isSearchTool,
+  readFileInput,
+  readGroupSummary,
+  stepStatus,
+} from '../lib/processSteps'
 
 const statusDot: Record<ItemStatus, string> = {
   running: 'bg-warning animate-pulse',
@@ -24,7 +34,7 @@ function StatusDot({ status }: { status: ItemStatus }) {
  */
 type LinkContext = Pick<MarkdownProps, 'cwd' | 'onOpenFile'>
 
-function Collapsible({
+export function Collapsible({
   title,
   subtitle,
   meta,
@@ -32,6 +42,7 @@ function Collapsible({
   defaultOpen = false,
   desktop = false,
   monospace = false,
+  autoCollapse = false,
   children,
 }: {
   title: string
@@ -41,13 +52,63 @@ function Collapsible({
   defaultOpen?: boolean
   desktop?: boolean
   monospace?: boolean
+  autoCollapse?: boolean
   children?: React.ReactNode
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  const failed = status === 'failed'
+  const [foldOverride, setFoldOverride] = useState<{ failed: boolean; open: boolean } | null>(null)
   const hasDetails = Boolean(children)
   const Header = hasDetails ? 'button' : 'div'
-  const expanded = hasDetails && open
+  const expanded = hasDetails && (autoCollapse ? (foldOverride?.failed === failed ? foldOverride.open : failed) : open)
   const stacked = !desktop || monospace || meta !== undefined
+  if (autoCollapse) {
+    const summaryMeta =
+      meta || (status === 'running' ? '进行中' : failed ? '失败' : status === 'declined' ? '已取消' : undefined)
+    return (
+      <div
+        className={`min-w-0 overflow-hidden rounded-md border ${failed ? 'border-destructive/45 bg-destructive/5' : 'border-border/70 bg-card/35'}`}
+      >
+        <Header
+          type={hasDetails ? 'button' : undefined}
+          aria-expanded={hasDetails ? expanded : undefined}
+          onClick={hasDetails ? () => setFoldOverride({ failed, open: !expanded }) : undefined}
+          className={`flex min-h-8 w-full min-w-0 items-center gap-2 px-2.5 py-1 text-left ${hasDetails ? 'hover:bg-secondary/60' : ''}`}
+        >
+          {status && <StatusDot status={status} />}
+          <span
+            title={title}
+            className={`min-w-0 truncate text-xs font-medium ${subtitle ? 'shrink-0 max-w-[45%]' : 'flex-1'} ${failed ? 'text-destructive' : 'text-foreground/85'}`}
+          >
+            {title}
+          </span>
+          {subtitle && (
+            <span
+              className={`min-w-0 flex-1 truncate text-[11px] text-muted-foreground ${monospace ? 'font-mono' : ''}`}
+              title={subtitle}
+            >
+              {subtitle}
+            </span>
+          )}
+          {summaryMeta && (
+            <span
+              className="max-w-[55%] shrink-0 truncate text-[11px] tabular-nums text-muted-foreground"
+              title={summaryMeta}
+            >
+              {summaryMeta}
+            </span>
+          )}
+          {hasDetails && (
+            <ChevronRight
+              aria-hidden="true"
+              className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`}
+            />
+          )}
+        </Header>
+        {expanded && <div className="border-t border-border bg-secondary/55">{children}</div>}
+      </div>
+    )
+  }
   return (
     <div
       className={
@@ -140,21 +201,6 @@ function show(value: unknown): string {
 
 type ToolItem = Extract<AgentItem, { kind: 'tool' }>
 
-interface ReadFileInput {
-  params: Record<string, unknown>
-  path: string
-}
-
-function readFileInput(input: unknown): ReadFileInput | null {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
-  const params = input as Record<string, unknown>
-  for (const key of ['Path', 'file_path', 'filePath', 'path', 'file']) {
-    const value = params[key]
-    if (typeof value === 'string' && value.trim()) return { params, path: value }
-  }
-  return null
-}
-
 function readFileRange(params: Record<string, unknown>): string | undefined {
   const { StartLine: start, EndLine: end } = params
   if (typeof start === 'number' && Number.isInteger(start) && start >= 1) {
@@ -194,6 +240,7 @@ const ItemCard = memo(function ItemCard({
   streamText,
   sentAt,
   desktop = false,
+  autoCollapse = false,
   cwd,
   onOpenFile,
 }: {
@@ -202,6 +249,7 @@ const ItemCard = memo(function ItemCard({
   /** When this turn's prompt was sent, for the clock under a user bubble. */
   sentAt?: number | null
   desktop?: boolean
+  autoCollapse?: boolean
 } & LinkContext) {
   switch (item.kind) {
     case 'message':
@@ -271,26 +319,43 @@ const ItemCard = memo(function ItemCard({
       // permanently stuck “思考中” card.
       if (!totalText) return null
       return (
-        <Collapsible title="思考过程" subtitle={`${sectionCount} 段 · ${totalText.length} 字`} desktop={desktop}>
+        <Collapsible
+          title={autoCollapse && streamText !== undefined ? '思考中' : '思考过程'}
+          subtitle={`${sectionCount} 段 · ${totalText.length} 字`}
+          desktop={desktop}
+          autoCollapse={autoCollapse}
+          status={autoCollapse ? (streamText !== undefined ? 'running' : 'done') : undefined}
+        >
           <Pre text={totalText} />
         </Collapsible>
       )
     }
 
     case 'command': {
+      const status = autoCollapse ? (stepStatus(item) ?? item.status) : item.status
+      const kind = autoCollapse ? commandStepKind(item) : 'command'
       const result =
-        item.exitCode != null && item.status !== 'running'
-          ? `exit ${item.exitCode}`
-          : { running: '执行中', done: '已完成', failed: '执行失败', declined: '已取消' }[item.status]
+        item.exitCode != null && status !== 'running'
+          ? `${autoCollapse ? 'Exit' : 'exit'} ${item.exitCode}`
+          : { running: '执行中', done: '已完成', failed: '执行失败', declined: '已取消' }[status]
       const duration = item.durationMs != null ? ` · ${(item.durationMs / 1000).toFixed(1)}s` : ''
       return (
         <Collapsible
-          title="命令"
+          title={
+            kind === 'read'
+              ? status === 'done'
+                ? readGroupSummary([item])
+                : '读取文件'
+              : kind === 'search'
+                ? '代码检索'
+                : '命令'
+          }
           desktop={desktop}
+          autoCollapse={autoCollapse}
           monospace
           meta={`${result}${duration}`}
           subtitle={item.command || item.cwd || undefined}
-          status={item.status}
+          status={status}
         >
           {item.cwd && (
             <div className="wrap-anywhere border-b border-border px-3.5 py-2.5 font-mono text-xs leading-relaxed text-muted-foreground">
@@ -302,7 +367,7 @@ const ItemCard = memo(function ItemCard({
               {item.command}
             </pre>
           )}
-          <Pre text={item.output} />
+          <Pre text={autoCollapse && streamText !== undefined ? streamText : item.output} />
         </Collapsible>
       )
     }
@@ -313,6 +378,7 @@ const ItemCard = memo(function ItemCard({
         <Collapsible
           title={item.label ?? '修改'}
           desktop={desktop}
+          autoCollapse={autoCollapse}
           monospace
           meta={`${paths.length} 个文件`}
           subtitle={paths.join(', ')}
@@ -325,7 +391,13 @@ const ItemCard = memo(function ItemCard({
 
     case 'mcpTool':
       return (
-        <Collapsible title="MCP" subtitle={`${item.server} · ${item.tool}`} status={item.status} desktop={desktop}>
+        <Collapsible
+          title="MCP"
+          subtitle={`${item.server} · ${item.tool}`}
+          status={autoCollapse ? stepStatus(item) : item.status}
+          desktop={desktop}
+          autoCollapse={autoCollapse}
+        >
           <Pre text={JSON.stringify({ arguments: item.args, result: item.result, error: item.error }, null, 2)} />
         </Collapsible>
       )
@@ -346,6 +418,7 @@ const ItemCard = memo(function ItemCard({
       return (
         <Collapsible
           desktop={desktop}
+          autoCollapse={autoCollapse}
           title="搜索"
           subtitle={[
             title,
@@ -384,14 +457,7 @@ const ItemCard = memo(function ItemCard({
     }
 
     case 'plan':
-      return (
-        <div>
-          <div className="text-[13px] font-medium text-foreground">计划</div>
-          <div className="mt-0.5 wrap-break-word whitespace-pre-wrap text-[13px] text-muted-foreground">
-            {item.text}
-          </div>
-        </div>
-      )
+      return <PlanCard text={item.text} cwd={cwd} onOpenFile={onOpenFile} />
 
     // One line, not a card with a chevron: there is nothing behind it to open —
     // Codex sends no detail at all and Claude sends two numbers. What matters
@@ -457,7 +523,7 @@ const ItemCard = memo(function ItemCard({
     // item falls to `default: return null` and the card silently vanishes —
     // the turn looks stalled with nothing to explain why.
     case 'tool': {
-      const isRead = item.label === '读取文件' || /^(read|read_file)$/i.test(item.name)
+      const isRead = isReadTool(item)
       const read = isRead ? readFileInput(item.input) : null
       const hasOutput = Boolean(item.output?.trim() || item.error?.trim())
       const separator = read ? Math.max(read.path.lastIndexOf('/'), read.path.lastIndexOf('\\')) : -1
@@ -475,14 +541,15 @@ const ItemCard = memo(function ItemCard({
             .join(' · ')
       return (
         <Collapsible
-          title={isRead ? '读取文件' : (item.label ?? '工具')}
+          title={isRead ? '读取文件' : autoCollapse && isSearchTool(item) ? '代码检索' : (item.label ?? '工具')}
           subtitle={subtitle}
           meta={read ? readFileRange(read.params) : undefined}
           monospace={isRead}
-          status={item.status}
+          status={autoCollapse ? stepStatus(item) : item.status}
           desktop={desktop}
+          autoCollapse={autoCollapse}
         >
-          {isRead ? (
+          {isRead && !autoCollapse ? (
             hasOutput ? (
               <div className="divide-y divide-border">
                 {item.output?.trim() && <Pre text={item.output} />}

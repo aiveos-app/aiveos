@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { Bot, ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Settings, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { WorkbenchTab } from '../../lib/workbench'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
 import { shortPath } from '../../lib/format'
+import ProviderIcon from '../ProviderIcon'
 
 function TabStatusDot({ tab }: { tab: WorkbenchTab }) {
   if (tab.kind !== 'chat' || !tab.status || tab.status === 'idle') return null
@@ -23,7 +24,7 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
   const cls = 'size-3.5 shrink-0 text-muted-foreground'
   switch (tab.kind) {
     case 'chat':
-      return <Bot className={cls} strokeWidth={1.5} />
+      return <ProviderIcon provider={tab.provider} className="size-4" />
     case 'file':
       return isVideoFile(tab.path) ? (
         <FileVideo className={cls} strokeWidth={1.5} />

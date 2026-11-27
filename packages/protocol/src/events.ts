@@ -128,6 +128,8 @@ export type AgentItem =
       output: string
       exitCode?: number | null
       durationMs?: number | null
+      /** Parsed actions reported by the provider for this shell command. */
+      actions?: { type: 'read' | 'search' | 'listFiles' | 'unknown'; path?: string; query?: string }[]
     }
   | { kind: 'fileChange'; id: string; status: ItemStatus; changes: FileChange[]; label?: string }
   | {

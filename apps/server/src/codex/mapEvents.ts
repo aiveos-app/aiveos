@@ -209,6 +209,15 @@ export function normalizeItem(item: any, opts?: MapItemOptions): AgentItem {
         output: item.aggregatedOutput ?? '',
         exitCode: item.exitCode ?? null,
         durationMs: item.durationMs ?? null,
+        ...(Array.isArray(item.commandActions) && item.commandActions.length
+          ? {
+              actions: item.commandActions.map((action: any) => ({
+                type: ['read', 'search', 'listFiles'].includes(action?.type) ? action.type : 'unknown',
+                ...(typeof action?.path === 'string' ? { path: action.path } : {}),
+                ...(typeof action?.query === 'string' ? { query: action.query } : {}),
+              })),
+            }
+          : {}),
       }
 
     case 'fileChange':

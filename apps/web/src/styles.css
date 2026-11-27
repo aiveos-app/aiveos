@@ -227,6 +227,22 @@ select {
   word-break: break-word;
 }
 
+.plan-markdown .md {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.plan-markdown .md > * + * {
+  margin-top: 0.5rem;
+}
+
+.plan-markdown .md h1,
+.plan-markdown .md h2,
+.plan-markdown .md h3 {
+  font-size: 14px;
+  margin-top: 0.75rem;
+}
+
 /* Shared mobile surfaces. Keeping these here avoids each page inventing a
    slightly different divider and makes dense lists easier to scan. */
 .surface-list {

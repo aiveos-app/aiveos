@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import type { AgentItem } from '@aiveos/protocol'
 
 export interface DisplayPrefs {
+  autoCollapse: boolean
   hideReasoning: boolean
   hideCommand: boolean
   hideTool: boolean
@@ -19,7 +20,8 @@ export interface DisplayPrefs {
   hideCompaction: boolean
 }
 
-export const DEFAULT_PREFS: DisplayPrefs = {
+export const ALL_PREFS: DisplayPrefs = {
+  autoCollapse: false,
   hideReasoning: false,
   hideCommand: false,
   hideTool: false,
@@ -31,6 +33,7 @@ export const DEFAULT_PREFS: DisplayPrefs = {
 }
 
 export const COMPACT_PREFS: DisplayPrefs = {
+  autoCollapse: false,
   hideReasoning: true,
   hideCommand: true,
   hideTool: true,
@@ -41,8 +44,10 @@ export const COMPACT_PREFS: DisplayPrefs = {
   hideCompaction: false,
 }
 
+export const DEFAULT_PREFS: DisplayPrefs = { ...ALL_PREFS, autoCollapse: true }
+
 export interface DisplayOption {
-  key: keyof DisplayPrefs
+  key: Exclude<keyof DisplayPrefs, 'autoCollapse'>
   label: string
 }
 
@@ -69,6 +74,10 @@ function load(): DisplayPrefs {
     for (const { key } of DISPLAY_OPTIONS) {
       if (typeof raw[key] === 'boolean') prefs[key] = raw[key] as boolean
     }
+    // Older saved preferences predate the folding mode. Migrate the unfiltered
+    // default while retaining users' explicit choices of hidden item types.
+    if (typeof raw.autoCollapse === 'boolean') prefs.autoCollapse = raw.autoCollapse
+    else if (DISPLAY_OPTIONS.some(({ key }) => prefs[key])) prefs.autoCollapse = false
     return prefs
   } catch {
     return { ...DEFAULT_PREFS }
@@ -86,9 +95,10 @@ function persist(prefs: DisplayPrefs): void {
 
 interface DisplayState {
   prefs: DisplayPrefs
-  toggle: (key: keyof DisplayPrefs) => void
+  toggle: (key: DisplayOption['key']) => void
   reset: () => void
   compact: () => void
+  autoFold: () => void
 }
 
 export const useDisplayPrefs = create<DisplayState>((set, get) => ({
@@ -99,12 +109,16 @@ export const useDisplayPrefs = create<DisplayState>((set, get) => ({
     set({ prefs })
   },
   reset: () => {
-    persist(DEFAULT_PREFS)
-    set({ prefs: { ...DEFAULT_PREFS } })
+    persist(ALL_PREFS)
+    set({ prefs: { ...ALL_PREFS } })
   },
   compact: () => {
     persist(COMPACT_PREFS)
     set({ prefs: { ...COMPACT_PREFS } })
+  },
+  autoFold: () => {
+    persist(DEFAULT_PREFS)
+    set({ prefs: { ...DEFAULT_PREFS } })
   },
 }))
 

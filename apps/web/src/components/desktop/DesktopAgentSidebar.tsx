@@ -2,21 +2,16 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bot,
   ChevronRight,
-  Code2,
   Columns2,
   Ellipsis,
   Folder,
   FolderOpen,
   ListFilter,
-  Orbit,
   Pin,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
-  Terminal,
   X,
-  type LucideIcon,
 } from 'lucide-react'
 import type { ProviderId, ProviderStatus, SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from '../../lib/api'
@@ -28,6 +23,7 @@ import { isPathInside, useWorkspaceStore } from '../../lib/workspace'
 import { socket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
 import SessionActions from '../SessionActions'
+import ProviderIcon from '../ProviderIcon'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,13 +48,6 @@ const PROVIDER_NAMES: Record<ProviderId, string> = {
   claude: 'Claude',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
-}
-
-const PROVIDER_BADGES: Record<ProviderId, { icon: LucideIcon; color: string }> = {
-  codex: { icon: Code2, color: 'bg-sky-500/10 text-sky-700 dark:text-sky-400' },
-  claude: { icon: Sparkles, color: 'bg-amber-500/10 text-amber-700 dark:text-amber-400' },
-  opencode: { icon: Terminal, color: 'bg-violet-500/10 text-violet-700 dark:text-violet-400' },
-  antigravity: { icon: Orbit, color: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' },
 }
 
 const EXPANSION_KEY = runnerStorageKey('aiveos.desktopSessionGroups')
@@ -366,6 +355,7 @@ export default memo(function DesktopAgentSidebar({
                   <DropdownMenuRadioItem value="all">全部代理</DropdownMenuRadioItem>
                   {providers.map((item) => (
                     <DropdownMenuRadioItem key={item.id} value={item.id}>
+                      <ProviderIcon provider={item.id} />
                       {item.displayName}
                     </DropdownMenuRadioItem>
                   ))}
@@ -610,8 +600,6 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
   const status = SESSION_STATUS[session.status]
   const time = relativeTime(session.updatedAt)
   const providerName = PROVIDER_NAMES[session.provider] ?? session.provider
-  const badge = PROVIDER_BADGES[session.provider] ?? { icon: Bot, color: 'bg-secondary text-muted-foreground' }
-  const ProviderIcon = badge.icon
   return (
     <li
       className={`group relative flex items-center rounded-md transition-colors ${
@@ -630,10 +618,10 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
         className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
       >
         <span
-          className={`relative flex size-5 shrink-0 items-center justify-center rounded ${badge.color}`}
+          className="relative flex size-5 shrink-0 items-center justify-center rounded bg-secondary/50"
           title={`${providerName} · ${status.label}`}
         >
-          <ProviderIcon className="size-3.5" strokeWidth={1.7} aria-hidden="true" />
+          <ProviderIcon provider={session.provider} className="size-4" />
           <span className="sr-only">
             {providerName} · {status.label}
           </span>

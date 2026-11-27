@@ -21,6 +21,9 @@
  * are imported normally.)
  */
 import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { access } from 'node:fs/promises'
+import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import type { IPty } from 'node-pty'
@@ -55,7 +58,7 @@ type ClientMessage =
   | { type: 'ping' }
 
 type ServerMessage =
-  | { type: 'ready'; id: string; shell: string; cwd: string; attached: boolean }
+  | { type: 'ready'; id: string; shell: string; cwd: string; attached: boolean; pid: number }
   | { type: 'snapshot'; data: string }
   | { type: 'output'; data: string }
   | { type: 'exit'; exitCode: number }
@@ -151,6 +154,29 @@ export async function terminalAvailability(config: Config): Promise<{
   } catch (err) {
     return { enabled: false, reason: (err as Error).message }
   }
+}
+
+/** Offer only known, installed shells, using the same PATH as the PTY. */
+export async function terminalShells(config: Config): Promise<string[]> {
+  const env = terminalEnvironment(config)
+  const searchPath = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
+  const dirs = searchPath.split(path.delimiter).filter((dir) => path.isAbsolute(dir))
+  const names = process.platform === 'win32' ? ['powershell.exe', 'pwsh.exe', 'cmd.exe'] : ['bash', 'zsh', 'sh', 'fish']
+  const shells = [config.terminal.shell]
+  for (const name of names) {
+    if (shells.some((shell) => path.basename(shell).toLowerCase() === name)) continue
+    for (const dir of dirs) {
+      const candidate = path.join(dir, name)
+      try {
+        await access(candidate, constants.X_OK)
+        shells.push(candidate)
+        break
+      } catch {
+        // Shell is not installed in this directory.
+      }
+    }
+  }
+  return shells
 }
 
 /** A geometry from the query string, or the classic 80x24 if it is nonsense. */
@@ -274,6 +300,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
       shell: record.shell,
       cwd: record.cwd,
       attached,
+      pid: record.pty.pid,
     })
 
     // The barrier. `mirror.write` parses in a queue, so a callback queued after
@@ -304,7 +331,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
 
   // ---------------------------------------------------------------- routes
 
-  app.get<{ Querystring: { id?: string; cwd?: string; cols?: string; rows?: string } }>(
+  app.get<{ Querystring: { id?: string; cwd?: string; cols?: string; rows?: string; shell?: string } }>(
     '/ws/terminal',
     { websocket: true },
     async (socket, req) => {
@@ -335,6 +362,12 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
       const found = req.query.id ? terminals.get(req.query.id) : undefined
       if (found) {
         hook(socket, found, cols, rows, true)
+        return
+      }
+
+      const shell = req.query.shell || config.terminal.shell
+      if (shell !== config.terminal.shell && !(await terminalShells(config)).includes(shell)) {
+        fail('所选 Shell 不可用')
         return
       }
 
@@ -381,7 +414,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
         conns: new Set(),
         cols,
         rows,
-        shell: config.terminal.shell,
+        shell,
         cwd,
         lastActivity: Date.now(),
       }
@@ -392,7 +425,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
       terminals.set(record.id, record)
 
       try {
-        startShell(record, mod, cwd, config.terminal.shell)
+        startShell(record, mod, cwd, shell)
       } catch (err) {
         terminals.delete(record.id)
         record.mirror.dispose()
@@ -484,7 +517,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
           } catch {
             /* already gone */
           }
-          startShell(record, mod, record.cwd, config.terminal.shell)
+          startShell(record, mod, record.cwd, record.shell)
           for (const conn of record.conns) {
             send(conn.socket, {
               type: 'ready',
@@ -492,6 +525,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
               shell: record.shell,
               cwd: record.cwd,
               attached: false,
+              pid: record.pty.pid,
             })
           }
         })

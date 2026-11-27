@@ -17,6 +17,7 @@ import { api } from '../lib/api'
 import { PERMISSIONS, permissionCardsFor, usesPermissionCards, type PermissionCard } from '../lib/permission'
 import Sheet from './Sheet'
 import DirectoryPickerSheet from './DirectoryPickerSheet'
+import ProviderIcon from './ProviderIcon'
 
 /**
  * Sandbox and approval policy are the two settings that actually change what
@@ -184,6 +185,7 @@ export default function NewSessionSheet({
                   selected={provider === p.id}
                   onClick={() => onProviderChange?.(p.id)}
                   label={p.displayName}
+                  providerIcon={p.id}
                   hint={p.available ? (p.authenticated === false ? '未登录' : '可用') : '不可用'}
                   danger={!p.available || p.authenticated === false}
                 />
@@ -322,6 +324,7 @@ function Option({
   hint,
   mono,
   danger,
+  providerIcon,
 }: {
   selected: boolean
   onClick: () => void
@@ -329,6 +332,7 @@ function Option({
   hint?: string
   mono?: boolean
   danger?: boolean
+  providerIcon?: string
 }) {
   return (
     <button
@@ -339,6 +343,7 @@ function Option({
         selected ? 'border-primary bg-primary/10' : 'border-border bg-secondary active:bg-raised'
       }`}
     >
+      {providerIcon && <ProviderIcon provider={providerIcon} className="mt-0.5 size-5" />}
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-[14px] ${danger && selected ? 'text-destructive' : 'text-foreground'}`}>
           {label}

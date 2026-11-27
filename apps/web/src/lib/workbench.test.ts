@@ -291,6 +291,19 @@ describe('useWorkbenchStore', () => {
     }
   })
 
+  it('restores the selected terminal for each workspace and closes within that workspace', () => {
+    const store = useWorkbenchStore.getState()
+    store.updateTerminalCwd('term-1', '/nb/first')
+    store.addTerminal('/nb/first', '/bin/bash')
+    store.renameTerminal('term-2', '  npm test  ')
+    store.addTerminal('/nb/second')
+    store.openTerminalFor('/nb/first/')
+    expect(useWorkbenchStore.getState().activeTerminalId).toBe('term-2')
+    expect(useWorkbenchStore.getState().terminals[1]).toMatchObject({ customTitle: 'npm test', shell: '/bin/bash' })
+    store.closeTerminal('term-2')
+    expect(useWorkbenchStore.getState().activeTerminalId).toBe('term-1')
+  })
+
   it('supports four independent panes, swapping content and preserving open tabs', () => {
     const store = useWorkbenchStore.getState()
     store.openChatTab({ threadId: 'a' })

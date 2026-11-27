@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { relativeTime, shortPath } from '../lib/format'
+import ProviderIcon from './ProviderIcon'
 
 /**
  * The colour of a row's provider chip, by provider id.
@@ -88,10 +89,11 @@ export default memo(function SessionRow({
 
           <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             <span
-              className={`shrink-0 rounded border px-1.5 py-px text-[10px] ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-px text-[10px] ${
                 PROVIDER_TAG[session.provider] ?? 'border-border'
               }`}
             >
+              <ProviderIcon provider={session.provider} className="size-3.5" />
               {providerName}
             </span>
             {session.status !== 'idle' && <StatusPill status={session.status} />}

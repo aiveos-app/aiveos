@@ -11,7 +11,7 @@ import { useWorkspaceStore } from '../lib/workspace'
 import { runnerPath, runnerStorageKey } from '../lib/runner'
 
 type ServerMessage =
-  | { type: 'ready'; id: string; shell: string; cwd: string; attached: boolean }
+  | { type: 'ready'; id: string; shell: string; cwd: string; attached: boolean; pid?: number }
   | { type: 'snapshot'; data: string }
   | { type: 'output'; data: string }
   | { type: 'exit'; exitCode: number }
@@ -54,14 +54,16 @@ const KEYS: { label: string; seq: string }[] = [
 export interface TerminalPageProps {
   terminalKey?: string
   initialCwd?: string
+  initialShell?: string
   embedded?: boolean
   visible?: boolean
-  onStatusChange?: (status: Status, label: string, cwd: string) => void
+  onStatusChange?: (status: Status, label: string, cwd: string, shell: string, pid?: number) => void
 }
 
 export default function TerminalPage({
   terminalKey,
   initialCwd,
+  initialShell,
   embedded = false,
   visible = true,
   onStatusChange,
@@ -96,6 +98,7 @@ export default function TerminalPage({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [shell, setShell] = useState('')
+  const [pid, setPid] = useState<number>()
   const [cwd, setCwd] = useState('')
   const [ctrlArmed, setCtrlArmed] = useState(false)
   /** Flips once the first fit has produced a real geometry. */
@@ -216,6 +219,7 @@ export default function TerminalPage({
     // An id the server no longer knows is not an error: it hands back a fresh
     // shell and a new id in `ready`.
     if (idRef.current) query.set('id', idRef.current)
+    if (initialShell) query.set('shell', initialShell)
 
     const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws/terminal')}?${query}`)
     socketRef.current = socket
@@ -250,13 +254,14 @@ export default function TerminalPage({
             sessionStorage.setItem(storageKey, msg.id)
           }
           setShell(msg.shell)
+          setPid(msg.pid)
           reportedCwd.current = msg.cwd
           setCwd(msg.cwd)
           // Only a brand-new shell gets the banner: writing into a restored
           // screen would put a line on it that the server's mirror does not
           // have, and the two drift apart from then on.
-          if (!msg.attached) term?.writeln(`\x1b[90m${msg.shell} · ${msg.cwd}\x1b[0m\r\n`)
-          else setNotice('已接回上次的终端')
+          if (!msg.attached && !embedded) term?.writeln(`\x1b[90m${msg.shell} · ${msg.cwd}\x1b[0m\r\n`)
+          if (msg.attached) setNotice('已接回上次的终端')
           const { cols, rows } = sizeRef.current
           if (query.get('cols') !== String(cols) || query.get('rows') !== String(rows)) {
             socket.send(JSON.stringify({ type: 'resize', cols, rows }))
@@ -325,7 +330,7 @@ export default function TerminalPage({
       socket.close()
       socketRef.current = null
     }
-  }, [sized, generation, requestedCwd, workspaceLoaded, embedded])
+  }, [sized, generation, requestedCwd, workspaceLoaded, embedded, initialShell])
 
   // Keepalive: phones drop idle sockets aggressively, and a shell that looks
   // alive but is not is worse than one that reconnects.
@@ -366,8 +371,8 @@ export default function TerminalPage({
   }, [send, retryNow])
 
   useEffect(() => {
-    onStatusChange?.(status, error ?? notice ?? shell?.split(/[\\/]/).pop() ?? '…', cwd)
-  }, [status, error, notice, shell, cwd, onStatusChange])
+    onStatusChange?.(status, error ?? '', cwd, shell, pid)
+  }, [status, error, shell, cwd, pid, onStatusChange])
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background">

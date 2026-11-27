@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import {
-  Bot,
   Columns2,
   FolderOpen,
   GitBranch,
@@ -16,6 +15,7 @@ import {
 import type { SessionSummary } from '@aiveos/protocol'
 import { useWorkbenchStore } from '../../lib/workbench'
 import { api } from '../../lib/api'
+import ProviderIcon from '../ProviderIcon'
 
 interface CommandItem {
   id: string
@@ -170,7 +170,7 @@ export default function CommandPalette({
       id: `session:${session.id}`,
       label: session.title || '未命名会话',
       hint: session.provider,
-      icon: <Bot className="size-4 text-muted-foreground" strokeWidth={1.5} />,
+      icon: <ProviderIcon provider={session.provider} />,
       run: () => onSelectSession(session),
     }))
 

@@ -37,6 +37,9 @@ export type WorkbenchTab =
 export interface TerminalTab {
   id: string
   title: string
+  customTitle?: string
+  shell?: string
+  lastSelected?: number
   /** The shell's launch directory, confirmed by the server once attached. */
   cwd?: string
 }
@@ -293,7 +296,8 @@ export interface WorkbenchState extends PersistedWorkbench {
   setTerminalOpen: (open: boolean) => void
   setTerminalHeight: (height: number) => void
   toggleTerminalMaximized: () => void
-  addTerminal: (cwd?: string) => void
+  addTerminal: (cwd?: string, shell?: string) => void
+  renameTerminal: (id: string, title: string) => void
   openTerminalFor: (cwd: string) => void
   updateTerminalCwd: (id: string, cwd: string) => void
   setTerminalFollowPane: (follow: boolean) => void
@@ -453,13 +457,19 @@ function resizePanes(state: WorkbenchState, count: PaneCount) {
   return orderMixed(state.tabs, panes, focused, state.agentPanePosition)
 }
 
-function createTerminal(state: WorkbenchState, cwd?: string): Partial<WorkbenchState> {
+function createTerminal(state: WorkbenchState, cwd?: string, shell?: string): Partial<WorkbenchState> {
   const nextNum =
     state.terminals.reduce((max, term) => {
       const match = term.id.match(/^term-(\d+)$/)
       return match ? Math.max(max, Number(match[1])) : max
     }, 0) + 1
-  const created: TerminalTab = { id: `term-${nextNum}`, title: `终端 ${nextNum}`, cwd }
+  const created: TerminalTab = {
+    id: `term-${nextNum}`,
+    title: `终端 ${nextNum}`,
+    cwd,
+    shell,
+    lastSelected: Math.max(0, ...state.terminals.map((term) => term.lastSelected ?? 0)) + 1,
+  }
   // A closed tab's ID may be reused; it must never attach its predecessor's shell.
   try {
     globalThis.sessionStorage?.removeItem(runnerStorageKey(`aiveos.terminalId.${created.id}`))
@@ -467,6 +477,17 @@ function createTerminal(state: WorkbenchState, cwd?: string): Partial<WorkbenchS
     // Storage may be unavailable.
   }
   return { terminals: [...state.terminals, created], activeTerminalId: created.id, terminalOpen: true }
+}
+
+function activateTerminal(state: WorkbenchState, id: string): Partial<WorkbenchState> {
+  if (!state.terminals.some((term) => term.id === id)) return {}
+  if (state.activeTerminalId === id) return { terminalOpen: true }
+  const lastSelected = Math.max(0, ...state.terminals.map((term) => term.lastSelected ?? 0)) + 1
+  return {
+    activeTerminalId: id,
+    terminalOpen: true,
+    terminals: state.terminals.map((term) => (term.id === id ? { ...term, lastSelected } : term)),
+  }
 }
 
 export const useWorkbenchStore = create<WorkbenchState>((set) => {
@@ -736,15 +757,25 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
     toggleTerminalMaximized: () => set((state) => ({ terminalMaximized: !state.terminalMaximized })),
 
     setTerminalFollowPane: (follow) => commit(() => ({ terminalFollowPane: follow })),
-    addTerminal: (cwd) => commit((state) => createTerminal(state, cwd)),
+    addTerminal: (cwd, shell) => commit((state) => createTerminal(state, cwd, shell)),
+    renameTerminal: (id, title) =>
+      commit((state) => ({
+        terminals: state.terminals.map((term) =>
+          term.id === id ? { ...term, customTitle: title.trim() || undefined } : term,
+        ),
+      })),
     openTerminalFor: (cwd) =>
       commit((state) => {
         const key = filePathKey(cwd)
         const current = state.terminals.find(
           (term) => term.id === state.activeTerminalId && term.cwd && filePathKey(term.cwd) === key,
         )
-        const existing = current ?? state.terminals.find((term) => term.cwd && filePathKey(term.cwd) === key)
-        return existing ? { activeTerminalId: existing.id, terminalOpen: true } : createTerminal(state, cwd)
+        const existing =
+          current ??
+          state.terminals
+            .filter((term) => term.cwd && filePathKey(term.cwd) === key)
+            .sort((a, b) => (b.lastSelected ?? 0) - (a.lastSelected ?? 0))[0]
+        return existing ? activateTerminal(state, existing.id) : createTerminal(state, cwd)
       }),
     updateTerminalCwd: (id, cwd) =>
       commit((state) => {
@@ -761,13 +792,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         const index = state.terminals.findIndex((t) => t.id === id)
         if (index === -1) return {}
         const terminals = state.terminals.filter((t) => t.id !== id)
+        const cwd = state.terminals[index].cwd
+        const sameScope = terminals
+          .filter((term) => filePathKey(term.cwd ?? '') === filePathKey(cwd ?? ''))
+          .sort((a, b) => (b.lastSelected ?? 0) - (a.lastSelected ?? 0))
         const activeTerminalId =
-          state.activeTerminalId === id ? terminals[Math.min(index, terminals.length - 1)].id : state.activeTerminalId
+          state.activeTerminalId === id
+            ? (sameScope[0] ?? terminals[Math.min(index, terminals.length - 1)]).id
+            : state.activeTerminalId
         return { terminals, activeTerminalId }
       }),
 
-    setActiveTerminal: (id) =>
-      commit((state) => (state.terminals.some((t) => t.id === id) ? { activeTerminalId: id, terminalOpen: true } : {})),
+    setActiveTerminal: (id) => commit((state) => activateTerminal(state, id)),
 
     toggleInspector: () => commit((state) => ({ inspectorOpen: !state.inspectorOpen })),
     setInspectorOpen: (open) => commit(() => ({ inspectorOpen: open })),

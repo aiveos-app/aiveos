@@ -16,7 +16,14 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
   const toggle = useDisplayPrefs((state) => state.toggle)
   const reset = useDisplayPrefs((state) => state.reset)
   const applyCompactPreset = useDisplayPrefs((state) => state.compact)
-  const isCompact = DISPLAY_OPTIONS.every(({ key }) => prefs[key] === COMPACT_PREFS[key])
+  const autoFold = useDisplayPrefs((state) => state.autoFold)
+  const isCompact = !prefs.autoCollapse && DISPLAY_OPTIONS.every(({ key }) => prefs[key] === COMPACT_PREFS[key])
+  const isAll = !prefs.autoCollapse && DISPLAY_OPTIONS.every(({ key }) => !prefs[key])
+  const presets = [
+    { label: '全部', selected: isAll, apply: reset },
+    { label: '自动折叠', selected: prefs.autoCollapse, apply: autoFold },
+    { label: '精简模式', selected: isCompact, apply: applyCompactPreset },
+  ]
 
   return (
     <>
@@ -33,8 +40,23 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
       {open && (
         <Sheet title="显示设置" onClose={() => setOpen(false)}>
           <div className="px-4 pt-1 pb-4">
+            <div className="mb-3 grid grid-cols-3 gap-1 rounded-lg bg-secondary p-1">
+              {presets.map(({ label, selected, apply }) => (
+                <Button
+                  key={label}
+                  type="button"
+                  variant="ghost"
+                  aria-pressed={selected}
+                  onClick={apply}
+                  className="h-9 px-1 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground"
+                >
+                  {selected && <Check aria-hidden="true" className="size-3" />}
+                  {label}
+                </Button>
+              ))}
+            </div>
             <p className="pb-2 text-[12px] text-muted-foreground">
-              勾选要隐藏的内容。设置全局生效，切换执行机器不会改变。
+              {prefs.autoCollapse ? '成功步骤自动折叠，异常步骤自动展开。' : '勾选要隐藏的内容。'} 设置全局生效。
             </p>
             <div className="divide-y divide-border">
               {DISPLAY_OPTIONS.map((option) => {
@@ -58,26 +80,6 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
                   </button>
                 )
               })}
-            </div>
-            <div className="mt-2 flex gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={reset}
-                className="tap h-auto flex-1 py-3 text-[14px] text-muted-foreground"
-              >
-                全部恢复显示
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={applyCompactPreset}
-                aria-pressed={isCompact}
-                className="tap h-auto flex-1 py-3 text-[14px] text-muted-foreground aria-pressed:text-primary"
-              >
-                {isCompact && <Check aria-hidden="true" className="size-3.5" />}
-                精简模式
-              </Button>
             </div>
           </div>
         </Sheet>

@@ -1,8 +1,9 @@
-import { Activity, AlertTriangle, GitBranch, Layers, X } from 'lucide-react'
+import { Activity, AlertTriangle, GitBranch, X } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { useApprovalStore } from '../../lib/approvals'
 import { useMountedChat } from '../../lib/store'
 import { useWorkbenchStore } from '../../lib/workbench'
+import PlanCard from '../PlanCard'
 
 export default function InspectorPane({
   sessions,
@@ -126,34 +127,7 @@ export default function InspectorPane({
         </section>
 
         {/* Current Plan */}
-        {plan.length > 0 && (
-          <section className="space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-              <Layers className="size-3.5" strokeWidth={1.5} />
-              执行计划
-            </div>
-            <ul className="space-y-1 rounded-lg border border-border/60 bg-background/40 p-2 text-[11px]">
-              {plan.map((step, idx) => (
-                <li key={`${step.step}-${idx}`} className="flex items-start gap-2">
-                  <span
-                    className={`mt-1 size-1.5 shrink-0 rounded-full ${
-                      step.status === 'completed'
-                        ? 'bg-success'
-                        : step.status === 'inProgress'
-                          ? 'motion-safe:animate-pulse bg-warning'
-                          : 'bg-muted-foreground/40'
-                    }`}
-                  />
-                  <span
-                    className={step.status === 'completed' ? 'text-muted-foreground line-through' : 'text-foreground'}
-                  >
-                    {step.step}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        {plan.length > 0 && <PlanCard steps={plan} compact />}
 
         {/* Workspace Diff Quick Action */}
         <section className="space-y-2">

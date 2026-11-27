@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  ALL_PREFS,
   COMPACT_PREFS,
   DEFAULT_PREFS,
   DISPLAY_OPTIONS,
@@ -9,8 +10,32 @@ import {
 } from './displayPrefs'
 
 describe('display preferences', () => {
-  it('starts with everything visible', () => {
-    expect(Object.values(DEFAULT_PREFS).every((hidden) => hidden === false)).toBe(true)
+  it('starts with auto-collapse and everything visible', () => {
+    expect(DEFAULT_PREFS.autoCollapse).toBe(true)
+    expect(DISPLAY_OPTIONS.every(({ key }) => !DEFAULT_PREFS[key])).toBe(true)
+  })
+
+  it('defaults to folding on a fresh browser and migrates the old unfiltered preferences', async () => {
+    let stored: string | null = null
+    vi.stubGlobal('localStorage', { getItem: () => stored })
+    try {
+      vi.resetModules()
+      expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs).toEqual(DEFAULT_PREFS)
+      stored = JSON.stringify({ hideReasoning: false, hideCommand: false })
+      vi.resetModules()
+      expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs.autoCollapse).toBe(true)
+      stored = JSON.stringify({ hidePlan: true })
+      vi.resetModules()
+      expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs).toMatchObject({
+        autoCollapse: false,
+        hidePlan: true,
+      })
+      stored = JSON.stringify(ALL_PREFS)
+      vi.resetModules()
+      expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs).toEqual(ALL_PREFS)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('hides exactly the kind each switch names', () => {
@@ -33,6 +58,7 @@ describe('display preferences', () => {
 
   it('never hides the conversation, errors, retries or images', () => {
     const all: DisplayPrefs = {
+      autoCollapse: false,
       hideReasoning: true,
       hideCommand: true,
       hideTool: true,
@@ -58,12 +84,16 @@ describe('display preferences', () => {
       expect(isItemHidden('compaction', compact)).toBe(false)
       expect(isItemHidden('message', compact)).toBe(false)
       expect(setItem).toHaveBeenLastCalledWith('aiveos.displayPrefs', JSON.stringify(COMPACT_PREFS))
+      useDisplayPrefs.getState().autoFold()
+      expect(useDisplayPrefs.getState().prefs).toEqual(DEFAULT_PREFS)
+      expect(isItemHidden('command', useDisplayPrefs.getState().prefs)).toBe(false)
+      useDisplayPrefs.getState().compact()
       useDisplayPrefs.getState().toggle('hideCommand')
       expect(useDisplayPrefs.getState().prefs.hideCommand).toBe(false)
       expect(COMPACT_PREFS.hideCommand).toBe(true)
       useDisplayPrefs.getState().reset()
-      expect(useDisplayPrefs.getState().prefs).toEqual(DEFAULT_PREFS)
-      expect(setItem).toHaveBeenLastCalledWith('aiveos.displayPrefs', JSON.stringify(DEFAULT_PREFS))
+      expect(useDisplayPrefs.getState().prefs).toEqual(ALL_PREFS)
+      expect(setItem).toHaveBeenLastCalledWith('aiveos.displayPrefs', JSON.stringify(ALL_PREFS))
     } finally {
       useDisplayPrefs.setState({ prefs: { ...DEFAULT_PREFS } })
       vi.unstubAllGlobals()

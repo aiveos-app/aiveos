@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useWorkbenchStore, type PaneCount, type WorkbenchTab } from '../../lib/workbench'
+import ProviderIcon from '../ProviderIcon'
 
 const menuClass =
   'z-50 min-w-48 max-h-[min(65vh,440px)] overflow-y-auto rounded-xl border border-border bg-popover p-1.5 shadow-xl'
@@ -126,7 +127,11 @@ export function PaneContentMenu({
                       onSelect={() => showTab(index, tab.id)}
                       title={tab.title}
                     >
-                      <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+                      {tab.kind === 'chat' ? (
+                        <ProviderIcon provider={tab.provider} className="size-3.5" />
+                      ) : (
+                        <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+                      )}
                       <span className="min-w-0 flex-1 truncate">{tab.title}</span>
                       {current === tab.id && <Check className="size-3.5 shrink-0" />}
                     </DropdownMenu.Item>

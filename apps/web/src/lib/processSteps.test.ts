@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentItem } from '@aiveos/protocol'
+import { commandStepKind, groupProcessSteps, processGroupSummary, stepStatus } from './processSteps'
+
+const command = (id: string, exitCode = 0): Extract<AgentItem, { kind: 'command' }> => ({
+  kind: 'command',
+  id,
+  status: 'done',
+  command: 'npm test',
+  output: '',
+  exitCode,
+})
+const read = (id: string, path: string): Extract<AgentItem, { kind: 'tool' }> => ({
+  kind: 'tool',
+  id,
+  name: 'Read',
+  title: path,
+  input: { file_path: path },
+  status: 'done',
+})
+
+describe('automatically folded process steps', () => {
+  it('joins successful steps, stops at messages and plans, and keeps errors and active commands separate', () => {
+    const items: AgentItem[] = [
+      command('1'),
+      command('2'),
+      { kind: 'tool', id: 'skill', name: 'Skill', title: 'Build', status: 'done' },
+      { kind: 'message', id: 'message', role: 'assistant', text: 'Continuing' },
+      read('3', '/src/a.ts'),
+      read('4', '/src/b.ts'),
+      { ...command('5', 2), output: 'Error' },
+      { ...command('6'), status: 'running' },
+      { kind: 'plan', id: 'plan', text: '- [ ] verify' },
+    ]
+    const groups = groupProcessSteps(items)
+    expect(groups.map((group) => group.map((item) => item.id))).toEqual([
+      ['1', '2', 'skill'],
+      ['message'],
+      ['3', '4'],
+      ['5'],
+      ['6'],
+      ['plan'],
+    ])
+    expect(processGroupSummary(groups[0])).toBe('已运行 2 条命令 · 调用 1 次技能')
+    expect(processGroupSummary(groups[2])).toBe('已读取 2 个文件')
+    expect(stepStatus(items[6])).toBe('failed')
+  })
+
+  it('counts distinct read files from both parsed Codex commands and other providers', () => {
+    const parsed = {
+      ...command('1'),
+      actions: [
+        { type: 'read' as const, path: 'D:/Project/a.ts' },
+        { type: 'read' as const, path: 'D:/Project/b.ts' },
+      ],
+    }
+    expect(commandStepKind(parsed)).toBe('read')
+    expect(processGroupSummary([parsed, read('2', 'd:\\project\\a.ts')])).toBe('已读取 2 个文件')
+    expect(commandStepKind({ ...parsed, actions: [{ type: 'search', query: 'test' }] })).toBe('search')
+    expect(commandStepKind({ ...parsed, actions: [{ type: 'read', path: 'a' }, { type: 'unknown' }] })).toBe('command')
+  })
+
+  it('uses read counts when file paths are missing and never folds a failed tool into a success group', () => {
+    const unknown = { ...read('1', 'a'), input: {} }
+    const failed = { ...read('2', 'b'), error: 'could not read' }
+    expect(processGroupSummary([unknown, read('3', 'c')])).toBe('已完成 2 次读取')
+    expect(groupProcessSteps([unknown, failed, read('3', 'c')]).map((group) => group.length)).toEqual([1, 1, 1])
+  })
+})

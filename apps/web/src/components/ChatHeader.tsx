@@ -1,5 +1,4 @@
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
-import { ChevronRight, ListChecks } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'
@@ -7,6 +6,7 @@ import DisplaySettings from './DisplaySettings'
 import SessionInfo from './SessionInfo'
 import UsageChip from './UsageChip'
 import { Button } from './ui/button'
+import PlanCard from './PlanCard'
 
 const STATUS_LABEL: Record<string, string> = {
   idle: '空闲',
@@ -70,24 +70,6 @@ export default function ChatHeader({
       {!embedded && <UsageChip usage={usage} contextWindow={session?.contextWindow} provider={session?.provider} />}
     </div>
   )
-  const planSteps = plan.map((step, i) => (
-    <div key={`${step.step}-${i}`} className="flex items-center gap-2 text-[12px]">
-      <span
-        className={
-          step.status === 'completed'
-            ? 'text-success'
-            : step.status === 'inProgress'
-              ? 'text-warning'
-              : 'text-muted-foreground/70'
-        }
-      >
-        {step.status === 'completed' ? '✓' : step.status === 'inProgress' ? '◐' : '○'}
-      </span>
-      <span className={step.status === 'completed' ? 'text-muted-foreground line-through' : 'text-foreground/90'}>
-        {step.step}
-      </span>
-    </div>
-  ))
 
   const actions = (
     <div className={`ml-auto flex shrink-0 items-center ${embedded ? 'gap-0.5' : 'gap-0'}`}>
@@ -131,7 +113,7 @@ export default function ChatHeader({
   return (
     <>
       {merged && toolbarHost && createPortal(actions, toolbarHost)}
-      {(!merged || (planSteps.length > 0 && !hidePlan)) && (
+      {(!merged || (plan.length > 0 && !hidePlan)) && (
         <header
           className={`shrink-0 border-b border-border ${embedded ? 'bg-card/40' : 'safe-top bg-card/90 backdrop-blur-md'}`}
         >
@@ -180,20 +162,10 @@ export default function ChatHeader({
           )}
           {!embedded && <div className="min-h-7 pb-1">{statusLine}</div>}
 
-          {planSteps.length > 0 && !hidePlan && (
-            <details className="group border-t border-border/70">
-              <summary
-                className={`flex cursor-pointer list-none items-center gap-1.5 px-3 text-xs text-muted-foreground hover:bg-secondary/60 hover:text-foreground [&::-webkit-details-marker]:hidden ${embedded ? 'min-h-7' : 'min-h-11'}`}
-              >
-                <ChevronRight aria-hidden="true" className="size-3 group-open:rotate-90" />
-                <ListChecks aria-hidden="true" className="size-3.5" />
-                <span>执行计划</span>
-                <span className="tabular-nums">
-                  {plan.filter((step) => step.status === 'completed').length}/{plan.length}
-                </span>
-              </summary>
-              <div className="scroll-y max-h-32 space-y-1 px-4 py-2">{planSteps}</div>
-            </details>
+          {plan.length > 0 && !hidePlan && (
+            <div className="px-3 py-1.5">
+              <PlanCard steps={plan} collapsible compact />
+            </div>
           )}
         </header>
       )}

@@ -8,9 +8,10 @@ import { formatClock } from '../lib/format'
 import { conversationText } from '../lib/exportMarkdown'
 import { isItemHidden, useDisplayPrefs } from '../lib/displayPrefs'
 import { collapseUnansweredRetries } from '../lib/retry'
+import { groupProcessSteps, processGroupSummary } from '../lib/processSteps'
 import type { FileRef } from '../lib/fileLink'
 import CopyButton from './CopyButton'
-import ItemCard from './ItemCard'
+import ItemCard, { Collapsible } from './ItemCard'
 import StreamingBlock from './StreamingBlock'
 
 const NO_REPLIES: string[] = []
@@ -77,17 +78,32 @@ const ChatItemList = memo(function ChatItemList({
       const inProgress = running && index === visibleGroups.length - 1
       return (
         <div key={group.items[0]?.id ?? group.turnId}>
-          <div className={desktop ? 'space-y-2.5' : 'space-y-4'}>
-            {visible.map((item) => (
-              <TranscriptItem
-                key={item.id}
-                item={item}
-                chatStore={chatStore}
-                cwd={cwd}
-                onOpenFile={onOpenFile}
-                desktop={desktop}
-              />
-            ))}
+          <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
+            {(prefs.autoCollapse ? groupProcessSteps(visible) : visible.map((item) => [item])).map((steps) => {
+              const cards = steps.map((item) => (
+                <TranscriptItem
+                  key={item.id}
+                  item={item}
+                  chatStore={chatStore}
+                  cwd={cwd}
+                  onOpenFile={onOpenFile}
+                  desktop={desktop}
+                  autoCollapse={prefs.autoCollapse}
+                />
+              ))
+              if (steps.length === 1) return cards[0]
+              return (
+                <Collapsible
+                  key={steps[0].id}
+                  title={processGroupSummary(steps)}
+                  status="done"
+                  desktop={desktop}
+                  autoCollapse
+                >
+                  <div className="space-y-1 p-2">{cards}</div>
+                </Collapsible>
+              )
+            })}
           </div>
           {group.turnId && !inProgress && (
             // After the turn's last card, not above it: the export belongs to
@@ -103,7 +119,7 @@ const ChatItemList = memo(function ChatItemList({
         </div>
       )
     })
-  }, [visibleGroups, chatStore, turnTimes, cwd, running, onOpenFile, onDownloadTurn, desktop])
+  }, [visibleGroups, chatStore, turnTimes, cwd, running, onOpenFile, onDownloadTurn, desktop, prefs.autoCollapse])
 
   return <div className={desktop ? 'space-y-6 pb-3' : 'space-y-4 pb-4'}>{rendered}</div>
 })
@@ -115,10 +131,12 @@ const TranscriptItem = memo(function TranscriptItem({
   chatStore,
   cwd,
   desktop,
+  autoCollapse,
   onOpenFile,
-}: { item: AgentItem } & TranscriptAppearance) {
+}: { item: AgentItem; autoCollapse: boolean } & TranscriptAppearance) {
   const stream = useStore(chatStore, (state) => state.streams[item.id])
   const reasoningStream = item.kind === 'reasoning' && stream?.channel === 'reasoning'
+  const commandStream = autoCollapse && item.kind === 'command' && stream?.channel === 'commandOutput'
   const isEmptyMessage = item.kind === 'message' && item.text.length === 0
   const isUser = item.kind === 'message' && item.role === 'user'
   return (
@@ -126,14 +144,17 @@ const TranscriptItem = memo(function TranscriptItem({
       {(!stream || !isEmptyMessage) && (
         <ItemCard
           item={item}
-          streamText={reasoningStream ? stream.text : undefined}
+          streamText={reasoningStream || commandStream ? stream?.text : undefined}
           sentAt={isUser ? (item.at ?? null) : null}
           cwd={cwd}
           onOpenFile={onOpenFile}
           desktop={desktop}
+          autoCollapse={autoCollapse}
         />
       )}
-      {stream && !reasoningStream && !isUser && <StreamingBlock stream={stream} cwd={cwd} onOpenFile={onOpenFile} />}
+      {stream && !reasoningStream && !commandStream && !isUser && (
+        <StreamingBlock stream={stream} cwd={cwd} onOpenFile={onOpenFile} />
+      )}
     </div>
   )
 })

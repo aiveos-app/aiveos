@@ -39,11 +39,11 @@ import { useWorkspaceStore } from '../../lib/workspace'
 import { paneWorkingDirectory, paneEngine, PANE_STATUS_LABEL } from '../../lib/workbenchContext'
 import { useApprovalStore } from '../../lib/approvals'
 import type { FileRef } from '../../lib/fileLink'
-import { filePathKey } from '../../lib/fileLink'
 import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
 import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
 import TerminalDrawer from './TerminalDrawer'
+import ProviderIcon from '../ProviderIcon'
 import InspectorPane from './InspectorPane'
 import CommandPalette from './CommandPalette'
 import DesktopAgentSidebar from './DesktopAgentSidebar'
@@ -263,8 +263,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const sidebarTab = useWorkbenchStore((s) => s.sidebarTab)
   const sidebarWidth = useWorkbenchStore((s) => s.sidebarWidth)
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
-  const terminalFollowPane = useWorkbenchStore((s) => s.terminalFollowPane)
-  const terminalCwd = useWorkbenchStore((s) => s.terminals.find((terminal) => terminal.id === s.activeTerminalId)?.cwd)
   const inspectorOpen = useWorkbenchStore((s) => s.inspectorOpen)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
 
@@ -312,7 +310,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const focusCwd = paneWorkingDirectory(activeTab, workspace, projects)
   const focusEngine = paneEngine(activeTab)
-  const terminalMatchesFocus = Boolean(terminalCwd && focusCwd && filePathKey(terminalCwd) === filePathKey(focusCwd))
   const focusSessionStatus =
     activeTab?.kind === 'chat'
       ? activeTab.viewState === 'loading'
@@ -959,7 +956,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                 </>
               )}
             </main>
-            <TerminalDrawer contextCwd={focusCwd} focusedPane={focusedPane} paneCount={paneIds.length} />
+            <TerminalDrawer contextCwd={focusCwd} />
           </div>
 
           <InspectorPane
@@ -973,6 +970,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
         </div>
 
         <footer
+          role="contentinfo"
           aria-label="焦点分屏状态栏"
           className="flex h-7 shrink-0 items-center gap-3 border-t border-border bg-[var(--workbench-rail)] px-3 text-[11px] text-muted-foreground"
         >
@@ -993,7 +991,8 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                 ? 'Runner 连接中'
                 : 'Runner 连接中断'}
           </span>
-          <span className="shrink-0 font-medium text-foreground/90" title="焦点分屏引擎">
+          <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/90" title="焦点分屏引擎">
+            {activeTab?.kind === 'chat' && <ProviderIcon provider={activeTab.provider} className="size-3.5" />}
             {focusEngine}
           </span>
           {focusSessionStatus && (
@@ -1007,16 +1006,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
             </span>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-3">
-            {terminalOpen && (
-              <span
-                className={`flex shrink-0 items-center gap-1 ${focusCwd && terminalCwd && !terminalMatchesFocus ? 'text-warning' : ''}`}
-                title={terminalCwd ? `终端启动目录 ${terminalCwd}` : '终端正在连接'}
-              >
-                <TerminalIcon className="size-3.5" strokeWidth={1.6} />
-                {terminalFollowPane ? '终端跟随' : '终端固定'}
-                {terminalCwd && <span className="max-w-32 truncate font-mono">{shortPath(terminalCwd, 1)}</span>}
-              </span>
-            )}
             {pendingApprovals > 0 && (
               <button
                 type="button"

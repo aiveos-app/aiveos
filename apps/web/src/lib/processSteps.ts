@@ -1,0 +1,107 @@
+import type { AgentItem, ItemStatus } from '@aiveos/protocol'
+import { filePathKey } from './fileLink'
+
+type ToolItem = Extract<AgentItem, { kind: 'tool' }>
+
+export function isReadTool(item: ToolItem) {
+  return item.label === '读取文件' || /^(read|read_file)$/i.test(item.name)
+}
+
+export function isSearchTool(item: ToolItem) {
+  return (
+    item.label === '搜索' ||
+    /^(grep|glob|list|search|search_code|code_search|find_files|grep_search|list_files)$/i.test(item.name)
+  )
+}
+
+export function readFileInput(input: unknown): { params: Record<string, unknown>; path: string } | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const params = input as Record<string, unknown>
+  for (const key of ['Path', 'file_path', 'filePath', 'path', 'file']) {
+    const value = params[key]
+    if (typeof value === 'string' && value.trim()) return { params, path: value }
+  }
+  return null
+}
+
+export function stepStatus(item: AgentItem): ItemStatus | undefined {
+  if (item.kind === 'command' && item.status !== 'running' && item.exitCode != null && item.exitCode !== 0)
+    return 'failed'
+  if ((item.kind === 'tool' || item.kind === 'mcpTool') && item.error) return 'failed'
+  return 'status' in item ? item.status : undefined
+}
+
+export function commandStepKind(item: Extract<AgentItem, { kind: 'command' }>) {
+  const actions = item.actions
+  if (actions?.length && actions.every((action) => action.type === 'read')) return 'read'
+  if (actions?.length && actions.every((action) => action.type === 'search' || action.type === 'listFiles'))
+    return 'search'
+  return 'command'
+}
+
+function completedStep(item: AgentItem) {
+  return ['command', 'tool', 'mcpTool', 'webSearch', 'fileChange'].includes(item.kind) && stepStatus(item) === 'done'
+}
+
+/** Join adjacent successful steps within a turn, keeping messages, plans and errors in order. */
+export function groupProcessSteps(items: AgentItem[]): AgentItem[][] {
+  const groups: AgentItem[][] = []
+  for (const item of items) {
+    const last = groups.at(-1)
+    if (last && completedStep(last[0]) && completedStep(item)) last.push(item)
+    else groups.push([item])
+  }
+  return groups
+}
+
+export function readGroupSummary(items: AgentItem[]) {
+  const paths = new Set<string>()
+  let unknown = 0
+  for (const item of items) {
+    const inputs =
+      item.kind === 'command'
+        ? (item.actions ?? [])
+        : item.kind === 'tool'
+          ? Array.isArray(item.input)
+            ? item.input
+            : [item.input]
+          : []
+    const files = inputs.map(readFileInput)
+    if (!files.length || files.some((file) => !file)) unknown++
+    for (const file of files) if (file) paths.add(filePathKey(file.path))
+  }
+  return unknown ? `已完成 ${items.length} 次读取` : `已读取 ${paths.size} 个文件`
+}
+
+export function processGroupSummary(items: AgentItem[]) {
+  const reads: AgentItem[] = []
+  let commands = 0
+  let searches = 0
+  let skills = 0
+  let tools = 0
+  let changes = 0
+  for (const item of items) {
+    if ((item.kind === 'tool' && isReadTool(item)) || (item.kind === 'command' && commandStepKind(item) === 'read'))
+      reads.push(item)
+    else if (
+      item.kind === 'webSearch' ||
+      (item.kind === 'tool' && isSearchTool(item)) ||
+      (item.kind === 'command' && commandStepKind(item) === 'search')
+    )
+      searches++
+    else if (item.kind === 'command') commands++
+    else if (item.kind === 'fileChange') changes++
+    else if (item.kind === 'tool' && /^skill$/i.test(item.name)) skills++
+    else tools++
+  }
+  return [
+    reads.length && readGroupSummary(reads),
+    commands && `已运行 ${commands} 条命令`,
+    searches && `已检索 ${searches} 次`,
+    skills && `调用 ${skills} 次技能`,
+    changes && `${changes} 次文件修改`,
+    tools && `调用 ${tools} 次工具`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}

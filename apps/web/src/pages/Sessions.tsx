@@ -1,15 +1,4 @@
-import {
-  Bot,
-  ChevronDown,
-  Code2,
-  MessagesSquare,
-  Orbit,
-  Plus,
-  Sparkles,
-  Terminal,
-  TriangleAlert,
-  type LucideIcon,
-} from 'lucide-react'
+import { ChevronDown, MessagesSquare, Plus, TriangleAlert } from 'lucide-react'
 import ToolbarRow, { ToolbarIdentity } from '../components/ToolbarRow'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -33,18 +22,10 @@ import NewSessionSheet from '../components/NewSessionSheet'
 import SessionActions from '../components/SessionActions'
 import SessionList from '../components/SessionList'
 import SessionListEmpty from '../components/SessionListEmpty'
+import ProviderIcon from '../components/ProviderIcon'
 
 /** `'all'` is a first-class value, not "no provider selected". */
 type ProviderFilter = 'all' | ProviderId
-
-/** The header button mirrors the provider currently shown in the list. */
-const FILTER_ICON: Record<ProviderFilter, { icon: LucideIcon; tone: string }> = {
-  all: { icon: Bot, tone: 'text-muted-foreground' },
-  codex: { icon: Code2, tone: 'text-sky-400' },
-  claude: { icon: Sparkles, tone: 'text-amber-400' },
-  opencode: { icon: Terminal, tone: 'text-violet-400' },
-  antigravity: { icon: Orbit, tone: 'text-emerald-400' },
-}
 
 const FILTER_STORAGE_KEY = 'aiveos.sessionProviderFilter'
 
@@ -462,9 +443,6 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
 
   // Storage can contain a value from an older build. Keep the header usable
   // until the provider list effect normalizes that value back to `all`.
-  const filterVisual = FILTER_ICON[filter] ?? FILTER_ICON.all
-  const FilterIcon = filterVisual.icon
-  const filterTone = filterVisual.tone
   const unavailable = providers.filter(
     (provider) => !provider.available && (filter === 'all' || provider.id === filter),
   )
@@ -491,11 +469,9 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
               <SelectTrigger
                 aria-label="筛选代理"
                 title={`筛选代理：${filter === 'all' ? '全部' : (providers.find((p) => p.id === filter)?.displayName ?? filter)}`}
-                className={`relative h-11 w-11 shrink-0 justify-center gap-1.5 rounded-xl border-0 bg-transparent px-2 text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11 dark:bg-transparent dark:hover:bg-transparent [&>svg:last-child]:hidden ${
-                  filterTone
-                }`}
+                className="relative h-11 w-11 shrink-0 justify-center gap-1.5 rounded-xl border-0 bg-transparent px-2 text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11 dark:bg-transparent dark:hover:bg-transparent [&>svg:last-child]:hidden"
               >
-                <FilterIcon aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+                <ProviderIcon provider={filter} className="size-6" />
                 {filter !== 'all' && (
                   <span aria-hidden="true" className="absolute right-2 top-2 size-1.5 rounded-full bg-primary" />
                 )}
@@ -518,6 +494,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
                           p.available ? 'bg-success' : 'bg-warning'
                         }`}
                       />
+                      <ProviderIcon provider={p.id} />
                       {p.displayName}
                     </SelectItem>
                   ))}
@@ -608,7 +585,11 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
         )}
 
         {projects.length > 1 && (
-          <div className="scroll-x flex gap-1.5 px-4 pb-2">
+          <div
+            role="group"
+            aria-label="筛选项目"
+            className="scroll-x flex items-stretch gap-1 px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             <Chip active={activeProject === null} onClick={() => setActiveProject(null)}>
               全部项目
             </Chip>
@@ -618,8 +599,10 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
                 active={activeProject?.id === project.id}
                 onClick={() => setActiveProject(project)}
               >
-                {project.name}
-                {project.gitBranch ? ` · ${project.gitBranch}` : ''}
+                <span>{project.name}</span>
+                {project.gitBranch && (
+                  <span className="text-[10px] font-normal text-muted-foreground/75">· {project.gitBranch}</span>
+                )}
               </Chip>
             ))}
           </div>
@@ -713,11 +696,12 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
-      className={`tap shrink-0 min-h-[38px] rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
+      className={`relative flex h-10 shrink-0 items-center gap-1 px-2.5 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
         active
-          ? 'bg-primary text-primary-foreground shadow-sm'
-          : 'bg-secondary text-muted-foreground border border-border active:bg-raised active:text-foreground'
+          ? 'font-medium text-foreground after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary after:content-[""]'
+          : 'text-muted-foreground active:text-foreground'
       }`}
     >
       {children}

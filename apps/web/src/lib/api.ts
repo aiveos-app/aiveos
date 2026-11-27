@@ -112,7 +112,8 @@ export const api = {
   me: () => request<{ authenticated: boolean }>('/api/auth/me'),
 
   // ---- features ----
-  features: () => request<{ terminal: boolean; terminalReason: string | null }>('/api/features'),
+  features: () =>
+    request<{ terminal: boolean; terminalReason: string | null; terminalShells?: string[] }>('/api/features'),
 
   // ---- health & build ----
   // Unauthenticated on the server side, and deliberately called on every visit to

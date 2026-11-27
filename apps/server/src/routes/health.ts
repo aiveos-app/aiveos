@@ -3,7 +3,7 @@ import type { HealthResponse } from '@aiveos/protocol'
 import { build, buildOnDisk } from '../buildInfo.js'
 import type { Config } from '../config.js'
 import { registry } from '../providers/registry.js'
-import { terminalAvailability } from '../ws/terminal.js'
+import { terminalAvailability, terminalShells } from '../ws/terminal.js'
 import { runnerConnected } from '../distributed/runnerHealth.js'
 
 export function registerHealthRoutes(app: FastifyInstance, config: Config): void {
@@ -37,6 +37,10 @@ export function registerHealthRoutes(app: FastifyInstance, config: Config): void
   // hide the terminal tab rather than offering a button that always fails.
   app.get('/api/features', async () => {
     const terminal = await terminalAvailability(config)
-    return { terminal: terminal.enabled, terminalReason: terminal.reason ?? null }
+    return {
+      terminal: terminal.enabled,
+      terminalReason: terminal.reason ?? null,
+      terminalShells: terminal.enabled ? await terminalShells(config) : [],
+    }
   })
 }

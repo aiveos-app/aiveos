@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { useMemo, useState, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import { formatBytes } from '../../lib/format'
 import type { FileRef } from '../../lib/fileLink'
 import { isPathInside } from '../../lib/workspace'
@@ -72,6 +73,7 @@ function PathBreadcrumbs({ path, root, diff }: { path: string | undefined; root:
 
 interface DesktopFilePaneProps {
   visible: boolean
+  toolbarHost?: HTMLElement | null
   view: FilePaneView
   root: string
   line?: number
@@ -102,6 +104,7 @@ interface DesktopFilePaneProps {
 
 export default function DesktopFilePane({
   visible,
+  toolbarHost,
   view,
   root,
   line,
@@ -129,123 +132,133 @@ export default function DesktopFilePane({
   const lineCount = useMemo(() => selection?.split('\n').length, [selection])
   const saveEnabled = editor?.dirty && !editor.saving
 
+  const actions = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {view.kind === 'file' &&
+        (editor ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-label="取消编辑"
+              title="取消编辑"
+              disabled={editor.saving}
+              onClick={editor.onCancel}
+              className={toolClass}
+            >
+              <X aria-hidden="true" className="size-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="保存文件"
+              aria-keyshortcuts="Control+S Meta+S"
+              title="保存文件（Ctrl/⌘+S）"
+              disabled={!saveEnabled}
+              onClick={editor.onSave}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
+            >
+              {editor.saving ? (
+                <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+              ) : (
+                <Check aria-hidden="true" className="size-3.5" />
+              )}{' '}
+              保存
+            </button>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-0.5">
+            {markdown && (
+              <fieldset className="mr-1 flex shrink-0 items-center rounded-md border border-border p-0.5">
+                <legend className="sr-only">显示方式</legend>
+                {([false, true] as const).map((showPreview) => (
+                  <button
+                    key={String(showPreview)}
+                    type="button"
+                    aria-pressed={preview === showPreview}
+                    onClick={() => onPreview(showPreview)}
+                    className="h-5 rounded-sm px-1.5 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-secondary aria-pressed:text-foreground"
+                  >
+                    {showPreview ? '预览' : '源码'}
+                  </button>
+                ))}
+              </fieldset>
+            )}
+            {!nativeMedia && (
+              <button
+                type="button"
+                aria-label="编辑文件"
+                title={editBlockedBy ?? '编辑文件'}
+                disabled={!content || loading || Boolean(error) || Boolean(editBlockedBy)}
+                onClick={onEdit}
+                className={toolClass}
+              >
+                <Pencil aria-hidden="true" className="size-3.5" />
+              </button>
+            )}
+            {onOpenDiff && (
+              <button
+                type="button"
+                aria-label="查看文件改动"
+                title="查看文件改动"
+                onClick={() => onOpenDiff(view.path)}
+                className={toolClass}
+              >
+                <GitCompare aria-hidden="true" className="size-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      {!editor && (
+        <div className="flex shrink-0 items-center gap-0.5">
+          {view.kind === 'file' && <FileDownloadLink path={view.path} className={toolClass} />}
+          {(view.path || root) && (
+            <CopyButton getText={() => view.path || root} label="复制路径" className={toolClass} />
+          )}
+          {view.kind === 'file' && !rendered && !nativeMedia ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label="更多文件操作" title="更多文件操作" className={toolClass}>
+                  <Ellipsis aria-hidden="true" className="size-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="desktop-workbench text-foreground">
+                <DropdownMenuCheckboxItem checked={wrap} onCheckedChange={setWrap} className="text-xs">
+                  自动换行
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuItem onSelect={onRefresh} disabled={loading} className="text-xs">
+                  <RefreshCw aria-hidden="true" className="size-3.5" /> 刷新文件
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <button
+              type="button"
+              aria-label="刷新"
+              title="刷新"
+              disabled={loading}
+              onClick={onRefresh}
+              className={toolClass}
+            >
+              <RefreshCw aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <section
       className="@container flex h-full min-w-0 flex-col bg-background"
       aria-label={view.kind === 'file' ? '文件编辑器' : '文件改动'}
     >
-      <header className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border bg-card/60 px-2.5 py-0.5">
-        <PathBreadcrumbs path={view.path} root={root} diff={view.kind === 'diff'} />
-        {view.kind === 'file' &&
-          (editor ? (
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                aria-label="取消编辑"
-                title="取消编辑"
-                disabled={editor.saving}
-                onClick={editor.onCancel}
-                className={toolClass}
-              >
-                <X aria-hidden="true" className="size-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="保存文件"
-                aria-keyshortcuts="Control+S Meta+S"
-                title="保存文件（Ctrl/⌘+S）"
-                disabled={!saveEnabled}
-                onClick={editor.onSave}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40"
-              >
-                {editor.saving ? (
-                  <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-                ) : (
-                  <Check aria-hidden="true" className="size-3.5" />
-                )}{' '}
-                保存
-              </button>
-            </div>
-          ) : (
-            <div className="flex shrink-0 items-center gap-0.5">
-              {markdown && (
-                <fieldset className="mr-1 flex shrink-0 items-center rounded-md border border-border p-0.5">
-                  <legend className="sr-only">显示方式</legend>
-                  {([false, true] as const).map((showPreview) => (
-                    <button
-                      key={String(showPreview)}
-                      type="button"
-                      aria-pressed={preview === showPreview}
-                      onClick={() => onPreview(showPreview)}
-                      className="h-5 rounded-sm px-1.5 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-secondary aria-pressed:text-foreground"
-                    >
-                      {showPreview ? '预览' : '源码'}
-                    </button>
-                  ))}
-                </fieldset>
-              )}
-              {!nativeMedia && (
-                <button
-                  type="button"
-                  aria-label="编辑文件"
-                  title={editBlockedBy ?? '编辑文件'}
-                  disabled={!content || loading || Boolean(error) || Boolean(editBlockedBy)}
-                  onClick={onEdit}
-                  className={toolClass}
-                >
-                  <Pencil aria-hidden="true" className="size-3.5" />
-                </button>
-              )}
-              {onOpenDiff && (
-                <button
-                  type="button"
-                  aria-label="查看文件改动"
-                  title="查看文件改动"
-                  onClick={() => onOpenDiff(view.path)}
-                  className={toolClass}
-                >
-                  <GitCompare aria-hidden="true" className="size-3.5" />
-                </button>
-              )}
-            </div>
-          ))}
-        {!editor && (
-          <div className="flex shrink-0 items-center gap-0.5">
-            {view.kind === 'file' && <FileDownloadLink path={view.path} className={toolClass} />}
-            {(view.path || root) && (
-              <CopyButton getText={() => view.path || root} label="复制路径" className={toolClass} />
-            )}
-            {view.kind === 'file' && !rendered && !nativeMedia ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button type="button" aria-label="更多文件操作" title="更多文件操作" className={toolClass}>
-                    <Ellipsis aria-hidden="true" className="size-4" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="desktop-workbench text-foreground">
-                  <DropdownMenuCheckboxItem checked={wrap} onCheckedChange={setWrap} className="text-xs">
-                    自动换行
-                  </DropdownMenuCheckboxItem>
-                  <DropdownMenuItem onSelect={onRefresh} disabled={loading} className="text-xs">
-                    <RefreshCw aria-hidden="true" className="size-3.5" /> 刷新文件
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <button
-                type="button"
-                aria-label="刷新"
-                title="刷新"
-                disabled={loading}
-                onClick={onRefresh}
-                className={toolClass}
-              >
-                <RefreshCw aria-hidden="true" className="size-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-      </header>
+      {toolbarHost === undefined ? (
+        <header className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border bg-card/60 px-2.5 py-0.5">
+          <PathBreadcrumbs path={view.path} root={root} diff={view.kind === 'diff'} />
+          {actions}
+        </header>
+      ) : visible && toolbarHost ? (
+        createPortal(actions, toolbarHost)
+      ) : null}
 
       {editor?.error && (
         <p

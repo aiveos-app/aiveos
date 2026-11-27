@@ -12,6 +12,7 @@ export type WorkbenchTab =
       provider?: ProviderId
       status?: SessionStatus
       cwd?: string
+      viewState?: 'loading' | 'ready' | 'readOnly' | 'error'
     }
   | {
       id: string
@@ -24,6 +25,7 @@ export type WorkbenchTab =
       id: string
       kind: 'diff'
       path?: string
+      directory?: boolean
       title: string
     }
   | {
@@ -255,11 +257,17 @@ export interface WorkbenchState extends PersistedWorkbench {
     opts?: OpenTabOptions,
   ) => void
   openFileTab: (file: { path: string; title?: string; line?: number }, opts?: OpenTabOptions) => void
-  openDiffTab: (diff?: { path?: string; title?: string }, opts?: OpenTabOptions) => void
+  openDiffTab: (diff?: { path?: string; title?: string; directory?: boolean }, opts?: OpenTabOptions) => void
   openSettingsTab: () => void
   updateChatTabMeta: (
     threadId: string,
-    meta: { title?: string; provider?: ProviderId; status?: SessionStatus; cwd?: string },
+    meta: {
+      title?: string
+      provider?: ProviderId
+      status?: SessionStatus
+      cwd?: string
+      viewState?: 'loading' | 'ready' | 'readOnly' | 'error'
+    },
   ) => void
   closeTab: (id: string) => void
   closeAllTabs: (id: string) => void
@@ -494,6 +502,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
             provider: provider ?? (existing?.kind === 'chat' ? existing.provider : undefined),
             status: status ?? (existing?.kind === 'chat' ? existing.status : undefined),
             cwd: cwd ?? (existing?.kind === 'chat' ? existing.cwd : undefined),
+            viewState: existing?.kind === 'chat' ? existing.viewState : undefined,
           },
           opts,
         )
@@ -511,7 +520,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         const path = diff?.path
         const id = `diff:${path ?? 'workspace'}`
         const title = diff?.title || (path ? `改动 · ${path.split(/[\\/]/).pop()}` : '工作区改动')
-        return openOrFocusTab(state, { id, kind: 'diff', path, title }, opts)
+        const existing = state.tabs.find((tab) => tab.id === id)
+        const directory = diff?.directory ?? (existing?.kind === 'diff' ? existing.directory : undefined)
+        return openOrFocusTab(state, { id, kind: 'diff', path, title, directory }, opts)
       }),
 
     openSettingsTab: () =>
@@ -527,15 +538,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
           const nextProvider = meta.provider ?? tab.provider
           const nextStatus = meta.status ?? tab.status
           const nextCwd = meta.cwd ?? tab.cwd
+          const nextViewState = meta.viewState ?? tab.viewState
           if (
             nextTitle === tab.title &&
             nextProvider === tab.provider &&
             nextStatus === tab.status &&
-            nextCwd === tab.cwd
+            nextCwd === tab.cwd &&
+            nextViewState === tab.viewState
           )
             return tab
           changed = true
-          return { ...tab, title: nextTitle, provider: nextProvider, status: nextStatus, cwd: nextCwd }
+          return {
+            ...tab,
+            title: nextTitle,
+            provider: nextProvider,
+            status: nextStatus,
+            cwd: nextCwd,
+            viewState: nextViewState,
+          }
         })
         return changed ? { tabs } : {}
       }),

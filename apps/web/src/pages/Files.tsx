@@ -116,15 +116,17 @@ function inWorkspace(view: View, root: string): boolean {
 
 export interface FilesProps {
   embedded?: boolean
+  toolbarHost?: HTMLElement | null
   visible?: boolean
   fixedView?: FilePaneView
   line?: number
   onOpenFileTab?: (path: string, name: string, line?: number) => void
-  onOpenDiffTab?: (path?: string) => void
+  onOpenDiffTab?: (path?: string, directory?: boolean) => void
 }
 
 export default function Files({
   embedded = false,
+  toolbarHost,
   visible = true,
   fixedView,
   line,
@@ -471,6 +473,7 @@ export default function Files({
       <>
         <DesktopFilePane
           visible={visible}
+          toolbarHost={toolbarHost}
           view={fixedView}
           root={defaultCwd}
           line={line}
@@ -486,7 +489,7 @@ export default function Files({
             onOpenFileTab &&
             ((ref) => onOpenFileTab(ref.path, ref.path.split(/[\\/]/).at(-1) || ref.path, ref.line ?? undefined))
           }
-          onOpenDiff={onOpenDiffTab}
+          onOpenDiff={onOpenDiffTab && ((path) => onOpenDiffTab(path, false))}
           onRefresh={() => setReload((n) => n + 1)}
           onEdit={beginEdit}
           editBlockedBy={editBlockedBy}
@@ -664,7 +667,7 @@ export default function Files({
                   {view.kind !== 'diff' && (
                     <DropdownMenuItem
                       onSelect={() => {
-                        if (onOpenDiffTab) onOpenDiffTab(view.path)
+                        if (onOpenDiffTab) onOpenDiffTab(view.path, view.kind === 'list')
                         else go({ kind: 'diff', path: view.path, directory: view.kind === 'list' })
                       }}
                       className="min-h-11 rounded-lg"

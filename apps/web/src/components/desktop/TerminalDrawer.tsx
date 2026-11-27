@@ -1,9 +1,10 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, FolderOpen, Maximize2, Minimize2, Plus, Terminal as TerminalIcon, X } from 'lucide-react'
 import { TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore } from '../../lib/workbench'
 import { shortPath } from '../../lib/format'
 import { filePathKey } from '../../lib/fileLink'
-import { parentPath, useWorkspaceStore, workspaceRootFor } from '../../lib/workspace'
+import { useWorkspaceStore } from '../../lib/workspace'
+import { runnerStorageKey } from '../../lib/runner'
 import type { TerminalPageProps } from '../../pages/Terminal'
 
 const TerminalPage = lazy(() => import('../../pages/Terminal'))
@@ -31,7 +32,15 @@ const TerminalPane = memo(function TerminalPane({
   )
 })
 
-export default function TerminalDrawer() {
+export default function TerminalDrawer({
+  contextCwd,
+  focusedPane,
+  paneCount,
+}: {
+  contextCwd?: string
+  focusedPane: number
+  paneCount: number
+}) {
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const terminalMaximized = useWorkbenchStore((s) => s.terminalMaximized)
@@ -47,19 +56,7 @@ export default function TerminalDrawer() {
   const setFollowPane = useWorkbenchStore((s) => s.setTerminalFollowPane)
   const openTerminalFor = useWorkbenchStore((s) => s.openTerminalFor)
   const updateTerminalCwd = useWorkbenchStore((s) => s.updateTerminalCwd)
-  const activeTab = useWorkbenchStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId))
   const workspace = useWorkspaceStore((s) => s.defaultCwd)
-  const projects = useWorkspaceStore((s) => s.projects)
-  const contextCwd =
-    activeTab?.kind === 'chat'
-      ? activeTab.cwd
-      : activeTab?.kind === 'file'
-        ? parentPath(activeTab.path)
-        : activeTab?.kind === 'diff' && activeTab.path
-          ? workspaceRootFor(projects, activeTab.path)?.path
-          : activeTab?.kind === 'settings'
-            ? undefined
-            : workspace
   const activeTerminal = terminals.find((term) => term.id === activeTerminalId)
   const differentDirectory = Boolean(
     contextCwd && activeTerminal?.cwd && filePathKey(contextCwd) !== filePathKey(activeTerminal.cwd),
@@ -72,6 +69,20 @@ export default function TerminalDrawer() {
   const dragHeight = useRef<number | null>(null)
   const dragFrame = useRef<number | null>(null)
 
+  // Bind a new, empty tab before its first PTY request. A restored shell
+  // instead reports its own launch directory when it attaches.
+  useLayoutEffect(() => {
+    const cwd = contextCwd || workspace
+    if (!terminalOpen || !activeTerminal || activeTerminal.cwd || !cwd || visited.includes(activeTerminal.id)) return
+    try {
+      if (!sessionStorage.getItem(runnerStorageKey(`aiveos.terminalId.${activeTerminal.id}`))) {
+        updateTerminalCwd(activeTerminal.id, cwd)
+      }
+    } catch {
+      // The ready message will supply the directory when storage is unavailable.
+    }
+  }, [terminalOpen, activeTerminal, contextCwd, workspace, visited, updateTerminalCwd])
+
   useEffect(() => {
     if (terminalOpen)
       setVisited((previous) => (previous.includes(activeTerminalId) ? previous : [...previous, activeTerminalId]))
@@ -80,6 +91,12 @@ export default function TerminalDrawer() {
   useEffect(() => {
     if (terminalOpen && followPane && contextCwd) openTerminalFor(contextCwd)
   }, [terminalOpen, followPane, contextCwd, openTerminalFor])
+
+  function selectTerminal(id: string) {
+    const cwd = terminals.find((terminal) => terminal.id === id)?.cwd
+    if (followPane && (!cwd || !contextCwd || filePathKey(cwd) !== filePathKey(contextCwd))) setFollowPane(false)
+    setActiveTerminal(id)
+  }
 
   useEffect(
     () => () => {
@@ -178,7 +195,7 @@ export default function TerminalDrawer() {
                 aria-selected={active}
                 title={term.cwd ? `${term.title} · 启动目录 ${term.cwd}` : term.title}
                 tabIndex={active ? 0 : -1}
-                onClick={() => setActiveTerminal(term.id)}
+                onClick={() => selectTerminal(term.id)}
                 onKeyDown={(e) => {
                   if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return
                   const targetIndex = {
@@ -191,11 +208,11 @@ export default function TerminalDrawer() {
                     e.preventDefault()
                     const target =
                       e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')[targetIndex]
-                    setActiveTerminal(terminals[targetIndex].id)
+                    selectTerminal(terminals[targetIndex].id)
                     target?.focus()
                   } else if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
-                    setActiveTerminal(term.id)
+                    selectTerminal(term.id)
                   }
                 }}
                 className={`group flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors select-none ${
@@ -272,7 +289,7 @@ export default function TerminalDrawer() {
 
       <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-[var(--workbench-toolbar)] px-3 py-1 text-[11px] text-muted-foreground">
         <TerminalIcon className="size-3.5 shrink-0" strokeWidth={1.6} />
-        <span className="shrink-0">启动目录</span>
+        <span className="shrink-0">{followPane ? '启动目录' : '固定终端目录'}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-foreground/80" title={activeTerminal?.cwd}>
           {activeTerminal?.cwd || '正在连接…'}
         </span>
@@ -283,12 +300,14 @@ export default function TerminalDrawer() {
             title={`切换到活跃分屏目录 ${contextCwd}`}
             className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-warning hover:bg-secondary"
           >
-            <FolderOpen className="size-3.5" strokeWidth={1.6} /> 当前分屏 · {shortPath(contextCwd || '', 1)}
+            <FolderOpen className="size-3.5" strokeWidth={1.6} />{' '}
+            {paneCount > 1 ? `分屏 ${focusedPane + 1}` : '当前分屏'} · {shortPath(contextCwd || '', 1)}
           </button>
         )}
         <button
           type="button"
           aria-pressed={followPane}
+          aria-label="跟随分屏"
           onClick={() => setFollowPane(!followPane)}
           title="切换分屏时自动选择或新建对应启动目录的终端（保留已有 Shell）"
           className={`flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] hover:bg-secondary ${followPane ? 'text-foreground' : ''}`}
@@ -298,7 +317,7 @@ export default function TerminalDrawer() {
               className={`absolute top-0.5 left-0 size-2 rounded-full bg-card transition-transform ${followPane ? 'translate-x-2.5' : 'translate-x-0.5'}`}
             />
           </span>
-          跟随分屏
+          {followPane && paneCount > 1 ? `跟随分屏 ${focusedPane + 1}` : '跟随分屏'}
         </button>
       </div>
 

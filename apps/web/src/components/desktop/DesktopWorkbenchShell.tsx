@@ -16,6 +16,7 @@ import {
   Bot,
   Files as FilesIcon,
   FolderOpen,
+  Focus,
   GitBranch,
   PanelLeft,
   PanelRight,
@@ -35,8 +36,10 @@ import { socket } from '../../lib/ws'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
 import { useWorkspaceStore } from '../../lib/workspace'
+import { paneWorkingDirectory, paneEngine, PANE_STATUS_LABEL } from '../../lib/workbenchContext'
 import { useApprovalStore } from '../../lib/approvals'
 import type { FileRef } from '../../lib/fileLink'
+import { filePathKey } from '../../lib/fileLink'
 import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
 import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
@@ -140,11 +143,15 @@ function ChromeButton({
 const WorkbenchPane = memo(function WorkbenchPane({
   tab,
   visible,
+  header,
+  focused,
   onLogout,
   onSelectSessionId,
 }: {
   tab: WorkbenchTab
   visible: boolean
+  header: ReactNode
+  focused: boolean
   onLogout: () => void
   onSelectSessionId: (id: string) => void
 }) {
@@ -153,14 +160,22 @@ const WorkbenchPane = memo(function WorkbenchPane({
   const updateChatTabMeta = useWorkbenchStore((s) => s.updateChatTabMeta)
   const closeTab = useWorkbenchStore((s) => s.closeTab)
   const setSidebarTab = useWorkbenchStore((s) => s.setSidebarTab)
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null)
   const threadId = tab.kind === 'chat' ? tab.threadId : undefined
   const path = tab.kind === 'file' || tab.kind === 'diff' ? tab.path : undefined
   const fileName = tab.kind === 'file' ? tab.title : undefined
+  const directory = tab.kind === 'diff' ? tab.directory : undefined
   const fixedView = useMemo(() => {
     if (path !== undefined && fileName !== undefined) return { kind: 'file' as const, path, name: fileName }
-    if (tab.kind === 'diff') return { kind: 'diff' as const, path }
+    if (tab.kind === 'diff') return { kind: 'diff' as const, path, directory }
     return undefined
-  }, [path, fileName, tab.kind])
+  }, [path, fileName, tab.kind, directory])
+  const handleViewState = useCallback(
+    (viewState: 'loading' | 'ready' | 'readOnly' | 'error') => {
+      if (threadId) updateChatTabMeta(threadId, { viewState })
+    },
+    [threadId, updateChatTabMeta],
+  )
   const handleSessionMeta = useCallback(
     (session: SessionSummary, status: SessionStatus) => {
       updateChatTabMeta(session.id, {
@@ -182,30 +197,51 @@ const WorkbenchPane = memo(function WorkbenchPane({
   }, [closeTab, setSidebarTab, tab.id])
 
   return (
-    <Suspense fallback={<PaneFallback />}>
-      {threadId ? (
-        <Chat
-          threadId={threadId}
-          embedded
-          visible={visible}
-          onSessionMeta={handleSessionMeta}
-          onOpenFileTab={openChatFile}
-          onSelectSession={onSelectSessionId}
-          onExit={exitChat}
-        />
-      ) : fixedView ? (
-        <Files
-          embedded
-          visible={visible}
-          fixedView={fixedView}
-          line={tab.kind === 'file' ? tab.line : undefined}
-          onOpenFileTab={(path, title, line) => openFileTab({ path, title, line })}
-          onOpenDiffTab={(filePath) => openDiffTab({ path: filePath })}
-        />
-      ) : (
-        <Settings onLogout={onLogout} embedded />
+    <>
+      {header && (
+        <div
+          data-focused={focused}
+          className="workbench-pane-header flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border bg-[var(--workbench-toolbar)] pr-1"
+        >
+          {header}
+          {tab.kind !== 'settings' && (
+            <div
+              ref={setToolbarHost}
+              className="workbench-pane-tools flex min-w-0 shrink-0 items-center justify-end gap-1"
+            />
+          )}
+        </div>
       )}
-    </Suspense>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <Suspense fallback={<PaneFallback />}>
+          {threadId ? (
+            <Chat
+              threadId={threadId}
+              embedded
+              visible={visible}
+              toolbarHost={toolbarHost}
+              onViewState={handleViewState}
+              onSessionMeta={handleSessionMeta}
+              onOpenFileTab={openChatFile}
+              onSelectSession={onSelectSessionId}
+              onExit={exitChat}
+            />
+          ) : fixedView ? (
+            <Files
+              embedded
+              visible={visible}
+              toolbarHost={toolbarHost}
+              fixedView={fixedView}
+              line={tab.kind === 'file' ? tab.line : undefined}
+              onOpenFileTab={(path, title, line) => openFileTab({ path, title, line })}
+              onOpenDiffTab={(filePath, directory) => openDiffTab({ path: filePath, directory })}
+            />
+          ) : (
+            <Settings onLogout={onLogout} embedded />
+          )}
+        </Suspense>
+      </div>
+    </>
   )
 })
 
@@ -227,6 +263,8 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const sidebarTab = useWorkbenchStore((s) => s.sidebarTab)
   const sidebarWidth = useWorkbenchStore((s) => s.sidebarWidth)
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
+  const terminalFollowPane = useWorkbenchStore((s) => s.terminalFollowPane)
+  const terminalCwd = useWorkbenchStore((s) => s.terminals.find((terminal) => terminal.id === s.activeTerminalId)?.cwd)
   const inspectorOpen = useWorkbenchStore((s) => s.inspectorOpen)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
 
@@ -272,6 +310,21 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const browsePane = useRef<number | undefined>(undefined)
   const previousTabId = useRef(activeTabId)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const focusCwd = paneWorkingDirectory(activeTab, workspace, projects)
+  const focusEngine = paneEngine(activeTab)
+  const terminalMatchesFocus = Boolean(terminalCwd && focusCwd && filePathKey(terminalCwd) === filePathKey(focusCwd))
+  const focusSessionStatus =
+    activeTab?.kind === 'chat'
+      ? activeTab.viewState === 'loading'
+        ? '加载中'
+        : activeTab.viewState === 'error'
+          ? '会话加载失败'
+          : activeTab.viewState === 'readOnly'
+            ? '只读'
+            : activeTab.status
+              ? PANE_STATUS_LABEL[activeTab.status]
+              : undefined
+      : undefined
   const visibleTabs = paneIds.map((id) => tabs.find((tab) => tab.id === id))
   const visibleThreadIds = useMemo(
     () => paneIds.filter((id): id is string => Boolean(id?.startsWith('chat:'))).map((id) => id.slice(5)),
@@ -296,6 +349,16 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
     : splitRatio === null
       ? null
       : 1 - splitRatio
+  const collapsedPanes = paneIds.map((_, index) =>
+    paneIds.length === 2
+      ? savedRatio === (index === 0 ? 0 : 1)
+      : widths
+        ? widths[index] === 0
+        : paneIds.length >= 3 &&
+          (gridColumnRatio === (index === 0 || (paneIds.length === 4 && index === 2) ? 0 : 1) ||
+            ((paneIds.length === 4 || index !== 0) && gridRowRatio === (index < 2 ? 0 : 1))),
+  )
+  const nextVisibleFocus = collapsedPanes[focusedPane] ? collapsedPanes.indexOf(false) : focusedPane
   const retainedPaneIds = useMemo(() => {
     const open = new Map(tabs.map((tab) => [tab.id, tab.kind]))
     const retained = paneIds.filter((id): id is string => id !== null)
@@ -326,6 +389,9 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   useDocumentTitle(activeTab?.title || '工作台')
 
   useEffect(() => socket.onState(setConnection), [])
+  useEffect(() => {
+    if (nextVisibleFocus >= 0 && nextVisibleFocus !== focusedPane) focusPane(nextVisibleFocus)
+  }, [nextVisibleFocus, focusedPane, focusPane])
 
   useEffect(() => {
     if (
@@ -657,7 +723,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
             </div>
             <div hidden={sidebarTab !== 'agents'} className="min-h-0 flex-1 overflow-hidden">
               <DesktopAgentSidebar
-                activeThreadId={visibleAgent?.threadId ?? null}
+                activeThreadId={activeTab?.kind === 'chat' ? activeTab.threadId : null}
                 visibleThreadIds={visibleThreadIds}
                 canSplit={canAddPane}
                 creating={creatingSession}
@@ -678,7 +744,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                     openFileTab({ path, title: name }, { targetPane })
                   }}
                   onSplitFile={(path, name) => openFileTab({ path, title: name }, { split: true })}
-                  onOpenDiff={(path) => openDiffTab({ path }, { inSecondary: true })}
+                  onOpenDiff={(path, directory) => openDiffTab({ path, directory }, { inSecondary: true })}
                 />
               )}
             </div>
@@ -717,20 +783,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
           </aside>
 
           <div className="workbench-editor flex min-w-0 flex-1 flex-col overflow-hidden">
-            {tabs.length > 0 && paneIds.length === 1 && (
-              <div className="flex h-[38px] shrink-0 border-b border-border bg-[var(--workbench-toolbar)]">
-                <WorkbenchTabs
-                  tabs={tabs}
-                  activeTabId={activeTabId}
-                  secondaryTabId={null}
-                  onSelect={setActiveTab}
-                  onClose={closeTab}
-                  onCloseAll={handleCloseAllTabs}
-                  onSplit={canAddPane ? splitTab : undefined}
-                  menuContainer={portalContainer}
-                />
-              </div>
-            )}
             <main
               ref={editorRef}
               tabIndex={-1}
@@ -756,10 +808,10 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                       aria-label={'空白分屏 ' + (index + 1)}
                       data-slot={index}
                       data-focused={focusedPane === index}
-                      inert={widths?.[index] === 0}
+                      inert={collapsedPanes[index]}
                       onPointerDownCapture={() => focusPane(index)}
                       onFocusCapture={() => focusPane(index)}
-                      className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                      className="workbench-pane flex min-h-0 min-w-0 flex-col overflow-hidden"
                     >
                       {paneIds.length > 1 && (
                         <div
@@ -773,6 +825,20 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                             current={null}
                             container={portalContainer}
                             onBrowse={browseForPane}
+                          />
+                        </div>
+                      )}
+                      {paneIds.length === 1 && tabs.length > 0 && (
+                        <div className="workbench-pane-header flex min-h-10 shrink-0 items-center border-b border-border bg-[var(--workbench-toolbar)]">
+                          <WorkbenchTabs
+                            tabs={tabs}
+                            activeTabId={null}
+                            secondaryTabId={null}
+                            onSelect={setActiveTab}
+                            onClose={closeTab}
+                            onCloseAll={handleCloseAllTabs}
+                            onSplit={canAddPane ? splitTab : undefined}
+                            menuContainer={portalContainer}
                           />
                         </div>
                       )}
@@ -802,14 +868,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
               {[...visibleTabs, ...cachedTabs].map((tab, index) => {
                 if (!tab) return null
                 const visible = index < visibleTabs.length
-                const collapsed =
-                  visible &&
-                  ((paneIds.length === 2 && savedRatio === (index === 0 ? 0 : 1)) ||
-                    (widths
-                      ? widths[index] === 0
-                      : paneIds.length >= 3 &&
-                        (gridColumnRatio === (index === 0 || (paneIds.length === 4 && index === 2) ? 0 : 1) ||
-                          ((paneIds.length === 4 || index !== 0) && gridRowRatio === (index < 2 ? 0 : 1)))))
+                const collapsed = visible && collapsedPanes[index]
                 const sameGroup = tabs.filter(
                   (item) =>
                     item.id === tab.id ||
@@ -826,7 +885,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                     data-pane={tab.kind === 'chat' ? 'agent' : 'editor'}
                     hidden={!visible}
                     inert={!visible || collapsed}
-                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    className="workbench-pane flex min-h-0 min-w-0 flex-col overflow-hidden"
                     onFocusCapture={() => {
                       if (visible) focusPane(index)
                     }}
@@ -834,40 +893,41 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                       if (visible) focusPane(index)
                     }}
                   >
-                    {visible && paneIds.length > 1 && (
-                      <div
-                        data-focused={focusedPane === index}
-                        className="workbench-pane-header flex h-[38px] shrink-0 items-center border-b border-border bg-[var(--workbench-toolbar)] pr-1"
-                      >
-                        <WorkbenchTabs
-                          tabs={paneTabs}
-                          compact={paneTabs.length === 1}
-                          label={tab.kind === 'chat' ? 'Agent 会话标签' : '文件标签'}
-                          activeTabId={tab.id}
-                          secondaryTabId={null}
-                          onSelect={(id) => showTabInPane(index, id)}
-                          onClose={closeTab}
-                          onCloseAll={handleCloseAllTabs}
-                          onSplit={canAddPane ? splitTab : undefined}
-                          menuContainer={portalContainer}
-                        />
-                        <PaneContentMenu
-                          index={index}
-                          tabs={tabs}
-                          current={tab.id}
-                          container={portalContainer}
-                          onBrowse={browseForPane}
-                        />
-                      </div>
-                    )}
-                    <div className="min-h-0 flex-1 overflow-hidden">
-                      <WorkbenchPane
-                        tab={tab}
-                        visible={visible && !collapsed}
-                        onLogout={onLogout}
-                        onSelectSessionId={handleSelectSessionId}
-                      />
-                    </div>
+                    <WorkbenchPane
+                      tab={tab}
+                      visible={visible && !collapsed}
+                      focused={visible && focusedPane === index}
+                      header={
+                        visible ? (
+                          <>
+                            <WorkbenchTabs
+                              tabs={paneIds.length === 1 ? tabs : paneTabs}
+                              compact={paneIds.length > 1 && paneTabs.length === 1}
+                              contextPath={paneWorkingDirectory(tab, workspace, projects)}
+                              label={tab.kind === 'chat' ? 'Agent 会话标签' : '文件标签'}
+                              activeTabId={tab.id}
+                              secondaryTabId={null}
+                              onSelect={(id) => (paneIds.length === 1 ? setActiveTab(id) : showTabInPane(index, id))}
+                              onClose={closeTab}
+                              onCloseAll={handleCloseAllTabs}
+                              onSplit={canAddPane ? splitTab : undefined}
+                              menuContainer={portalContainer}
+                            />
+                            {paneIds.length > 1 && (
+                              <PaneContentMenu
+                                index={index}
+                                tabs={tabs}
+                                current={tab.id}
+                                container={portalContainer}
+                                onBrowse={browseForPane}
+                              />
+                            )}
+                          </>
+                        ) : null
+                      }
+                      onLogout={onLogout}
+                      onSelectSessionId={handleSelectSessionId}
+                    />
                   </section>
                 )
               })}
@@ -899,7 +959,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                 </>
               )}
             </main>
-            <TerminalDrawer />
+            <TerminalDrawer contextCwd={focusCwd} focusedPane={focusedPane} paneCount={paneIds.length} />
           </div>
 
           <InspectorPane
@@ -912,19 +972,51 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
           />
         </div>
 
-        <footer className="flex h-[24px] shrink-0 items-center gap-3 border-t border-border bg-[var(--workbench-rail)] px-3 text-[11px] text-muted-foreground">
+        <footer
+          aria-label="焦点分屏状态栏"
+          className="flex h-7 shrink-0 items-center gap-3 border-t border-border bg-[var(--workbench-rail)] px-3 text-[11px] text-muted-foreground"
+        >
+          <span
+            className="flex shrink-0 items-center gap-1.5 text-[var(--workbench-focus)]"
+            title={activeTab?.title || '空白分屏'}
+          >
+            <Focus className="size-3.5" strokeWidth={1.6} />
+            {paneIds.length > 1 ? `分屏 ${focusedPane + 1}` : '焦点'}
+          </span>
           <span className="flex shrink-0 items-center gap-1.5">
             <span
               className={`size-1.5 rounded-full ${connection === 'open' ? 'bg-success' : connection === 'connecting' ? 'bg-warning' : 'bg-destructive'}`}
             />
-            {connection === 'open' ? '已连接' : connection === 'connecting' ? '连接中' : '连接中断'}
+            {connection === 'open'
+              ? 'Runner 已连接'
+              : connection === 'connecting'
+                ? 'Runner 连接中'
+                : 'Runner 连接中断'}
           </span>
-          {workspace && (
-            <span title={workspace} className="truncate font-mono">
-              {shortPath(workspace, 2)}
+          <span className="shrink-0 font-medium text-foreground/90" title="焦点分屏引擎">
+            {focusEngine}
+          </span>
+          {focusSessionStatus && (
+            <span className="shrink-0" title="焦点会话状态">
+              {focusSessionStatus}
+            </span>
+          )}
+          {focusCwd && (
+            <span title={focusCwd} className="min-w-0 flex-1 truncate font-mono">
+              {focusCwd}
             </span>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-3">
+            {terminalOpen && (
+              <span
+                className={`flex shrink-0 items-center gap-1 ${focusCwd && terminalCwd && !terminalMatchesFocus ? 'text-warning' : ''}`}
+                title={terminalCwd ? `终端启动目录 ${terminalCwd}` : '终端正在连接'}
+              >
+                <TerminalIcon className="size-3.5" strokeWidth={1.6} />
+                {terminalFollowPane ? '终端跟随' : '终端固定'}
+                {terminalCwd && <span className="max-w-32 truncate font-mono">{shortPath(terminalCwd, 1)}</span>}
+              </span>
+            )}
             {pendingApprovals > 0 && (
               <button
                 type="button"
@@ -934,7 +1026,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                 {pendingApprovals} 项待审批
               </button>
             )}
-            {visibleAgent && <span className="font-mono">{visibleAgent.provider}</span>}
           </div>
         </footer>
 

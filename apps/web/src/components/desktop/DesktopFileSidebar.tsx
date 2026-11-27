@@ -23,7 +23,7 @@ interface SidebarProps {
   canSplit: boolean
   onOpenFile: (path: string, name: string) => void
   onSplitFile: (path: string, name: string) => void
-  onOpenDiff: (path: string) => void
+  onOpenDiff: (path: string, directory: boolean) => void
 }
 
 interface Directory {
@@ -257,7 +257,7 @@ function WorkspaceFileTree({
         </span>
         <button
           type="button"
-          onClick={() => onOpenDiff(diffDirectory)}
+          onClick={() => onOpenDiff(diffDirectory, true)}
           title={`查看目录改动 · ${diffDirectory}`}
           aria-label="查看当前目录改动"
           className={toolbarButton}
@@ -344,7 +344,7 @@ function WorkspaceFileTree({
                     aria-label={`查看 ${entry.name} 改动`}
                     onClick={(event) => {
                       event.stopPropagation()
-                      onOpenDiff(entry.path)
+                      onOpenDiff(entry.path, entry.type === 'directory')
                     }}
                     className="ml-auto flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-raised hover:text-foreground focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
                   >

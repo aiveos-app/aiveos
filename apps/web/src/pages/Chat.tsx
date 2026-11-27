@@ -42,6 +42,8 @@ export interface ChatProps {
   embedded?: boolean
   visible?: boolean
   showPaneTitle?: boolean
+  toolbarHost?: HTMLElement | null
+  onViewState?: (state: 'loading' | 'ready' | 'readOnly' | 'error') => void
   onSessionMeta?: (session: SessionSummary, status: SessionStatus) => void
   onOpenFileTab?: (ref: FileRef) => void
   onSelectSession?: (id: string) => void
@@ -73,6 +75,8 @@ function ChatView({
   embedded = false,
   visible = true,
   showPaneTitle = false,
+  toolbarHost,
+  onViewState,
   onSessionMeta,
   onOpenFileTab,
   onSelectSession,
@@ -790,6 +794,10 @@ function ChatView({
     if (session && onSessionMeta) onSessionMeta(session, status)
   }, [session, status, onSessionMeta])
 
+  useEffect(() => {
+    onViewState?.(loading ? 'loading' : loadError ? 'error' : readOnly ? 'readOnly' : 'ready')
+  }, [loading, loadError, readOnly, onViewState])
+
   const forkAndContinue = useCallback(async () => {
     if (!threadId || forking) return
     setForking(true)
@@ -864,6 +872,7 @@ function ChatView({
           downloading={exporting}
           embedded={embedded}
           showPaneTitle={showPaneTitle}
+          toolbarHost={toolbarHost}
           onDownload={requestSessionExport}
           onBack={() => onExit?.()}
           onShowDiff={() => setShowDiff(true)}

@@ -3,6 +3,7 @@ import { Bot, ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBra
 import { ContextMenu } from 'radix-ui'
 import type { WorkbenchTab } from '../../lib/workbench'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
+import { shortPath } from '../../lib/format'
 
 function TabStatusDot({ tab }: { tab: WorkbenchTab }) {
   if (tab.kind !== 'chat' || !tab.status || tab.status === 'idle') return null
@@ -48,6 +49,7 @@ export default function WorkbenchTabs({
   onCloseAll,
   onSplit,
   compact = false,
+  contextPath,
   menuContainer,
 }: {
   tabs: WorkbenchTab[]
@@ -59,6 +61,7 @@ export default function WorkbenchTabs({
   onCloseAll: (id: string) => void
   onSplit?: (id: string) => void
   compact?: boolean
+  contextPath?: string
   menuContainer: HTMLElement | null
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -104,13 +107,22 @@ export default function WorkbenchTabs({
     if (scroll) scroll.scrollBy({ left: scroll.clientWidth * 0.75 * direction })
   }
 
+  function focusSelectedTab() {
+    requestAnimationFrame(() => {
+      const tab = activeRef.current?.isConnected
+        ? activeRef.current
+        : document.querySelector<HTMLElement>('.workbench-pane[data-focused="true"] [role="tab"][aria-selected="true"]')
+      tab?.focus()
+    })
+  }
+
   const arrowClass =
     'grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-30'
   const menuItemClass =
     'flex cursor-default select-none items-center rounded px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent'
 
   return (
-    <div ref={containerRef} className="flex h-full min-w-0 flex-1 items-center">
+    <div ref={containerRef} className="workbench-tabs flex h-full min-w-0 flex-1 items-center">
       {!compact && edges.overflow && (
         <button
           type="button"
@@ -145,7 +157,7 @@ export default function WorkbenchTabs({
                     role="tab"
                     aria-selected={isActive}
                     tabIndex={isActive ? 0 : -1}
-                    title={tab.title}
+                    title={isActive && contextPath ? `${tab.title}\n${contextPath}` : tab.title}
                     onClick={() => onSelect(tab.id)}
                     onMouseDown={(e) => {
                       if (e.button === 1) {
@@ -165,17 +177,17 @@ export default function WorkbenchTabs({
                       if (next !== undefined) {
                         e.preventDefault()
                         onSelect(tabs[next].id)
-                        requestAnimationFrame(() => activeRef.current?.focus())
+                        focusSelectedTab()
                       } else if (e.key === 'Delete') {
                         e.preventDefault()
                         onClose(tab.id)
-                        requestAnimationFrame(() => activeRef.current?.focus())
+                        focusSelectedTab()
                       } else if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
                         onSelect(tab.id)
                       }
                     }}
-                    className={`workbench-tab group relative flex h-[30px] cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors select-none ${compact ? 'min-w-0 flex-1' : 'max-w-[220px] shrink-0'} ${
+                    className={`workbench-tab group relative flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors select-none ${compact ? 'min-w-0 flex-1' : 'max-w-[260px] shrink-0'} ${
                       isActive
                         ? 'bg-[var(--workbench-selection)] font-medium text-foreground'
                         : isSecondary
@@ -184,7 +196,17 @@ export default function WorkbenchTabs({
                     }`}
                   >
                     <TabIcon tab={tab} />
-                    <span className="min-w-0 truncate">{tab.title}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{tab.title}</span>
+                      {isActive && contextPath && (
+                        <span
+                          className="block truncate font-mono text-[10px] leading-tight font-normal text-muted-foreground"
+                          title={contextPath}
+                        >
+                          {shortPath(contextPath, 2)}
+                        </span>
+                      )}
+                    </span>
                     <TabStatusDot tab={tab} />
                     <button
                       type="button"

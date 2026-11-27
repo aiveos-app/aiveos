@@ -1,0 +1,71 @@
+import type { SessionSummary } from '@aiveos/protocol'
+import { filePathKey, normalizeFilePath } from './fileLink'
+
+export interface WorkspaceSessionGroup {
+  key: string
+  path: string
+  name: string
+  parent?: string
+  sessions: SessionSummary[]
+  attention: number
+  working: number
+}
+
+function sessionPriority(session: SessionSummary) {
+  if (session.status === 'waitingApproval' || session.status === 'waitingInput') return 0
+  if (session.status === 'working') return 1
+  if (session.pinned) return 2
+  return 3
+}
+
+function compareSessions(a: SessionSummary, b: SessionSummary) {
+  return sessionPriority(a) - sessionPriority(b) || b.updatedAt - a.updatedAt
+}
+
+export function groupSessionsByWorkspace(sessions: SessionSummary[]): WorkspaceSessionGroup[] {
+  const groups = new Map<string, WorkspaceSessionGroup>()
+  for (const session of [...sessions].sort(compareSessions)) {
+    const cwd = session.cwd || ''
+    const key = filePathKey(cwd)
+    let group = groups.get(key)
+    if (!group) {
+      const normalized = normalizeFilePath(cwd.replace(/\\/g, '/'))
+      const path = cwd.startsWith('\\\\') ? `/${normalized}` : normalized
+      group = {
+        key,
+        path,
+        name: path.split('/').filter(Boolean).at(-1) || path || '未指定工作目录',
+        sessions: [],
+        attention: 0,
+        working: 0,
+      }
+      groups.set(key, group)
+    }
+    group.sessions.push(session)
+    if (sessionPriority(session) === 0) group.attention++
+    if (session.status === 'working') group.working++
+  }
+
+  const result = [...groups.values()]
+  const nameCounts = new Map<string, number>()
+  for (const group of result) {
+    nameCounts.set(group.name, (nameCounts.get(group.name) ?? 0) + 1)
+  }
+  for (const group of result) {
+    if ((nameCounts.get(group.name) ?? 0) > 1) {
+      group.parent = group.path.slice(0, group.path.lastIndexOf('/')) || '/'
+    }
+  }
+  return result
+}
+
+/** Compact generated titles for the sidebar while retaining the original title for actions. */
+export function sidebarSessionTitle(session: SessionSummary): string {
+  const title = (session.title || '').trim().replace(/\s+/g, ' ')
+  if (!title || /^untitled$/i.test(title)) return '未命名会话'
+  if (/^general conversation greeting[s]?[.!]?$/i.test(title)) return '日常问候'
+  if (/^general conversation[.!]?$/i.test(title)) return '日常对话'
+  return title
+    .replace(/\b([0-9a-f]{8})(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '$1…')
+    .replace(/(会话\s*|session\s+)([0-9a-f]{8})-[0-9a-f-]{1,27}(?:\.{3}|…)?$/gi, '$1$2…')
+}

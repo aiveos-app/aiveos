@@ -1,9 +1,29 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, Columns2, Ellipsis, ListFilter, Plus, RefreshCw, Search, X } from 'lucide-react'
+import {
+  Bot,
+  ChevronRight,
+  Code2,
+  Columns2,
+  Ellipsis,
+  Folder,
+  FolderOpen,
+  ListFilter,
+  Orbit,
+  Pin,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Terminal,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import type { ProviderId, ProviderStatus, SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from '../../lib/api'
 import { cachedSessionList, clearSessionLists, loadSessionList } from '../../lib/sessionLists'
 import { relativeTime } from '../../lib/format'
+import { groupSessionsByWorkspace, sidebarSessionTitle } from '../../lib/desktopSessions'
+import { runnerStorageKey } from '../../lib/runner'
 import { isPathInside, useWorkspaceStore } from '../../lib/workspace'
 import { socket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
@@ -32,6 +52,26 @@ const PROVIDER_NAMES: Record<ProviderId, string> = {
   claude: 'Claude',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
+}
+
+const PROVIDER_BADGES: Record<ProviderId, { icon: LucideIcon; color: string }> = {
+  codex: { icon: Code2, color: 'bg-sky-500/10 text-sky-700 dark:text-sky-400' },
+  claude: { icon: Sparkles, color: 'bg-amber-500/10 text-amber-700 dark:text-amber-400' },
+  opencode: { icon: Terminal, color: 'bg-violet-500/10 text-violet-700 dark:text-violet-400' },
+  antigravity: { icon: Orbit, color: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' },
+}
+
+const EXPANSION_KEY = runnerStorageKey('aiveos.desktopSessionGroups')
+
+function readGroupExpansion(): Record<string, boolean> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(EXPANSION_KEY) ?? '{}')
+    return Object.fromEntries(
+      Object.entries(stored).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'),
+    )
+  } catch {
+    return {}
+  }
 }
 
 const SESSION_STATUS: Record<SessionSummary['status'], { label: string; color: string }> = {
@@ -82,6 +122,8 @@ export default memo(function DesktopAgentSidebar({
   const [showArchived, setShowArchived] = useState(false)
   const [newSessionProvider, setNewSessionProvider] = useState<ProviderId>('codex')
   const [actionsFor, setActionsFor] = useState<SessionSummary | null>(null)
+  const [groupExpansion, setGroupExpansion] = useState(readGroupExpansion)
+  const [searchCollapsed, setSearchCollapsed] = useState<string[]>([])
   const searchInput = useRef<HTMLInputElement>(null)
   const providerRequest = useRef<object | null>(null)
   const sessionRequest = useRef<SessionUpdate[] | null>(null)
@@ -95,7 +137,10 @@ export default memo(function DesktopAgentSidebar({
     .join(' · ')
 
   useEffect(() => {
-    const timeout = setTimeout(() => setSearch(query.trim()), 250)
+    const timeout = setTimeout(() => {
+      setSearchCollapsed([])
+      setSearch(query.trim())
+    }, 250)
     return () => clearTimeout(timeout)
   }, [query])
 
@@ -179,30 +224,38 @@ export default memo(function DesktopAgentSidebar({
   )
 
   const visible = result?.key === filterKey ? result : null
-  const groups = useMemo(() => {
-    const attention: SessionSummary[] = []
-    const active: SessionSummary[] = []
-    const pinned: SessionSummary[] = []
-    const recent: SessionSummary[] = []
-    const sessions = [...(visible?.sessions ?? [])].sort((a, b) => b.updatedAt - a.updatedAt)
-    for (const session of sessions) {
-      const { status } = session
-      if (status === 'waitingApproval' || status === 'waitingInput') attention.push(session)
-      else if (status === 'working') active.push(session)
-      else if (session.pinned) pinned.push(session)
-      else recent.push(session)
+  const groups = useMemo(() => groupSessionsByWorkspace(visible?.sessions ?? []), [visible])
+  const selectedGroupKey = groups.find((group) => group.sessions.some((session) => session.id === activeThreadId))?.key
+  const searching = Boolean(visible?.search)
+
+  useEffect(() => {
+    if (!activeThreadId || selectedGroupKey === undefined) return
+    setGroupExpansion((current) => {
+      if (current[selectedGroupKey] !== false) return current
+      return { ...current, [selectedGroupKey]: true }
+    })
+  }, [activeThreadId, selectedGroupKey])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPANSION_KEY, JSON.stringify(groupExpansion))
+    } catch {
+      // Folding still works when browser storage is unavailable.
     }
-    return [
-      { label: '待处理', sessions: attention },
-      { label: '进行中', sessions: active },
-      { label: '已置顶', sessions: pinned },
-      { label: '最近', sessions: recent },
-    ].filter((group) => group.sessions.length > 0)
-  }, [visible])
+  }, [groupExpansion])
+
+  function toggleGroup(key: string, expanded: boolean) {
+    if (searching) {
+      setSearchCollapsed((current) => (expanded ? [...current, key] : current.filter((item) => item !== key)))
+    } else {
+      setGroupExpansion((current) => ({ ...current, [key]: !expanded }))
+    }
+  }
 
   function clearSearch() {
     setQuery('')
     setSearch('')
+    setSearchCollapsed([])
     searchInput.current?.focus()
   }
 
@@ -374,7 +427,7 @@ export default memo(function DesktopAgentSidebar({
         </div>
       )}
 
-      <div className="scroll-y min-h-0 flex-1 space-y-2.5 px-2 py-1" aria-busy={fetching}>
+      <div className="scroll-y min-h-0 flex-1 space-y-1 px-2 py-1" aria-busy={fetching}>
         {(error || providerError) && (
           <div role="alert" className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
             {error || providerError}
@@ -385,27 +438,92 @@ export default memo(function DesktopAgentSidebar({
             加载中…
           </div>
         ) : groups.length > 0 ? (
-          groups.map(({ label, sessions }) => (
-            <section key={label} aria-label={label}>
-              {(label !== '最近' || groups.length > 1) && (
-                <h3 className="px-2 pt-0.5 pb-1 text-[11px] font-medium text-muted-foreground">{label}</h3>
-              )}
-              <ul className="space-y-0.5">
-                {sessions.map((session) => (
-                  <DesktopSessionRow
-                    key={session.id}
-                    session={session}
-                    selected={session.id === activeThreadId}
-                    secondary={visibleThreadIds.includes(session.id)}
-                    canSplit={canSplit}
-                    onSelectSession={onSelectSession}
-                    onSplitSession={onSplitSession}
-                    onActions={openSessionActions}
-                  />
-                ))}
-              </ul>
-            </section>
-          ))
+          groups.map((group, index) => {
+            const selected = group.key === selectedGroupKey
+            const containsOpenSession = group.sessions.some((session) => visibleThreadIds.includes(session.id))
+            const defaultExpanded =
+              selected ||
+              containsOpenSession ||
+              group.attention > 0 ||
+              group.working > 0 ||
+              (selectedGroupKey === undefined && index === 0)
+            const expanded = searching
+              ? !searchCollapsed.includes(group.key)
+              : Object.hasOwn(groupExpansion, group.key)
+                ? groupExpansion[group.key]
+                : defaultExpanded
+            const FolderIcon = expanded ? FolderOpen : Folder
+            return (
+              <section key={group.key} aria-label={group.path || group.name}>
+                <h3>
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    title={group.path || group.name}
+                    onClick={() => toggleGroup(group.key, expanded)}
+                    className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none ${selected ? 'text-foreground' : 'text-muted-foreground'}`}
+                  >
+                    <ChevronRight
+                      className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
+                      strokeWidth={1.7}
+                    />
+                    <FolderIcon className="size-4 shrink-0" strokeWidth={1.6} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold text-foreground/90">{group.name}</span>
+                      {group.parent && (
+                        <span className="block truncate text-[10px] font-normal text-muted-foreground">
+                          {group.parent}
+                        </span>
+                      )}
+                    </span>
+                    {!expanded && containsOpenSession && (
+                      <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
+                    )}
+                    {group.attention > 0 && (
+                      <span
+                        className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-warning"
+                        title={`${group.attention} 个待处理会话`}
+                      >
+                        <span className="size-1.5 rounded-full bg-warning" />
+                        {group.attention}
+                      </span>
+                    )}
+                    {group.working > 0 && (
+                      <span
+                        className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-success"
+                        title={`${group.working} 个运行中会话`}
+                      >
+                        <span className="size-1.5 rounded-full bg-success motion-safe:animate-pulse" />
+                        {group.working}
+                      </span>
+                    )}
+                    <span
+                      className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground"
+                      title={`${group.sessions.length} 个会话`}
+                    >
+                      {group.sessions.length}
+                    </span>
+                  </button>
+                </h3>
+                {expanded && (
+                  <ul className="ml-2.5 space-y-0.5 border-l border-border/70 pl-1.5">
+                    {group.sessions.map((session) => (
+                      <DesktopSessionRow
+                        key={session.id}
+                        session={session}
+                        selected={session.id === activeThreadId}
+                        secondary={visibleThreadIds.includes(session.id)}
+                        canSplit={canSplit}
+                        onSelectSession={onSelectSession}
+                        onSplitSession={onSplitSession}
+                        onActions={openSessionActions}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )
+          })
         ) : (
           <div className="flex flex-col items-center gap-2 py-10 text-center text-xs text-muted-foreground">
             <Bot className="size-5 opacity-60" strokeWidth={1.5} />
@@ -491,6 +609,9 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
   const title = session.title || '未命名会话'
   const status = SESSION_STATUS[session.status]
   const time = relativeTime(session.updatedAt)
+  const providerName = PROVIDER_NAMES[session.provider] ?? session.provider
+  const badge = PROVIDER_BADGES[session.provider] ?? { icon: Bot, color: 'bg-secondary text-muted-foreground' }
+  const ProviderIcon = badge.icon
   return (
     <li
       className={`group relative flex items-center rounded-md transition-colors ${
@@ -506,20 +627,32 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
         aria-current={selected || undefined}
         title={title}
         onClick={() => onSelectSession(session)}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+        className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
       >
-        <span className={`size-1.5 shrink-0 rounded-full ${status.color}`} title={status.label} />
-        <span className="min-w-0">
-          <span className="block truncate text-[12.5px] leading-4 font-medium">{title}</span>
-          <span className="mt-0.5 flex items-center gap-1 text-[11px] leading-3.5 text-muted-foreground">
-            <span className="sr-only">{status.label}，</span>
-            <span className="truncate">{PROVIDER_NAMES[session.provider] ?? session.provider}</span>
-            {time && <span className="shrink-0">· {time}</span>}
+        <span
+          className={`relative flex size-5 shrink-0 items-center justify-center rounded ${badge.color}`}
+          title={`${providerName} · ${status.label}`}
+        >
+          <ProviderIcon className="size-3.5" strokeWidth={1.7} aria-hidden="true" />
+          <span className="sr-only">
+            {providerName} · {status.label}
+          </span>
+          {session.status !== 'idle' && (
+            <span className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card ${status.color}`} />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-[12.5px] leading-4 font-medium break-words">
+            {sidebarSessionTitle(session)}
+          </span>
+          <span className="mt-0.5 flex min-h-5 items-center gap-1.5 pr-12 text-[10px] leading-3.5 text-muted-foreground">
+            {session.pinned && <Pin className="size-3 shrink-0" strokeWidth={1.6} aria-label="已置顶" />}
+            {time && <span className="truncate">{time}</span>}
           </span>
         </span>
       </button>
       <div
-        className={`flex shrink-0 items-center gap-0.5 pr-1 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${selected || secondary ? 'opacity-100' : 'opacity-0'}`}
+        className={`absolute right-1 bottom-1 flex items-center gap-0.5 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${selected || secondary ? 'opacity-100' : 'opacity-0'}`}
       >
         <button
           type="button"
@@ -527,7 +660,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
           aria-label={`分屏打开 ${title}`}
           disabled={!canSplit}
           onClick={() => onSplitSession(session)}
-          className={ROW_ACTION + ' disabled:opacity-30'}
+          className={`${ROW_ACTION} disabled:opacity-30`}
         >
           <Columns2 className="size-3" strokeWidth={1.7} />
         </button>

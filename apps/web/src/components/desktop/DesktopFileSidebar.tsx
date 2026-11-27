@@ -23,7 +23,7 @@ interface SidebarProps {
   canSplit: boolean
   onOpenFile: (path: string, name: string) => void
   onSplitFile: (path: string, name: string) => void
-  onOpenDiff: () => void
+  onOpenDiff: (path: string) => void
 }
 
 interface Directory {
@@ -188,6 +188,7 @@ function WorkspaceFileTree({
   }
 
   function activateRow(entry: FileEntry, split = false) {
+    setFocusedPath(entry.path)
     if (entry.type === 'directory') setDirectoryOpen(entry.path, !expanded.has(entry.path))
     else if (split) {
       if (canSplit) onSplitFile(entry.path, entry.name)
@@ -240,6 +241,9 @@ function WorkspaceFileTree({
   }
 
   const root = directories[rootPath]
+  const focusedRow = rows.find(({ entry }) => entry.path === focusedPath)
+  const diffDirectory =
+    focusedRow?.entry.type === 'directory' ? focusedRow.entry.path : (focusedRow?.parent ?? rootPath)
   const workspaceName =
     rootPath
       .replace(/[\\/]+$/, '')
@@ -253,9 +257,9 @@ function WorkspaceFileTree({
         </span>
         <button
           type="button"
-          onClick={onOpenDiff}
-          title="查看工作区改动"
-          aria-label="查看工作区改动"
+          onClick={() => onOpenDiff(diffDirectory)}
+          title={`查看目录改动 · ${diffDirectory}`}
+          aria-label="查看当前目录改动"
           className={toolbarButton}
         >
           <GitBranch className="size-3.5" strokeWidth={1.5} />
@@ -332,7 +336,21 @@ function WorkspaceFileTree({
                 <span className="min-w-0 truncate" title={entry.name}>
                   {entry.name}
                 </span>
-                {!isDirectory && (
+                {isDirectory ? (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    title={`查看 ${entry.name} 改动`}
+                    aria-label={`查看 ${entry.name} 改动`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onOpenDiff(entry.path)
+                    }}
+                    className="ml-auto flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-raised hover:text-foreground focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    <GitBranch className="size-3" strokeWidth={1.6} />
+                  </button>
+                ) : (
                   <button
                     type="button"
                     tabIndex={-1}

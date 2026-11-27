@@ -373,7 +373,7 @@ export default function Files({
   useEffect(() => {
     if (!visible || editing) return
     if (view.kind === 'list' && !view.path) return
-    if (view.kind === 'diff' && !defaultCwd) return
+    if (view.kind === 'diff' && !view.path && !defaultCwd) return
     if (nativeMedia) {
       lastReload.current = reload
       setLoading(false)
@@ -400,7 +400,7 @@ export default function Files({
           const res = await readFileSnapshot(view.path, force)
           if (!cancelled) setContent(res)
         } else {
-          const res = await api.fileDiff(defaultCwd, view.path)
+          const res = await (view.path ? api.fileDiff(undefined, view.path) : api.fileDiff(defaultCwd))
           if (!cancelled) setDiff(res.diff)
         }
       } catch (err) {
@@ -510,7 +510,8 @@ export default function Files({
     )
   }
 
-  const backDirectory = view.kind === 'list' ? parentPath(view.path) : view.path ? parentPath(view.path) : defaultCwd
+  const backDirectory =
+    view.kind === 'diff' && view.directory ? (view.path ?? defaultCwd) : view.path ? parentPath(view.path) : defaultCwd
   const canGoBack =
     !fixedView && (view.kind !== 'list' || (view.path !== defaultCwd && isPathInside(backDirectory, defaultCwd)))
   const fileTool = 'tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary'
@@ -519,7 +520,9 @@ export default function Files({
       ? view.name
       : view.kind === 'list'
         ? view.path.split(/[\\/]/).filter(Boolean).at(-1) || '文件'
-        : '工作区改动'
+        : view.path
+          ? `改动 · ${shortPath(view.path, 1)}`
+          : '工作区改动'
   const directoryCount = loading ? '' : filtering ? `${visibleEntries.length} 个结果` : `${entries.length} 项`
   const fileDetail =
     view.kind === 'file'
@@ -661,9 +664,8 @@ export default function Files({
                   {view.kind !== 'diff' && (
                     <DropdownMenuItem
                       onSelect={() => {
-                        const path = view.kind === 'file' ? view.path : undefined
-                        if (onOpenDiffTab) onOpenDiffTab(path)
-                        else go({ kind: 'diff', path })
+                        if (onOpenDiffTab) onOpenDiffTab(view.path)
+                        else go({ kind: 'diff', path: view.path, directory: view.kind === 'list' })
                       }}
                       className="min-h-11 rounded-lg"
                     >

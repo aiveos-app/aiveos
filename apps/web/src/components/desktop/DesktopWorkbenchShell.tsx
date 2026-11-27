@@ -666,7 +666,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                     openFileTab({ path, title: name }, { targetPane })
                   }}
                   onSplitFile={(path, name) => openFileTab({ path, title: name }, { split: true })}
-                  onOpenDiff={() => openDiffTab(undefined, { inSecondary: true })}
+                  onOpenDiff={(path) => openDiffTab({ path }, { inSecondary: true })}
                 />
               )}
             </div>

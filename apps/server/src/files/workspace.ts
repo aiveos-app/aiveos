@@ -362,17 +362,37 @@ function git(args: string[], cwd: string): Promise<string> {
   })
 }
 
-/** Working-tree diff, staged and unstaged. */
+/** Working-tree diff for a directory or file, staged and unstaged. */
 export async function gitDiff(roots: string[], root: string, filePath?: string): Promise<string> {
-  const repo = resolveInside(roots, root)
-  const args = ['diff', 'HEAD']
-  if (filePath) args.push('--', resolveInside(roots, filePath, repo))
-  try {
-    return await git(args, repo)
-  } catch {
-    // A repo with no commits yet has no HEAD to diff against.
-    const fallback = ['diff']
-    if (filePath) fallback.push('--', resolveInside(roots, filePath, repo))
-    return git(fallback, repo)
+  const base = resolveInside(roots, root)
+  const target = filePath ? resolveInside(roots, filePath, base) : base
+  // Discover Git from the selected path, including repositories nested inside
+  // a workspace and files that have since been deleted.
+  let cwd = target
+  while (!(await fs.stat(cwd).catch(() => null))?.isDirectory()) {
+    const parent = path.dirname(cwd)
+    if (parent === cwd) throw new WorkspaceError('directory does not exist', 404)
+    cwd = resolveInside(roots, parent)
   }
+
+  let inside: string
+  try {
+    inside = await git(['rev-parse', '--is-inside-work-tree'], cwd)
+  } catch (error) {
+    if (!(error instanceof WorkspaceError) || !error.message.includes('not a git repository')) throw error
+    inside = 'false'
+  }
+  if (inside.trim() !== 'true') throw new WorkspaceError('当前路径不在 Git 工作树中。', 400, 'not_git_repository')
+
+  const scope = path.relative(cwd, target).split(path.sep).join('/') || '.'
+  const args = ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv']
+  try {
+    await git(['rev-parse', '--verify', 'HEAD'], cwd)
+  } catch {
+    // A newly initialized repository has no HEAD, but may have staged changes.
+    const staged = await git([...args, '--cached', '--', scope], cwd)
+    const unstaged = await git([...args, '--', scope], cwd)
+    return staged + unstaged
+  }
+  return git([...args, 'HEAD', '--', scope], cwd)
 }

@@ -31,7 +31,9 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
 
-export type FilePaneView = { kind: 'file'; path: string; name: string } | { kind: 'diff'; path: string | undefined }
+export type FilePaneView =
+  | { kind: 'file'; path: string; name: string }
+  | { kind: 'diff'; path: string | undefined; directory?: boolean }
 
 const toolClass =
   'grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-40'

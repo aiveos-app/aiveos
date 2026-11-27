@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readFileText, resolveDirectory, writeFileText, WorkspaceError } from './workspace.js'
+import { gitDiff, readFileText, resolveDirectory, writeFileText, WorkspaceError } from './workspace.js'
 
 const temporaryDirectories: string[] = []
 
@@ -32,6 +33,47 @@ describe('resolveDirectory', () => {
       status: 404,
     })
     await expect(resolveDirectory([root], path.dirname(root))).rejects.toBeInstanceOf(WorkspaceError)
+  })
+})
+
+describe('gitDiff', () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
+
+  it('finds a nested repository and scopes the diff to the selected directory or file', async () => {
+    const repo = await fixture()
+    const workspace = path.dirname(repo)
+    const src = path.join(repo, 'src')
+    const file = path.join(src, 'a[1].txt')
+    const sibling = path.join(src, 'a1.txt')
+    await fs.writeFile(file, 'original\n')
+    await fs.writeFile(sibling, 'original\n')
+    git(repo, 'init')
+    git(repo, 'add', '.')
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Initial files')
+    await fs.writeFile(file, 'selected change\n')
+    git(repo, 'add', 'src/a[1].txt')
+    await fs.writeFile(sibling, 'sibling change\n')
+    await fs.writeFile(path.join(repo, 'file.txt'), 'outside directory change\n')
+
+    const projectDiff = await gitDiff([workspace], workspace, repo)
+    expect(projectDiff).toContain('+outside directory change')
+    const directoryDiff = await gitDiff([workspace], workspace, src)
+    expect(directoryDiff).toContain('+selected change')
+    expect(directoryDiff).toContain('+sibling change')
+    expect(directoryDiff).not.toContain('outside directory change')
+    const fileDiff = await gitDiff([workspace], workspace, file)
+    expect(fileDiff).toContain('+selected change')
+    expect(fileDiff).not.toContain('sibling change')
+    expect(await gitDiff([src], src)).toBe(directoryDiff)
+    await expect(gitDiff([src], src, path.join(repo, 'file.txt'))).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('reports a directory outside Git and shows staged changes before the first commit', async () => {
+    const repo = await fixture()
+    await expect(gitDiff([repo], repo)).rejects.toMatchObject({ code: 'not_git_repository' })
+    git(repo, 'init')
+    git(repo, 'add', 'file.txt')
+    expect(await gitDiff([repo], repo)).toContain('+content')
   })
 })
 

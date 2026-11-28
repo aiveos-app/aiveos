@@ -43,19 +43,24 @@ function hasReasoningText(item: Extract<AgentItem, { kind: 'reasoning' }>) {
   return [...item.summary, ...item.content].some((part) => part.trim().length > 0)
 }
 
-function completedStep(item: AgentItem, activeReasoning: ReadonlySet<string>) {
-  if (item.kind === 'reasoning') return !activeReasoning.has(item.id) && hasReasoningText(item)
+function completedStep(item: AgentItem, streamingItems: ReadonlySet<string>) {
+  if (item.kind === 'reasoning') return !streamingItems.has(item.id) && hasReasoningText(item)
   return ['command', 'tool', 'mcpTool', 'webSearch', 'fileChange'].includes(item.kind) && stepStatus(item) === 'done'
 }
 
 /** Join adjacent successful steps and completed reasoning within a turn. */
-export function groupProcessSteps(items: AgentItem[], activeReasoning: ReadonlySet<string> = new Set()): AgentItem[][] {
+export function groupProcessSteps(items: AgentItem[], streamingItems: ReadonlySet<string> = new Set()): AgentItem[][] {
   const groups: AgentItem[][] = []
   for (const item of items) {
-    // Older transcripts may contain reasoning placeholders with no visible text.
-    if (item.kind === 'reasoning' && !activeReasoning.has(item.id) && !hasReasoningText(item)) continue
+    // Providers retain empty messages, reasoning placeholders and unknown items
+    // in history even when no card is rendered for them.
+    if (!streamingItems.has(item.id)) {
+      if (item.kind === 'unknown') continue
+      if (item.kind === 'reasoning' && !hasReasoningText(item)) continue
+      if (item.kind === 'message' && item.role === 'assistant' && !item.text.trim() && !item.images?.length) continue
+    }
     const last = groups.at(-1)
-    if (last && completedStep(last[0], activeReasoning) && completedStep(item, activeReasoning)) last.push(item)
+    if (last && completedStep(last[0], streamingItems) && completedStep(item, streamingItems)) last.push(item)
     else groups.push([item])
   }
   return groups

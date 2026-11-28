@@ -60,6 +60,29 @@ describe('automatically folded process steps', () => {
     expect(groupProcessSteps([reasoning('empty', ' ')])).toEqual([])
   })
 
+  it('merges groups across invisible placeholders while preserving visible message boundaries', () => {
+    const placeholder: AgentItem = { kind: 'message', id: 'blank', role: 'assistant', text: ' \n' }
+    const items: AgentItem[] = [
+      ...Array.from({ length: 9 }, (_, i) => reasoning(`before-${i}`)),
+      ...Array.from({ length: 7 }, (_, i) => read(`read-${i}`, `/src/${i}.ts`)),
+      ...Array.from({ length: 5 }, (_, i) => command(`command-${i}`)),
+      { kind: 'unknown', id: 'unknown', type: 'unmapped' },
+      reasoning('middle'),
+      placeholder,
+      ...Array.from({ length: 4 }, (_, i) => reasoning(`after-${i}`)),
+      ...Array.from({ length: 5 }, (_, i) => command(`next-${i}`)),
+      { kind: 'fileChange', id: 'edit', status: 'done', changes: [] },
+    ]
+    const groups = groupProcessSteps(items)
+    expect(groups).toHaveLength(1)
+    expect(processGroupSummary(groups[0])).toBe('思考 14 次 · 已读取 7 个文件 · 已运行 10 条命令 · 1 次文件修改')
+    expect(groupProcessSteps(items, new Set([placeholder.id]))).toHaveLength(3)
+    const message: AgentItem = { ...placeholder, text: 'Here are the results.' }
+    expect(groupProcessSteps([command('1'), message, command('2')])).toHaveLength(3)
+    const user: AgentItem = { ...placeholder, role: 'user', images: ['attachment'] }
+    expect(groupProcessSteps([command('1'), user, command('2')])).toHaveLength(3)
+  })
+
   it('joins successful steps, stops at messages and plans, and keeps errors and active commands separate', () => {
     const items: AgentItem[] = [
       command('1'),

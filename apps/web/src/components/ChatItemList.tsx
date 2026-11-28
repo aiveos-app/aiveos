@@ -14,7 +14,7 @@ import CopyButton from './CopyButton'
 import ItemCard, { Collapsible } from './ItemCard'
 import StreamingBlock from './StreamingBlock'
 
-const NO_REPLIES: string[] = []
+const NO_STREAMS: string[] = []
 
 interface TranscriptAppearance {
   chatStore: ChatStore
@@ -42,26 +42,20 @@ const ChatItemList = memo(function ChatItemList({
 } & TranscriptAppearance) {
   const prefs = useDisplayPrefs((state) => state.prefs)
   const canHaveRetries = useMemo(() => items.some((item) => item.kind === 'error'), [items])
-  // Grouping only needs to know whether a retry already produced a reply.
-  // Once that answer exists, additional tokens affect its row alone.
-  const replies = useStore(
+  // Grouping changes when a stream first has visible content or completes.
+  // Additional tokens affect its row alone.
+  const streamingItems = useStore(
     chatStore,
     useShallow((state) =>
-      canHaveRetries ? Object.keys(state.streams).filter((id) => state.streams[id].text.trim()) : NO_REPLIES,
-    ),
-  )
-  const activeReasoning = useStore(
-    chatStore,
-    useShallow((state) =>
-      prefs.autoCollapse
-        ? Object.keys(state.streams).filter((id) => state.streams[id].channel === 'reasoning')
-        : NO_REPLIES,
+      canHaveRetries || prefs.autoCollapse
+        ? Object.keys(state.streams).filter((id) => state.streams[id].text.trim())
+        : NO_STREAMS,
     ),
   )
 
   const visibleGroups = useMemo(() => {
     const groups: { turnId: string; items: AgentItem[] }[] = []
-    const hasStreamedReply = new Set(replies)
+    const hasStreamedReply = new Set(streamingItems)
     const { turnIdOfItem } = chatStore.getState()
     const displayItems = canHaveRetries ? collapseUnansweredRetries(items, (id) => hasStreamedReply.has(id)) : items
     for (const item of displayItems) {
@@ -76,10 +70,10 @@ const ChatItemList = memo(function ChatItemList({
     return groups
       .map((group) => ({ group, visible: group.items.filter((item) => !isItemHidden(item.kind, prefs)) }))
       .filter((entry) => entry.visible.length > 0)
-  }, [items, chatStore, canHaveRetries, replies, prefs])
+  }, [items, chatStore, canHaveRetries, streamingItems, prefs])
 
   const rendered = useMemo(() => {
-    const activeReasoningIds = new Set(activeReasoning)
+    const streamingIds = new Set(streamingItems)
     return visibleGroups.map(({ group, visible }, index) => {
       // The last turn is still being written while `running`: offering export
       // or copy there would capture a partial answer, so the actions appear
@@ -88,7 +82,7 @@ const ChatItemList = memo(function ChatItemList({
       return (
         <div key={group.items[0]?.id ?? group.turnId}>
           <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
-            {(prefs.autoCollapse ? groupProcessSteps(visible, activeReasoningIds) : visible.map((item) => [item])).map(
+            {(prefs.autoCollapse ? groupProcessSteps(visible, streamingIds) : visible.map((item) => [item])).map(
               (steps) => {
                 const cards = steps.map((item) => (
                   <TranscriptItem
@@ -140,7 +134,7 @@ const ChatItemList = memo(function ChatItemList({
     onDownloadTurn,
     desktop,
     prefs.autoCollapse,
-    activeReasoning,
+    streamingItems,
   ])
 
   return <div className={desktop ? 'space-y-6 pb-3' : 'space-y-4 pb-4'}>{rendered}</div>

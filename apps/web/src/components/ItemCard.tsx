@@ -56,11 +56,11 @@ export function Collapsible({
   children?: React.ReactNode
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  const [autoOpen, setAutoOpen] = useState(false)
   const failed = status === 'failed'
-  const [foldOverride, setFoldOverride] = useState<{ failed: boolean; open: boolean } | null>(null)
   const hasDetails = Boolean(children)
   const Header = hasDetails ? 'button' : 'div'
-  const expanded = hasDetails && (autoCollapse ? (foldOverride?.failed === failed ? foldOverride.open : failed) : open)
+  const expanded = hasDetails && (autoCollapse ? autoOpen : open)
   const stacked = !desktop || monospace || meta !== undefined
   if (autoCollapse) {
     const summaryMeta =
@@ -72,7 +72,7 @@ export function Collapsible({
         <Header
           type={hasDetails ? 'button' : undefined}
           aria-expanded={hasDetails ? expanded : undefined}
-          onClick={hasDetails ? () => setFoldOverride({ failed, open: !expanded }) : undefined}
+          onClick={hasDetails ? () => setAutoOpen((value) => !value) : undefined}
           className={`flex min-h-8 w-full min-w-0 items-center gap-2 px-2.5 py-1 text-left ${hasDetails ? 'hover:bg-secondary/60' : ''}`}
         >
           {status && <StatusDot status={status} />}
@@ -509,6 +509,13 @@ const ItemCard = memo(function ItemCard({
       )
 
     case 'error':
+      if (autoCollapse) {
+        return (
+          <Collapsible title="执行出错" status="failed" desktop={desktop} autoCollapse>
+            <Pre text={item.message} />
+          </Collapsible>
+        )
+      }
       return (
         <div
           role="alert"

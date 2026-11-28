@@ -33,6 +33,32 @@ it('shows a final error as an accessible alert and escapes upstream HTML', () =>
   expect(html).not.toContain('<script>')
 })
 
+it('folds both failed commands and final errors in automatic mode', () => {
+  const command = renderToStaticMarkup(
+    <ItemCard
+      item={{
+        kind: 'command',
+        id: 'command',
+        command: 'npm test',
+        status: 'failed',
+        output: 'Test details',
+        exitCode: 1,
+      }}
+      autoCollapse
+    />,
+  )
+  expect(command).toContain('aria-expanded="false"')
+  expect(command).toContain('Exit 1')
+  expect(command).not.toContain('Test details')
+
+  const error = renderToStaticMarkup(
+    <ItemCard item={{ kind: 'error', id: 'failure', message: 'Detailed error message' }} autoCollapse />,
+  )
+  expect(error).toContain('aria-expanded="false"')
+  expect(error).toContain('执行出错')
+  expect(error).not.toContain('Detailed error message')
+})
+
 it('keeps historical retries visible after a turn has finished', () => {
   const html = renderToStaticMarkup(
     <ItemCard

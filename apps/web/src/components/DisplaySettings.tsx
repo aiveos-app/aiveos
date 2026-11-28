@@ -56,7 +56,7 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
               ))}
             </div>
             <p className="pb-2 text-[12px] text-muted-foreground">
-              {prefs.autoCollapse ? '成功步骤自动折叠，异常步骤自动展开。' : '勾选要隐藏的内容。'} 设置全局生效。
+              {prefs.autoCollapse ? '过程步骤自动折叠，异常步骤高亮提示。' : '勾选要隐藏的内容。'} 设置全局生效。
             </p>
             <div className="divide-y divide-border">
               {DISPLAY_OPTIONS.map((option) => {

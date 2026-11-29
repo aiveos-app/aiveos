@@ -10,6 +10,7 @@ import type { AgentItem } from '@aiveos/protocol'
 
 export interface DisplayPrefs {
   autoCollapse: boolean
+  foldFailedCommands: boolean
   hideReasoning: boolean
   hideCommand: boolean
   hideTool: boolean
@@ -22,6 +23,7 @@ export interface DisplayPrefs {
 
 export const ALL_PREFS: DisplayPrefs = {
   autoCollapse: false,
+  foldFailedCommands: true,
   hideReasoning: false,
   hideCommand: false,
   hideTool: false,
@@ -34,6 +36,7 @@ export const ALL_PREFS: DisplayPrefs = {
 
 export const COMPACT_PREFS: DisplayPrefs = {
   autoCollapse: false,
+  foldFailedCommands: true,
   hideReasoning: true,
   hideCommand: true,
   hideTool: true,
@@ -47,7 +50,7 @@ export const COMPACT_PREFS: DisplayPrefs = {
 export const DEFAULT_PREFS: DisplayPrefs = { ...ALL_PREFS, autoCollapse: true }
 
 export interface DisplayOption {
-  key: Exclude<keyof DisplayPrefs, 'autoCollapse'>
+  key: Exclude<keyof DisplayPrefs, 'autoCollapse' | 'foldFailedCommands'>
   label: string
 }
 
@@ -71,6 +74,7 @@ function load(): DisplayPrefs {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Record<string, unknown> | null
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_PREFS }
     const prefs = { ...DEFAULT_PREFS }
+    if (typeof raw.foldFailedCommands === 'boolean') prefs.foldFailedCommands = raw.foldFailedCommands
     for (const { key } of DISPLAY_OPTIONS) {
       if (typeof raw[key] === 'boolean') prefs[key] = raw[key] as boolean
     }
@@ -95,7 +99,7 @@ function persist(prefs: DisplayPrefs): void {
 
 interface DisplayState {
   prefs: DisplayPrefs
-  toggle: (key: DisplayOption['key']) => void
+  toggle: (key: DisplayOption['key'] | 'foldFailedCommands') => void
   reset: () => void
   compact: () => void
   autoFold: () => void
@@ -109,16 +113,19 @@ export const useDisplayPrefs = create<DisplayState>((set, get) => ({
     set({ prefs })
   },
   reset: () => {
-    persist(ALL_PREFS)
-    set({ prefs: { ...ALL_PREFS } })
+    const prefs = { ...ALL_PREFS, foldFailedCommands: get().prefs.foldFailedCommands }
+    persist(prefs)
+    set({ prefs })
   },
   compact: () => {
-    persist(COMPACT_PREFS)
-    set({ prefs: { ...COMPACT_PREFS } })
+    const prefs = { ...COMPACT_PREFS, foldFailedCommands: get().prefs.foldFailedCommands }
+    persist(prefs)
+    set({ prefs })
   },
   autoFold: () => {
-    persist(DEFAULT_PREFS)
-    set({ prefs: { ...DEFAULT_PREFS } })
+    const prefs = { ...DEFAULT_PREFS, foldFailedCommands: get().prefs.foldFailedCommands }
+    persist(prefs)
+    set({ prefs })
   },
 }))
 

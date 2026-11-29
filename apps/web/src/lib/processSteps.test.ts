@@ -44,20 +44,51 @@ describe('automatically folded process steps', () => {
     expect(processGroupSummary(groups[0])).toBe('思考 3 次 · 已读取 1 个文件 · 已运行 2 条命令 · 1 次文件修改')
   })
 
-  it('keeps streaming reasoning and failed commands independently visible until they finish', () => {
+  it('keeps streaming reasoning and, when requested, failed commands independently visible', () => {
     const items = [command('first'), reasoning('live'), command('failed', 1), reasoning('last'), command('second')]
-    expect(groupProcessSteps(items, new Set(['live'])).map((group) => group.map((item) => item.id))).toEqual([
+    expect(groupProcessSteps(items, new Set(['live']), false).map((group) => group.map((item) => item.id))).toEqual([
       ['first'],
       ['live'],
       ['failed'],
       ['last', 'second'],
     ])
-    expect(groupProcessSteps(items).map((group) => group.map((item) => item.id))).toEqual([
+    expect(groupProcessSteps(items, new Set(), false).map((group) => group.map((item) => item.id))).toEqual([
       ['first', 'live'],
       ['failed'],
       ['last', 'second'],
     ])
     expect(groupProcessSteps([reasoning('empty', ' ')])).toEqual([])
+  })
+
+  it('folds completed failed commands with successful steps by default, without merging active or failed tool calls', () => {
+    const failedRead: AgentItem = { ...command('failed-read', 1), actions: [{ type: 'read', path: '/src/a.ts' }] }
+    const items: AgentItem[] = [
+      command('first'),
+      reasoning('thought'),
+      failedRead,
+      { ...command('failed', 2), status: 'failed' },
+      command('second'),
+      { ...command('running'), status: 'running' },
+      { ...read('failed-tool', '/src/b.ts'), status: 'failed' },
+      command('last'),
+    ]
+    const groups = groupProcessSteps(items)
+    expect(groups.map((group) => group.map((item) => item.id))).toEqual([
+      ['first', 'thought', 'failed-read', 'failed', 'second'],
+      ['running'],
+      ['failed-tool'],
+      ['last'],
+    ])
+    expect(processGroupSummary(groups[0])).toBe('思考 1 次 · 已运行 4 条命令')
+    expect(groupProcessSteps(items, new Set(), false).map((group) => group.map((item) => item.id))).toEqual([
+      ['first', 'thought'],
+      ['failed-read'],
+      ['failed'],
+      ['second'],
+      ['running'],
+      ['failed-tool'],
+      ['last'],
+    ])
   })
 
   it('merges groups across invisible placeholders while preserving visible message boundaries', () => {
@@ -95,7 +126,7 @@ describe('automatically folded process steps', () => {
       { ...command('6'), status: 'running' },
       { kind: 'plan', id: 'plan', text: '- [ ] verify' },
     ]
-    const groups = groupProcessSteps(items)
+    const groups = groupProcessSteps(items, new Set(), false)
     expect(groups.map((group) => group.map((item) => item.id))).toEqual([
       ['1', '2', 'skill'],
       ['message'],

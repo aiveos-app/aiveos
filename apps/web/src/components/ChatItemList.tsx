@@ -8,7 +8,7 @@ import { formatClock } from '../lib/format'
 import { conversationText } from '../lib/exportMarkdown'
 import { isItemHidden, useDisplayPrefs } from '../lib/displayPrefs'
 import { collapseUnansweredRetries } from '../lib/retry'
-import { groupProcessSteps, processGroupSummary } from '../lib/processSteps'
+import { groupProcessSteps, processGroupSummary, stepStatus } from '../lib/processSteps'
 import type { FileRef } from '../lib/fileLink'
 import CopyButton from './CopyButton'
 import ItemCard, { Collapsible } from './ItemCard'
@@ -82,33 +82,38 @@ const ChatItemList = memo(function ChatItemList({
       return (
         <div key={group.items[0]?.id ?? group.turnId}>
           <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
-            {(prefs.autoCollapse ? groupProcessSteps(visible, streamingIds) : visible.map((item) => [item])).map(
-              (steps) => {
-                const cards = steps.map((item) => (
-                  <TranscriptItem
-                    key={item.id}
-                    item={item}
-                    chatStore={chatStore}
-                    cwd={cwd}
-                    onOpenFile={onOpenFile}
-                    desktop={desktop}
-                    autoCollapse={prefs.autoCollapse}
-                  />
-                ))
-                if (steps.length === 1) return cards[0]
-                return (
-                  <Collapsible
-                    key={steps[0].id}
-                    title={processGroupSummary(steps)}
-                    status="done"
-                    desktop={desktop}
-                    autoCollapse
-                  >
-                    <div className="space-y-1 p-2">{cards}</div>
-                  </Collapsible>
-                )
-              },
-            )}
+            {(prefs.autoCollapse
+              ? groupProcessSteps(visible, streamingIds, prefs.foldFailedCommands)
+              : visible.map((item) => [item])
+            ).map((steps) => {
+              const cards = steps.map((item) => (
+                <TranscriptItem
+                  key={item.id}
+                  item={item}
+                  chatStore={chatStore}
+                  cwd={cwd}
+                  onOpenFile={onOpenFile}
+                  desktop={desktop}
+                  autoCollapse={prefs.autoCollapse}
+                />
+              ))
+              if (steps.length === 1) return cards[0]
+              const failedCommands = steps.filter(
+                (item) => item.kind === 'command' && stepStatus(item) === 'failed',
+              ).length
+              return (
+                <Collapsible
+                  key={steps[0].id}
+                  title={processGroupSummary(steps)}
+                  status={failedCommands ? 'failed' : 'done'}
+                  meta={failedCommands ? `${failedCommands} 条命令失败` : undefined}
+                  desktop={desktop}
+                  autoCollapse
+                >
+                  <div className="space-y-1 p-2">{cards}</div>
+                </Collapsible>
+              )
+            })}
           </div>
           {group.turnId && !inProgress && (
             // After the turn's last card, not above it: the export belongs to
@@ -134,6 +139,7 @@ const ChatItemList = memo(function ChatItemList({
     onDownloadTurn,
     desktop,
     prefs.autoCollapse,
+    prefs.foldFailedCommands,
     streamingItems,
   ])
 

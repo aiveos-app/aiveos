@@ -43,13 +43,18 @@ function hasReasoningText(item: Extract<AgentItem, { kind: 'reasoning' }>) {
   return [...item.summary, ...item.content].some((part) => part.trim().length > 0)
 }
 
-function completedStep(item: AgentItem, streamingItems: ReadonlySet<string>) {
+function completedStep(item: AgentItem, streamingItems: ReadonlySet<string>, foldFailedCommands: boolean) {
   if (item.kind === 'reasoning') return !streamingItems.has(item.id) && hasReasoningText(item)
+  if (item.kind === 'command' && foldFailedCommands && stepStatus(item) === 'failed') return true
   return ['command', 'tool', 'mcpTool', 'webSearch', 'fileChange'].includes(item.kind) && stepStatus(item) === 'done'
 }
 
-/** Join adjacent successful steps and completed reasoning within a turn. */
-export function groupProcessSteps(items: AgentItem[], streamingItems: ReadonlySet<string> = new Set()): AgentItem[][] {
+/** Join adjacent completed process steps within a turn. */
+export function groupProcessSteps(
+  items: AgentItem[],
+  streamingItems: ReadonlySet<string> = new Set(),
+  foldFailedCommands = true,
+): AgentItem[][] {
   const groups: AgentItem[][] = []
   for (const item of items) {
     // Providers retain empty messages, reasoning placeholders and unknown items
@@ -60,7 +65,12 @@ export function groupProcessSteps(items: AgentItem[], streamingItems: ReadonlySe
       if (item.kind === 'message' && item.role === 'assistant' && !item.text.trim() && !item.images?.length) continue
     }
     const last = groups.at(-1)
-    if (last && completedStep(last[0], streamingItems) && completedStep(item, streamingItems)) last.push(item)
+    if (
+      last &&
+      completedStep(last[0], streamingItems, foldFailedCommands) &&
+      completedStep(item, streamingItems, foldFailedCommands)
+    )
+      last.push(item)
     else groups.push([item])
   }
   return groups
@@ -95,6 +105,7 @@ export function processGroupSummary(items: AgentItem[]) {
   let changes = 0
   for (const item of items) {
     if (item.kind === 'reasoning') thoughts++
+    else if (item.kind === 'command' && stepStatus(item) === 'failed') commands++
     else if (
       (item.kind === 'tool' && isReadTool(item)) ||
       (item.kind === 'command' && commandStepKind(item) === 'read')

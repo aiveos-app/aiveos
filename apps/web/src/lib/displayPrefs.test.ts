@@ -12,6 +12,7 @@ import {
 describe('display preferences', () => {
   it('starts with auto-collapse and everything visible', () => {
     expect(DEFAULT_PREFS.autoCollapse).toBe(true)
+    expect(DEFAULT_PREFS.foldFailedCommands).toBe(true)
     expect(DISPLAY_OPTIONS.every(({ key }) => !DEFAULT_PREFS[key])).toBe(true)
   })
 
@@ -24,6 +25,7 @@ describe('display preferences', () => {
       stored = JSON.stringify({ hideReasoning: false, hideCommand: false })
       vi.resetModules()
       expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs.autoCollapse).toBe(true)
+      expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs.foldFailedCommands).toBe(true)
       stored = JSON.stringify({ hidePlan: true })
       vi.resetModules()
       expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs).toMatchObject({
@@ -33,6 +35,12 @@ describe('display preferences', () => {
       stored = JSON.stringify(ALL_PREFS)
       vi.resetModules()
       expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs).toEqual(ALL_PREFS)
+      stored = JSON.stringify({ autoCollapse: true, foldFailedCommands: false })
+      vi.resetModules()
+      expect((await import('./displayPrefs')).useDisplayPrefs.getState().prefs).toMatchObject({
+        autoCollapse: true,
+        foldFailedCommands: false,
+      })
     } finally {
       vi.unstubAllGlobals()
     }
@@ -59,6 +67,7 @@ describe('display preferences', () => {
   it('never hides the conversation, errors, retries or images', () => {
     const all: DisplayPrefs = {
       autoCollapse: false,
+      foldFailedCommands: true,
       hideReasoning: true,
       hideCommand: true,
       hideTool: true,
@@ -94,6 +103,14 @@ describe('display preferences', () => {
       useDisplayPrefs.getState().reset()
       expect(useDisplayPrefs.getState().prefs).toEqual(ALL_PREFS)
       expect(setItem).toHaveBeenLastCalledWith('aiveos.displayPrefs', JSON.stringify(ALL_PREFS))
+      useDisplayPrefs.getState().toggle('foldFailedCommands')
+      useDisplayPrefs.getState().compact()
+      useDisplayPrefs.getState().autoFold()
+      expect(useDisplayPrefs.getState().prefs).toEqual({ ...DEFAULT_PREFS, foldFailedCommands: false })
+      expect(setItem).toHaveBeenLastCalledWith(
+        'aiveos.displayPrefs',
+        JSON.stringify({ ...DEFAULT_PREFS, foldFailedCommands: false }),
+      )
     } finally {
       useDisplayPrefs.setState({ prefs: { ...DEFAULT_PREFS } })
       vi.unstubAllGlobals()

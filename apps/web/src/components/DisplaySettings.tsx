@@ -7,8 +7,8 @@ import { COMPACT_PREFS, DISPLAY_OPTIONS, useDisplayPrefs } from '../lib/displayP
 /**
  * Global transcript visibility switches, reached from the chat header.
  *
- * Checked means hidden. Everything starts unchecked, and the choice lives in
- * localStorage without a runner suffix, so it survives switching runners.
+ * The choices live in localStorage without a runner suffix, so they survive
+ * switching runners.
  */
 export default function DisplaySettings({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -19,6 +19,9 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
   const autoFold = useDisplayPrefs((state) => state.autoFold)
   const isCompact = !prefs.autoCollapse && DISPLAY_OPTIONS.every(({ key }) => prefs[key] === COMPACT_PREFS[key])
   const isAll = !prefs.autoCollapse && DISPLAY_OPTIONS.every(({ key }) => !prefs[key])
+  const options = prefs.autoCollapse
+    ? [{ key: 'foldFailedCommands' as const, label: '折叠执行出错的命令' }, ...DISPLAY_OPTIONS]
+    : DISPLAY_OPTIONS
   const presets = [
     { label: '全部', selected: isAll, apply: reset },
     { label: '自动折叠', selected: prefs.autoCollapse, apply: autoFold },
@@ -59,7 +62,7 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
               {prefs.autoCollapse ? '过程步骤自动折叠，异常步骤高亮提示。' : '勾选要隐藏的内容。'} 设置全局生效。
             </p>
             <div className="divide-y divide-border">
-              {DISPLAY_OPTIONS.map((option) => {
+              {options.map((option) => {
                 const checked = prefs[option.key]
                 return (
                   <button

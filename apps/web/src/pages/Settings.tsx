@@ -754,6 +754,7 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
   const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
   const [starting, setStarting] = useState(false)
   const inRunner = Boolean(runnerId)
+  const currentLabel = inRunner ? (current?.sharedInstall ? '本机执行机' : runnerName || '当前执行机') : 'Hub'
   const running = jobRunning(current?.job) || jobRunning(hub?.job)
 
   useEffect(() => {
@@ -787,11 +788,18 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
   return (
     <>
       <Section section="updates">
-        {!current && <div className="px-4 py-3 text-sm text-muted-foreground">{currentError ?? '加载中…'}</div>}
+        {!current &&
+          (currentError ? (
+            <InfoRow label={currentLabel} value={<span className="text-destructive">无法检查更新</span>}>
+              <Detail label="错误信息">{currentError}</Detail>
+            </InfoRow>
+          ) : (
+            <div className="px-4 py-3 text-sm text-muted-foreground">加载中…</div>
+          ))}
         {current && (
           <UpdateRow
             status={current}
-            label={inRunner ? (current.sharedInstall ? '本机执行机' : runnerName || '当前执行机') : 'Hub'}
+            label={currentLabel}
             error={currentError}
             loading={loading}
             onCheck={() => void load({ force: true })}
@@ -866,6 +874,10 @@ function UpdateRow({
   const currentVersion = `${status.current.serverVersion} / ${status.current.webVersion ?? '—'}${status.current.commit ? ` · ${status.current.commit.slice(0, 12)}` : ''}`
   const latest = status.latest ? releaseLabel(status.latest) : null
   const selection = releaseSelection(status.latest)
+  const errors = new Set<string>()
+  if (status.feedError && status.feedError !== 'update_not_configured') errors.add(errorLabel(status.feedError))
+  if (error) errors.add(error)
+  if (failed && job?.error) errors.add(errorLabel(job.error))
 
   let line: string
   if (status.sharedInstall) line = '跟随 Hub 更新'
@@ -874,6 +886,7 @@ function UpdateRow({
   else if (failed) line = job?.status === 'rolled_back' ? '已回滚' : '升级失败'
   else if (status.feedError === 'update_not_configured') line = '未配置更新源'
   else if (status.feedError) line = '无法检查更新'
+  else if (error) line = '更新操作失败'
   else if (status.updateAvailable && latest) line = '可更新'
   else line = '已是最新'
 
@@ -882,7 +895,9 @@ function UpdateRow({
       <InfoRow
         label={label}
         value={
-          <span className={failed ? 'text-destructive' : status.updateAvailable ? 'text-primary' : ''}>{line}</span>
+          <span className={failed || errors.size ? 'text-destructive' : status.updateAvailable ? 'text-primary' : ''}>
+            {line}
+          </span>
         }
         action={
           status.supported &&
@@ -942,6 +957,24 @@ function UpdateRow({
         <Detail label="更新状态">{line}</Detail>
         {latest && <Detail label="可用版本">{latest}</Detail>}
         {status.feedError === 'update_not_configured' && <p>请在执行机配置更新源。</p>}
+        {errors.size > 0 && (
+          <Detail label="错误信息">
+            <ul className="space-y-1 text-xs text-destructive">
+              {[...errors].map((message) => (
+                <li key={message} className="whitespace-pre-wrap">
+                  {message}
+                </li>
+              ))}
+            </ul>
+          </Detail>
+        )}
+        {status.logTail && (failed || running) && (
+          <Detail label="升级日志">
+            <pre className="max-h-40 overflow-auto rounded-lg bg-secondary px-3 py-2 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {status.logTail}
+            </pre>
+          </Detail>
+        )}
         {!status.supported && !status.sharedInstall && status.manualCommand && (
           <div className="flex items-start gap-2 rounded-xl bg-secondary p-3">
             <code className="min-w-0 flex-1 break-all text-xs">{status.manualCommand}</code>
@@ -949,20 +982,6 @@ function UpdateRow({
           </div>
         )}
       </InfoRow>
-      {status.feedError && status.feedError !== 'update_not_configured' && (
-        <p className="px-4 pb-3 text-xs text-destructive">{errorLabel(status.feedError)}</p>
-      )}
-      {error && <p className="px-4 pb-3 text-xs text-destructive">{error}</p>}
-      {failed && job?.error && <p className="px-4 pb-3 text-xs text-destructive">{errorLabel(job.error)}</p>}
-
-      {status.logTail && (failed || running) && (
-        <details className="mt-0.5">
-          <summary className="cursor-pointer text-[11px] text-muted-foreground">详情</summary>
-          <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all text-[10px] text-muted-foreground">
-            {status.logTail}
-          </pre>
-        </details>
-      )}
     </div>
   )
 }

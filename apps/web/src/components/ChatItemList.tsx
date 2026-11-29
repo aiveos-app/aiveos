@@ -105,7 +105,7 @@ const ChatItemList = memo(function ChatItemList({
                 <Collapsible
                   key={steps[0].id}
                   title={processGroupSummary(steps)}
-                  status={failedCommands ? 'failed' : 'done'}
+                  status="done"
                   meta={failedCommands ? `${failedCommands} 条命令失败` : undefined}
                   desktop={desktop}
                   autoCollapse

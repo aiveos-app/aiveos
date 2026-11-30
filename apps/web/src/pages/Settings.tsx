@@ -41,14 +41,15 @@ import {
 } from '../lib/system'
 import CopyButton from '../components/CopyButton'
 import { Hint } from '../components/ui/tooltip'
-import { api } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
 import { agentStatus } from '../lib/agentStatus'
-import { runnerId, runnerSwitchUrl } from '../lib/runner'
+import { runnerId as routeRunnerId, runnerSwitchUrl } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
 import { clearRunnerSnapshot, getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
 import { clearProviderSnapshot, readProviderSnapshot } from '../lib/providerSnapshot'
 import { runnerAdminError, runnerConnectionToken, runnerEnvBlock } from '../lib/runnerAdmin'
 import { WEB_BUILD, buildLabel, builtAtLabel, halvesDiverge, serverRestartPending, uptimeLabel } from '../lib/build'
-import { socket, type ConnectionState } from '../lib/ws'
+import { useRunnerSocket, type ConnectionState } from '../lib/ws'
 import { useWorkbenchStore } from '../lib/workbench'
 import { useWorkspaceStore } from '../lib/workspace'
 import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
@@ -118,7 +119,19 @@ function MobileSettingsLayout({ children }: { children: React.ReactNode; hub: bo
   )
 }
 
-export default function Settings({ onLogout, embedded = false }: { onLogout: () => void; embedded?: boolean }) {
+interface SettingsProps {
+  onLogout: () => void
+  embedded?: boolean
+}
+
+export default function Settings(props: SettingsProps) {
+  const runnerId = useRunnerId()
+  return <RunnerSettings key={runnerId} {...props} runnerId={runnerId} />
+}
+
+function RunnerSettings({ onLogout, embedded = false, runnerId }: SettingsProps & { runnerId: string }) {
+  const api = useRunnerApi()
+  const socket = useRunnerSocket()
   const [section, setSection] = useState<SettingsSectionId>('agents')
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
@@ -150,7 +163,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
 
   useEffect(() => {
     if (showingSystem) return socket.onState(setConn)
-  }, [showingSystem])
+  }, [showingSystem, socket])
 
   useEffect(() => {
     if (!showingSystem) return
@@ -167,7 +180,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
     return () => {
       cancelled = true
     }
-  }, [showingSystem])
+  }, [showingSystem, api])
 
   const reloadRunners = useCallback(async () => {
     clearRunnerSnapshot()
@@ -189,7 +202,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
     return () => {
       active = false
     }
-  }, [])
+  }, [api])
 
   useEffect(() => {
     if (!hub || (!showingRunners && !showingUpdates)) return
@@ -269,7 +282,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
       await reloadRunners().catch(() => undefined)
       closeRunnerSheet()
       // The deleted runner's page has nowhere to go; leave the dead /r/<id> scope.
-      if (runner.id === runnerId && defaultRunner) window.location.assign(runnerSwitchUrl(defaultRunner))
+      if (runner.id === routeRunnerId && defaultRunner) window.location.assign(runnerSwitchUrl(defaultRunner))
     } catch (error) {
       setRunnerSheetError(runnerAdminError(error))
     } finally {
@@ -750,6 +763,7 @@ const UPDATE_REASONS: Record<string, string> = {
 }
 
 function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerName?: string }) {
+  const runnerId = useRunnerId()
   const { current, hub, loading, currentError, hubError, load, start } = useSystemStore()
   const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
   const [starting, setStarting] = useState(false)
@@ -992,6 +1006,8 @@ function UpdateRow({
  * polls while `updating` is true instead of holding a request open.
  */
 function AgentsSection() {
+  const api = useRunnerApi()
+  const runnerId = useRunnerId()
   const [providers, setProviders] = useState<ProviderStatus[]>([])
   const [agents, setAgents] = useState<AgentRuntimeStatus[]>([])
   const [latest, setLatest] = useState<Record<string, string | null | undefined>>({})
@@ -1000,10 +1016,10 @@ function AgentsSection() {
   const [checking, setChecking] = useState<AgentRuntimeId | null>(null)
 
   const loadProviders = useCallback(() => {
-    void readProviderSnapshot(true)
+    void readProviderSnapshot(true, runnerId)
       .then((result) => setProviders(result.data))
       .catch(() => undefined)
-  }, [])
+  }, [runnerId])
 
   const load = useCallback(
     async (refreshingUpdate = false) => {
@@ -1012,14 +1028,14 @@ function AgentsSection() {
         setAgents(data)
         setError(null)
         if (refreshingUpdate && !data.some((agent) => agent.updating)) {
-          clearProviderSnapshot()
+          clearProviderSnapshot(runnerId)
           loadProviders()
         }
       } catch (err) {
         setError((err as Error).message)
       }
     },
-    [loadProviders],
+    [api, loadProviders, runnerId],
   )
 
   useEffect(() => {
@@ -1052,7 +1068,7 @@ function AgentsSection() {
     try {
       const { data } = await api.updateAgent(id)
       setAgents(data)
-      clearProviderSnapshot()
+      clearProviderSnapshot(runnerId)
       if (!data.some((agent) => agent.updating)) loadProviders()
       setLatest((prev) => {
         const next = { ...prev }

@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { Download, Info, Loader2 } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import type { ProviderId } from '@aiveos/protocol'
-import { api } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
 import { currentProvider } from '../lib/currentProvider'
-import { runnerId } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
 import { getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
 
 export default function SessionInfo({
@@ -18,6 +18,8 @@ export default function SessionInfo({
   downloading: boolean
   compact?: boolean
 }) {
+  const api = useRunnerApi()
+  const runnerId = useRunnerId()
   const [open, setOpen] = useState(false)
   const [supplier, setSupplier] = useState<ReturnType<typeof currentProvider>>(null)
   const [loadingProvider, setLoadingProvider] = useState(false)
@@ -43,7 +45,7 @@ export default function SessionInfo({
     return () => {
       active = false
     }
-  }, [open, provider])
+  }, [api, open, provider])
   const [runnerName, setRunnerName] = useState(
     () => getRunnerSnapshot()?.data.find((item) => item.id === runnerId)?.name ?? (runnerId || '本机'),
   )
@@ -59,7 +61,7 @@ export default function SessionInfo({
     return () => {
       active = false
     }
-  }, [])
+  }, [runnerId])
   const agent =
     provider === 'claude'
       ? 'Claude Code'

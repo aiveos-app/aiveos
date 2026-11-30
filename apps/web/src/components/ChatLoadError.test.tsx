@@ -35,7 +35,7 @@ it('keeps desktop lock guidance and does not offer copying for unrelated failure
 it('shows history-only guidance and a labeled copy action instead of an input', () => {
   const html = renderToStaticMarkup(
     <Composer
-      onSend={noop}
+      onSend={async () => true}
       onStop={noop}
       running={false}
       models={[]}

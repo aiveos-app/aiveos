@@ -1,6 +1,6 @@
 import { Activity, AlertTriangle, Clock3, GitBranch, X } from 'lucide-react'
-import type { SessionSummary } from '@aiveos/protocol'
-import { useApprovalStore } from '../../lib/approvals'
+import type { WorkbenchApproval, WorkbenchSession } from '../../lib/workbenchRunners'
+import { useRunnerId } from '../../lib/runnerScope'
 import { useMountedChat } from '../../lib/store'
 import { useWorkbenchStore } from '../../lib/workbench'
 import { sidebarSessionTitle } from '../../lib/desktopSessions'
@@ -10,24 +10,30 @@ import ProviderIcon from '../ProviderIcon'
 
 export default function InspectorPane({
   sessions,
+  approvals,
+  runnerName,
+  diffRunnerId,
   loading,
   error,
   threadId,
   onSelectSession,
   onSelectSessionId,
 }: {
-  sessions: SessionSummary[]
+  sessions: WorkbenchSession[]
+  approvals: WorkbenchApproval[]
+  runnerName: (id?: string) => string | undefined
+  diffRunnerId?: string
   loading: boolean
   error: boolean
   threadId?: string
-  onSelectSession: (session: SessionSummary) => void
-  onSelectSessionId: (id: string) => void
+  onSelectSession: (session: WorkbenchSession) => void
+  onSelectSessionId: (id: string, runnerId?: string) => void
 }) {
   const inspectorOpen = useWorkbenchStore((s) => s.inspectorOpen)
   const setInspectorOpen = useWorkbenchStore((s) => s.setInspectorOpen)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
 
-  const approvals = useApprovalStore((s) => s.pending)
+  const scope = useRunnerId()
   const diff = useMountedChat(threadId, (s) => s.diff)
   const plan = useMountedChat(threadId, (s) => s.plan)
 
@@ -36,9 +42,10 @@ export default function InspectorPane({
   const activeAgents = sessions.filter(
     (s) => s.status === 'working' || s.status === 'waitingApproval' || s.status === 'waitingInput',
   )
-  const activeIds = new Set(activeAgents.map((session) => session.id))
+  const sessionKey = (session: WorkbenchSession) => `${session.runnerId ?? scope}:${session.id}`
+  const activeIds = new Set(activeAgents.map(sessionKey))
   const recentAgents = sessions
-    .filter((session) => !session.archived && !activeIds.has(session.id))
+    .filter((session) => !session.archived && !activeIds.has(sessionKey(session)))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 5)
 
@@ -77,15 +84,18 @@ export default function InspectorPane({
             </p>
           ) : (
             <ul className="space-y-1.5">
-              {approvals.map((item) => (
-                <li key={item.requestId} className="rounded-lg border border-warning/35 bg-warning/8">
+              {approvals.map(({ approval: item, runnerId }) => (
+                <li key={`${runnerId}:${item.requestId}`} className="rounded-lg border border-warning/35 bg-warning/8">
                   <button
                     type="button"
-                    onClick={() => onSelectSessionId(item.threadId)}
+                    onClick={() => onSelectSessionId(item.threadId, runnerId)}
+                    title={runnerName(runnerId)}
                     className="block w-full rounded-lg px-2.5 py-2 text-left text-xs hover:bg-warning/10"
                   >
                     <span className="block truncate font-medium text-warning">
-                      {sessions.find((session) => session.id === item.threadId)?.title || '打开待审批会话'}
+                      {sessions.find(
+                        (session) => session.id === item.threadId && (session.runnerId ?? scope) === runnerId,
+                      )?.title || '打开待审批会话'}
                     </span>
                     <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
                       {item.reason || '等待授权'}
@@ -115,10 +125,11 @@ export default function InspectorPane({
           ) : (
             <ul className="space-y-1">
               {activeAgents.map((agent) => (
-                <li key={agent.id}>
+                <li key={sessionKey(agent)}>
                   <button
                     type="button"
                     onClick={() => onSelectSession(agent)}
+                    title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
                     className="flex w-full items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
                   >
                     <span
@@ -146,13 +157,15 @@ export default function InspectorPane({
           ) : (
             <ul className="space-y-0.5">
               {recentAgents.map((agent) => (
-                <li key={agent.id}>
+                <li key={sessionKey(agent)}>
                   <button
                     type="button"
                     onClick={() => onSelectSession(agent)}
-                    title={`${agent.title || '未命名会话'} · ${agent.cwd}`}
-                    aria-current={agent.id === threadId || undefined}
-                    className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${agent.id === threadId ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
+                    title={[agent.title || '未命名会话', runnerName(agent.runnerId), agent.cwd]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    aria-current={(agent.id === threadId && (agent.runnerId ?? scope) === scope) || undefined}
+                    className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${agent.id === threadId && (agent.runnerId ?? scope) === scope ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
                   >
                     <ProviderIcon provider={agent.provider} className="size-4" />
                     <span className="min-w-0 flex-1">
@@ -179,7 +192,7 @@ export default function InspectorPane({
           </div>
           <button
             type="button"
-            onClick={() => openDiffTab(undefined, { inSecondary: true })}
+            onClick={() => openDiffTab(diffRunnerId ? { runnerId: diffRunnerId } : undefined, { inSecondary: true })}
             className="flex w-full items-center justify-between rounded-lg border border-border/70 bg-background/50 px-2.5 py-2 text-xs text-foreground transition-colors hover:bg-secondary"
           >
             <span>分屏查看工作区改动</span>

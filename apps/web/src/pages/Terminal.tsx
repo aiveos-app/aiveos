@@ -8,7 +8,9 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useWorkspaceStore } from '../lib/workspace'
-import { runnerPath, runnerStorageKey } from '../lib/runner'
+import { runnerPath } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
+import { terminalSessionKey } from '../lib/terminalSession'
 
 type ServerMessage =
   | { type: 'ready'; id: string; shell: string; cwd: string; attached: boolean; pid?: number }
@@ -19,17 +21,6 @@ type ServerMessage =
   | { type: 'pong' }
 
 type Status = 'connecting' | 'open' | 'exited' | 'error'
-
-/**
- * Which shell this browser tab owns.
- *
- * sessionStorage on purpose: it survives a reload (so a refresh lands back in
- * the same shell) and dies with the tab (so a second device, or a second tab,
- * gets its own). Deliberately *not* localStorage — sharing one shell between a
- * phone and a laptop is a different feature, and the resize fight between two
- * viewers of different widths is not worth it.
- */
-const ID_KEY = runnerStorageKey('aiveos.terminalId')
 
 /** Reconnect attempts before giving up and showing the retry screen. */
 const MAX_ATTEMPTS = 5
@@ -57,6 +48,8 @@ export interface TerminalPageProps {
   initialShell?: string
   embedded?: boolean
   visible?: boolean
+  touchControls?: boolean
+  autoFocus?: boolean
   onStatusChange?: (status: Status, label: string, cwd: string, shell: string, pid?: number) => void
 }
 
@@ -66,15 +59,19 @@ export default function TerminalPage({
   initialShell,
   embedded = false,
   visible = true,
+  touchControls = !embedded,
+  autoFocus = true,
   onStatusChange,
 }: TerminalPageProps = {}) {
-  const storageKey = terminalKey ? runnerStorageKey(`aiveos.terminalId.${terminalKey}`) : ID_KEY
+  const runnerId = useRunnerId()
+  const storageKey = terminalSessionKey(runnerId, terminalKey)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
   const launchCwd = useRef(initialCwd)
   if (embedded && !launchCwd.current) launchCwd.current = initialCwd || defaultCwd
   const reportedCwd = useRef('')
   const requestedCwd = embedded ? launchCwd.current || defaultCwd : defaultCwd
+  const canConnect = Boolean(requestedCwd) && Boolean(workspaceLoaded || initialCwd)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
@@ -108,6 +105,8 @@ export default function TerminalPage({
   const [confirmRestart, setConfirmRestart] = useState(false)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
+  const autoFocusRef = useRef(autoFocus)
+  autoFocusRef.current = autoFocus
 
   const setCtrl = useCallback((armed: boolean) => {
     ctrlArmedRef.current = armed
@@ -125,7 +124,11 @@ export default function TerminalPage({
     const container = containerRef.current
     if (!container) return
 
-    idRef.current = sessionStorage.getItem(storageKey)
+    try {
+      idRef.current = sessionStorage.getItem(storageKey)
+    } catch {
+      idRef.current = null
+    }
 
     const term = new XTerm({
       // 13px remains compact while keeping shell output readable on a phone.
@@ -189,7 +192,12 @@ export default function TerminalPage({
     observer.observe(container)
     window.addEventListener('orientationchange', syncSize)
 
-    if (visibleRef.current && container.clientHeight && (embedded || window.matchMedia('(pointer: fine)').matches)) {
+    if (
+      autoFocusRef.current &&
+      visibleRef.current &&
+      container.clientHeight &&
+      (embedded || window.matchMedia('(pointer: fine)').matches)
+    ) {
       term.focus()
     }
 
@@ -201,12 +209,13 @@ export default function TerminalPage({
       term.dispose()
       termRef.current = null
     }
-  }, [send, setCtrl, embedded])
+  }, [send, setCtrl, embedded, storageKey])
 
   // --------------------------------------------------------------- socket
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Advancing the generation reconnects the same terminal.
   useEffect(() => {
-    if (!sized || !workspaceLoaded || !requestedCwd) return
+    if (!sized || !canConnect) return
     let disposed = false
     exitedRef.current = false
 
@@ -221,7 +230,7 @@ export default function TerminalPage({
     if (idRef.current) query.set('id', idRef.current)
     if (initialShell) query.set('shell', initialShell)
 
-    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws/terminal')}?${query}`)
+    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws/terminal', runnerId)}?${query}`)
     socketRef.current = socket
     setStatus('connecting')
     setError(null)
@@ -251,7 +260,11 @@ export default function TerminalPage({
           // storing the string "undefined" would then be sent back as one.
           if (msg.id) {
             idRef.current = msg.id
-            sessionStorage.setItem(storageKey, msg.id)
+            try {
+              sessionStorage.setItem(storageKey, msg.id)
+            } catch {
+              // The current connection can still reattach while this view is mounted.
+            }
           }
           setShell(msg.shell)
           setPid(msg.pid)
@@ -330,7 +343,7 @@ export default function TerminalPage({
       socket.close()
       socketRef.current = null
     }
-  }, [sized, generation, requestedCwd, workspaceLoaded, embedded, initialShell])
+  }, [sized, generation, requestedCwd, canConnect, embedded, initialShell, runnerId, storageKey])
 
   // Keepalive: phones drop idle sockets aggressively, and a shell that looks
   // alive but is not is worse than one that reconnects.
@@ -425,6 +438,11 @@ export default function TerminalPage({
         </header>
       )}
 
+      {embedded && status === 'connecting' && (
+        <div role="status" className="shrink-0 border-b border-border px-3 py-2 text-xs text-muted-foreground">
+          {workspaceLoaded && !requestedCwd ? '当前 Runner 没有可用的工作目录' : '正在连接终端…'}
+        </div>
+      )}
       {(status === 'error' || status === 'exited') && (
         <div
           role="status"
@@ -440,7 +458,7 @@ export default function TerminalPage({
 
       {/* Phone keyboards have no Esc/Ctrl/arrows — this row is what makes the
           terminal usable at all on a touch device. */}
-      {!embedded && (
+      {touchControls && (
         <div className="shrink-0 border-t border-border bg-card">
           <div className="grid grid-cols-6 gap-1.5 px-2 py-2">
             <button
@@ -484,6 +502,17 @@ export default function TerminalPage({
                 </button>
               ))}
             </div>
+          )}
+          {embedded && (
+            <button
+              type="button"
+              aria-expanded={moreKeys}
+              onClick={() => setMoreKeys((previous) => !previous)}
+              className="flex min-h-10 w-full items-center justify-center gap-2 px-2 text-xs text-muted-foreground"
+            >
+              <Keyboard aria-hidden="true" className="size-4" />
+              {moreKeys ? '收起按键' : '更多按键'}
+            </button>
           )}
         </div>
       )}

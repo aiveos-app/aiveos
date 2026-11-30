@@ -2,7 +2,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, 
 import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { LoaderCircle, RotateCcw, WifiOff } from 'lucide-react'
 import { api, ApiError } from './lib/api'
-import { socket } from './lib/ws'
+import { acquireRunnerSocket, socket } from './lib/ws'
 import Sessions from './pages/Sessions'
 import BottomNav from './components/BottomNav'
 import UpdateBanner from './components/UpdateBanner'
@@ -14,7 +14,9 @@ import { useIsDesktop } from './lib/viewport'
 import { clearSessionLists, updateSessionListsStatus } from './lib/sessionLists'
 import { clearFileSnapshots } from './lib/fileSnapshots'
 import { clearRunnerSnapshot, readRunnerSnapshot } from './lib/runnerSnapshot'
-import { clearProviderSnapshot } from './lib/providerSnapshot'
+import { clearProviderSnapshots } from './lib/providerSnapshot'
+import { clearApprovalStores } from './lib/approvals'
+import { clearChatDrafts } from './lib/chatDrafts'
 
 // The landing page stays eager; everything else is fetched when its route is
 // opened. That keeps xterm (Terminal) and react-markdown (Chat / Files) out of
@@ -110,11 +112,16 @@ type AuthState = 'checking' | 'authed' | 'anonymous' | 'offline'
 
 export default function App() {
   const [auth, setAuth] = useState<AuthState>('checking')
+  const [workbenchRunners, setWorkbenchRunners] = useState<Awaited<ReturnType<typeof readRunnerSnapshot>>>()
+  const entryPath = useRef(window.location.pathname.replace(/\/+$/, '') || '/')
+  const entrySearch = useRef(window.location.search)
   const logout = useCallback(() => {
     clearSessionLists()
     clearFileSnapshots()
     clearRunnerSnapshot()
-    clearProviderSnapshot()
+    clearProviderSnapshots()
+    clearApprovalStores()
+    clearChatDrafts()
     setAuth('anonymous')
   }, [])
   const [bootError, setBootError] = useState<string | null>(null)
@@ -159,7 +166,10 @@ export default function App() {
         if (hub.available) {
           const runners = await readRunnerSnapshot()
           if (cancelled) return
-          if (!runners.data.some((runner) => runner.id === runnerId)) {
+          const validScope = !runnerId || runners.data.some((runner) => runner.id === runnerId)
+          if (validScope && (runners.data.length > 1 || (!runnerId && entryPath.current === '/workbench'))) {
+            setWorkbenchRunners(runners)
+          } else if (!runners.data.some((runner) => runner.id === runnerId)) {
             // A known scope that no longer exists keeps its page; a URL with no
             // scope at all is an old bookmark and goes to the default root.
             window.location.replace(
@@ -190,17 +200,31 @@ export default function App() {
   }, [bootAttempt, logout])
 
   useEffect(() => {
-    if (auth !== 'authed') return
+    if (auth !== 'authed' || (workbenchRunners && (isDesktop || !runnerId))) return
     const unsubscribe = socket.onEvent((event) => {
       if (event.kind === 'session.status') updateSessionListsStatus(event.threadId, event.status)
     })
-    socket.connect()
-    return unsubscribe
-  }, [auth])
+    const release = acquireRunnerSocket(runnerId)
+    return () => {
+      unsubscribe()
+      release()
+    }
+  }, [auth, isDesktop, workbenchRunners])
 
   useEffect(() => {
-    if (auth === 'authed') void loadWorkspace()
-  }, [auth, loadWorkspace])
+    if (auth === 'authed' && (!workbenchRunners || (!isDesktop && runnerId))) void loadWorkspace()
+  }, [auth, isDesktop, loadWorkspace, workbenchRunners])
+
+  useEffect(() => {
+    if (auth !== 'authed' || isDesktop || !workbenchRunners || runnerId) return
+    const params = new URLSearchParams(location.search || entrySearch.current)
+    const requestedRunner = workbenchRunners.data.find((runner) => runner.id === params.get('runner'))
+    const scope = requestedRunner?.id ?? workbenchRunners.default
+    const thread = params.get('thread')
+    window.location.replace(
+      `/r/${encodeURIComponent(scope)}${thread ? `/chat/${encodeURIComponent(thread)}` : routePath === '/workbench' ? '/' : routePath}`,
+    )
+  }, [auth, isDesktop, workbenchRunners, location.search, routePath])
 
   if (auth === 'checking') {
     return (
@@ -278,12 +302,16 @@ export default function App() {
   }
 
   if (isDesktop) {
+    if (workbenchRunners && !runnerId && (routePath === '/' || routePath === '/login')) {
+      return <Navigate to={`/workbench${entrySearch.current}`} replace />
+    }
     return (
       <Suspense fallback={<PageFallback full />}>
-        <DesktopWorkbenchShell onLogout={logout} />
+        <DesktopWorkbenchShell onLogout={logout} initialRunners={workbenchRunners} />
       </Suspense>
     )
   }
 
+  if (workbenchRunners && !runnerId) return <PageFallback full />
   return <MobilePages onLogout={logout} />
 }

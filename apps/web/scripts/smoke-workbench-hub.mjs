@@ -1,0 +1,409 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, writeSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import websocket from '@fastify/websocket'
+import Fastify from 'fastify'
+import { chromium } from 'playwright'
+import { hashPin } from '../../server/dist/config.js'
+import { connectRunner } from '../../server/dist/distributed/bridge.js'
+import { createHub, tokenHash } from '../../server/dist/distributed/hubApp.js'
+import { registerTerminal } from '../../server/dist/ws/terminal.js'
+
+const threadId = '00000000-0000-4000-8000-000000000001'
+const requestId = 'approval-shared'
+const cwd = '/fixture/same-repo'
+const filePath = `${cwd}/same.txt`
+const pin = randomBytes(8).toString('hex')
+const key = () => randomBytes(32).toString('hex')
+const base = mkdtempSync(path.join(os.tmpdir(), 'aiveos-browser-hub-'))
+const shell =
+  process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe') : '/bin/sh'
+const readMarker = process.platform === 'win32' ? 'type pty-marker.txt' : 'cat pty-marker.txt'
+const config = {
+  host: '127.0.0.1',
+  port: 0,
+  secret: key(),
+  pinHash: hashPin(pin),
+  authDisabled: false,
+  sessionTtlMs: 600_000,
+  sessionVersion: 1,
+  workspaceRoots: [],
+  codex: { port: 0 },
+  opencode: { port: 0 },
+  stateDir: base,
+  agentsDir: base,
+  installDir: base,
+  releaseDir: base,
+  update: { enabled: false, channel: 'stable', ttlMs: 0 },
+  webDist: fileURLToPath(new URL('../dist', import.meta.url)),
+  trustProxy: false,
+  terminal: { enabled: true, shell: '', idleTimeoutMs: 60_000 },
+  logLevel: 'silent',
+}
+const runners = [
+  { id: 'local', name: '本机' },
+  { id: 'build', name: '构建机' },
+].map((runner) => ({
+  ...runner,
+  token: key(),
+  serviceToken: key(),
+  turns: [],
+  sent: [],
+  sockets: new Set(),
+  terminals: [],
+}))
+
+function session(runner) {
+  return {
+    id: threadId,
+    provider: 'codex',
+    title: `会话 · ${runner.name}`,
+    preview: '',
+    cwd,
+    model: 'fixture-model',
+    status: 'idle',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    needsAttention: false,
+  }
+}
+
+function message(id, role, text) {
+  return { kind: 'message', id, role, text, status: 'completed' }
+}
+
+function event(runner, value) {
+  for (const socket of runner.sockets) socket.send(JSON.stringify({ type: 'event', event: value }))
+}
+
+async function startFixture(runner) {
+  const directory = path.join(base, runner.id)
+  mkdirSync(directory)
+  runner.marker = `smoke-${runner.id}-${randomBytes(8).toString('hex')}`
+  writeFileSync(path.join(directory, 'pty-marker.txt'), runner.marker)
+  const app = Fastify({
+    rewriteUrl(request) {
+      const url = new URL(request.url, 'http://127.0.0.1')
+      if (url.pathname !== '/ws/terminal') return request.url
+      // The fixture gives both runners the same logical workspace. Each local PTY uses its own temp directory.
+      runner.terminals.push(url.searchParams.get('cwd'))
+      if (url.searchParams.get('cwd') === cwd) url.searchParams.set('cwd', directory)
+      return `${url.pathname}${url.search}`
+    },
+  })
+  runner.app = app
+  await app.register(websocket)
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.headers.authorization !== `Bearer ${runner.serviceToken}`)
+      return reply.code(401).send({ error: 'private' })
+  })
+  runner.file = path.join(directory, 'same.txt')
+  writeFileSync(runner.file, `${runner.name} 文件内容`)
+  app.get('/api/projects', () => ({ data: [{ id: 'root-shared', name: 'same-repo', path: cwd, isGitRepo: true }] }))
+  app.get('/api/sessions', () => ({ data: [session(runner)] }))
+  app.get(`/api/sessions/${threadId}`, () => ({ session: session(runner), turns: runner.turns }))
+  app.post(`/api/sessions/${threadId}/open`, () => session(runner))
+  app.get('/api/providers', () => ({ default: 'codex', data: [{ id: 'codex', name: 'Codex', available: true }] }))
+  app.get('/api/providers/codex/models', () => ({
+    data: [{ id: 'fixture-model', displayName: 'Fixture model', efforts: [] }],
+  }))
+  app.get('/api/files', () => ({ data: [{ name: 'same.txt', path: filePath, type: 'file' }] }))
+  const file = () => {
+    const text = readFileSync(runner.file, 'utf8')
+    return { path: filePath, text, truncated: false, bytes: Buffer.byteLength(text), rev: runner.id }
+  }
+  app.get('/api/files/content', (request) => {
+    assert.equal(request.query.path, filePath)
+    return file()
+  })
+  app.put('/api/files/content', (request) => {
+    assert.equal(request.body.path, filePath)
+    writeFileSync(runner.file, request.body.text)
+    return file()
+  })
+  app.get('/api/features', () => ({ terminal: true, terminalReason: null, terminalShells: [shell] }))
+  app.get('/ws', { websocket: true }, (socket) => {
+    runner.sockets.add(socket)
+    socket.on('close', () => runner.sockets.delete(socket))
+    socket.send(JSON.stringify({ type: 'hello', subscribed: [], pendingApprovalIds: [] }))
+    socket.on('message', (raw) => {
+      const value = JSON.parse(raw.toString())
+      if (value.type === 'subscribe' || value.type === 'unsubscribe') return
+      runner.sent.push(value)
+      socket.send(JSON.stringify({ type: 'ack', requestId: value.clientRequestId, ok: true }))
+      if (value.type === 'answerApproval') {
+        event(runner, { kind: 'approval.resolved', threadId, requestId: value.requestId })
+        return
+      }
+      assert.equal(value.type, 'startTurn')
+      const turnId = `turn-${runner.turns.length}`
+      const prompt = value.input.find(({ type }) => type === 'text').text
+      const items = [
+        message(`${turnId}-user`, 'user', prompt),
+        message(`${turnId}-reply`, 'assistant', `${runner.name} 回复 ${prompt}`),
+      ]
+      runner.turns.push({ id: turnId, items, status: 'completed' })
+      event(runner, { kind: 'turn.started', threadId, turnId })
+      for (const item of items) event(runner, { kind: 'item.completed', threadId, turnId, item })
+      event(runner, { kind: 'turn.completed', threadId, turnId, status: 'completed' })
+    })
+  })
+  // Each execution service is already protected by its private bridge token.
+  registerTerminal(app, {
+    ...config,
+    authDisabled: true,
+    workspaceRoots: [directory],
+    terminal: { ...config.terminal, shell },
+  })
+  runner.localUrl = await app.listen({ host: '127.0.0.1', port: 0 })
+}
+
+async function until(condition, label) {
+  const deadline = Date.now() + 8000
+  while (Date.now() < deadline) {
+    if (await condition()) return
+    await delay(25)
+  }
+  throw new Error(`Timed out: ${label}`)
+}
+
+async function send(pane, input, expected) {
+  await pane.locator('textarea').fill(input)
+  await pane.getByRole('button', { name: '发送', exact: true }).click()
+  await pane.getByText(expected, { exact: true }).waitFor()
+}
+
+async function verify() {
+  let hub
+  let browser
+  try {
+    await Promise.all(runners.map(startFixture))
+    hub = await createHub(
+      config,
+      runners.map(({ id, name, token }) => ({ id, name, tokenHash: tokenHash(token) })),
+      'local',
+    )
+    const url = await hub.listen({ host: '127.0.0.1', port: 0 })
+    const hubUrl = url.replace('http:', 'ws:')
+    function startBridge(runner) {
+      runner.stop = connectRunner({
+        hubUrl,
+        runnerId: runner.id,
+        token: runner.token,
+        localUrl: runner.localUrl,
+        serviceToken: runner.serviceToken,
+      })
+    }
+    runners.forEach(startBridge)
+    const auth = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    })
+    assert.ok(auth.ok)
+    const cookie = auth.headers.get('set-cookie').split(';')[0]
+    const online = async (id) =>
+      (await (await fetch(`${url}/api/runners`, { headers: { cookie } })).json()).data.find(
+        (runner) => runner.id === id,
+      ).online
+    await until(async () => (await online('local')) && (await online('build')), 'both reverse links')
+
+    browser = await chromium.launch({
+      channel: process.env.AIVEOS_BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined),
+    })
+    const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
+    const page = await context.newPage()
+    page.setDefaultTimeout(15_000)
+    const errors = []
+    const terminalReady = new Map()
+    const terminalOutput = new Map()
+    const terminalExit = new Set()
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('websocket', (socket) => {
+      const match = /^\/r\/([^/]+)\/ws\/terminal$/.exec(new URL(socket.url()).pathname)
+      if (!match) return
+      const [, id] = match
+      socket.on('framereceived', ({ payload }) => {
+        const frame = JSON.parse(payload.toString())
+        if (frame.type === 'ready') terminalReady.set(id, frame)
+        if (frame.type === 'output' || frame.type === 'snapshot') {
+          terminalOutput.set(id, (terminalOutput.get(id) ?? '') + frame.data)
+        }
+        if (frame.type === 'exit') terminalExit.add(id)
+      })
+    })
+    await page.goto(`${url}/workbench?runner=local&thread=${threadId}`)
+    await page.locator('#login-pin').fill(pin)
+    await page.getByRole('button', { name: '连接', exact: true }).click()
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    const navigation = page.getByRole('navigation', { name: '工作区导航' })
+    const panes = page.locator('.workbench-panes')
+    const local = panes.getByRole('region', { name: '会话 · 本机 · 本机', exact: true })
+    const build = panes.getByRole('region', { name: '会话 · 构建机 · 构建机', exact: true })
+    await local.locator('textarea').waitFor()
+    assert.equal(new URL(page.url()).searchParams.get('thread'), threadId)
+    await sidebar.getByRole('button', { name: '分屏打开 会话 · 构建机', exact: true }).click()
+    await build.locator('textarea').waitFor()
+    const left = await local.boundingBox()
+    const right = await build.boundingBox()
+    assert.ok(left && right && right.x >= left.x + left.width - 2, 'chat panes should be side by side')
+    await send(local, '本机输入', '本机 回复 本机输入')
+    await send(build, '构建机输入', '构建机 回复 构建机输入')
+    assert.equal(await build.getByText('本机 回复 本机输入').count(), 0)
+    assert.equal(await local.getByText('构建机 回复 构建机输入').count(), 0)
+    assert.deepEqual(
+      runners.map((runner) => runner.sent.find(({ type }) => type === 'startTurn').threadId),
+      [threadId, threadId],
+    )
+
+    for (const runner of runners) {
+      event(runner, {
+        kind: 'approval.requested',
+        approval: {
+          threadId,
+          turnId: 'approval-turn',
+          requestId,
+          itemId: 'tool',
+          type: 'command',
+          title: `${runner.name} 审批`,
+          availableDecisions: ['accept'],
+        },
+      })
+    }
+    await local.getByText('本机 审批').waitFor()
+    await build.getByText('构建机 审批').waitFor()
+    await local.getByRole('button', { name: /允许/ }).click()
+    await local.getByText('本机 审批').waitFor({ state: 'hidden' })
+    assert.ok(await build.getByText('构建机 审批').isVisible())
+    await build.getByRole('button', { name: /允许/ }).click()
+    await build.getByText('构建机 审批').waitFor({ state: 'hidden' })
+
+    await build.locator('textarea').fill('构建机草稿')
+    runners[1].stop()
+    await until(async () => !(await online('build')), 'build reverse link down')
+    await build
+      .getByText(/连接已断开|正在连接服务器|Runner 已离线/)
+      .first()
+      .waitFor()
+    await send(local, '另一台断线时继续工作', '本机 回复 另一台断线时继续工作')
+    assert.equal(await build.locator('textarea').inputValue(), '构建机草稿')
+    await page.reload()
+    await build.getByText('Runner 已离线', { exact: true }).waitFor()
+    assert.equal(await panes.locator('.workbench-pane[data-pane=agent]:visible').count(), 2)
+    startBridge(runners[1])
+    await until(() => online('build'), 'build reverse link restored')
+    await build.locator('textarea').waitFor({ timeout: 25_000 })
+    await send(build, '恢复后继续', '构建机 回复 恢复后继续')
+    const localFile = panes.getByRole('region', { name: 'same.txt · 本机', exact: true })
+    const buildFile = panes.getByRole('region', { name: 'same.txt · 构建机', exact: true })
+    const files = sidebar.getByRole('tree', { name: '工作区文件' })
+    async function openFileAlongside() {
+      const row = files.getByRole('treeitem', { name: 'same.txt', exact: true })
+      await row.hover()
+      await row.getByRole('button', { name: '分屏打开 same.txt', exact: true }).click()
+    }
+    await local.locator('textarea').click()
+    await navigation.getByRole('button', { name: '文件', exact: true }).click()
+    await openFileAlongside()
+    await localFile.getByText('本机 文件内容', { exact: true }).waitFor()
+    await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === '/r/build/api/files' && response.ok()),
+      build.locator('textarea').click(),
+    ])
+    await openFileAlongside()
+    await buildFile.getByText('构建机 文件内容', { exact: true }).waitFor()
+    await localFile.getByRole('button', { name: '编辑文件' }).click()
+    await localFile.getByRole('textbox', { name: '文件内容' }).fill('本机已编辑')
+    await localFile.getByRole('button', { name: '保存文件' }).click()
+    await localFile.getByText('本机已编辑', { exact: true }).waitFor()
+    assert.deepEqual(
+      runners.map((runner) => readFileSync(runner.file, 'utf8')),
+      ['本机已编辑', '构建机 文件内容'],
+    )
+    await localFile.getByText('本机已编辑', { exact: true }).click()
+    await page.getByRole('button', { name: '终端抽屉', exact: true }).click()
+    const terminal = page.getByRole('region', { name: '终端面板' })
+    const terminalWorkspace = terminal.getByRole('button', { name: '终端工作区' })
+    async function waitForTerminal(runner) {
+      await until(async () => terminalReady.has(runner.id), `${runner.id} native PTY ready`)
+      const ready = terminalReady.get(runner.id)
+      assert.equal(path.relative(path.join(base, runner.id), ready.cwd), '')
+      assert.ok(ready.pid > 0)
+    }
+    // Starting a terminal is lazy. Keep it visible until its socket has acknowledged the shell.
+    await waitForTerminal(runners[0])
+    await buildFile.getByText('构建机 文件内容').click()
+    await terminal.getByRole('button', { name: /切至 构建机/ }).click()
+    await waitForTerminal(runners[1])
+    assert.deepEqual(
+      runners.map(({ terminals }) => terminals),
+      [[cwd], [cwd]],
+    )
+    for (const runner of [...runners].reverse()) {
+      if (runner.id === 'local') {
+        await terminalWorkspace.click()
+        await page
+          .getByRole('menuitem')
+          .and(page.getByTitle(terminalReady.get('local').cwd, { exact: true }))
+          .click()
+      }
+      const input = terminal.locator('.xterm-helper-textarea:visible')
+      await input.focus()
+      await page.keyboard.type(readMarker)
+      await page.keyboard.press('Enter')
+      await until(
+        async () => terminalOutput.get(runner.id)?.includes(runner.marker),
+        `${runner.id} native PTY reads its directory`,
+      )
+      assert.ok(
+        runners.every((other) => other.id === runner.id || !terminalOutput.get(other.id)?.includes(runner.marker)),
+      )
+      await page.keyboard.type('exit')
+      await page.keyboard.press('Enter')
+      await until(async () => terminalExit.has(runner.id), `${runner.id} native PTY exited`)
+    }
+    const mobile = await context.newPage()
+    await mobile.setViewportSize({ width: 390, height: 820 })
+    mobile.setDefaultTimeout(15_000)
+    mobile.on('pageerror', (error) => errors.push(error.message))
+    await mobile.goto(`${url}/workbench?runner=build&thread=${threadId}`, { waitUntil: 'commit' })
+    await mobile.waitForURL(`**/r/build/chat/${threadId}`)
+    await mobile.getByText('构建机 回复 恢复后继续', { exact: true }).waitFor()
+    await mobile.getByRole('button', { name: '返回', exact: true }).click()
+    const currentRunner = mobile.getByRole('combobox', { name: /^执行机器：构建机/ })
+    await currentRunner.click()
+    await mobile.getByRole('option', { name: /^本机/ }).click()
+    await mobile.waitForURL('**/r/local/')
+    await mobile.getByText('会话 · 本机', { exact: true }).waitFor()
+    assert.equal(await mobile.getByText('会话 · 构建机', { exact: true }).count(), 0)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser?.close()
+    for (const runner of runners) runner.stop?.()
+    await hub?.close()
+    await Promise.all(runners.map(({ app }) => app?.close()))
+    const tempRoot = path.resolve(os.tmpdir())
+    const relative = path.relative(tempRoot, path.resolve(base))
+    assert.match(relative, /^aiveos-browser-hub-[^\\/]+$/)
+    rmSync(base, { force: true, recursive: true })
+  }
+}
+
+try {
+  await verify()
+  writeSync(
+    1,
+    'Production browser, Hub login, two Runner tunnels, chat and approvals, reconnect, scoped file writes, native PTYs and mobile layout passed.\n',
+  )
+  process.exitCode = 0
+} catch (error) {
+  writeSync(2, `${error.stack ?? error}\n`)
+  process.exitCode = 1
+}
+
+// ConPTY can retain native handles after both shells have exited and all services have closed.
+if (process.platform === 'win32') process.exit(process.exitCode)

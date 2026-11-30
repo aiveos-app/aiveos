@@ -1,16 +1,38 @@
 import type { ApprovalRequest, ServerMessage } from '@aiveos/protocol'
-import { create } from 'zustand'
+import { createStore, useStore, type StoreApi } from 'zustand'
+import { runnerId } from './runner'
+import { useRunnerId } from './runnerScope'
 
 /** Pending decisions belong to the runner connection and can arrive before Chat mounts. */
-export const useApprovalStore = create<{ pending: ApprovalRequest[] }>(() => ({ pending: [] }))
+type ApprovalState = { pending: ApprovalRequest[] }
+const stores = new Map<string, StoreApi<ApprovalState>>()
 
-export function receiveApprovals(message: ServerMessage) {
-  const pending = useApprovalStore.getState().pending
+export function getRunnerApprovalStore(scope: string) {
+  const existing = stores.get(scope)
+  if (existing) return existing
+  const store = createStore<ApprovalState>(() => ({ pending: [] }))
+  stores.set(scope, store)
+  return store
+}
+
+export function useApprovalStore<T>(selector: (state: ApprovalState) => T): T {
+  const scope = useRunnerId()
+  return useStore(getRunnerApprovalStore(scope), selector)
+}
+
+export function clearApprovalStores() {
+  for (const store of stores.values()) store.setState({ pending: [] })
+}
+
+export function receiveApprovals(message: ServerMessage, scope = runnerId) {
+  if (message.type !== 'hello' && message.type !== 'event') return
+  const store = getRunnerApprovalStore(scope)
+  const pending = store.getState().pending
   let next: ApprovalRequest[]
   if (message.type === 'hello') {
     // Keep an open form when possible. Older runners replay all requests after hello, too.
     next = pending.filter((request) => message.pendingApprovalIds?.includes(request.requestId))
-  } else if (message.type === 'event') {
+  } else {
     const { event } = message
     switch (event.kind) {
       case 'approval.requested':
@@ -27,6 +49,6 @@ export function receiveApprovals(message: ServerMessage) {
       default:
         return
     }
-  } else return
-  if (next.length !== pending.length) useApprovalStore.setState({ pending: next })
+  }
+  if (next.length !== pending.length) store.setState({ pending: next })
 }

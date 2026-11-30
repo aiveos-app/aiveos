@@ -19,7 +19,8 @@ import type {
   ModelInfo,
   NativeAgentProfile,
 } from '@aiveos/protocol'
-import { api } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
+import { useRunnerId } from '../lib/runnerScope'
 import { clearProviderSnapshot } from '../lib/providerSnapshot'
 import { agentProfileErrorLabel } from '../lib/agentProfileErrors'
 import SelectField from './SelectField'
@@ -79,6 +80,8 @@ export default function AgentProfilesSection({
   agent: AgentProfileId
   onChanged?: () => void
 }) {
+  const api = useRunnerApi()
+  const runnerId = useRunnerId()
   const [data, setData] = useState<AgentProfilesResponse>(EMPTY_DATA)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -119,7 +122,7 @@ export default function AgentProfilesSection({
     } finally {
       setLoading(false)
     }
-  }, [selected])
+  }, [api, selected])
 
   useEffect(() => {
     void load()
@@ -193,7 +196,7 @@ export default function AgentProfilesSection({
     setError(null)
     try {
       setData(await run())
-      clearProviderSnapshot()
+      clearProviderSnapshot(runnerId)
       onChanged?.()
       if (close) setPanel(null)
     } catch (err) {

@@ -51,6 +51,7 @@ export default function WorkbenchTabs({
   onSplit,
   compact = false,
   contextPath,
+  runnerName,
   menuContainer,
 }: {
   tabs: WorkbenchTab[]
@@ -63,6 +64,7 @@ export default function WorkbenchTabs({
   onSplit?: (id: string) => void
   compact?: boolean
   contextPath?: string
+  runnerName?: (id?: string) => string | undefined
   menuContainer: HTMLElement | null
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -158,7 +160,9 @@ export default function WorkbenchTabs({
                     role="tab"
                     aria-selected={isActive}
                     tabIndex={isActive ? 0 : -1}
-                    title={isActive && contextPath ? `${tab.title}\n${contextPath}` : tab.title}
+                    title={[tab.title, tab.runnerId && runnerName?.(tab.runnerId), isActive && contextPath]
+                      .filter(Boolean)
+                      .join('\n')}
                     onClick={() => onSelect(tab.id)}
                     onMouseDown={(e) => {
                       if (e.button === 1) {

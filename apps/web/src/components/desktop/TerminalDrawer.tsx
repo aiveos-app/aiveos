@@ -1,4 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { RunnerInfo } from '@aiveos/protocol'
+import { useStore } from 'zustand'
 import {
   Check,
   ChevronDown,
@@ -13,15 +15,17 @@ import {
 } from 'lucide-react'
 import { TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore } from '../../lib/workbench'
 import { filePathKey } from '../../lib/fileLink'
-import { useWorkspaceStore } from '../../lib/workspace'
-import { runnerStorageKey } from '../../lib/runner'
-import { api } from '../../lib/api'
+import { getRunnerWorkspaceStore } from '../../lib/workspace'
+import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
+import { terminalSessionKey } from '../../lib/terminalSession'
+import { getRunnerApi } from '../../lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import type { TerminalPageProps } from '../../pages/Terminal'
 
 const TerminalPage = lazy(() => import('../../pages/Terminal'))
 type TerminalStatus = Parameters<NonNullable<TerminalPageProps['onStatusChange']>>[0]
 type TerminalMeta = { status: TerminalStatus; label: string; shell: string; pid?: number }
+type TerminalScope = { runnerId: string; cwd: string }
 
 const toolbarButton =
   'flex h-6 shrink-0 items-center justify-center gap-1 rounded px-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground'
@@ -39,19 +43,31 @@ function shellName(shell: string) {
   )
 }
 
+function terminalScopeKey(runnerId: string, cwd: string) {
+  return JSON.stringify([runnerId, filePathKey(cwd)])
+}
+
 const TerminalPane = memo(function TerminalPane({
   id,
+  runnerId,
+  online,
   active,
   initialCwd,
   initialShell,
   onStatusChange,
 }: {
   id: string
+  runnerId: string
+  online: boolean
   active: boolean
   initialCwd?: string
   initialShell?: string
   onStatusChange: (id: string, status: TerminalStatus, label: string, cwd: string, shell: string, pid?: number) => void
 }) {
+  useEffect(() => {
+    if (online) void getRunnerWorkspaceStore(runnerId).getState().load()
+  }, [runnerId, online])
+
   const reportStatus = useCallback(
     (status: TerminalStatus, label: string, cwd: string, shell: string, pid?: number) =>
       onStatusChange(id, status, label, cwd, shell, pid),
@@ -59,19 +75,30 @@ const TerminalPane = memo(function TerminalPane({
   )
   return (
     <div hidden={!active} inert={!active} className="h-full w-full">
-      <TerminalPage
-        terminalKey={id}
-        initialCwd={initialCwd}
-        initialShell={initialShell}
-        embedded
-        visible={active}
-        onStatusChange={reportStatus}
-      />
+      <RunnerScopeContext.Provider value={runnerId}>
+        <TerminalPage
+          terminalKey={id}
+          initialCwd={initialCwd}
+          initialShell={initialShell}
+          embedded
+          visible={active}
+          onStatusChange={reportStatus}
+        />
+      </RunnerScopeContext.Provider>
     </div>
   )
 })
 
-export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) {
+export default function TerminalDrawer({
+  contextCwd,
+  contextRunnerId,
+  runners,
+}: {
+  contextCwd?: string
+  contextRunnerId?: string
+  runners?: readonly RunnerInfo[]
+}) {
+  const defaultRunnerId = useRunnerId()
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const terminalMaximized = useWorkbenchStore((s) => s.terminalMaximized)
@@ -88,31 +115,43 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
   const setFollowPane = useWorkbenchStore((s) => s.setTerminalFollowPane)
   const openTerminalFor = useWorkbenchStore((s) => s.openTerminalFor)
   const updateTerminalCwd = useWorkbenchStore((s) => s.updateTerminalCwd)
-  const workspace = useWorkspaceStore((s) => s.defaultCwd)
-  const projects = useWorkspaceStore((s) => s.projects)
   const tabs = useWorkbenchStore((s) => s.tabs)
   const activeTerminal = terminals.find((term) => term.id === activeTerminalId)
-  const scopeCwd = activeTerminal?.cwd || contextCwd || workspace
-  const scopeKey = filePathKey(scopeCwd)
-  const scopedTerminals = terminals.filter((term) => filePathKey(term.cwd || scopeCwd) === scopeKey)
-  const scopes = [
-    ...new Map(
-      [
-        scopeCwd,
-        ...terminals.map((term) => term.cwd),
-        contextCwd,
-        workspace,
-        ...projects.map((project) => project.path),
-        ...tabs.map((tab) => (tab.kind === 'chat' ? tab.cwd : undefined)),
-      ]
-        .filter((cwd): cwd is string => Boolean(cwd))
-        .map((cwd) => [filePathKey(cwd), cwd]),
-    ).values(),
-  ]
-  const differentDirectory = Boolean(contextCwd && scopeCwd && filePathKey(contextCwd) !== scopeKey)
+  const focusedRunnerId = contextRunnerId ?? defaultRunnerId
+  const scopeRunnerId = activeTerminal?.runnerId ?? defaultRunnerId
+  const activeWorkspace = useStore(getRunnerWorkspaceStore(scopeRunnerId), (s) => s.defaultCwd)
+  const focusedWorkspace = useStore(getRunnerWorkspaceStore(focusedRunnerId), (s) => s.defaultCwd)
+  const projects = useStore(getRunnerWorkspaceStore(scopeRunnerId), (s) => s.projects)
+  const runnerInfo = new Map(runners?.map((runner) => [runner.id, runner]))
+  const showRunner =
+    runnerInfo.size > 1 ||
+    focusedRunnerId !== defaultRunnerId ||
+    terminals.some((term) => term.runnerId && term.runnerId !== defaultRunnerId)
+  const focusedCwd = contextCwd || (showRunner ? focusedWorkspace : '')
+  const scopeCwd = activeTerminal?.cwd || (scopeRunnerId === focusedRunnerId && contextCwd) || activeWorkspace
+  const scopeKey = terminalScopeKey(scopeRunnerId, scopeCwd)
+  const scopedTerminals = terminals.filter(
+    (term) => terminalScopeKey(term.runnerId ?? defaultRunnerId, term.cwd || scopeCwd) === scopeKey,
+  )
+  const scopes = new Map<string, TerminalScope>()
+  const addScope = (runnerId: string, cwd?: string) => {
+    if (cwd) scopes.set(terminalScopeKey(runnerId, cwd), { runnerId, cwd })
+  }
+  addScope(scopeRunnerId, scopeCwd)
+  for (const term of terminals) addScope(term.runnerId ?? defaultRunnerId, term.cwd)
+  addScope(focusedRunnerId, focusedCwd)
+  addScope(scopeRunnerId, activeWorkspace)
+  for (const project of projects) addScope(scopeRunnerId, project.path)
+  for (const tab of tabs) {
+    if (tab.kind === 'chat') addScope(tab.runnerId ?? defaultRunnerId, tab.cwd)
+  }
+  const differentDirectory = Boolean(focusedCwd && terminalScopeKey(focusedRunnerId, focusedCwd) !== scopeKey)
+  const runnerName = (id: string) => runnerInfo.get(id)?.name ?? id
+  const scopeOnline = runnerInfo.get(scopeRunnerId)?.online ?? !runners
 
   const [statusMap, setStatusMap] = useState<Record<string, TerminalMeta>>({})
-  const [shells, setShells] = useState<string[]>([])
+  const [availableShells, setAvailableShells] = useState<{ runnerId: string; shells: string[] }>()
+  const shells = scopeOnline && availableShells?.runnerId === scopeRunnerId ? availableShells.shells : []
   const [editing, setEditing] = useState<{ id: string; title: string } | null>(null)
   const [visited, setVisited] = useState<string[]>([])
   const panel = useRef<HTMLElement>(null)
@@ -123,16 +162,16 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
   // Bind a new, empty tab before its first PTY request. A restored shell
   // instead reports its own launch directory when it attaches.
   useLayoutEffect(() => {
-    const cwd = contextCwd || workspace
-    if (!terminalOpen || !activeTerminal || activeTerminal.cwd || !cwd || visited.includes(activeTerminal.id)) return
+    if (!terminalOpen || !activeTerminal || activeTerminal.cwd || !scopeCwd || visited.includes(activeTerminal.id))
+      return
     try {
-      if (!sessionStorage.getItem(runnerStorageKey(`aiveos.terminalId.${activeTerminal.id}`))) {
-        updateTerminalCwd(activeTerminal.id, cwd)
+      if (!sessionStorage.getItem(terminalSessionKey(scopeRunnerId, activeTerminal.id))) {
+        updateTerminalCwd(activeTerminal.id, scopeCwd)
       }
     } catch {
       // The ready message will supply the directory when storage is unavailable.
     }
-  }, [terminalOpen, activeTerminal, contextCwd, workspace, visited, updateTerminalCwd])
+  }, [terminalOpen, activeTerminal, scopeCwd, scopeRunnerId, visited, updateTerminalCwd])
 
   useEffect(() => {
     if (terminalOpen)
@@ -140,26 +179,26 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
   }, [terminalOpen, activeTerminalId])
 
   useLayoutEffect(() => {
-    if (terminalOpen && followPane && contextCwd) openTerminalFor(contextCwd)
-  }, [terminalOpen, followPane, contextCwd, openTerminalFor])
+    if (terminalOpen && followPane && focusedCwd) openTerminalFor(focusedCwd, focusedRunnerId)
+  }, [terminalOpen, followPane, focusedCwd, focusedRunnerId, openTerminalFor])
 
   useEffect(() => {
-    if (!terminalOpen) return
+    if (!terminalOpen || !scopeOnline) return
     let disposed = false
-    void api
+    void getRunnerApi(scopeRunnerId)
       .features()
       .then((features) => {
-        if (!disposed) setShells(features.terminalShells ?? [])
+        if (!disposed) setAvailableShells({ runnerId: scopeRunnerId, shells: features.terminalShells ?? [] })
       })
       .catch(() => {})
     return () => {
       disposed = true
     }
-  }, [terminalOpen])
+  }, [terminalOpen, scopeRunnerId, scopeOnline])
 
-  function selectScope(cwd: string) {
+  function selectScope({ cwd, runnerId }: TerminalScope) {
     setFollowPane(false)
-    openTerminalFor(cwd)
+    openTerminalFor(cwd, runnerId)
   }
 
   useEffect(
@@ -257,23 +296,29 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
             <button
               type="button"
               className={`${toolbarButton} max-w-36 font-medium text-foreground/85`}
-              title={scopeCwd}
+              title={showRunner ? `${runnerName(scopeRunnerId)} · ${scopeCwd || '工作区'}` : scopeCwd}
               aria-label="终端工作区"
             >
               <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
-              <span className="truncate">{directoryName(scopeCwd)}</span>
+              <span className="truncate">
+                {showRunner ? `${runnerName(scopeRunnerId)} · ` : ''}
+                {directoryName(scopeCwd)}
+              </span>
               <ChevronDown className="size-3 shrink-0 opacity-65" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="max-w-[min(420px,90vw)]">
-            {scopes.map((cwd) => (
-              <DropdownMenuItem key={filePathKey(cwd)} onSelect={() => selectScope(cwd)} title={cwd}>
+            {[...scopes].map(([key, scope]) => (
+              <DropdownMenuItem key={key} onSelect={() => selectScope(scope)} title={scope.cwd}>
                 <FolderOpen className="size-4" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs">{directoryName(cwd)}</div>
-                  <div className="truncate font-mono text-[10px] text-muted-foreground">{cwd}</div>
+                  <div className="truncate text-xs">
+                    {showRunner ? `${runnerName(scope.runnerId)} · ` : ''}
+                    {directoryName(scope.cwd)}
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-muted-foreground">{scope.cwd}</div>
                 </div>
-                {filePathKey(cwd) === scopeKey && <Check className="size-3.5" />}
+                {key === scopeKey && <Check className="size-3.5" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -285,7 +330,13 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
             const meta = statusMap[term.id]
             const shell = meta?.shell || term.shell || shells[0] || ''
             const title = term.customTitle || `${shellName(shell)} #${term.id.replace(/^term-/, '')}`
-            const tooltip = [shellName(shell), term.cwd || scopeCwd, meta?.pid && `PID ${meta.pid}`, meta?.label]
+            const tooltip = [
+              showRunner && runnerName(scopeRunnerId),
+              shellName(shell),
+              term.cwd || scopeCwd,
+              meta?.pid && `PID ${meta.pid}`,
+              meta?.label,
+            ]
               .filter(Boolean)
               .join(' · ')
             return (
@@ -370,7 +421,7 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
           <button
             type="button"
             className={toolbarButton}
-            onClick={() => addTerminal(scopeCwd)}
+            onClick={() => addTerminal(scopeCwd || undefined, undefined, scopeRunnerId)}
             title="新建终端"
             aria-label="新建终端"
           >
@@ -390,7 +441,11 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="end">
                 {shells.map((shell, index) => (
-                  <DropdownMenuItem key={shell} onSelect={() => addTerminal(scopeCwd, shell)} title={shell}>
+                  <DropdownMenuItem
+                    key={shell}
+                    onSelect={() => addTerminal(scopeCwd || undefined, shell, scopeRunnerId)}
+                    title={shell}
+                  >
                     <span>{shellName(shell)}</span>
                     {index === 0 && <span className="ml-auto text-xs text-muted-foreground">默认</span>}
                   </DropdownMenuItem>
@@ -403,12 +458,15 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
         {!followPane && differentDirectory && (
           <button
             type="button"
-            onClick={() => contextCwd && openTerminalFor(contextCwd)}
-            title={`切换至 ${contextCwd}`}
+            onClick={() => openTerminalFor(focusedCwd, focusedRunnerId)}
+            title={`切换至 ${showRunner ? `${runnerName(focusedRunnerId)} · ` : ''}${focusedCwd}`}
             className={`${toolbarButton} max-w-32 bg-secondary/40`}
           >
             <CornerDownRight className="size-3.5 shrink-0" strokeWidth={1.6} />
-            <span className="truncate">切至 {directoryName(contextCwd || '')}</span>
+            <span className="truncate">
+              切至 {showRunner ? `${runnerName(focusedRunnerId)} · ` : ''}
+              {directoryName(focusedCwd)}
+            </span>
           </button>
         )}
         <button
@@ -460,16 +518,21 @@ export default function TerminalDrawer({ contextCwd }: { contextCwd?: string }) 
         >
           {terminals
             .filter((term) => (terminalOpen && term.id === activeTerminalId) || visited.includes(term.id))
-            .map((term) => (
-              <TerminalPane
-                key={term.id}
-                id={term.id}
-                active={terminalOpen && term.id === activeTerminalId}
-                initialCwd={term.cwd || scopeCwd}
-                initialShell={term.shell}
-                onStatusChange={reportStatus}
-              />
-            ))}
+            .map((term) => {
+              const runnerId = term.runnerId ?? defaultRunnerId
+              return (
+                <TerminalPane
+                  key={JSON.stringify([runnerId, term.id])}
+                  id={term.id}
+                  runnerId={runnerId}
+                  online={runnerInfo.get(runnerId)?.online ?? !runners}
+                  active={terminalOpen && term.id === activeTerminalId}
+                  initialCwd={term.cwd || (runnerId === scopeRunnerId ? scopeCwd : undefined)}
+                  initialShell={term.shell}
+                  onStatusChange={reportStatus}
+                />
+              )
+            })}
         </Suspense>
       </div>
     </section>

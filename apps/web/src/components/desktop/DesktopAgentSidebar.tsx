@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Bot,
   ChevronRight,
@@ -11,17 +11,27 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   X,
 } from 'lucide-react'
-import type { ProviderId, ProviderStatus, SessionSummary } from '@aiveos/protocol'
-import { api, ApiError } from '../../lib/api'
-import { cachedSessionList, clearSessionLists, loadSessionList } from '../../lib/sessionLists'
+import type { ProviderId, ProviderStatus, RunnerInfo, SessionSummary } from '@aiveos/protocol'
+import { useStore } from 'zustand'
+import { ApiError, getRunnerApi } from '../../lib/api'
+import {
+  cachedSessionList,
+  clearSessionLists,
+  loadSessionList,
+  updateSessionListsStatus,
+  withSessionStatus,
+} from '../../lib/sessionLists'
 import { relativeTime } from '../../lib/format'
 import { groupSessionsByWorkspace, sidebarSessionTitle } from '../../lib/desktopSessions'
 import { runnerStorageKey } from '../../lib/runner'
-import { isPathInside, useWorkspaceStore } from '../../lib/workspace'
-import { socket } from '../../lib/ws'
+import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
+import { getRunnerWorkspaceStore, isPathInside } from '../../lib/workspace'
+import { acquireRunnerSocket, getRunnerSocket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
+import Sheet from '../Sheet'
 import SessionActions from '../SessionActions'
 import ProviderIcon from '../ProviderIcon'
 import {
@@ -43,6 +53,25 @@ interface SessionListResult {
   sessions: SessionSummary[]
 }
 
+interface SessionTarget {
+  runnerId: string
+  threadId: string
+}
+
+interface SidebarProps {
+  activeThreadId: string | null
+  visibleThreadIds: string[]
+  activeRunnerId?: string
+  visibleSessions?: SessionTarget[]
+  runners?: RunnerInfo[]
+  defaultRunnerId?: string
+  canSplit: boolean
+  creating: boolean
+  setCreating: (creating: boolean) => void
+  onSelectSession: (session: SessionSummary, runnerId: string) => void
+  onSplitSession: (session: SessionSummary, runnerId: string) => void
+}
+
 const PROVIDER_NAMES: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude',
@@ -50,11 +79,9 @@ const PROVIDER_NAMES: Record<ProviderId, string> = {
   antigravity: 'Antigravity',
 }
 
-const EXPANSION_KEY = runnerStorageKey('aiveos.desktopSessionGroups')
-
-function readGroupExpansion(): Record<string, boolean> {
+function readGroupExpansion(key: string): Record<string, boolean> {
   try {
-    const stored = JSON.parse(localStorage.getItem(EXPANSION_KEY) ?? '{}')
+    const stored = JSON.parse(localStorage.getItem(key) ?? '{}')
     return Object.fromEntries(
       Object.entries(stored).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'),
     )
@@ -76,228 +103,116 @@ const TOOL_BUTTON =
 
 const ROW_ACTION =
   'flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+const RUNNER_COLLAPSE_KEY = 'aiveos.workbench.runnerCollapse.v1'
 
-export default memo(function DesktopAgentSidebar({
-  activeThreadId,
-  visibleThreadIds,
-  canSplit,
-  creating,
-  setCreating,
-  onSelectSession,
-  onSplitSession,
-}: {
-  activeThreadId: string | null
-  visibleThreadIds: string[]
-  canSplit: boolean
-  creating: boolean
-  setCreating: (creating: boolean) => void
-  onSelectSession: (session: SessionSummary) => void
-  onSplitSession: (session: SessionSummary) => void
-}) {
-  const projects = useWorkspaceStore((s) => s.projects)
-  const defaultCwd = useWorkspaceStore((s) => s.defaultCwd)
-  const lastSessionCwd = useWorkspaceStore((s) => s.lastSessionCwd)
-  const setLastSessionCwd = useWorkspaceStore((s) => s.setLastSessionCwd)
-
-  const [providers, setProviders] = useState<ProviderStatus[]>([])
-  const [result, setResult] = useState<SessionListResult | null>(null)
-  const [fetching, setFetching] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [providerError, setProviderError] = useState<string | null>(null)
+export default memo(function DesktopAgentSidebar(props: SidebarProps) {
+  const { runners, activeRunnerId, defaultRunnerId, creating, setCreating } = props
+  const scope = useRunnerId()
+  const [runnerFilter, setRunnerFilter] = useState('')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
+  const [runnerCollapsed, setRunnerCollapsed] = useState(() => readGroupExpansion(RUNNER_COLLAPSE_KEY))
+  const [searchCollapsedRunners, setSearchCollapsedRunners] = useState<Record<string, boolean>>({})
+  const runnerProjectsId = useId()
+  const [refresh, setRefresh] = useState(0)
+  const [loadingScopes, setLoadingScopes] = useState<string[]>([])
   const [filter, setFilter] = useState<ProviderFilter>('all')
-  const [project, setProject] = useState('')
+  const [project, setProjectValue] = useState<{ scope: string; path: string }>()
   const [showArchived, setShowArchived] = useState(false)
-  const [newSessionProvider, setNewSessionProvider] = useState<ProviderId>('codex')
-  const [actionsFor, setActionsFor] = useState<SessionSummary | null>(null)
-  const [groupExpansion, setGroupExpansion] = useState(readGroupExpansion)
-  const [searchCollapsed, setSearchCollapsed] = useState<string[]>([])
-  const searchInput = useRef<HTMLInputElement>(null)
-  const providerRequest = useRef<object | null>(null)
-  const sessionRequest = useRef<SessionUpdate[] | null>(null)
-  const pendingActions = useRef(new Set<string>())
-
-  const selectedProject = projects.find((item) => item.path === project)
-  const cwd = selectedProject?.path
-  const filterKey = JSON.stringify([filter, cwd, showArchived])
-  const filterSummary = [filter !== 'all' && PROVIDER_NAMES[filter], selectedProject?.name, showArchived && '已归档']
+  const [creationScope, setCreationScope] = useState<string>()
+  const [created, setCreated] = useState<{ scope: string; session: SessionSummary }>()
+  const knownRunners = runners ?? [{ id: scope, name: '', online: true, lastSeen: null }]
+  const showRunnerHeadings = knownRunners.length > 1
+  const filteredRunner = runners?.find((runner) => runner.id === runnerFilter)
+  const selectedRunner =
+    filteredRunner ??
+    runners?.find((runner) => runner.id === project?.scope) ??
+    runners?.find((runner) => runner.id === activeRunnerId) ??
+    runners?.find((runner) => runner.id === defaultRunnerId) ??
+    runners?.[0]
+  const toolbarScope = selectedRunner?.id ?? scope
+  const targetOnline = selectedRunner?.online ?? true
+  const [providerLists, setProviderLists] = useState<Record<string, ProviderStatus[]>>({})
+  const [providerError, setProviderError] = useState<string | null>(null)
+  const providers = providerLists[toolbarScope] ?? []
+  const workspace = getRunnerWorkspaceStore(toolbarScope)
+  const projects = useStore(workspace, (state) => state.projects)
+  const selectedProject =
+    project?.scope === toolbarScope ? projects.find((item) => item.path === project.path) : undefined
+  const setProject = (path: string) => setProjectValue(path ? { scope: toolbarScope, path } : undefined)
+  const filterSummary = [
+    filteredRunner?.name,
+    filter !== 'all' && PROVIDER_NAMES[filter],
+    selectedProject?.name,
+    showArchived && '已归档',
+  ]
     .filter(Boolean)
-    .join(' · ')
+    .join(' ? ')
+  const searchInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    const timeout = setTimeout(() => {
-      setSearchCollapsed([])
-      setSearch(query.trim())
-    }, 250)
+    const timeout = setTimeout(() => setSearch(query.trim()), 250)
     return () => clearTimeout(timeout)
   }, [query])
 
-  const loadProviders = useCallback(async () => {
-    const request = {}
-    providerRequest.current = request
-    setProviderError(null)
-    try {
-      const { data } = await api.providers()
-      if (providerRequest.current === request) setProviders(data)
-    } catch (err) {
-      if (providerRequest.current === request) setProviderError((err as Error).message)
-    }
-  }, [])
-
-  const loadSessions = useCallback(
-    async (force = false) => {
-      // A result must belong to the latest request. Changes received while it
-      // was pending must also survive the response.
-      const updates: SessionUpdate[] = []
-      sessionRequest.current = updates
-      setFetching(true)
-      setError(null)
-      const params = { provider: filter, cwd, archived: showArchived, limit: 60, search: search || undefined }
-      const cached = cachedSessionList(params)
-      if (cached && !force) setResult({ key: filterKey, search, sessions: cached })
-      try {
-        const data = await loadSessionList(params, force)
-        if (sessionRequest.current !== updates) return
-        setResult({
-          key: filterKey,
-          search,
-          sessions: updates.reduce((sessions, update) => update(sessions, search), data),
-        })
-      } catch (err) {
-        if (sessionRequest.current === updates) setError((err as Error).message)
-      } finally {
-        if (sessionRequest.current === updates) {
-          sessionRequest.current = null
-          setFetching(false)
-        }
-      }
-    },
-    [cwd, filter, filterKey, search, showArchived],
-  )
-
-  useEffect(() => {
-    void loadProviders()
-    return () => {
-      providerRequest.current = null
-    }
-  }, [loadProviders])
-
-  useEffect(() => {
-    void loadSessions()
-    return () => {
-      sessionRequest.current = null
-    }
-  }, [loadSessions])
-
-  const updateSessions = useCallback((update: SessionUpdate) => {
-    sessionRequest.current?.push(update)
-    setResult((current) => {
-      if (!current) return current
-      const sessions = update(current.sessions, current.search)
-      return sessions === current.sessions ? current : { ...current, sessions }
-    })
-  }, [])
-
-  useEffect(
-    () =>
-      socket.onEvent((event) => {
-        if (event.kind !== 'session.status') return
-        updateSessions((sessions) => {
-          const session = sessions.find((item) => item.id === event.threadId)
-          if (!session || session.status === event.status) return sessions
-          return sessions.map((item) => (item.id === event.threadId ? { ...item, status: event.status } : item))
-        })
-      }),
-    [updateSessions],
-  )
-
-  const visible = result?.key === filterKey ? result : null
-  const groups = useMemo(() => groupSessionsByWorkspace(visible?.sessions ?? []), [visible])
-  const selectedGroupKey = groups.find((group) => group.sessions.some((session) => session.id === activeThreadId))?.key
-  const searching = Boolean(visible?.search)
-
-  useEffect(() => {
-    if (!activeThreadId || selectedGroupKey === undefined) return
-    setGroupExpansion((current) => {
-      if (current[selectedGroupKey] !== false) return current
-      return { ...current, [selectedGroupKey]: true }
-    })
-  }, [activeThreadId, selectedGroupKey])
+  useEffect(() => setSearchCollapsedRunners({}), [search])
 
   useEffect(() => {
     try {
-      localStorage.setItem(EXPANSION_KEY, JSON.stringify(groupExpansion))
+      localStorage.setItem(RUNNER_COLLAPSE_KEY, JSON.stringify(runnerCollapsed))
     } catch {
-      // Folding still works when browser storage is unavailable.
+      // The sidebar still works when browser storage is disabled.
     }
-  }, [groupExpansion])
+  }, [runnerCollapsed])
 
-  function toggleGroup(key: string, expanded: boolean) {
-    if (searching) {
-      setSearchCollapsed((current) => (expanded ? [...current, key] : current.filter((item) => item !== key)))
-    } else {
-      setGroupExpansion((current) => ({ ...current, [key]: !expanded }))
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the refresh button reloads providers alongside the sessions.
+  useEffect(() => {
+    setProviderError(null)
+    if (!targetOnline) return
+    let active = true
+    void getRunnerApi(toolbarScope)
+      .providers()
+      .then(({ data }) => {
+        if (active) setProviderLists((current) => ({ ...current, [toolbarScope]: data }))
+      })
+      .catch((error: Error) => {
+        if (active) setProviderError(error.message)
+      })
+    return () => {
+      active = false
     }
-  }
+  }, [toolbarScope, refresh, targetOnline])
+
+  useEffect(() => {
+    if (targetOnline) void workspace.getState().load()
+  }, [targetOnline, workspace])
+
+  useEffect(() => {
+    if (!creating) setCreationScope(undefined)
+  }, [creating])
 
   function clearSearch() {
     setQuery('')
     setSearch('')
-    setSearchCollapsed([])
     searchInput.current?.focus()
   }
 
-  useEffect(() => {
-    if (!creating) return
-    setNewSessionProvider((current) => {
-      const preferred = filter === 'all' ? current : filter
-      return (
-        providers.find((item) => item.id === preferred && item.available)?.id ??
-        providers.find((item) => item.available)?.id ??
-        preferred
-      )
+  function createFor(id: string) {
+    setCreationScope(id)
+    setCreating(true)
+  }
+
+  const onFetching = useCallback((id: string, fetching: boolean) => {
+    setLoadingScopes((current) => {
+      if (current.includes(id) === fetching) return current
+      return fetching ? [...current, id] : current.filter((scope) => scope !== id)
     })
-  }, [creating, filter, providers])
-
-  function handleCreated(session: SessionSummary) {
-    clearSessionLists()
-    setCreating(false)
-    setLastSessionCwd(session.cwd)
-    if (
-      !showArchived &&
-      (filter === 'all' || session.provider === filter) &&
-      (!cwd || isPathInside(session.cwd, cwd))
-    ) {
-      updateSessions((sessions, query) =>
-        matchesTitle(session.title, query) ? [session, ...sessions.filter((item) => item.id !== session.id)] : sessions,
-      )
-    }
-    onSelectSession(session)
-  }
-
-  function removeSession(session: SessionSummary) {
-    updateSessions((sessions) => sessions.filter((item) => item.id !== session.id))
-  }
-
-  async function saveSessionChange(session: SessionSummary, save: () => Promise<unknown>, onSaved: () => void) {
-    setActionsFor(null)
-    pendingActions.current.add(session.id)
-    setError(null)
-    try {
-      await save()
-      clearSessionLists()
-      onSaved()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      pendingActions.current.delete(session.id)
-    }
-  }
-
-  const openSessionActions = useCallback((session: SessionSummary) => {
-    if (!pendingActions.current.has(session.id)) setActionsFor(session)
   }, [])
+
+  const fetching = loadingScopes.length > 0
+
+  const creationId = creationScope ?? toolbarScope
+  const creationRunner = runners?.find((runner) => runner.id === creationId)
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
@@ -348,6 +263,26 @@ export default memo(function DesktopAgentSidebar({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-44 rounded-lg">
+            {runners && runners.length > 1 && (
+              <>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">Runner</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={runnerFilter}
+                  onValueChange={(value) => {
+                    setRunnerFilter(value)
+                    setProject('')
+                  }}
+                >
+                  <DropdownMenuRadioItem value="">全部 Runner</DropdownMenuRadioItem>
+                  {runners.map(({ id, name }) => (
+                    <DropdownMenuRadioItem key={id} value={id}>
+                      {name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
             {providers.length > 1 && (
               <>
                 <DropdownMenuLabel className="text-xs text-muted-foreground">代理</DropdownMenuLabel>
@@ -366,7 +301,7 @@ export default memo(function DesktopAgentSidebar({
             {projects.length > 1 && (
               <>
                 <DropdownMenuLabel className="text-xs text-muted-foreground">项目</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={project} onValueChange={setProject}>
+                <DropdownMenuRadioGroup value={selectedProject?.path ?? ''} onValueChange={setProject}>
                   <DropdownMenuRadioItem value="">全部项目</DropdownMenuRadioItem>
                   {projects.map((item) => (
                     <DropdownMenuRadioItem key={item.id} value={item.path}>
@@ -389,8 +324,7 @@ export default memo(function DesktopAgentSidebar({
         <button
           type="button"
           onClick={() => {
-            void loadSessions(true)
-            void loadProviders()
+            setRefresh((value) => value + 1)
           }}
           disabled={fetching}
           title="刷新会话"
@@ -401,8 +335,8 @@ export default memo(function DesktopAgentSidebar({
         </button>
         <button
           type="button"
-          onClick={() => setCreating(true)}
-          disabled={projects.length === 0}
+          onClick={() => createFor(toolbarScope)}
+          disabled={!targetOnline || projects.length === 0}
           title="新建 Agent 会话"
           aria-label="新建 Agent 会话"
           className={`${TOOL_BUTTON} text-foreground`}
@@ -417,122 +351,477 @@ export default memo(function DesktopAgentSidebar({
         </div>
       )}
 
-      <div className="scroll-y min-h-0 flex-1 space-y-1 px-2 py-1" aria-busy={fetching}>
-        {(error || providerError) && (
+      <section className="scroll-y min-h-0 flex-1 space-y-1 px-2 py-1" aria-label="会话列表" aria-busy={fetching}>
+        {providerError && (
           <div role="alert" className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-            {error || providerError}
+            {providerError}
           </div>
         )}
-        {!visible && fetching ? (
-          <div role="status" className="py-10 text-center text-xs text-muted-foreground">
-            加载中…
-          </div>
-        ) : groups.length > 0 ? (
-          groups.map((group, index) => {
-            const selected = group.key === selectedGroupKey
-            const containsOpenSession = group.sessions.some((session) => visibleThreadIds.includes(session.id))
-            const defaultExpanded =
-              selected ||
-              containsOpenSession ||
-              group.attention > 0 ||
-              group.working > 0 ||
-              (selectedGroupKey === undefined && index === 0)
-            const expanded = searching
-              ? !searchCollapsed.includes(group.key)
-              : Object.hasOwn(groupExpansion, group.key)
-                ? groupExpansion[group.key]
-                : defaultExpanded
-            const FolderIcon = expanded ? FolderOpen : Folder
+        {knownRunners
+          .filter(
+            (runner) =>
+              (!filteredRunner || runner.id === filteredRunner.id) && (!project || runner.id === project.scope),
+          )
+          .map((runner) => {
+            const collapsed = search ? searchCollapsedRunners : runnerCollapsed
+            const setCollapsed = search ? setSearchCollapsedRunners : setRunnerCollapsed
+            const expanded = !showRunnerHeadings || collapsed[runner.id] !== true
+            const projectsId = `${runnerProjectsId}-${runner.id}`
             return (
-              <section key={group.key} aria-label={group.path || group.name}>
-                <h3>
-                  <button
-                    type="button"
-                    aria-expanded={expanded}
-                    title={group.path || group.name}
-                    onClick={() => toggleGroup(group.key, expanded)}
-                    className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none ${selected ? 'text-foreground' : 'text-muted-foreground'}`}
-                  >
-                    <ChevronRight
-                      className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
-                      strokeWidth={1.7}
-                    />
-                    <FolderIcon className="size-4 shrink-0" strokeWidth={1.6} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold text-foreground/90">{group.name}</span>
-                      {group.parent && (
-                        <span className="block truncate text-[10px] font-normal text-muted-foreground">
-                          {group.parent}
-                        </span>
-                      )}
-                    </span>
-                    {!expanded && containsOpenSession && (
-                      <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
-                    )}
-                    {group.attention > 0 && (
-                      <span
-                        className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-warning"
-                        title={`${group.attention} 个待处理会话`}
-                      >
-                        <span className="size-1.5 rounded-full bg-warning" />
-                        {group.attention}
-                      </span>
-                    )}
-                    {group.working > 0 && (
-                      <span
-                        className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-success"
-                        title={`${group.working} 个运行中会话`}
-                      >
-                        <span className="size-1.5 rounded-full bg-success motion-safe:animate-pulse" />
-                        {group.working}
-                      </span>
-                    )}
-                    <span
-                      className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground"
-                      title={`${group.sessions.length} 个会话`}
+              <RunnerScopeContext.Provider key={runner.id} value={runner.id}>
+                {showRunnerHeadings && (
+                  <div className="flex min-w-0 items-center gap-1.5 px-1.5 pt-2 pb-0.5 text-[11px] text-muted-foreground">
+                    <button
+                      type="button"
+                      aria-label={`${runner.name} 的项目`}
+                      aria-expanded={expanded}
+                      aria-controls={projectsId}
+                      onClick={() =>
+                        setCollapsed((current) => ({ ...current, [runner.id]: current[runner.id] !== true }))
+                      }
+                      className="flex min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
                     >
-                      {group.sessions.length}
-                    </span>
-                  </button>
-                </h3>
-                {expanded && (
-                  <ul className="ml-2.5 space-y-0.5 border-l border-border/70 pl-1.5">
-                    {group.sessions.map((session) => (
-                      <DesktopSessionRow
-                        key={session.id}
-                        session={session}
-                        selected={session.id === activeThreadId}
-                        secondary={visibleThreadIds.includes(session.id)}
-                        canSplit={canSplit}
-                        onSelectSession={onSelectSession}
-                        onSplitSession={onSplitSession}
-                        onActions={openSessionActions}
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
+                        strokeWidth={1.7}
                       />
-                    ))}
-                  </ul>
+                      <Server aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-medium text-foreground/80" title={runner.name}>
+                        {runner.name}
+                      </span>
+                      <span className={runner.online ? 'text-success' : undefined}>
+                        {runner.online ? '在线' : '离线'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      title={`在 ${runner.name} 新建会话`}
+                      aria-label={`在 ${runner.name} 新建会话`}
+                      disabled={!runner.online}
+                      className={ROW_ACTION}
+                      onClick={() => createFor(runner.id)}
+                    >
+                      <Plus aria-hidden="true" className="size-3" />
+                    </button>
+                  </div>
                 )}
-              </section>
+                <div id={projectsId} hidden={!expanded}>
+                  <DesktopRunnerSessions
+                    online={runner.online}
+                    scoped={Boolean(runners)}
+                    activeThreadId={!runners || activeRunnerId === runner.id ? props.activeThreadId : null}
+                    visibleThreadIds={
+                      props.visibleSessions
+                        ?.filter((session) => session.runnerId === runner.id)
+                        .map(({ threadId }) => threadId) ?? (runners ? [] : props.visibleThreadIds)
+                    }
+                    canSplit={props.canSplit}
+                    onFetching={onFetching}
+                    onSelectSession={props.onSelectSession}
+                    onSplitSession={props.onSplitSession}
+                    filter={filter}
+                    cwd={project?.scope === runner.id ? project.path : undefined}
+                    showArchived={showArchived}
+                    search={search}
+                    refresh={refresh}
+                    created={created?.scope === runner.id ? created.session : undefined}
+                  />
+                </div>
+              </RunnerScopeContext.Provider>
             )
-          })
-        ) : (
-          <div className="flex flex-col items-center gap-2 py-10 text-center text-xs text-muted-foreground">
-            <Bot className="size-5 opacity-60" strokeWidth={1.5} />
-            <span>{search ? '没有匹配的会话' : showArchived ? '暂无已归档会话' : '暂无会话'}</span>
-          </div>
-        )}
-      </div>
-
+          })}
+      </section>
       {creating && (
-        <NewSessionSheet
-          provider={newSessionProvider}
-          providers={providers}
-          onProviderChange={setNewSessionProvider}
-          projects={projects}
-          initialCwd={cwd || lastSessionCwd || defaultCwd || projects[0]?.path || ''}
-          onCwdChange={setLastSessionCwd}
-          onClose={() => setCreating(false)}
-          onCreated={handleCreated}
-        />
+        <RunnerScopeContext.Provider key={creationId} value={creationId}>
+          <DesktopSessionCreation
+            filter={filter}
+            cwd={project?.scope === creationId ? project.path : undefined}
+            runner={creationRunner}
+            onClose={() => setCreating(false)}
+            onCreated={(session) => {
+              clearSessionLists(creationId)
+              setCreated({ scope: creationId, session })
+              setCreating(false)
+              props.onSelectSession(session, creationId)
+            }}
+          />
+        </RunnerScopeContext.Provider>
+      )}
+    </div>
+  )
+})
+
+function DesktopSessionCreation({
+  filter,
+  cwd,
+  runner,
+  onClose,
+  onCreated,
+}: {
+  filter: ProviderFilter
+  cwd?: string
+  runner?: RunnerInfo
+  onClose: () => void
+  onCreated: (session: SessionSummary) => void
+}) {
+  const scope = useRunnerId()
+  const workspace = getRunnerWorkspaceStore(scope)
+  const projects = useStore(workspace, (state) => state.projects)
+  const loaded = useStore(workspace, (state) => state.loaded)
+  const workspaceError = useStore(workspace, (state) => state.error)
+  const defaultCwd = useStore(workspace, (state) => state.defaultCwd)
+  const lastSessionCwd = useStore(workspace, (state) => state.lastSessionCwd)
+  const [providers, setProviders] = useState<ProviderStatus[]>()
+  const [provider, setProvider] = useState<ProviderId>()
+  const [providerError, setProviderError] = useState(false)
+
+  useEffect(() => {
+    if (runner?.online === false) return
+    let active = true
+    void workspace.getState().load()
+    void getRunnerApi(scope)
+      .providers()
+      .then(({ data }) => {
+        if (!active) return
+        setProviders(data)
+        setProvider(
+          data.find((item) => item.id === filter && item.available)?.id ?? data.find((item) => item.available)?.id,
+        )
+      })
+      .catch(() => {
+        if (active) setProviderError(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [filter, runner?.online, scope, workspace])
+
+  if (
+    runner?.online === false ||
+    providerError ||
+    workspaceError ||
+    !loaded ||
+    !providers ||
+    !provider ||
+    !projects.length
+  ) {
+    const message =
+      runner?.online === false
+        ? 'Runner 已离线，请重新连接后再试。'
+        : providerError || workspaceError
+          ? '暂时无法读取代理或工作目录。'
+          : !loaded || !providers
+            ? '正在读取代理和工作目录…'
+            : !projects.length
+              ? '请先配置此 Runner 的工作目录。'
+              : '此 Runner 暂无可用代理。'
+    return (
+      <Sheet title={runner ? `新建会话 · ${runner.name}` : '新建会话'} onClose={onClose}>
+        <p className="px-4 py-8 text-sm text-muted-foreground">{message}</p>
+      </Sheet>
+    )
+  }
+
+  return (
+    <NewSessionSheet
+      provider={provider}
+      providers={providers}
+      onProviderChange={setProvider}
+      projects={projects}
+      initialCwd={cwd || lastSessionCwd || defaultCwd || projects[0]?.path || ''}
+      onCwdChange={workspace.getState().setLastSessionCwd}
+      onClose={onClose}
+      runnerName={runner?.name}
+      onCreated={(session) => {
+        workspace.getState().setLastSessionCwd(session.cwd)
+        onCreated(session)
+      }}
+    />
+  )
+}
+
+function DesktopRunnerSessions({
+  activeThreadId,
+  visibleThreadIds,
+  canSplit,
+  onFetching,
+  onSelectSession,
+  onSplitSession,
+  online,
+  scoped,
+  filter,
+  cwd,
+  showArchived,
+  search,
+  refresh,
+  created,
+}: Pick<SidebarProps, 'activeThreadId' | 'visibleThreadIds' | 'canSplit' | 'onSelectSession' | 'onSplitSession'> & {
+  online: boolean
+  onFetching: (id: string, fetching: boolean) => void
+  scoped: boolean
+  filter: ProviderFilter
+  cwd?: string
+  showArchived: boolean
+  search: string
+  refresh: number
+  created?: SessionSummary
+}) {
+  const scope = useRunnerId()
+  const api = getRunnerApi(scope)
+  const expansionKey = runnerStorageKey('aiveos.desktopSessionGroups', scope)
+  const [result, setResult] = useState<SessionListResult | null>(null)
+  const [fetching, setFetching] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [actionsFor, setActionsFor] = useState<SessionSummary | null>(null)
+  const [groupExpansion, setGroupExpansion] = useState(() => readGroupExpansion(expansionKey))
+  const [searchCollapsed, setSearchCollapsed] = useState<string[]>([])
+  const sessionRequest = useRef<SessionUpdate[] | null>(null)
+  const pendingActions = useRef(new Set<string>())
+  const lastRefresh = useRef(refresh)
+  const lastCreated = useRef<SessionSummary>(null)
+  const filterKey = JSON.stringify([filter, cwd, showArchived])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new search starts with all matching groups open.
+  useEffect(() => setSearchCollapsed([]), [search])
+
+  useEffect(() => {
+    onFetching(scope, fetching)
+    return () => onFetching(scope, false)
+  }, [fetching, onFetching, scope])
+
+  useEffect(() => {
+    if (scoped && online) return acquireRunnerSocket(scope)
+  }, [online, scope, scoped])
+
+  const loadSessions = useCallback(
+    async (force = false) => {
+      if (!online) {
+        setFetching(false)
+        return
+      }
+      // A result must belong to the latest request. Changes received while it
+      // was pending must also survive the response.
+      const updates: SessionUpdate[] = []
+      sessionRequest.current = updates
+      setFetching(true)
+      setError(null)
+      const params = { provider: filter, cwd, archived: showArchived, limit: 60, search: search || undefined }
+      const cached = cachedSessionList(params, scope)
+      if (cached && !force) setResult({ key: filterKey, search, sessions: cached })
+      try {
+        const data = await loadSessionList(params, force, scope)
+        if (sessionRequest.current !== updates) return
+        setResult({
+          key: filterKey,
+          search,
+          sessions: updates.reduce((sessions, update) => update(sessions, search), data),
+        })
+      } catch (err) {
+        if (sessionRequest.current === updates) setError((err as Error).message)
+      } finally {
+        if (sessionRequest.current === updates) {
+          sessionRequest.current = null
+          setFetching(false)
+        }
+      }
+    },
+    [cwd, filter, filterKey, online, scope, search, showArchived],
+  )
+
+  useEffect(() => {
+    const force = lastRefresh.current !== refresh
+    lastRefresh.current = refresh
+    void loadSessions(force)
+    return () => {
+      sessionRequest.current = null
+    }
+  }, [loadSessions, refresh])
+
+  const updateSessions = useCallback((update: SessionUpdate) => {
+    sessionRequest.current?.push(update)
+    setResult((current) => {
+      if (!current) return current
+      const sessions = update(current.sessions, current.search)
+      return sessions === current.sessions ? current : { ...current, sessions }
+    })
+  }, [])
+
+  useEffect(
+    () =>
+      getRunnerSocket(scope).onEvent((event) => {
+        if (event.kind !== 'session.status') return
+        updateSessionListsStatus(event.threadId, event.status, scope)
+        updateSessions((sessions) => withSessionStatus(sessions, event.threadId, event.status))
+      }),
+    [scope, updateSessions],
+  )
+
+  const visible = result?.key === filterKey ? result : null
+  const groups = useMemo(() => groupSessionsByWorkspace(visible?.sessions ?? []), [visible])
+  const selectedGroupKey = groups.find((group) => group.sessions.some((session) => session.id === activeThreadId))?.key
+  const searching = Boolean(visible?.search)
+
+  useEffect(() => {
+    if (!activeThreadId || selectedGroupKey === undefined) return
+    setGroupExpansion((current) => {
+      if (current[selectedGroupKey] !== false) return current
+      return { ...current, [selectedGroupKey]: true }
+    })
+  }, [activeThreadId, selectedGroupKey])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(expansionKey, JSON.stringify(groupExpansion))
+    } catch {
+      // Folding still works when browser storage is unavailable.
+    }
+  }, [expansionKey, groupExpansion])
+
+  function toggleGroup(key: string, expanded: boolean) {
+    if (searching) {
+      setSearchCollapsed((current) => (expanded ? [...current, key] : current.filter((item) => item !== key)))
+    } else {
+      setGroupExpansion((current) => ({ ...current, [key]: !expanded }))
+    }
+  }
+
+  useEffect(() => {
+    if (!created || lastCreated.current === created) return
+    lastCreated.current = created
+    if (showArchived || (filter !== 'all' && created.provider !== filter) || (cwd && !isPathInside(created.cwd, cwd)))
+      return
+    updateSessions((sessions, query) =>
+      matchesTitle(created.title, query) ? [created, ...sessions.filter((item) => item.id !== created.id)] : sessions,
+    )
+  }, [created, cwd, filter, showArchived, updateSessions])
+
+  function removeSession(session: SessionSummary) {
+    updateSessions((sessions) => sessions.filter((item) => item.id !== session.id))
+  }
+
+  async function saveSessionChange(session: SessionSummary, save: () => Promise<unknown>, onSaved: () => void) {
+    setActionsFor(null)
+    pendingActions.current.add(session.id)
+    setError(null)
+    try {
+      await save()
+      clearSessionLists(scope)
+      onSaved()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      pendingActions.current.delete(session.id)
+    }
+  }
+
+  const openSessionActions = useCallback((session: SessionSummary) => {
+    if (!pendingActions.current.has(session.id)) setActionsFor(session)
+  }, [])
+
+  return (
+    <div className="space-y-1" aria-busy={fetching}>
+      {error && (
+        <div role="alert" className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+          {error}
+        </div>
+      )}
+      {!visible && !online ? null : !visible && fetching ? (
+        <div role="status" className="py-10 text-center text-xs text-muted-foreground">
+          加载中…
+        </div>
+      ) : groups.length > 0 ? (
+        groups.map((group, index) => {
+          const selected = group.key === selectedGroupKey
+          const containsOpenSession = group.sessions.some((session) => visibleThreadIds.includes(session.id))
+          const defaultExpanded =
+            selected ||
+            containsOpenSession ||
+            group.attention > 0 ||
+            group.working > 0 ||
+            (selectedGroupKey === undefined && index === 0)
+          const expanded = searching
+            ? !searchCollapsed.includes(group.key)
+            : Object.hasOwn(groupExpansion, group.key)
+              ? groupExpansion[group.key]
+              : defaultExpanded
+          const FolderIcon = expanded ? FolderOpen : Folder
+          return (
+            <section key={group.key} aria-label={group.path || group.name}>
+              <h3>
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  title={group.path || group.name}
+                  onClick={() => toggleGroup(group.key, expanded)}
+                  className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none ${selected ? 'text-foreground' : 'text-muted-foreground'}`}
+                >
+                  <ChevronRight
+                    className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
+                    strokeWidth={1.7}
+                  />
+                  <FolderIcon className="size-4 shrink-0" strokeWidth={1.6} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold text-foreground/90">{group.name}</span>
+                    {group.parent && (
+                      <span className="block truncate text-[10px] font-normal text-muted-foreground">
+                        {group.parent}
+                      </span>
+                    )}
+                  </span>
+                  {!expanded && containsOpenSession && (
+                    <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
+                  )}
+                  {group.attention > 0 && (
+                    <span
+                      className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-warning"
+                      title={`${group.attention} 个待处理会话`}
+                    >
+                      <span className="size-1.5 rounded-full bg-warning" />
+                      {group.attention}
+                    </span>
+                  )}
+                  {group.working > 0 && (
+                    <span
+                      className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-success"
+                      title={`${group.working} 个运行中会话`}
+                    >
+                      <span className="size-1.5 rounded-full bg-success motion-safe:animate-pulse" />
+                      {group.working}
+                    </span>
+                  )}
+                  <span
+                    className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground"
+                    title={`${group.sessions.length} 个会话`}
+                  >
+                    {group.sessions.length}
+                  </span>
+                </button>
+              </h3>
+              {expanded && (
+                <ul className="ml-2.5 space-y-0.5 border-l border-border/70 pl-1.5">
+                  {group.sessions.map((session) => (
+                    <DesktopSessionRow
+                      key={session.id}
+                      session={session}
+                      selected={session.id === activeThreadId}
+                      secondary={visibleThreadIds.includes(session.id)}
+                      canSplit={canSplit}
+                      onSelectSession={(session) => onSelectSession(session, scope)}
+                      onSplitSession={(session) => onSplitSession(session, scope)}
+                      onActions={openSessionActions}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+          )
+        })
+      ) : (
+        <div className="flex flex-col items-center gap-2 py-10 text-center text-xs text-muted-foreground">
+          <Bot className="size-5 opacity-60" strokeWidth={1.5} />
+          <span>{search ? '没有匹配的会话' : showArchived ? '暂无已归档会话' : '暂无会话'}</span>
+        </div>
       )}
 
       {actionsFor && (
@@ -562,12 +851,12 @@ export default memo(function DesktopAgentSidebar({
             )
           }
           onArchived={() => {
-            clearSessionLists()
+            clearSessionLists(scope)
             setActionsFor(null)
             removeSession(actionsFor)
           }}
           onPinned={(pinned) => {
-            clearSessionLists()
+            clearSessionLists(scope)
             setActionsFor(null)
             updateSessions((sessions) =>
               sessions.map((item) => (item.id === actionsFor.id ? { ...item, pinned } : item)),
@@ -577,7 +866,7 @@ export default memo(function DesktopAgentSidebar({
       )}
     </div>
   )
-})
+}
 
 const DesktopSessionRow = memo(function DesktopSessionRow({
   session,

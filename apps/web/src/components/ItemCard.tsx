@@ -3,7 +3,7 @@ import type { AgentItem, ItemStatus } from '@aiveos/protocol'
 import Markdown, { type MarkdownProps } from './Markdown'
 import DiffView from './DiffView'
 import ImageViewer from './ImageViewer'
-import { imageUrl } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
 import { formatClock, formatTokens, shortPath } from '../lib/format'
 import CopyButton from './CopyButton'
 import PlanCard from './PlanCard'
@@ -251,6 +251,7 @@ const ItemCard = memo(function ItemCard({
   desktop?: boolean
   autoCollapse?: boolean
 } & LinkContext) {
+  const { imageUrl } = useRunnerApi()
   switch (item.kind) {
     case 'message':
       return item.role === 'user' ? (

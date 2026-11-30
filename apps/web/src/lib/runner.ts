@@ -27,7 +27,7 @@ export function runnerSwitchUrl(id: string): string {
 
 export const runnerId = typeof location === 'undefined' ? '' : scopeFromPath(location.pathname)
 export const runnerBase = runnerId ? `/r/${runnerId}` : ''
-export const runnerPath = (path: string) => `${runnerBase}${path}`
-export const runnerStorageKey = (key: string) => (runnerId ? `${key}.${runnerId}` : key)
+export const runnerPath = (path: string, scope = runnerId) => (scope ? `/r/${encodeURIComponent(scope)}${path}` : path)
+export const runnerStorageKey = (key: string, scope = runnerId) => (scope ? `${key}.${scope}` : key)
 
 export type { RunnerInfo } from '@aiveos/protocol'

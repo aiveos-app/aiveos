@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { useStore } from 'zustand'
 import {
   ArrowRight,
   Bot,
@@ -26,18 +27,32 @@ import {
   Terminal as TerminalIcon,
 } from 'lucide-react'
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
-import RunnerSelector from '../RunnerSelector'
 import UpdateBanner from '../UpdateBanner'
 import { SheetPresentation } from '../Sheet'
-import { MAX_PANES, SIDEBAR_MAX, SIDEBAR_MIN, useWorkbenchStore, type WorkbenchTab } from '../../lib/workbench'
-import { pathAfterScope } from '../../lib/runner'
-import { api } from '../../lib/api'
-import { socket } from '../../lib/ws'
+import {
+  getUnifiedWorkbenchStore,
+  MAX_PANES,
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  useWorkbenchStore,
+  useWorkbenchStoreApi,
+  WorkbenchStoreContext,
+  type WorkbenchTab,
+} from '../../lib/workbench'
+import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
+import { RunnerScopeContext } from '../../lib/runnerScope'
+import { readRunnerSnapshot } from '../../lib/runnerSnapshot'
+import { getRunnerSocket } from '../../lib/ws'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
-import { useWorkspaceStore } from '../../lib/workspace'
+import { getRunnerWorkspaceStore, useWorkspaceStore } from '../../lib/workspace'
 import { paneWorkingDirectory, paneEngine, PANE_STATUS_LABEL } from '../../lib/workbenchContext'
-import { useApprovalStore } from '../../lib/approvals'
+import {
+  useWorkbenchApprovals,
+  useWorkbenchRunnerConnections,
+  useWorkbenchSessions,
+  type WorkbenchSession,
+} from '../../lib/workbenchRunners'
 import type { FileRef } from '../../lib/fileLink'
 import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
@@ -153,7 +168,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
   header: ReactNode
   focused: boolean
   onLogout: () => void
-  onSelectSessionId: (id: string) => void
+  onSelectSessionId: (id: string, runnerId?: string) => void
 }) {
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
@@ -161,6 +176,11 @@ const WorkbenchPane = memo(function WorkbenchPane({
   const closeTab = useWorkbenchStore((s) => s.closeTab)
   const setSidebarTab = useWorkbenchStore((s) => s.setSidebarTab)
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null)
+  const runnerId = tab.runnerId
+  const loadWorkspace = useWorkspaceStore((state) => state.load)
+  useEffect(() => {
+    if (tab.kind !== 'chat') void loadWorkspace()
+  }, [loadWorkspace, tab.kind])
   const threadId = tab.kind === 'chat' ? tab.threadId : undefined
   const path = tab.kind === 'file' || tab.kind === 'diff' ? tab.path : undefined
   const fileName = tab.kind === 'file' ? tab.title : undefined
@@ -172,24 +192,28 @@ const WorkbenchPane = memo(function WorkbenchPane({
   }, [path, fileName, tab.kind, directory])
   const handleViewState = useCallback(
     (viewState: 'loading' | 'ready' | 'readOnly' | 'error') => {
-      if (threadId) updateChatTabMeta(threadId, { viewState })
+      if (threadId) updateChatTabMeta(threadId, { viewState }, runnerId)
     },
-    [threadId, updateChatTabMeta],
+    [threadId, runnerId, updateChatTabMeta],
   )
   const handleSessionMeta = useCallback(
     (session: SessionSummary, status: SessionStatus) => {
-      updateChatTabMeta(session.id, {
-        title: session.title || '对话',
-        provider: session.provider,
-        status,
-        cwd: session.cwd,
-      })
+      updateChatTabMeta(
+        session.id,
+        {
+          title: session.title || '对话',
+          provider: session.provider,
+          status,
+          cwd: session.cwd,
+        },
+        runnerId,
+      )
     },
-    [updateChatTabMeta],
+    [runnerId, updateChatTabMeta],
   )
   const openChatFile = useCallback(
-    (ref: FileRef) => openFileTab({ path: ref.path, line: ref.line ?? undefined }, { inSecondary: true }),
-    [openFileTab],
+    (ref: FileRef) => openFileTab({ path: ref.path, line: ref.line ?? undefined, runnerId }, { inSecondary: true }),
+    [openFileTab, runnerId],
   )
   const exitChat = useCallback(() => {
     closeTab(tab.id)
@@ -223,7 +247,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
               onViewState={handleViewState}
               onSessionMeta={handleSessionMeta}
               onOpenFileTab={openChatFile}
-              onSelectSession={onSelectSessionId}
+              onSelectSession={(id) => onSelectSessionId(id, runnerId)}
               onExit={exitChat}
             />
           ) : fixedView ? (
@@ -233,8 +257,8 @@ const WorkbenchPane = memo(function WorkbenchPane({
               toolbarHost={toolbarHost}
               fixedView={fixedView}
               line={tab.kind === 'file' ? tab.line : undefined}
-              onOpenFileTab={(path, title, line) => openFileTab({ path, title, line })}
-              onOpenDiffTab={(filePath, directory) => openDiffTab({ path: filePath, directory })}
+              onOpenFileTab={(path, title, line) => openFileTab({ path, title, line, runnerId })}
+              onOpenDiffTab={(filePath, directory) => openDiffTab({ path: filePath, directory, runnerId })}
             />
           ) : (
             <Settings onLogout={onLogout} embedded />
@@ -245,12 +269,39 @@ const WorkbenchPane = memo(function WorkbenchPane({
   )
 })
 
-export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => void }) {
+type RunnerSnapshot = Awaited<ReturnType<typeof readRunnerSnapshot>>
+
+export default function DesktopWorkbenchShell({
+  onLogout,
+  initialRunners,
+}: {
+  onLogout: () => void
+  initialRunners?: RunnerSnapshot
+}) {
+  if (!initialRunners) return <WorkbenchShell onLogout={onLogout} />
+  return (
+    <WorkbenchStoreContext.Provider value={getUnifiedWorkbenchStore(initialRunners.default)}>
+      <RunnerScopeContext.Provider value={initialRunners.default}>
+        <WorkbenchShell onLogout={onLogout} initialRunners={initialRunners} />
+      </RunnerScopeContext.Provider>
+    </WorkbenchStoreContext.Provider>
+  )
+}
+
+function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; initialRunners?: RunnerSnapshot }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const workspace = useWorkspaceStore((s) => s.defaultCwd)
-  const projects = useWorkspaceStore((s) => s.projects)
-  const pendingApprovals = useApprovalStore((s) => s.pending.length)
+  const workbenchStore = useWorkbenchStoreApi()
+  const [runnerSnapshot, setRunnerSnapshot] = useState(initialRunners)
+  const primaryRunner = runnerSnapshot?.default ?? urlRunnerId
+  const onlineScopes = runnerSnapshot
+    ? runnerSnapshot.data.filter((runner) => runner.online).map((runner) => runner.id)
+    : [primaryRunner]
+  useWorkbenchRunnerConnections(runnerSnapshot ? onlineScopes : [])
+  const approvals = useWorkbenchApprovals(
+    runnerSnapshot ? runnerSnapshot.data.map((runner) => runner.id) : [primaryRunner],
+  )
+  const pendingApprovals = approvals.length
 
   const tabs = useWorkbenchStore((s) => s.tabs)
   const activeTabId = useWorkbenchStore((s) => s.activeTabId)
@@ -291,10 +342,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const columnWidths = useWorkbenchStore((s) => s.columnWidths)
   const setColumnRatio = useWorkbenchStore((s) => s.setColumnRatio)
 
-  const [sessions, setSessions] = useState<SessionSummary[]>([])
-  const [sessionsLoading, setSessionsLoading] = useState(true)
-  const [sessionsError, setSessionsError] = useState(false)
-  const [connection, setConnection] = useState(socket.state)
   const [creatingSession, setCreatingSession] = useState(false)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const [filesVisited, setFilesVisited] = useState(sidebarTab === 'files')
@@ -308,6 +355,14 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const browsePane = useRef<number | undefined>(undefined)
   const previousTabId = useRef(activeTabId)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const focusRunnerId = activeTab?.runnerId ?? primaryRunner
+  const focusWorkspace = getRunnerWorkspaceStore(focusRunnerId)
+  const workspace = useStore(focusWorkspace, (state) => state.defaultCwd)
+  const projects = useStore(focusWorkspace, (state) => state.projects)
+  const focusSocket = getRunnerSocket(focusRunnerId)
+  const [connection, setConnection] = useState(focusSocket.state)
+  const runnerName = (id?: string) =>
+    runnerSnapshot?.data.find((runner) => runner.id === (id ?? primaryRunner))?.name ?? id
   const focusCwd = paneWorkingDirectory(activeTab, workspace, projects)
   const focusEngine = paneEngine(activeTab)
   const focusSessionStatus =
@@ -323,10 +378,10 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
               : undefined
       : undefined
   const visibleTabs = paneIds.map((id) => tabs.find((tab) => tab.id === id))
-  const visibleThreadIds = useMemo(
-    () => paneIds.filter((id): id is string => Boolean(id?.startsWith('chat:'))).map((id) => id.slice(5)),
-    [paneIds],
+  const visibleSessions = visibleTabs.flatMap((tab) =>
+    tab?.kind === 'chat' ? [{ threadId: tab.threadId, runnerId: tab.runnerId ?? primaryRunner }] : [],
   )
+  const visibleThreadIds = visibleSessions.map((item) => item.threadId)
   const canAddPane = paneIds.length < MAX_PANES || paneIds.includes(null)
   const columnCount =
     splitDirection === 'horizontal' && (paneIds.length === 3 || paneIds.length === 4) ? paneIds.length : null
@@ -382,10 +437,41 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   const mixedBefore = useRef(mixedSplit)
   const activeFile = activeTab?.kind === 'file' ? activeTab : visibleTabs.find((tab) => tab?.kind === 'file')
   const needsSessions = commandPaletteOpen || inspectorOpen
+  const {
+    sessions,
+    setSessions,
+    loading: sessionsLoading,
+    error: sessionsError,
+  } = useWorkbenchSessions(onlineScopes, needsSessions, Boolean(runnerSnapshot))
   const mod = /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
   useDocumentTitle(activeTab?.title || '工作台')
 
-  useEffect(() => socket.onState(setConnection), [])
+  useEffect(() => focusSocket.onState(setConnection), [focusSocket])
+  useEffect(() => {
+    void focusWorkspace.getState().load()
+  }, [focusWorkspace, connection])
+  useEffect(() => {
+    if (!initialRunners) return
+    let active = true
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return
+      void readRunnerSnapshot().then(
+        (snapshot) => {
+          if (active) setRunnerSnapshot(snapshot)
+        },
+        (error) => {
+          if (active && error?.status === 401) onLogout()
+        },
+      )
+    }
+    const timer = window.setInterval(refresh, 5000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [initialRunners, onLogout])
   useEffect(() => {
     if (nextVisibleFocus >= 0 && nextVisibleFocus !== focusedPane) focusPane(nextVisibleFocus)
   }, [nextVisibleFocus, focusedPane, focusPane])
@@ -458,28 +544,37 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
 
   useEffect(() => {
     const path = pathAfterScope(location.pathname)
+    const route = `${path}${location.search}`
+    const params = new URLSearchParams(location.search)
+    const requestedRunner = params.get('runner')
+    const targetRunner = initialRunners
+      ? initialRunners.data.find((runner) => runner.id === requestedRunner)?.id || urlRunnerId || initialRunners.default
+      : undefined
     const tabChanged = previousTabId.current !== activeTabId
     previousTabId.current = activeTabId
 
     if (handledLocation.current !== location.key) {
       handledLocation.current = location.key
-      const fromWorkbench = pendingPath.current === path
+      const fromWorkbench = pendingPath.current === route
       pendingPath.current = null
       if (fromWorkbench) return
 
       const chatPath = /^\/chat\/([^/]+)\/?$/.exec(path)
-      if (chatPath) {
+      const workbenchThread = path === '/workbench' ? params.get('thread') : null
+      if (workbenchThread) {
+        openChatTab({ threadId: workbenchThread, runnerId: targetRunner })
+      } else if (chatPath) {
         try {
-          openChatTab({ threadId: decodeURIComponent(chatPath[1]) })
+          openChatTab({ threadId: decodeURIComponent(chatPath[1]), runnerId: targetRunner })
         } catch {
-          openChatTab({ threadId: chatPath[1] })
+          openChatTab({ threadId: chatPath[1], runnerId: targetRunner })
         }
       } else if (path === '/files') {
         setSidebarTab('files')
       } else if (path === '/terminal') {
         setTerminalOpen(true)
       } else if (path === '/settings') {
-        openSettingsTab()
+        openSettingsTab(targetRunner)
       }
       return
     }
@@ -489,7 +584,14 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
     if (activeTab?.kind === 'chat') nextPath = `/chat/${encodeURIComponent(activeTab.threadId)}`
     else if (activeTab?.kind === 'settings') nextPath = '/settings'
     else if (activeTab) nextPath = '/files'
-    if (nextPath === path) return
+    if (initialRunners && activeTab?.runnerId) {
+      if (!urlRunnerId && activeTab.kind === 'chat') {
+        nextPath = `/workbench?${new URLSearchParams({ runner: activeTab.runnerId, thread: activeTab.threadId })}`
+      } else {
+        nextPath += `?${new URLSearchParams({ runner: activeTab.runnerId })}`
+      }
+    }
+    if (nextPath === route) return
     pendingPath.current = nextPath
     navigate(nextPath, { replace: true })
   }, [
@@ -497,6 +599,8 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
     activeTabId,
     location.key,
     location.pathname,
+    location.search,
+    initialRunners,
     navigate,
     openChatTab,
     openSettingsTab,
@@ -507,54 +611,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
   useEffect(() => {
     if (sidebarTab === 'files') setFilesVisited(true)
   }, [sidebarTab])
-
-  useEffect(() => {
-    if (!needsSessions) return
-    let cancelled = false
-    setSessionsLoading(true)
-    setSessionsError(false)
-    const statuses = new Map<string, SessionSummary['status']>()
-    const completedAt = new Map<string, number>()
-    const unsubscribe = socket.onEvent((event) => {
-      if (event.kind === 'turn.completed' && event.status !== 'inProgress') {
-        const time = Math.max(completedAt.get(event.threadId) ?? 0, event.at ?? Date.now())
-        completedAt.set(event.threadId, time)
-        setSessions((current) =>
-          current.map((session) =>
-            session.id === event.threadId ? { ...session, updatedAt: Math.max(session.updatedAt, time) } : session,
-          ),
-        )
-        return
-      }
-      if (event.kind !== 'session.status') return
-      statuses.set(event.threadId, event.status)
-      setSessions((current) =>
-        current.map((session) => (session.id === event.threadId ? { ...session, status: event.status } : session)),
-      )
-    })
-    void api
-      .sessions({ provider: 'all', limit: 80 })
-      .then(({ data }) => {
-        if (cancelled) return
-        setSessions(
-          data.map((session) => ({
-            ...session,
-            status: statuses.get(session.id) ?? session.status,
-            updatedAt: Math.max(session.updatedAt, completedAt.get(session.id) ?? 0),
-          })),
-        )
-      })
-      .catch(() => {
-        if (!cancelled) setSessionsError(true)
-      })
-      .finally(() => {
-        if (!cancelled) setSessionsLoading(false)
-      })
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [needsSessions])
 
   // Global macOS / IDE keyboard shortcuts.
   useEffect(() => {
@@ -567,7 +623,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
       const key = event.key.toLowerCase()
       if (key === 'k') {
         event.preventDefault()
-        setCommandPaletteOpen(!useWorkbenchStore.getState().commandPaletteOpen)
+        setCommandPaletteOpen(!workbenchStore.getState().commandPaletteOpen)
       } else if (key === 'l' && event.shiftKey) {
         event.preventDefault()
         focusComposer()
@@ -584,14 +640,14 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
         event.preventDefault()
         toggleInspector()
       } else if (key === 'w' && !event.shiftKey) {
-        const current = useWorkbenchStore.getState().activeTabId
+        const current = workbenchStore.getState().activeTabId
         if (current) {
           event.preventDefault()
           closeTab(current)
         }
       } else if (key >= '1' && key <= '9') {
         const idx = Number(key) - 1
-        const target = useWorkbenchStore.getState().tabs[idx]
+        const target = workbenchStore.getState().tabs[idx]
         if (target) {
           event.preventDefault()
           setActiveTab(target.id)
@@ -610,11 +666,17 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
     closeTab,
     setActiveTab,
     focusComposer,
+    workbenchStore,
   ])
 
   const handleSelectSession = useCallback(
-    (session: SessionSummary) => {
-      setSessions((current) => (current.some((item) => item.id === session.id) ? current : [...current, session]))
+    (session: WorkbenchSession, sourceRunner?: string) => {
+      const runnerId = initialRunners ? (sourceRunner ?? session.runnerId ?? focusRunnerId) : undefined
+      setSessions((current) =>
+        current.some((item) => item.id === session.id && item.runnerId === runnerId)
+          ? current
+          : [...current, { ...session, runnerId }],
+      )
       const targetPane = browsePane.current
       browsePane.current = undefined
       openChatTab(
@@ -624,17 +686,22 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
           provider: session.provider,
           status: session.status,
           cwd: session.cwd,
+          runnerId,
         },
         { targetPane },
       )
     },
-    [openChatTab],
+    [focusRunnerId, initialRunners, openChatTab, setSessions],
   )
 
-  const handleSelectSessionId = useCallback((id: string) => openChatTab({ threadId: id }), [openChatTab])
+  const handleSelectSessionId = useCallback(
+    (id: string, runnerId?: string) =>
+      openChatTab({ threadId: id, runnerId: initialRunners ? (runnerId ?? focusRunnerId) : undefined }),
+    [focusRunnerId, initialRunners, openChatTab],
+  )
 
   const handleSplitSession = useCallback(
-    (session: SessionSummary) => {
+    (session: WorkbenchSession, sourceRunner?: string) => {
       openChatTab(
         {
           threadId: session.id,
@@ -642,13 +709,14 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
           provider: session.provider,
           status: session.status,
           cwd: session.cwd,
+          runnerId: initialRunners ? (sourceRunner ?? session.runnerId ?? focusRunnerId) : undefined,
         },
         {
           split: true,
         },
       )
     },
-    [openChatTab],
+    [focusRunnerId, initialRunners, openChatTab],
   )
 
   return (
@@ -657,7 +725,10 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
       className="desktop-workbench app-height flex flex-col overflow-hidden bg-background text-foreground"
     >
       <SheetPresentation centered container={portalContainer}>
-        <UpdateBanner />
+        <UpdateBanner
+          hubOnly={Boolean(runnerSnapshot)}
+          onViewDetails={() => openSettingsTab(runnerSnapshot ? focusRunnerId : undefined)}
+        />
         <header className="grid h-[47px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(230px,410px)_minmax(0,1fr)] items-center gap-3 border-b border-border bg-[var(--workbench-toolbar)] px-3">
           <div className="flex min-w-0 items-center gap-2">
             <ChromeButton label="切换侧边栏" active={sidebarOpen} shortcut={mod + 'B'} onClick={toggleSidebar}>
@@ -666,7 +737,6 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
             <div className="hidden shrink-0 items-center gap-2 px-1 text-[13px] font-semibold tracking-tight xl:flex">
               <img src="/icon-192.png" alt="" className="size-[19px] rounded-[5px]" /> AiveOS
             </div>
-            <RunnerSelector compact workbench />
           </div>
           <button
             type="button"
@@ -712,11 +782,19 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
             <ChromeButton label="文件" active={sidebarOpen && sidebarTab === 'files'} onClick={showFiles}>
               <FilesIcon className="size-[18px]" strokeWidth={1.65} />
             </ChromeButton>
-            <ChromeButton label="工作区改动" active={activeTab?.kind === 'diff'} onClick={() => openDiffTab()}>
+            <ChromeButton
+              label="工作区改动"
+              active={activeTab?.kind === 'diff'}
+              onClick={() => openDiffTab(runnerSnapshot ? { runnerId: focusRunnerId } : undefined)}
+            >
               <GitBranch className="size-[17px]" strokeWidth={1.65} />
             </ChromeButton>
             <div className="mt-auto">
-              <ChromeButton label="设置" active={activeTab?.kind === 'settings'} onClick={openSettingsTab}>
+              <ChromeButton
+                label="设置"
+                active={activeTab?.kind === 'settings'}
+                onClick={() => openSettingsTab(runnerSnapshot ? focusRunnerId : undefined)}
+              >
                 <SettingsIcon className="size-[18px]" strokeWidth={1.65} />
               </ChromeButton>
             </div>
@@ -738,8 +816,12 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
             </div>
             <div hidden={sidebarTab !== 'agents'} className="min-h-0 flex-1 overflow-hidden">
               <DesktopAgentSidebar
+                runners={runnerSnapshot?.data}
+                defaultRunnerId={primaryRunner}
+                activeRunnerId={focusRunnerId}
                 activeThreadId={activeTab?.kind === 'chat' ? activeTab.threadId : null}
                 visibleThreadIds={visibleThreadIds}
+                visibleSessions={visibleSessions}
                 canSplit={canAddPane}
                 creating={creatingSession}
                 setCreating={setCreatingSession}
@@ -749,18 +831,35 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
             </div>
             <div hidden={sidebarTab !== 'files'} className="min-h-0 flex-1 overflow-hidden">
               {(filesVisited || sidebarTab === 'files') && (
-                <DesktopFileSidebar
-                  visible={sidebarOpen && sidebarTab === 'files'}
-                  canSplit={canAddPane}
-                  activeFilePath={activeFile?.path ?? null}
-                  onOpenFile={(path, name) => {
-                    const targetPane = browsePane.current
-                    browsePane.current = undefined
-                    openFileTab({ path, title: name }, { targetPane })
-                  }}
-                  onSplitFile={(path, name) => openFileTab({ path, title: name }, { split: true })}
-                  onOpenDiff={(path, directory) => openDiffTab({ path, directory }, { inSecondary: true })}
-                />
+                <RunnerScopeContext.Provider value={focusRunnerId}>
+                  <DesktopFileSidebar
+                    visible={sidebarOpen && sidebarTab === 'files'}
+                    canSplit={canAddPane}
+                    activeFilePath={
+                      activeFile && (activeFile.runnerId ?? primaryRunner) === focusRunnerId ? activeFile.path : null
+                    }
+                    onOpenFile={(path, name) => {
+                      const targetPane = browsePane.current
+                      browsePane.current = undefined
+                      openFileTab(
+                        { path, title: name, runnerId: runnerSnapshot ? focusRunnerId : undefined },
+                        { targetPane },
+                      )
+                    }}
+                    onSplitFile={(path, name) =>
+                      openFileTab(
+                        { path, title: name, runnerId: runnerSnapshot ? focusRunnerId : undefined },
+                        { split: true },
+                      )
+                    }
+                    onOpenDiff={(path, directory) =>
+                      openDiffTab(
+                        { path, directory, runnerId: runnerSnapshot ? focusRunnerId : undefined },
+                        { inSecondary: true },
+                      )
+                    }
+                  />
+                </RunnerScopeContext.Provider>
               )}
             </div>
             <hr
@@ -894,7 +993,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                 return (
                   <section
                     key={tab.id}
-                    aria-label={tab.title}
+                    aria-label={[tab.title, tab.runnerId && runnerName(tab.runnerId)].filter(Boolean).join(' · ')}
                     data-slot={visible ? index : undefined}
                     data-focused={visible && focusedPane === index}
                     data-pane={tab.kind === 'chat' ? 'agent' : 'editor'}
@@ -908,41 +1007,44 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                       if (visible) focusPane(index)
                     }}
                   >
-                    <WorkbenchPane
-                      tab={tab}
-                      visible={visible && !collapsed}
-                      focused={visible && focusedPane === index}
-                      header={
-                        visible ? (
-                          <>
-                            <WorkbenchTabs
-                              tabs={paneIds.length === 1 ? tabs : paneTabs}
-                              compact={paneIds.length > 1 && paneTabs.length === 1}
-                              contextPath={paneWorkingDirectory(tab, workspace, projects)}
-                              label={tab.kind === 'chat' ? 'Agent 会话标签' : '文件标签'}
-                              activeTabId={tab.id}
-                              secondaryTabId={null}
-                              onSelect={(id) => (paneIds.length === 1 ? setActiveTab(id) : showTabInPane(index, id))}
-                              onClose={closeTab}
-                              onCloseAll={handleCloseAllTabs}
-                              onSplit={canAddPane ? splitTab : undefined}
-                              menuContainer={portalContainer}
-                            />
-                            {paneIds.length > 1 && (
-                              <PaneContentMenu
-                                index={index}
-                                tabs={tabs}
-                                current={tab.id}
-                                container={portalContainer}
-                                onBrowse={browseForPane}
+                    <RunnerScopeContext.Provider value={tab.runnerId ?? primaryRunner}>
+                      <WorkbenchPane
+                        tab={tab}
+                        visible={visible && !collapsed}
+                        focused={visible && focusedPane === index}
+                        header={
+                          visible ? (
+                            <>
+                              <WorkbenchTabs
+                                tabs={paneIds.length === 1 ? tabs : paneTabs}
+                                compact={paneIds.length > 1 && paneTabs.length === 1}
+                                contextPath={paneWorkingDirectory(tab, workspace, projects)}
+                                runnerName={runnerName}
+                                label={tab.kind === 'chat' ? 'Agent 会话标签' : '文件标签'}
+                                activeTabId={tab.id}
+                                secondaryTabId={null}
+                                onSelect={(id) => (paneIds.length === 1 ? setActiveTab(id) : showTabInPane(index, id))}
+                                onClose={closeTab}
+                                onCloseAll={handleCloseAllTabs}
+                                onSplit={canAddPane ? splitTab : undefined}
+                                menuContainer={portalContainer}
                               />
-                            )}
-                          </>
-                        ) : null
-                      }
-                      onLogout={onLogout}
-                      onSelectSessionId={handleSelectSessionId}
-                    />
+                              {paneIds.length > 1 && (
+                                <PaneContentMenu
+                                  index={index}
+                                  tabs={tabs}
+                                  current={tab.id}
+                                  container={portalContainer}
+                                  onBrowse={browseForPane}
+                                />
+                              )}
+                            </>
+                          ) : null
+                        }
+                        onLogout={onLogout}
+                        onSelectSessionId={handleSelectSessionId}
+                      />
+                    </RunnerScopeContext.Provider>
                   </section>
                 )
               })}
@@ -974,17 +1076,22 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
                 </>
               )}
             </main>
-            <TerminalDrawer contextCwd={focusCwd} />
+            <TerminalDrawer contextCwd={focusCwd} contextRunnerId={focusRunnerId} runners={runnerSnapshot?.data} />
           </div>
 
-          <InspectorPane
-            sessions={sessions}
-            loading={sessionsLoading}
-            error={sessionsError}
-            threadId={visibleAgent?.threadId}
-            onSelectSession={handleSelectSession}
-            onSelectSessionId={handleSelectSessionId}
-          />
+          <RunnerScopeContext.Provider value={visibleAgent?.runnerId ?? focusRunnerId}>
+            <InspectorPane
+              sessions={sessions}
+              approvals={approvals}
+              runnerName={runnerName}
+              diffRunnerId={runnerSnapshot ? focusRunnerId : undefined}
+              loading={sessionsLoading}
+              error={sessionsError}
+              threadId={visibleAgent?.threadId}
+              onSelectSession={handleSelectSession}
+              onSelectSessionId={handleSelectSessionId}
+            />
+          </RunnerScopeContext.Provider>
         </div>
 
         <footer
@@ -1004,10 +1111,10 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
               className={`size-1.5 rounded-full ${connection === 'open' ? 'bg-success' : connection === 'connecting' ? 'bg-warning' : 'bg-destructive'}`}
             />
             {connection === 'open'
-              ? 'Runner 已连接'
+              ? `${runnerName(focusRunnerId) ?? 'Runner'} 已连接`
               : connection === 'connecting'
-                ? 'Runner 连接中'
-                : 'Runner 连接中断'}
+                ? `${runnerName(focusRunnerId) ?? 'Runner'} 连接中`
+                : `${runnerName(focusRunnerId) ?? 'Runner'} 连接中断`}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/90" title="焦点分屏引擎">
             {activeTab?.kind === 'chat' && <ProviderIcon provider={activeTab.provider} className="size-3.5" />}
@@ -1027,7 +1134,7 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
             {pendingApprovals > 0 && (
               <button
                 type="button"
-                onClick={() => useWorkbenchStore.getState().setInspectorOpen(true)}
+                onClick={() => workbenchStore.getState().setInspectorOpen(true)}
                 className="rounded px-1 text-warning hover:bg-secondary"
               >
                 {pendingApprovals} 项待审批
@@ -1040,6 +1147,8 @@ export default function DesktopWorkbenchShell({ onLogout }: { onLogout: () => vo
           sessions={sessions}
           sessionsLoading={sessionsLoading}
           sessionsError={sessionsError}
+          runners={runnerSnapshot?.data}
+          runnerId={runnerSnapshot ? focusRunnerId : undefined}
           onSelectSession={handleSelectSession}
           onCreateSession={projects.length ? createSession : undefined}
           onFocusComposer={visibleAgent ? focusComposer : undefined}

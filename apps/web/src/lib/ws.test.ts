@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { ClientMessage, ServerMessage } from '@aiveos/protocol'
+import { acquireRunnerSocket, getRunnerSocket } from './ws'
+
+type SentMessage = ClientMessage & { clientRequestId?: string }
+
+class FakeWebSocket {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static sockets: FakeWebSocket[] = []
+  readonly sent: SentMessage[] = []
+  readyState = FakeWebSocket.CONNECTING
+  onmessage?: (event: { data: string }) => void
+  onclose?: () => void
+
+  constructor(readonly url: string) {
+    FakeWebSocket.sockets.push(this)
+  }
+
+  open() {
+    this.readyState = FakeWebSocket.OPEN
+  }
+
+  receive(message: ServerMessage) {
+    this.onmessage?.({ data: JSON.stringify(message) })
+  }
+
+  close() {
+    this.readyState = 3
+    this.onclose?.()
+  }
+
+  send(value: string) {
+    this.sent.push(JSON.parse(value))
+  }
+}
+
+const releases: (() => void)[] = []
+
+function connect(scope: string) {
+  const release = acquireRunnerSocket(scope)
+  releases.push(release)
+  return release
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', FakeWebSocket)
+  vi.stubGlobal('location', { protocol: 'https:', host: 'hub.test' })
+  vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
+})
+
+afterEach(async () => {
+  for (const release of releases.splice(0)) release()
+  await Promise.resolve()
+  FakeWebSocket.sockets.length = 0
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+it('shares one connection per runner while keeping matching threads and command IDs isolated', async () => {
+  const releaseWindows = connect('windows')
+  const releaseOtherWindows = connect('windows')
+  connect('linux')
+  const [windowsTransport, linuxTransport] = FakeWebSocket.sockets
+  expect(FakeWebSocket.sockets.map(({ url }) => url)).toEqual([
+    'wss://hub.test/r/windows/ws',
+    'wss://hub.test/r/linux/ws',
+  ])
+
+  const windows = getRunnerSocket('windows')
+  const linux = getRunnerSocket('linux')
+  windows.subscribe('shared')
+  windows.subscribe('shared')
+  linux.subscribe('shared')
+  for (const transport of [windowsTransport, linuxTransport]) {
+    transport.open()
+    transport.receive({ type: 'hello', subscribed: [] })
+    expect(transport.sent).toEqual([{ type: 'subscribe', threadId: 'shared' }])
+  }
+
+  const windowsResult = windows.answerApproval('approval-id', 'accept')
+  const linuxResult = linux.answerApproval('approval-id', 'decline')
+  const windowsRequest = windowsTransport.sent.at(-1)
+  const linuxRequest = linuxTransport.sent.at(-1)
+  expect(windowsRequest?.clientRequestId).toBe(linuxRequest?.clientRequestId)
+  expect(windowsRequest).toMatchObject({ requestId: 'approval-id', decision: 'accept' })
+  expect(linuxRequest).toMatchObject({ requestId: 'approval-id', decision: 'decline' })
+  windowsTransport.receive({ type: 'ack', requestId: windowsRequest?.clientRequestId ?? '', ok: true, data: 'windows' })
+  linuxTransport.receive({ type: 'ack', requestId: linuxRequest?.clientRequestId ?? '', ok: true, data: 'linux' })
+  await expect(Promise.all([windowsResult, linuxResult])).resolves.toEqual(['windows', 'linux'])
+
+  releaseWindows()
+  windows.unsubscribe('shared')
+  await Promise.resolve()
+  expect(windows.state).toBe('open')
+  expect(windowsTransport.sent).toHaveLength(2)
+  windows.unsubscribe('shared')
+  linux.unsubscribe('shared')
+  expect(windowsTransport.sent.at(-1)).toEqual({ type: 'unsubscribe', threadId: 'shared' })
+  releaseOtherWindows()
+  await Promise.resolve()
+  expect(windows.state).toBe('closed')
+  expect(linux.state).toBe('open')
+})
+
+it('waits for the runner handshake and applies backoff to offline upgrades', () => {
+  connect('offline')
+  const runner = getRunnerSocket('offline')
+  const [transport] = FakeWebSocket.sockets
+  transport.open()
+  expect(runner.state).toBe('connecting')
+  transport.close()
+  vi.advanceTimersByTime(500)
+  expect(FakeWebSocket.sockets).toHaveLength(2)
+
+  const retry = FakeWebSocket.sockets[1]
+  retry.open()
+  retry.close()
+  vi.advanceTimersByTime(999)
+  expect(FakeWebSocket.sockets).toHaveLength(2)
+  vi.advanceTimersByTime(1)
+  const restored = FakeWebSocket.sockets[2]
+  restored.open()
+  restored.receive({ type: 'hello', subscribed: [] })
+  expect(runner.state).toBe('open')
+})

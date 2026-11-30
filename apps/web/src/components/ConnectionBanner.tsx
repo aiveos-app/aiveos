@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { socket, type ConnectionState } from '../lib/ws'
+import { useRunnerSocket, type ConnectionState } from '../lib/ws'
 
 /**
  * The "the socket is down" strip, shared by every screen that can be on screen
@@ -14,6 +14,7 @@ import { socket, type ConnectionState } from '../lib/ws'
  * where it is.
  */
 export default function ConnectionBanner() {
+  const socket = useRunnerSocket()
   const [conn, setConn] = useState<ConnectionState>('closed')
   const [started, setStarted] = useState(false)
 
@@ -27,7 +28,7 @@ export default function ConnectionBanner() {
         // state change, and it can only ever go false -> true.
         setStarted(socket.started)
       }),
-    [],
+    [socket],
   )
 
   // Nothing before the app has even tried: `closed` is the socket's initial

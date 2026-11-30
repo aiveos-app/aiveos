@@ -3,8 +3,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useNavigate, useParams } from 'react-router-dom'
 import { useStore } from 'zustand'
 import type { AgentInput, AgentItem, ModelInfo, SessionStatus, SessionSummary, Transcript } from '@aiveos/protocol'
-import { api, ApiError } from '../lib/api'
-import { socket } from '../lib/ws'
+import { ApiError, useRunnerApi } from '../lib/api'
+import { useRunnerSocket } from '../lib/ws'
 import { useApprovalStore } from '../lib/approvals'
 import { clearSessionLists } from '../lib/sessionLists'
 import { createChatStore, registerChatStore } from '../lib/store'
@@ -28,7 +28,7 @@ import Sheet, { SheetPresentation } from '../components/Sheet'
 import ConnectionBanner from '../components/ConnectionBanner'
 import { PERMISSIONS, permissionCardFor, permissionCardsFor, type PermissionCard } from '../lib/permission'
 import { retryInput } from '../lib/retry'
-import { runnerPath } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
 import type { FileRef } from '../lib/fileLink'
 
 const PAGE_ITEMS = 60
@@ -40,6 +40,7 @@ type ExportChoice =
 export interface ChatProps {
   threadId?: string
   embedded?: boolean
+  touchLayout?: boolean
   visible?: boolean
   showPaneTitle?: boolean
   toolbarHost?: HTMLElement | null
@@ -51,8 +52,10 @@ export interface ChatProps {
 }
 
 const Chat = memo(function Chat(props: ChatProps) {
-  if (props.embedded || (props.threadId && props.onExit && props.onSelectSession)) return <ChatView {...props} />
-  return <RoutedChat {...props} />
+  const runnerId = useRunnerId()
+  if (props.embedded || (props.threadId && props.onExit && props.onSelectSession))
+    return <ChatView key={runnerId} {...props} />
+  return <RoutedChat key={runnerId} {...props} />
 })
 
 export default Chat
@@ -73,6 +76,7 @@ function RoutedChat(props: ChatProps) {
 function ChatView({
   threadId,
   embedded = false,
+  touchLayout = false,
   visible = true,
   showPaneTitle = false,
   toolbarHost,
@@ -82,13 +86,17 @@ function ChatView({
   onSelectSession,
   onExit,
 }: ChatProps = {}) {
+  const compact = embedded && !touchLayout
+  const runnerId = useRunnerId()
+  const api = useRunnerApi()
+  const socket = useRunnerSocket()
   const chatStore = useMemo(() => createChatStore(threadId ?? null), [threadId])
   useLayoutEffect(() => {
     chatStore.getState().setVisible(visible)
   }, [chatStore, visible])
   useEffect(() => {
-    if (embedded && threadId) return registerChatStore(threadId, chatStore)
-  }, [chatStore, embedded, threadId])
+    if (embedded && threadId) return registerChatStore(threadId, chatStore, runnerId)
+  }, [chatStore, embedded, runnerId, threadId])
 
   const [session, setSession] = useState<SessionSummary | null>(null)
   useDocumentTitle(visible && !embedded ? session?.title || '对话' : null)
@@ -322,7 +330,7 @@ function ChatView({
       cancelled = true
       if (loadedThread.current === threadId) loadedThread.current = null
     }
-  }, [chatStore, threadId, loadAttempt])
+  }, [api, chatStore, threadId, loadAttempt])
 
   // -------------------------------------------------------------- events
 
@@ -334,7 +342,7 @@ function ChatView({
       unsubscribe()
       socket.unsubscribe(threadId)
     }
-  }, [chatStore, threadId, loading, loadError, readOnly])
+  }, [chatStore, socket, threadId, loading, loadError, readOnly])
 
   // ---------------------------------------------------------- re-sync
 
@@ -419,7 +427,7 @@ function ChatView({
     return () => {
       cancelled = true
     }
-  }, [chatStore, mergeLatestTranscript, readOnly, threadId, visible])
+  }, [api, chatStore, mergeLatestTranscript, readOnly, threadId, visible])
 
   useEffect(() => {
     if (!threadId || readOnly) return
@@ -434,6 +442,10 @@ function ChatView({
       // Nothing to merge into before the first load has run; that load already
       // fetched the same snapshot, and racing it would only duplicate the GET.
       if (!reconnected || loadedThread.current !== threadId) return
+      if (loadError) {
+        if (loadErrorCode === 'runner_offline') setLoadAttempt((attempt) => attempt + 1)
+        return
+      }
 
       const before = new Set(chatStore.getState().items.map((item) => item.id))
       void api
@@ -452,7 +464,7 @@ function ChatView({
       cancelled = true
       unsubscribe()
     }
-  }, [chatStore, mergeLatestTranscript, threadId, readOnly])
+  }, [api, chatStore, loadError, loadErrorCode, mergeLatestTranscript, socket, threadId, readOnly])
 
   // -------------------------------------------------------- older history
 
@@ -514,7 +526,7 @@ function ChatView({
         setLoadingOlder(false)
       }
     }
-  }, [chatStore, threadId])
+  }, [api, chatStore, threadId])
 
   // Restore the reading position before the browser paints the taller
   // transcript. `useLayoutEffect`, not `useEffect`: the prepend is a visible
@@ -634,7 +646,7 @@ function ChatView({
 
   const send = useCallback(
     async (input: AgentInput[], opts?: TurnOptions) => {
-      if (!threadId || readOnly || busy.current) return
+      if (!threadId || readOnly || busy.current) return false
       // Held across the round trip, not just the render: two taps land in the
       // same event-loop turn well before React has re-rendered the composer
       // with its box emptied, so the button's own disabled state is too late to
@@ -652,13 +664,15 @@ function ChatView({
             effort: turnEffort || undefined,
           })
         }
+        return true
       } catch (err) {
-        setSendError((err as Error).message)
+        setSendError(socket.state === 'open' ? (err as Error).message : '连接已断开，草稿已保留。')
+        return false
       } finally {
         busy.current = false
       }
     },
-    [threadId, readOnly, running, turnId, turnModel, turnEffort],
+    [socket, threadId, readOnly, running, turnId, turnModel, turnEffort],
   )
 
   const retryLastPrompt = useCallback(async () => {
@@ -668,7 +682,7 @@ function ChatView({
     setSendError(null)
     try {
       const input = await retryInput(lastPrompt, async (token) => {
-        const response = await fetch(runnerPath(`/api/images/${encodeURIComponent(token)}`), { credentials: 'include' })
+        const response = await fetch(api.imageUrl(token), { credentials: 'include' })
         if (!response.ok) throw new Error('无法读取上一条指令的图片，请重新选择图片后发送。')
         const blob = await response.blob()
         return new Promise<string>((resolve, reject) => {
@@ -691,7 +705,7 @@ function ChatView({
       busy.current = false
       setRetrying(false)
     }
-  }, [threadId, readOnly, running, lastPrompt, selectedPermission, turnModel, turnEffort])
+  }, [api, socket, threadId, readOnly, running, lastPrompt, selectedPermission, turnModel, turnEffort])
 
   const stop = useCallback(async () => {
     if (readOnly || !threadId) return
@@ -713,7 +727,7 @@ function ChatView({
     } finally {
       busy.current = false
     }
-  }, [readOnly, threadId, turnId])
+  }, [readOnly, socket, threadId, turnId])
 
   const requestSessionExport = useCallback(() => {
     if (!session || exporting) return
@@ -778,7 +792,7 @@ function ChatView({
         setExporting(false)
       }
     },
-    [chatStore, exportChoice, session, threadId, exporting],
+    [api, chatStore, exportChoice, session, threadId, exporting],
   )
 
   const changeModel = useCallback(
@@ -810,7 +824,7 @@ function ChatView({
       setForkError((err as Error).message)
       setForking(false)
     }
-  }, [threadId, forking, onSelectSession])
+  }, [api, threadId, forking, onSelectSession])
 
   // --------------------------------------------------------------- render
 
@@ -848,6 +862,7 @@ function ChatView({
         loadError={loadError}
         sessionInUse={loadErrorCode === 'session_in_use'}
         providerMismatch={loadErrorCode === 'session_provider_mismatch'}
+        runnerOffline={loadErrorCode === 'runner_offline'}
         forking={forking}
         forkError={forkError}
         onFork={forkAndContinue}
@@ -857,7 +872,7 @@ function ChatView({
     )
   }
 
-  const desktopApprovals = embedded && !readOnly ? approvals.filter((approval) => approval.threadId === threadId) : []
+  const paneApprovals = embedded && !readOnly ? approvals.filter((approval) => approval.threadId === threadId) : []
   const conversation = (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
       {visible && (
@@ -871,6 +886,7 @@ function ChatView({
           hasDiff={Boolean(diff)}
           downloading={exporting}
           embedded={embedded}
+          touchLayout={touchLayout}
           showPaneTitle={showPaneTitle}
           toolbarHost={toolbarHost}
           onDownload={requestSessionExport}
@@ -928,7 +944,7 @@ function ChatView({
               }
               onOpenFile={showFile}
               onDownloadTurn={requestTurnExport}
-              desktop={embedded}
+              desktop={compact}
             />
           </div>
         </div>
@@ -955,7 +971,7 @@ function ChatView({
           <button
             type="button"
             onClick={scrollToBottom}
-            className={`absolute bottom-3 right-4 z-20 flex items-center gap-1.5 border border-border bg-secondary/90 px-3.5 text-xs font-medium text-primary shadow-xl backdrop-blur-md transition-all ${embedded ? 'rounded-md py-1.5' : 'tap rounded-full py-2'}`}
+            className={`absolute bottom-3 right-4 z-20 flex items-center gap-1.5 border border-border bg-secondary/90 px-3.5 text-xs font-medium text-primary shadow-xl backdrop-blur-md transition-all ${compact ? 'rounded-md py-1.5' : 'tap rounded-full py-2'}`}
           >
             <span>跳转至最新</span>
             <svg
@@ -977,7 +993,7 @@ function ChatView({
           <span className="text-xs text-muted-foreground">重新提交上一条指令</span>
           <Button
             variant="outline"
-            className={embedded ? 'h-7 shrink-0 text-xs' : 'min-h-11 shrink-0'}
+            className={compact ? 'h-7 shrink-0 text-xs' : 'min-h-11 shrink-0'}
             disabled={retrying}
             onClick={() => void retryLastPrompt()}
           >
@@ -991,10 +1007,10 @@ function ChatView({
         </div>
       )}
 
-      {visible && desktopApprovals.length > 0 && (
+      {visible && paneApprovals.length > 0 && (
         <div className="workbench-chat-scroll scroll-y max-h-[35%] w-full min-w-0 shrink-0 space-y-2 px-4 pt-2 lg:px-6">
-          {desktopApprovals.map((approval) => (
-            <ApprovalSheet key={approval.requestId} approval={approval} inline />
+          {paneApprovals.map((approval) => (
+            <ApprovalSheet key={approval.requestId} approval={approval} inline touchLayout={touchLayout} />
           ))}
         </div>
       )}
@@ -1007,7 +1023,7 @@ function ChatView({
         disabled={readOnly}
         sessionId={threadId}
         visible={visible}
-        desktopSessionId={embedded ? threadId : undefined}
+        desktopSessionId={compact ? threadId : undefined}
         models={models}
         model={turnModel}
         effort={turnEffort}
@@ -1037,7 +1053,7 @@ function ChatView({
           onOpenFile={showFile}
           readOnly={readOnly}
           approvals={embedded ? [] : approvals}
-          desktop={embedded}
+          desktop={compact}
           showDiff={showDiff}
           diff={diff}
           onCloseDiff={() => setShowDiff(false)}
@@ -1054,7 +1070,7 @@ function ChatView({
               type="button"
               variant="secondary"
               onClick={() => void runExport('conversation')}
-              className={embedded ? 'h-8 w-full justify-start text-sm' : 'tap h-auto w-full py-3.5 text-[15px]'}
+              className={compact ? 'h-8 w-full justify-start text-sm' : 'tap h-auto w-full py-3.5 text-[15px]'}
             >
               仅对话内容
             </Button>
@@ -1062,11 +1078,11 @@ function ChatView({
               type="button"
               variant="outline"
               onClick={() => void runExport('full')}
-              className={embedded ? 'h-8 w-full justify-start text-sm' : 'tap h-auto w-full py-3.5 text-[15px]'}
+              className={compact ? 'h-8 w-full justify-start text-sm' : 'tap h-auto w-full py-3.5 text-[15px]'}
             >
               完整记录（含思考、工具调用等）
             </Button>
-            {!embedded && (
+            {!compact && (
               <Button
                 type="button"
                 variant="ghost"
@@ -1081,5 +1097,5 @@ function ChatView({
       )}
     </div>
   )
-  return embedded ? <SheetPresentation centered>{conversation}</SheetPresentation> : conversation
+  return embedded ? <SheetPresentation centered={compact}>{conversation}</SheetPresentation> : conversation
 }

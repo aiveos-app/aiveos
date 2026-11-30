@@ -3,7 +3,7 @@ import type { ApprovalDecision, ApprovalQuestion, ApprovalRequest } from '@aiveo
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import Sheet from './Sheet'
-import { socket } from '../lib/ws'
+import { useRunnerSocket } from '../lib/ws'
 
 /**
  * Labels carry the *consequence*, because the two reject options behave very
@@ -55,7 +55,17 @@ function answerFor(pick: Pick | undefined): string[] {
   return custom ? [custom] : (pick?.labels ?? [])
 }
 
-export default function ApprovalSheet({ approval, inline = false }: { approval: ApprovalRequest; inline?: boolean }) {
+export default function ApprovalSheet({
+  approval,
+  inline = false,
+  touchLayout = false,
+}: {
+  approval: ApprovalRequest
+  inline?: boolean
+  touchLayout?: boolean
+}) {
+  const socket = useRunnerSocket()
+  const compact = inline && !touchLayout
   const [busy, setBusy] = useState<ApprovalDecision | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -137,7 +147,7 @@ export default function ApprovalSheet({ approval, inline = false }: { approval: 
                 key={`${index}:${question.question}`}
                 question={question}
                 pick={picks[index]}
-                inline={inline}
+                compact={compact}
                 onChoose={(label) => choose(index, label, question.multiSelect === true)}
                 onType={(text) => type(index, text)}
               />
@@ -185,7 +195,7 @@ export default function ApprovalSheet({ approval, inline = false }: { approval: 
               key={decision}
               type="button"
               variant={meta.variant}
-              size={inline ? 'sm' : undefined}
+              size={compact ? 'sm' : undefined}
               disabled={busy !== null || (wide && !answered)}
               onClick={() => answer(decision)}
               /* Two lines of text, so the base's single-line sizing has to go:
@@ -193,7 +203,9 @@ export default function ApprovalSheet({ approval, inline = false }: { approval: 
               title={inline ? (wide && !answered ? '先给每个问题选一个答案' : meta.hint) : undefined}
               className={
                 inline
-                  ? 'text-xs'
+                  ? compact
+                    ? 'text-xs'
+                    : 'tap'
                   : `tap h-auto flex-col gap-0.5 rounded-2xl px-3 py-3 whitespace-normal ${wide ? 'col-span-2' : ''}`
               }
             >
@@ -234,13 +246,13 @@ export default function ApprovalSheet({ approval, inline = false }: { approval: 
 function QuestionForm({
   question,
   pick,
-  inline,
+  compact,
   onChoose,
   onType,
 }: {
   question: ApprovalQuestion
   pick: Pick | undefined
-  inline: boolean
+  compact: boolean
   onChoose: (label: string) => void
   onType: (text: string) => void
 }) {
@@ -266,7 +278,7 @@ function QuestionForm({
               type="button"
               onClick={() => onChoose(option.label)}
               aria-pressed={on}
-              className={`flex w-full items-start gap-2 border px-3 text-left ${inline ? 'rounded-md py-1.5' : 'tap rounded-xl py-2'} ${
+              className={`flex w-full items-start gap-2 border px-3 text-left ${compact ? 'rounded-md py-1.5' : 'tap rounded-xl py-2'} ${
                 on ? 'border-primary bg-primary/5' : 'border-border bg-transparent'
               }`}
             >
@@ -294,7 +306,7 @@ function QuestionForm({
           value={pick?.custom ?? ''}
           onChange={(e) => onType(e.target.value)}
           placeholder="自己输入…"
-          className="h-8 text-[12px]"
+          className={compact ? 'h-8 text-[12px]' : 'min-h-11 text-base'}
         />
       </div>
     </div>

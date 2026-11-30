@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { FileImage, LoaderCircle } from 'lucide-react'
-import { runnerPath } from '../lib/runner'
+import { useRunnerPath } from '../lib/runnerScope'
 
 /** Native image decoding, without reading raster files into JavaScript. */
 export default function ImageFilePreview({
@@ -14,6 +14,7 @@ export default function ImageFilePreview({
   refresh?: boolean
   desktop?: boolean
 }) {
+  const runnerPath = useRunnerPath()
   const [revision, setRevision] = useState(() => (refresh ? Date.now() : 0))
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
   const [failed, setFailed] = useState(false)

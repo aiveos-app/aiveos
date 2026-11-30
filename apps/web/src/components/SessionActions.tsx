@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { api } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
 import Sheet from './Sheet'
 
 type Mode = 'menu' | 'rename' | 'confirmDelete'
@@ -29,6 +29,7 @@ export default function SessionActions({
   onArchived: (archived: boolean) => void
   onPinned: (pinned: boolean) => void
 }) {
+  const api = useRunnerApi()
   const [mode, setMode] = useState<Mode>('menu')
   const [name, setName] = useState(session.title)
   const [error, setError] = useState<string | null>(null)

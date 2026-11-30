@@ -41,19 +41,11 @@ import {
 import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FileContent, FileEntry } from '@aiveos/protocol'
-import { api, ApiError, fileDownloadUrl } from '../lib/api'
+import type { FileEntry } from '@aiveos/protocol'
+import { ApiError, useRunnerApi } from '../lib/api'
 import { formatBytes, shortPath } from '../lib/format'
-import {
-  getDirectorySnapshot,
-  getFileSnapshot,
-  invalidateDirectorySnapshot,
-  readDirectorySnapshot,
-  readFileSnapshot,
-  rememberFileSnapshot,
-  fileDrafts as drafts,
-  savingFiles,
-} from '../lib/fileSnapshots'
+import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
+import { useRunnerId } from '../lib/runnerScope'
 import { isPathInside, parentPath, useWorkspaceStore } from '../lib/workspace'
 import { UnifiedDiff } from '../components/DiffView'
 import FileBody, { isRenderable } from '../components/FileBody'
@@ -80,21 +72,10 @@ const EMPTY_ENTRIES: FileEntry[] = []
  * workspace root when you had been reading a file two directories down is the
  * same complaint as coming back to the top of a list.
  */
-let lastView: View | null = null
+const lastViews = new Map<string, View>()
 
 /** The scroll offset, per screen. A file and a directory are different places. */
 const offsets = new Map<string, number>()
-
-/**
- * An unsaved draft, kept across a trip to another bottom-nav tab.
- *
- * Switching tabs unmounts this page outright, so there is nothing to warn: the
- * component is gone before any handler could run. Same philosophy as `lastView`
- * above — state this page owns has to live outside React if it is to survive
- * being unmounted — and the same reason the draft is a string here rather than
- * being pushed into `localStorage`: it belongs to this browsing session, not to
- * the device, and a stale draft restored a week later would be a trap.
- */
 
 /** Which screen a scroll offset belongs to. */
 function viewKey(view: View): string {
@@ -119,9 +100,11 @@ export interface FilesProps {
   toolbarHost?: HTMLElement | null
   visible?: boolean
   fixedView?: FilePaneView
+  initialDirectory?: string
   line?: number
   onOpenFileTab?: (path: string, name: string, line?: number) => void
   onOpenDiffTab?: (path?: string, directory?: boolean) => void
+  onFileChanged?: (path: string, replacement?: FileEntry) => void
 }
 
 export default function Files({
@@ -129,12 +112,21 @@ export default function Files({
   toolbarHost,
   visible = true,
   fixedView,
+  initialDirectory,
   line,
   onOpenFileTab,
   onOpenDiffTab,
+  onFileChanged,
 }: FilesProps = {}) {
-  const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
+  const runnerId = useRunnerId()
+  const api = useRunnerApi()
+  const cache = useRunnerFileSnapshots()
+  const drafts = cache.fileDrafts
+  const workspaceCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
+  const defaultCwd = initialDirectory || workspaceCwd
+  const browserKey = JSON.stringify([runnerId, initialDirectory ?? ''])
+  const lastView = lastViews.get(browserKey)
   // Picked up from the last visit to this page, if there was one — which is the
   // whole point: the root of the workspace is the fallback, not the default.
   const [browserView, setView] = useState<View>(() =>
@@ -153,10 +145,10 @@ export default function Files({
   )
 
   const [entries, setEntries] = useState(() =>
-    view.kind === 'list' ? (getDirectorySnapshot(view.path) ?? EMPTY_ENTRIES) : EMPTY_ENTRIES,
+    view.kind === 'list' ? (cache.getDirectorySnapshot(view.path) ?? EMPTY_ENTRIES) : EMPTY_ENTRIES,
   )
   const [content, setContent] = useState(() =>
-    view.kind === 'file' && !nativeMedia ? getFileSnapshot(view.path) : null,
+    view.kind === 'file' && !nativeMedia ? cache.getFileSnapshot(view.path) : null,
   )
   const [diff, setDiff] = useState('')
   // Markdown opens rendered; the header's code/eye button flips it back.
@@ -169,7 +161,7 @@ export default function Files({
   const [discardOpen, setDiscardOpen] = useState(false)
 
   const [loading, setLoading] = useState(() =>
-    view.kind === 'list' ? !getDirectorySnapshot(view.path) : !content && !nativeMedia,
+    view.kind === 'list' ? !cache.getDirectorySnapshot(view.path) : !content && !nativeMedia,
   )
   const [error, setError] = useState<string | null>(null)
   /** Bumped by 刷新, so re-reading the same view is one more fetch. */
@@ -208,7 +200,7 @@ export default function Files({
   const filtering = view.kind === 'list' && Boolean(query)
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  const key = viewKey(view)
+  const key = JSON.stringify([runnerId, viewKey(view)])
 
   useEffect(() => {
     if (!visible) setDiscardOpen(false)
@@ -219,8 +211,8 @@ export default function Files({
   }, [line])
 
   useEffect(() => {
-    if (!fixedView) lastView = view
-  }, [view, fixedView])
+    if (!fixedView) lastViews.set(browserKey, view)
+  }, [view, fixedView, browserKey])
 
   const dirty = editing && editBase !== undefined && draft !== editBase.text
 
@@ -234,11 +226,11 @@ export default function Files({
     return null
   }, [content, embedded])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (view.kind !== 'file') return
     if (dirty && editBase) drafts.set(view.path, { text: draft, base: editBase })
     else drafts.delete(view.path)
-  }, [dirty, draft, editBase, view])
+  }, [dirty, draft, drafts, editBase, view])
 
   // Closing the tab or pulling to refresh is the one exit that cannot be
   // captured; this at least makes the browser ask.
@@ -253,29 +245,32 @@ export default function Files({
     return () => window.removeEventListener('beforeunload', handler)
   }, [dirty])
 
-  const go = useCallback((next: View) => {
-    // `loading` moves in the same tick as the view on purpose: the fetch below
-    // only starts after the render that shows the new screen, and without this
-    // that render would carry the *previous* screen's rows or file body.
-    const image = next.kind === 'file' && isNativeMedia(next.path)
-    const cached = next.kind === 'file' && !image ? getFileSnapshot(next.path) : null
-    const cachedEntries = next.kind === 'list' ? getDirectorySnapshot(next.path) : null
-    const restoredDraft = next.kind === 'file' ? drafts.get(next.path) : undefined
-    setLoading(!image && !cached && !cachedEntries)
-    setEntries(cachedEntries ?? EMPTY_ENTRIES)
-    setContent(cached)
-    setEditing(Boolean(restoredDraft))
-    setDraft(restoredDraft?.text ?? '')
-    setEditBase(restoredDraft?.base)
-    setSaveError(null)
-    setError(null)
-    if (next.kind === 'list' && next.path !== searchDirectory.current) {
-      setQuery('')
-      setSearchOpen(false)
-      searchDirectory.current = null
-    }
-    setView(next)
-  }, [])
+  const go = useCallback(
+    (next: View) => {
+      // `loading` moves in the same tick as the view on purpose: the fetch below
+      // only starts after the render that shows the new screen, and without this
+      // that render would carry the *previous* screen's rows or file body.
+      const image = next.kind === 'file' && isNativeMedia(next.path)
+      const cached = next.kind === 'file' && !image ? cache.getFileSnapshot(next.path) : null
+      const cachedEntries = next.kind === 'list' ? cache.getDirectorySnapshot(next.path) : null
+      const restoredDraft = next.kind === 'file' ? drafts.get(next.path) : undefined
+      setLoading(!image && !cached && !cachedEntries)
+      setEntries(cachedEntries ?? EMPTY_ENTRIES)
+      setContent(cached)
+      setEditing(Boolean(restoredDraft))
+      setDraft(restoredDraft?.text ?? '')
+      setEditBase(restoredDraft?.base)
+      setSaveError(null)
+      setError(null)
+      if (next.kind === 'list' && next.path !== searchDirectory.current) {
+        setQuery('')
+        setSearchOpen(false)
+        searchDirectory.current = null
+      }
+      setView(next)
+    },
+    [cache, drafts],
+  )
 
   const openEntry = useCallback(
     (entry: FileEntry) => {
@@ -315,9 +310,9 @@ export default function Files({
   }
 
   async function save() {
-    if (!editBase || view.kind !== 'file' || !dirty || saving) return
+    if (!editBase || view.kind !== 'file' || !dirty || saving || cache.isFileSaving(view.path)) return
     setSaving(true)
-    savingFiles.add(view.path)
+    cache.savingFiles.add(view.path)
     setSaveError(null)
     try {
       const saved = await api.saveFile(view.path, draft, editBase.rev)
@@ -327,8 +322,8 @@ export default function Files({
       setContent(saved)
       setDraft(saved.text)
       setEditBase(undefined)
-      rememberFileSnapshot(view.path, saved)
-      invalidateDirectorySnapshot(parentPath(view.path))
+      cache.rememberFileSnapshot(view.path, saved)
+      cache.invalidateDirectorySnapshot(parentPath(view.path))
       drafts.delete(view.path)
       setEditing(false)
     } catch (err) {
@@ -342,14 +337,14 @@ export default function Files({
         if (fresh) {
           setContent(fresh)
           setEditBase(fresh)
-          rememberFileSnapshot(view.path, fresh)
+          cache.rememberFileSnapshot(view.path, fresh)
         }
         setSaveError('文件在磁盘上已被改动。你的草稿还在，再点一次保存会覆盖磁盘上的版本。')
       } else {
         setSaveError((err as Error).message)
       }
     } finally {
-      savingFiles.delete(view.path)
+      cache.savingFiles.delete(view.path)
       setSaving(false)
     }
   }
@@ -386,8 +381,8 @@ export default function Files({
     let cancelled = false
     const force = reload !== lastReload.current
     lastReload.current = reload
-    const cached = view.kind === 'file' ? getFileSnapshot(view.path) : null
-    const cachedEntries = view.kind === 'list' ? getDirectorySnapshot(view.path) : null
+    const cached = view.kind === 'file' ? cache.getFileSnapshot(view.path) : null
+    const cachedEntries = view.kind === 'list' ? cache.getDirectorySnapshot(view.path) : null
     if (cached) setContent(cached)
     if (cachedEntries) setEntries(cachedEntries)
     setLoading(!cached && !cachedEntries)
@@ -396,10 +391,10 @@ export default function Files({
     void (async () => {
       try {
         if (view.kind === 'list') {
-          const res = await readDirectorySnapshot(view.path, force)
+          const res = await cache.readDirectorySnapshot(view.path, force)
           if (!cancelled) setEntries(res)
         } else if (view.kind === 'file') {
-          const res = await readFileSnapshot(view.path, force)
+          const res = await cache.readFileSnapshot(view.path, force)
           if (!cancelled) setContent(res)
         } else {
           const res = await (view.path ? api.fileDiff(undefined, view.path) : api.fileDiff(defaultCwd))
@@ -408,8 +403,8 @@ export default function Files({
       } catch (err) {
         if (cancelled) return
         setError(fileReadError(err))
-        if (view.kind === 'file' && !getFileSnapshot(view.path)) setContent(null)
-        if (view.kind === 'list' && !getDirectorySnapshot(view.path)) setEntries(EMPTY_ENTRIES)
+        if (view.kind === 'file' && !cache.getFileSnapshot(view.path)) setContent(null)
+        if (view.kind === 'list' && !cache.getDirectorySnapshot(view.path)) setEntries(EMPTY_ENTRIES)
       } finally {
         if (!cancelled) {
           setLoading(false)
@@ -420,7 +415,7 @@ export default function Files({
     return () => {
       cancelled = true
     }
-  }, [view, defaultCwd, fixedView, reload, visible, nativeMedia, editing])
+  }, [view, defaultCwd, reload, visible, nativeMedia, editing, api, cache])
 
   const onScroll = useCallback(() => {
     const el = scrollRef.current
@@ -645,7 +640,7 @@ export default function Files({
                 <DropdownMenuContent align="end" className="min-w-44 rounded-xl border-border p-1 shadow-xl">
                   {view.kind === 'file' && (
                     <DropdownMenuItem asChild className="min-h-11 rounded-lg">
-                      <a href={fileDownloadUrl(view.path)} download>
+                      <a href={api.fileDownloadUrl(view.path)} download>
                         <Download /> 下载文件
                       </a>
                     </DropdownMenuItem>
@@ -768,6 +763,7 @@ export default function Files({
             onOpen={openEntry}
             root={defaultCwd}
             onChanged={refresh}
+            onFileChanged={onFileChanged}
           />
         ) : view.kind === 'file' ? (
           nativeMedia ? (
@@ -799,17 +795,26 @@ const DirectoryList = memo(function DirectoryList({
   onOpen,
   root,
   onChanged,
+  onFileChanged,
 }: {
   entries: FileEntry[]
   filtered: boolean
   onOpen: (entry: FileEntry) => void
   root: string
   onChanged: () => void
+  onFileChanged?: FilesProps['onFileChanged']
 }) {
   return (
     <ul className="divide-y divide-border/70 overflow-hidden px-3 py-1">
       {entries.map((entry) => (
-        <DirectoryRow key={entry.path} entry={entry} onOpen={onOpen} root={root} onChanged={onChanged} />
+        <DirectoryRow
+          key={entry.path}
+          entry={entry}
+          onOpen={onOpen}
+          root={root}
+          onChanged={onChanged}
+          onFileChanged={onFileChanged}
+        />
       ))}
       {entries.length === 0 && (
         <li className="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground">
@@ -830,11 +835,13 @@ const DirectoryRow = memo(function DirectoryRow({
   onOpen,
   root,
   onChanged,
+  onFileChanged,
 }: {
   entry: FileEntry
   onOpen: (entry: FileEntry) => void
   root: string
   onChanged: () => void
+  onFileChanged?: FilesProps['onFileChanged']
 }) {
   const directory = entry.type === 'directory'
   const Icon = directory
@@ -869,7 +876,9 @@ const DirectoryRow = memo(function DirectoryRow({
           </span>
         )}
       </button>
-      {!directory && <FileActions mobile entry={entry} root={root} onChanged={onChanged} />}
+      {!directory && (
+        <FileActions mobile entry={entry} root={root} onChanged={onChanged} onFileChanged={onFileChanged} />
+      )}
     </li>
   )
 })

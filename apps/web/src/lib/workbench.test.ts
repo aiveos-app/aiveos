@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SIDEBAR_MAX, SIDEBAR_MIN, TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore } from './workbench'
+import {
+  chatTabId,
+  createWorkbenchStore,
+  diffTabId,
+  fileTabId,
+  settingsTabId,
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  TERMINAL_MAX,
+  TERMINAL_MIN,
+  useWorkbenchStore,
+} from './workbench'
 
 describe('useWorkbenchStore', () => {
   beforeEach(() => {
@@ -362,6 +373,100 @@ describe('useWorkbenchStore', () => {
       expect(restored.getState().columnWidths[4][0]).toBe(0)
       restored.getState().setColumnRatio(4, 1, null)
       expect(restored.getState().columnWidths[4]).toEqual([0.25, 0.25, 0.25, 0.25])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('multi-runner workbench', () => {
+  it('isolates tabs, metadata, file changes, and terminal reuse for identical paths and IDs', () => {
+    const store = createWorkbenchStore('local')
+    const actions = store.getState()
+    actions.openChatTab({ threadId: 'same', title: 'Local chat' })
+    actions.openChatTab({ runnerId: 'build', threadId: 'same', title: 'Build chat' }, { split: true })
+    expect(store.getState().paneIds).toEqual([chatTabId('same', 'local'), chatTabId('same', 'build')])
+    actions.updateChatTabMeta('same', { status: 'working' }, 'build')
+    expect(store.getState().tabs).toMatchObject([{ title: 'Local chat' }, { title: 'Build chat', status: 'working' }])
+    expect(store.getState().tabs[0]).not.toHaveProperty('status', 'working')
+
+    actions.openFileTab({ path: '/same/file.ts', runnerId: 'local' })
+    actions.openFileTab({ path: '/same/file.ts', runnerId: 'build' })
+    actions.openDiffTab({ path: '/same/file.ts', runnerId: 'build' })
+    actions.openDiffTab({ path: '/same/file.ts', runnerId: 'local' })
+    actions.fileChanged('/same/file.ts', { path: '/same/renamed.ts', name: 'renamed.ts', type: 'file' }, 'build')
+    expect(
+      store
+        .getState()
+        .tabs.slice(2)
+        .map((tab) => tab.id),
+    ).toEqual([
+      fileTabId('/same/file.ts', 'local'),
+      fileTabId('/same/renamed.ts', 'build'),
+      diffTabId('/same/renamed.ts', 'build'),
+      diffTabId('/same/file.ts', 'local'),
+    ])
+
+    actions.openTerminalFor('/same/repo', 'local')
+    const localTerminal = store.getState().activeTerminalId
+    actions.openTerminalFor('/same/repo', 'build')
+    const buildTerminal = store.getState().activeTerminalId
+    expect(buildTerminal).not.toBe(localTerminal)
+    expect(store.getState().terminals.map((terminal) => terminal.runnerId)).toEqual(['local', 'local', 'build'])
+    actions.openTerminalFor('/same/repo', 'local')
+    expect(store.getState().activeTerminalId).toBe(localTerminal)
+  })
+
+  it('migrates the default runner’s settings return layout and preserves scoped tabs on reload', () => {
+    const saved = new Map<string, string>([
+      [
+        'aiveos.workbench.v1.local',
+        JSON.stringify({
+          tabs: [
+            { id: 'chat:same', kind: 'chat', title: 'Chat', threadId: 'same' },
+            { id: 'file:/test.txt', kind: 'file', title: 'File', path: '/test.txt' },
+            { id: 'settings', kind: 'settings', title: 'Settings' },
+          ],
+          activeTabId: 'settings',
+          paneIds: ['settings'],
+          focusedPane: 0,
+          settingsReturn: { paneIds: ['chat:same', null, 'file:/test.txt'], focusedPane: 2 },
+          splitDirection: 'vertical',
+          gridRowRatio: 0.32,
+          terminals: [{ id: 'term-1', title: 'First', cwd: 'D:/repo' }],
+          activeTerminalId: 'term-1',
+        }),
+      ],
+    ])
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    })
+    try {
+      let store = createWorkbenchStore('local')
+      expect(store.getState()).toMatchObject({
+        activeTabId: settingsTabId('local'),
+        paneIds: [settingsTabId('local')],
+        settingsReturn: {
+          paneIds: [chatTabId('same', 'local'), null, fileTabId('/test.txt', 'local')],
+          focusedPane: 2,
+        },
+        terminals: [{ id: 'term-1', runnerId: 'local', cwd: 'D:/repo' }],
+      })
+      store.getState().openSettingsTab('build')
+      store.getState().closeTab(settingsTabId('build'))
+      expect(store.getState()).toMatchObject({
+        paneIds: [chatTabId('same', 'local'), null, fileTabId('/test.txt', 'local')],
+        focusedPane: 2,
+      })
+      store.getState().openChatTab({ threadId: 'same', runnerId: 'build' }, { targetPane: 1 })
+      store = createWorkbenchStore('local')
+      expect(store.getState()).toMatchObject({
+        paneIds: [chatTabId('same', 'local'), chatTabId('same', 'build'), fileTabId('/test.txt', 'local')],
+        focusedPane: 1,
+        splitDirection: 'vertical',
+        gridRowRatio: 0.32,
+      })
     } finally {
       vi.unstubAllGlobals()
     }

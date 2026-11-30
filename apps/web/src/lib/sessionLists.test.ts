@@ -1,6 +1,6 @@
 import type { SessionSummary } from '@aiveos/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
+import { api, getRunnerApi } from './api'
 import { cachedSessionList, clearSessionLists, loadSessionList, updateSessionListsStatus } from './sessionLists'
 
 const query = { provider: 'all', limit: 60 }
@@ -53,5 +53,19 @@ describe('session list snapshots', () => {
     clearSessionLists()
     await request
     expect(cachedSessionList(query)).toBeUndefined()
+  })
+
+  it('isolates matching session IDs and invalidation by Runner', async () => {
+    vi.spyOn(getRunnerApi('local'), 'sessions').mockResolvedValue({ data: [session] })
+    vi.spyOn(getRunnerApi('build'), 'sessions').mockResolvedValue({ data: [{ ...session, title: 'Build session' }] })
+    const local = loadSessionList(query, false, 'local')
+    const build = loadSessionList(query, false, 'build')
+    updateSessionListsStatus(session.id, 'working', 'local')
+
+    expect(await local).toMatchObject([{ title: 'Session', status: 'working' }])
+    expect(await build).toMatchObject([{ title: 'Build session', status: 'idle' }])
+    clearSessionLists('local')
+    expect(cachedSessionList(query, 'local')).toBeUndefined()
+    expect(cachedSessionList(query, 'build')).toMatchObject([{ title: 'Build session', status: 'idle' }])
   })
 })

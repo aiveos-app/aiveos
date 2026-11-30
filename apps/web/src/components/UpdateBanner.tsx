@@ -17,14 +17,20 @@ import {
  * The confirmation is inline for the same reason and because one extra screen
  * between a non-technical user and "upgrade" is one too many.
  */
-export default function UpdateBanner() {
+export default function UpdateBanner({
+  hubOnly = false,
+  onViewDetails,
+}: {
+  hubOnly?: boolean
+  onViewDetails?: () => void
+} = {}) {
   const { current, hub, load, start, currentError, hubError } = useSystemStore()
   const [confirming, setConfirming] = useState<UpdateSelection | null>(null)
   const [starting, setStarting] = useState(false)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const navigate = useNavigate()
 
-  const shared = current?.sharedInstall === true
+  const shared = hubOnly || current?.sharedInstall === true
   const status = shared ? hub : current
   const job = status?.job
   const running = jobRunning(job)
@@ -35,14 +41,14 @@ export default function UpdateBanner() {
   const dismissKey = identity ? `aiveos.update.dismissed.${status?.scope}.${identity}` : ''
 
   useEffect(() => {
-    void load()
-  }, [load])
+    void load(hubOnly ? { hub: true } : undefined)
+  }, [hubOnly, load])
 
   // The Hub's default runner shares the Hub install, so its own status is
   // meaningless; the Hub row is the one that can update.
   useEffect(() => {
-    if (shared && !hub) void load({ hub: true })
-  }, [shared, hub, load])
+    if (!hubOnly && shared && !hub) void load({ hub: true })
+  }, [hubOnly, shared, hub, load])
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -96,6 +102,11 @@ export default function UpdateBanner() {
     setDismissed(identity)
   }
 
+  function viewDetails() {
+    if (onViewDetails) onViewDetails()
+    else navigate('/settings')
+  }
+
   return (
     <div role="status" className="shrink-0 border-b border-primary/20 bg-primary/10 px-3 py-1.5 text-[12px]">
       <div className="flex items-center gap-2">
@@ -109,11 +120,7 @@ export default function UpdateBanner() {
               : `有新版本 ${version}`}
         </span>
         {running ? (
-          <button
-            type="button"
-            onClick={() => navigate('/settings')}
-            className="tap shrink-0 rounded-lg px-2 py-1 text-primary"
-          >
+          <button type="button" onClick={viewDetails} className="tap shrink-0 rounded-lg px-2 py-1 text-primary">
             查看
           </button>
         ) : confirming ? null : (
@@ -123,7 +130,7 @@ export default function UpdateBanner() {
               onClick={() => {
                 const selection = releaseSelection(latest)
                 if (status.updateAvailable && selection) setConfirming(selection)
-                else navigate('/settings')
+                else viewDetails()
               }}
               className="tap shrink-0 rounded-lg bg-primary px-3 py-1 font-medium text-primary-foreground"
             >

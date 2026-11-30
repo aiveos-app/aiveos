@@ -8,7 +8,7 @@ import FileBody, { SourcePreviewToggle, isRenderable } from './FileBody'
 import MediaFilePreview, { FileDownloadLink } from './MediaFilePreview'
 import { isNativeMedia } from '../lib/fileImage'
 import { fileReadError } from '../lib/fileErrors'
-import { getFileSnapshot, readFileSnapshot } from '../lib/fileSnapshots'
+import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 
 /**
  * What a file reference in a transcript opens into.
@@ -32,9 +32,10 @@ export default function FileViewer({
   /** Given, a link inside the preview opens here instead of on a new tab. */
   onOpenFile?: (ref: FileRef) => void
 }) {
+  const cache = useRunnerFileSnapshots()
   const nativeMedia = isNativeMedia(file.path)
   const [loaded, setLoaded] = useState<{ path: string; content: FileContent } | null>(() => {
-    const cached = nativeMedia ? null : getFileSnapshot(file.path)
+    const cached = nativeMedia ? null : cache.getFileSnapshot(file.path)
     return cached ? { path: file.path, content: cached } : null
   })
   const content = loaded?.path === file.path ? loaded.content : null
@@ -60,13 +61,14 @@ export default function FileViewer({
       return
     }
     let cancelled = false
-    const cached = getFileSnapshot(file.path)
+    const cached = cache.getFileSnapshot(file.path)
     const force = reload !== lastReload.current
     lastReload.current = reload
     setLoading(!cached)
     setError(null)
     setLoaded(cached ? { path: file.path, content: cached } : null)
-    readFileSnapshot(file.path, force)
+    cache
+      .readFileSnapshot(file.path, force)
       .then((res) => {
         if (!cancelled) setLoaded({ path: file.path, content: res })
       })
@@ -79,7 +81,7 @@ export default function FileViewer({
     return () => {
       cancelled = true
     }
-  }, [file.path, nativeMedia, reload])
+  }, [cache, file.path, nativeMedia, reload])
 
   const name = file.path.split(/[\\/]/).at(-1) || file.path
 

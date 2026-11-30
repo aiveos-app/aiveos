@@ -2,11 +2,12 @@ import { useState, type ReactElement } from 'react'
 import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
 import { Copy, Download, Ellipsis, Pencil, Trash2 } from 'lucide-react'
 import type { FileEntry } from '@aiveos/protocol'
-import { api, ApiError, fileDownloadUrl } from '../lib/api'
-import { hasFileEdits, invalidateDirectorySnapshot, invalidateFileSnapshot } from '../lib/fileSnapshots'
+import { ApiError, useRunnerApi } from '../lib/api'
+import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 import { filePathKey } from '../lib/fileLink'
+import { useRunnerId } from '../lib/runnerScope'
 import { parentPath } from '../lib/workspace'
-import { useWorkbenchStore } from '../lib/workbench'
+import { useWorkbenchStoreApi } from '../lib/workbench'
 import { createPortal } from 'react-dom'
 
 const menuClass = 'z-50 min-w-44 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl'
@@ -47,15 +48,21 @@ export default function FileActions({
   entry,
   root,
   onChanged,
+  onFileChanged,
   children,
   mobile = false,
 }: {
   entry: FileEntry
   root: string
   onChanged: (entry?: FileEntry) => void
+  onFileChanged?: (path: string, replacement?: FileEntry) => void
   children?: ReactElement
   mobile?: boolean
 }) {
+  const runnerId = useRunnerId()
+  const workbench = useWorkbenchStoreApi()
+  const api = useRunnerApi()
+  const cache = useRunnerFileSnapshots()
   const [operation, setOperation] = useState<'rename' | 'delete' | null>(null)
   const [name, setName] = useState(entry.name)
   const [busy, setBusy] = useState(false)
@@ -69,19 +76,21 @@ export default function FileActions({
   }
   async function perform() {
     if (!operation || busy) return
-    if (hasFileEdits(entry.path)) {
+    if (cache.hasFileEdits(entry.path)) {
       setError('文件有未保存的修改或正在保存，请先完成编辑。')
       return
     }
     setBusy(true)
     setError('')
     try {
-      const replacement =
-        operation === 'rename' ? await api.renameFile(entry.path, name) : (await api.deleteFile(entry.path), undefined)
-      invalidateFileSnapshot(entry.path)
-      if (replacement) invalidateFileSnapshot(replacement.path)
-      invalidateDirectorySnapshot(parentPath(entry.path))
-      useWorkbenchStore.getState().fileChanged(entry.path, replacement)
+      let replacement: FileEntry | undefined
+      if (operation === 'rename') replacement = await api.renameFile(entry.path, name)
+      else await api.deleteFile(entry.path)
+      cache.invalidateFileSnapshot(entry.path)
+      if (replacement) cache.invalidateFileSnapshot(replacement.path)
+      cache.invalidateDirectorySnapshot(parentPath(entry.path))
+      if (onFileChanged) onFileChanged(entry.path, replacement)
+      else workbench.getState().fileChanged(entry.path, replacement, runnerId)
       setOperation(null)
       onChanged(replacement)
     } catch (err) {
@@ -121,7 +130,7 @@ export default function FileActions({
         <Menu.Portal>
           <Menu.Content collisionPadding={8} className={menuClass} aria-label="文件操作">
             <Menu.Item asChild className={itemClass}>
-              <a href={fileDownloadUrl(entry.path)} download>
+              <a href={api.fileDownloadUrl(entry.path)} download>
                 <Download className="size-3.5" />
                 下载
               </a>
@@ -166,7 +175,9 @@ export default function FileActions({
             </Dialog.Title>
             <Dialog.Description className="mt-2 break-all text-sm text-muted-foreground">
               {operation === 'delete' ? '此文件将被永久删除，操作无法撤销。' : '请输入新的文件名。'}
-              <span className="mt-2 block font-mono text-xs">{entry.path}</span>
+              <span className="mt-2 block font-mono text-xs">
+                {runnerId ? `${runnerId} · ${entry.path}` : entry.path}
+              </span>
             </Dialog.Description>
             {operation === 'rename' && (
               <input

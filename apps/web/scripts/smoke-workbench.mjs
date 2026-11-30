@@ -317,6 +317,8 @@ try {
   const build = page.getByRole('region', { name: '会话 · 构建机 · 构建机', exact: true })
   await local.locator('textarea').waitFor()
   await build.locator('textarea').waitFor()
+  await local.getByRole('tab', { selected: true }).getByText('本机', { exact: true }).waitFor()
+  await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).waitFor()
   const localBox = await local.boundingBox()
   const buildBox = await build.boundingBox()
   assert.ok(
@@ -378,6 +380,7 @@ try {
   await build.locator('textarea').fill('构建机草稿')
   await selectLayout(page, '单屏')
   await local.waitFor({ state: 'hidden' })
+  assert.equal(await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).count(), 0)
   assert.equal(await build.locator('textarea').inputValue(), '构建机草稿')
   await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
   await local.locator('textarea').waitFor()

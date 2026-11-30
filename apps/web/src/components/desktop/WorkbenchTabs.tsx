@@ -51,6 +51,7 @@ export default function WorkbenchTabs({
   onSplit,
   compact = false,
   contextPath,
+  contextRunner,
   runnerName,
   menuContainer,
 }: {
@@ -64,6 +65,7 @@ export default function WorkbenchTabs({
   onSplit?: (id: string) => void
   compact?: boolean
   contextPath?: string
+  contextRunner?: string
   runnerName?: (id?: string) => string | undefined
   menuContainer: HTMLElement | null
 }) {
@@ -123,6 +125,9 @@ export default function WorkbenchTabs({
     'grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-30'
   const menuItemClass =
     'flex cursor-default select-none items-center rounded px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent'
+  const pathLabel =
+    contextPath &&
+    (contextRunner ? contextPath.split(/[\\/]/).filter(Boolean).at(-1) || contextPath : shortPath(contextPath, 2))
 
   return (
     <div ref={containerRef} className="workbench-tabs flex h-full min-w-0 flex-1 items-center">
@@ -203,12 +208,22 @@ export default function WorkbenchTabs({
                     <TabIcon tab={tab} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{tab.title}</span>
-                      {isActive && contextPath && (
+                      {isActive && (contextRunner || pathLabel) && (
                         <span
-                          className="block truncate font-mono text-[10px] leading-tight font-normal text-muted-foreground"
-                          title={contextPath}
+                          className="flex min-w-0 items-baseline gap-1 overflow-hidden text-[10px] leading-tight font-normal text-muted-foreground"
+                          title={[contextRunner, contextPath].filter(Boolean).join(' · ')}
                         >
-                          {shortPath(contextPath, 2)}
+                          {contextRunner && (
+                            <span className="max-w-full shrink-0 truncate font-medium text-foreground/80">
+                              {contextRunner}
+                            </span>
+                          )}
+                          {pathLabel && (
+                            <span className="min-w-0 truncate font-mono">
+                              {contextRunner && <span aria-hidden="true">· </span>}
+                              {pathLabel}
+                            </span>
+                          )}
                         </span>
                       )}
                     </span>

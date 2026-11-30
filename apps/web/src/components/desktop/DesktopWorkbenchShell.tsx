@@ -410,6 +410,10 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
           (gridColumnRatio === (index === 0 || (paneIds.length === 4 && index === 2) ? 0 : 1) ||
             ((paneIds.length === 4 || index !== 0) && gridRowRatio === (index < 2 ? 0 : 1))),
   )
+  const visibleRunnerIds = new Set(
+    visibleTabs.flatMap((tab, index) => (tab && !collapsedPanes[index] ? [tab.runnerId ?? primaryRunner] : [])),
+  )
+  const isCrossRunnerSplit = visibleRunnerIds.size > 1
   const nextVisibleFocus = collapsedPanes[focusedPane] ? collapsedPanes.indexOf(false) : focusedPane
   const retainedPaneIds = useMemo(() => {
     const open = new Map(tabs.map((tab) => [tab.id, tab.kind]))
@@ -1019,6 +1023,11 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                                 tabs={paneIds.length === 1 ? tabs : paneTabs}
                                 compact={paneIds.length > 1 && paneTabs.length === 1}
                                 contextPath={paneWorkingDirectory(tab, workspace, projects)}
+                                contextRunner={
+                                  tab.kind === 'chat' && isCrossRunnerSplit
+                                    ? runnerName(tab.runnerId ?? primaryRunner)
+                                    : undefined
+                                }
                                 runnerName={runnerName}
                                 label={tab.kind === 'chat' ? 'Agent 会话标签' : '文件标签'}
                                 activeTabId={tab.id}

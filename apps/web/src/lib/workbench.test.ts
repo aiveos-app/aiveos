@@ -380,6 +380,36 @@ describe('useWorkbenchStore', () => {
 })
 
 describe('multi-runner workbench', () => {
+  it('follows the focused pane by default while the legacy store starts fixed', () => {
+    expect(createWorkbenchStore('local').getState().terminalFollowPane).toBe(true)
+    expect(createWorkbenchStore().getState().terminalFollowPane).toBe(false)
+  })
+
+  it.each(['aiveos.workbench.v1.local', 'aiveos.workbench.runners.v1'])(
+    'migrates the implicit fixed preference in %s and persists an explicit pin',
+    (key) => {
+      const saved = new Map([[key, JSON.stringify({ terminalFollowPane: false })]])
+      vi.stubGlobal('localStorage', {
+        getItem: (storageKey: string) => saved.get(storageKey) ?? null,
+        setItem: (storageKey: string, value: string) => saved.set(storageKey, value),
+      })
+      try {
+        const migrated = createWorkbenchStore('local')
+        expect(migrated.getState().terminalFollowPane).toBe(true)
+        migrated.getState().setTerminalFollowPane(false)
+        const restored = createWorkbenchStore('local')
+        expect(restored.getState().terminalFollowPane).toBe(false)
+        restored.getState().setTerminalFollowPane(true)
+        expect(createWorkbenchStore('local').getState().terminalFollowPane).toBe(true)
+        restored.getState().resetWorkbench()
+        expect(restored.getState().terminalFollowPaneExplicit).toBeUndefined()
+        expect(createWorkbenchStore('local').getState().terminalFollowPane).toBe(true)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   it('isolates tabs, metadata, file changes, and terminal reuse for identical paths and IDs', () => {
     const store = createWorkbenchStore('local')
     const actions = store.getState()

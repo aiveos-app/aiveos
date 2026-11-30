@@ -24,6 +24,7 @@ export default function CommandPalette({
   sessionsError,
   runners,
   runnerId,
+  terminalCwd,
   onSelectSession,
   onCreateSession,
   onFocusComposer,
@@ -35,6 +36,7 @@ export default function CommandPalette({
   sessionsError: boolean
   runners?: RunnerInfo[]
   runnerId?: string
+  terminalCwd?: string
   onSelectSession: (session: WorkbenchSession) => void
   onCreateSession?: () => void
   onFocusComposer?: () => void
@@ -119,7 +121,7 @@ export default function CommandPalette({
         id: 'cmd:new-terminal',
         label: '新建终端标签',
         icon: <Terminal className="size-4 text-muted-foreground" strokeWidth={1.5} />,
-        run: () => addTerminal(undefined, undefined, runnerId),
+        run: () => addTerminal(terminalCwd, undefined, runnerId),
       },
       {
         id: 'cmd:toggle-split',
@@ -202,6 +204,7 @@ export default function CommandPalette({
     onFocusComposer,
     runners,
     runnerId,
+    terminalCwd,
   ])
 
   const searching = needle && remote?.query !== needle

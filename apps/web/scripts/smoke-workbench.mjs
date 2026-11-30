@@ -24,6 +24,7 @@ const turns = new Map(runners.map(({ id }) => [id, []]))
 const sockets = new Map()
 const sent = []
 const terminalEvents = new EventEmitter()
+const terminalInputs = []
 const fileSaves = []
 const fileContents = new Map(runners.map(({ id, name }) => [id, `${name} 文件内容`]))
 const faults = []
@@ -165,6 +166,13 @@ function routeSocket(route) {
     const attachment = searchParams.get('id')
     const connection = { runner: runner.id, cwd: launchCwd, attachment }
     terminalEvents.emit('connection', connection)
+    route.onMessage((raw) => {
+      const frame = JSON.parse(raw)
+      if (frame.type !== 'input') return
+      const input = { runner: runner.id, data: frame.data }
+      terminalInputs.push(input)
+      terminalEvents.emit('input', input)
+    })
     route.send(
       JSON.stringify({
         type: 'ready',
@@ -174,6 +182,7 @@ function routeSocket(route) {
         attached: Boolean(attachment),
       }),
     )
+    route.send(JSON.stringify({ type: 'snapshot', data: '' }))
     return
   }
   sockets.set(runner.id, route)
@@ -424,23 +433,54 @@ try {
   assert.deepEqual(fileSaves, [{ runner: 'local', text: '本机已编辑' }])
   assert.ok(await buildFile.getByText('构建机 文件内容').isVisible())
 
-  await localFile.getByText('本机已编辑').click()
+  await buildFile.getByText('构建机 文件内容').click()
   const terminalToggle = page.getByRole('button', { name: '终端抽屉', exact: true })
   const terminal = page.getByRole('region', { name: '终端面板' })
   const terminalScope = terminal.getByRole('button', { name: '终端工作区' })
-  const selectTerminalScope = async (runnerName) => {
-    await terminalScope.click()
-    await page.getByRole('menuitem', { name: new RegExp(runnerName) }).click()
+  const followPane = terminal.getByRole('button', { name: '跟随分屏' })
+  const xtermInput = terminal.locator('.xterm:visible .xterm-helper-textarea')
+  async function expectTerminalInput(key, runner) {
+    await xtermInput.focus()
+    const [[input]] = await Promise.all([
+      once(terminalEvents, 'input', { signal: AbortSignal.timeout(8000) }),
+      page.keyboard.press(key),
+    ])
+    assert.deepEqual(input, { runner, data: key })
   }
-  await expectTerminalConnection(() => terminalToggle.click(), { runner: 'local', cwd, attachment: null })
-  await page.waitForFunction(() => Object.values(sessionStorage).includes('terminal-local'))
-  await buildFile.getByText('构建机 文件内容').click()
-  await expectTerminalConnection(() => selectTerminalScope('构建机'), {
-    runner: 'build',
+  await expectTerminalConnection(() => terminalToggle.click(), { runner: 'build', cwd, attachment: null })
+  await page.waitForFunction(() => Object.values(sessionStorage).includes('terminal-build'))
+  assert.equal(await followPane.getAttribute('aria-pressed'), 'true')
+  await expectTerminalInput('b', 'build')
+  await expectTerminalConnection(() => localFile.getByText('本机已编辑').click(), {
+    runner: 'local',
     cwd,
     attachment: null,
   })
-  await page.waitForFunction(() => Object.values(sessionStorage).includes('terminal-build'))
+  await page.waitForFunction(() => Object.values(sessionStorage).includes('terminal-local'))
+  await buildFile.getByText('构建机 文件内容').click()
+  await expectTerminalInput('r', 'build')
+  await localFile.getByText('本机已编辑').click()
+  await expectTerminalInput('l', 'local')
+  assert.equal(await terminalScope.getAttribute('title'), `本机 · ${cwd}`)
+
+  await followPane.click()
+  await buildFile.getByText('构建机 文件内容').click()
+  const switchTerminal = terminal.getByRole('button', { name: '切换到当前会话的终端', exact: true })
+  const usePinnedTerminal = terminal.getByRole('button', { name: '继续使用固定终端', exact: true })
+  await usePinnedTerminal.waitFor()
+  const beforeMismatch = terminalInputs.length
+  // Try the real key path while the drawer has explicitly blocked input.
+  await xtermInput.evaluate((textarea) => textarea.focus())
+  await page.keyboard.press('x')
+  await usePinnedTerminal.click()
+  await expectTerminalInput('p', 'local')
+  assert.equal(terminalInputs.length, beforeMismatch + 1)
+
+  await localFile.getByText('本机已编辑').click()
+  await buildFile.getByText('构建机 文件内容').click()
+  await switchTerminal.click()
+  await expectTerminalInput('s', 'build')
+  assert.equal(await terminalScope.getAttribute('title'), `构建机 · ${cwd}`)
   await terminalToggle.click()
   await terminal.waitFor({ state: 'hidden' })
 
@@ -448,11 +488,17 @@ try {
   await localFile.getByText('本机已编辑').waitFor()
   assert.equal(await terminalToggle.getAttribute('aria-pressed'), 'false')
   await expectTerminalConnection(() => terminalToggle.click(), { runner: 'build', cwd, attachment: 'terminal-build' })
-  await expectTerminalConnection(() => selectTerminalScope('本机'), {
-    runner: 'local',
-    cwd,
-    attachment: 'terminal-local',
-  })
+  await expectTerminalConnection(
+    async () => {
+      await terminalScope.click()
+      await page.getByRole('menuitem', { name: /本机/ }).click()
+    },
+    {
+      runner: 'local',
+      cwd,
+      attachment: 'terminal-local',
+    },
+  )
   await terminalToggle.click()
 
   await localFile.getByRole('button', { name: '查看文件改动', exact: true }).click()

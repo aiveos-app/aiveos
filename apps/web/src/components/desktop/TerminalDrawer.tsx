@@ -13,7 +13,7 @@ import {
   Plus,
   X,
 } from 'lucide-react'
-import { TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore } from '../../lib/workbench'
+import { TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore, useWorkbenchStoreApi } from '../../lib/workbench'
 import { filePathKey } from '../../lib/fileLink'
 import { getRunnerWorkspaceStore } from '../../lib/workspace'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
@@ -52,6 +52,7 @@ const TerminalPane = memo(function TerminalPane({
   runnerId,
   online,
   active,
+  inputEnabled,
   initialCwd,
   initialShell,
   onStatusChange,
@@ -60,6 +61,7 @@ const TerminalPane = memo(function TerminalPane({
   runnerId: string
   online: boolean
   active: boolean
+  inputEnabled: boolean
   initialCwd?: string
   initialShell?: string
   onStatusChange: (id: string, status: TerminalStatus, label: string, cwd: string, shell: string, pid?: number) => void
@@ -82,6 +84,7 @@ const TerminalPane = memo(function TerminalPane({
           initialShell={initialShell}
           embedded
           visible={active}
+          inputEnabled={inputEnabled}
           onStatusChange={reportStatus}
         />
       </RunnerScopeContext.Provider>
@@ -92,13 +95,16 @@ const TerminalPane = memo(function TerminalPane({
 export default function TerminalDrawer({
   contextCwd,
   contextRunnerId,
+  contextPending = false,
   runners,
 }: {
   contextCwd?: string
   contextRunnerId?: string
+  contextPending?: boolean
   runners?: readonly RunnerInfo[]
 }) {
   const defaultRunnerId = useRunnerId()
+  const workbenchStore = useWorkbenchStoreApi()
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const terminalMaximized = useWorkbenchStore((s) => s.terminalMaximized)
@@ -122,14 +128,16 @@ export default function TerminalDrawer({
   const activeWorkspace = useStore(getRunnerWorkspaceStore(scopeRunnerId), (s) => s.defaultCwd)
   const focusedWorkspace = useStore(getRunnerWorkspaceStore(focusedRunnerId), (s) => s.defaultCwd)
   const projects = useStore(getRunnerWorkspaceStore(scopeRunnerId), (s) => s.projects)
+  const unified = Boolean(runners)
   const runnerInfo = new Map(runners?.map((runner) => [runner.id, runner]))
   const showRunner =
     runnerInfo.size > 1 ||
     focusedRunnerId !== defaultRunnerId ||
     terminals.some((term) => term.runnerId && term.runnerId !== defaultRunnerId)
-  const focusedCwd = contextCwd || (showRunner ? focusedWorkspace : '')
+  const focusedCwd = contextPending ? '' : contextCwd || (showRunner ? focusedWorkspace : '')
   const scopeCwd = activeTerminal?.cwd || (scopeRunnerId === focusedRunnerId && contextCwd) || activeWorkspace
   const scopeKey = terminalScopeKey(scopeRunnerId, scopeCwd)
+  const focusedScopeKey = terminalScopeKey(focusedRunnerId, focusedCwd)
   const scopedTerminals = terminals.filter(
     (term) => terminalScopeKey(term.runnerId ?? defaultRunnerId, term.cwd || scopeCwd) === scopeKey,
   )
@@ -145,7 +153,12 @@ export default function TerminalDrawer({
   for (const tab of tabs) {
     if (tab.kind === 'chat') addScope(tab.runnerId ?? defaultRunnerId, tab.cwd)
   }
-  const differentDirectory = Boolean(focusedCwd && terminalScopeKey(focusedRunnerId, focusedCwd) !== scopeKey)
+  const differentDirectory = Boolean(focusedCwd && focusedScopeKey !== scopeKey)
+  const focusMismatch = contextPending || focusedRunnerId !== scopeRunnerId || differentDirectory
+  const waitingForFollow = followPane && focusMismatch
+  const fixedContext = JSON.stringify([activeTerminalId, focusedScopeKey, contextPending])
+  const [confirmedFixedContext, setConfirmedFixedContext] = useState<string>()
+  const fixedMismatch = unified && !followPane && focusMismatch && confirmedFixedContext !== fixedContext
   const runnerName = (id: string) => runnerInfo.get(id)?.name ?? id
   const scopeOnline = runnerInfo.get(scopeRunnerId)?.online ?? !runners
 
@@ -162,7 +175,14 @@ export default function TerminalDrawer({
   // Bind a new, empty tab before its first PTY request. A restored shell
   // instead reports its own launch directory when it attaches.
   useLayoutEffect(() => {
-    if (!terminalOpen || !activeTerminal || activeTerminal.cwd || !scopeCwd || visited.includes(activeTerminal.id))
+    if (
+      !terminalOpen ||
+      waitingForFollow ||
+      !activeTerminal ||
+      activeTerminal.cwd ||
+      !scopeCwd ||
+      visited.includes(activeTerminal.id)
+    )
       return
     try {
       if (!sessionStorage.getItem(terminalSessionKey(scopeRunnerId, activeTerminal.id))) {
@@ -171,16 +191,21 @@ export default function TerminalDrawer({
     } catch {
       // The ready message will supply the directory when storage is unavailable.
     }
-  }, [terminalOpen, activeTerminal, scopeCwd, scopeRunnerId, visited, updateTerminalCwd])
+  }, [terminalOpen, waitingForFollow, activeTerminal, scopeCwd, scopeRunnerId, visited, updateTerminalCwd])
 
   useEffect(() => {
-    if (terminalOpen)
+    if (terminalOpen && !waitingForFollow)
       setVisited((previous) => (previous.includes(activeTerminalId) ? previous : [...previous, activeTerminalId]))
-  }, [terminalOpen, activeTerminalId])
+  }, [terminalOpen, waitingForFollow, activeTerminalId])
 
   useLayoutEffect(() => {
-    if (terminalOpen && followPane && focusedCwd) openTerminalFor(focusedCwd, focusedRunnerId)
-  }, [terminalOpen, followPane, focusedCwd, focusedRunnerId, openTerminalFor])
+    if (terminalOpen && waitingForFollow && focusedCwd) openTerminalFor(focusedCwd, focusedRunnerId)
+  }, [terminalOpen, waitingForFollow, focusedCwd, focusedRunnerId, openTerminalFor])
+
+  // A confirmation is only valid for the current terminal and focused context.
+  useLayoutEffect(() => {
+    setConfirmedFixedContext(undefined)
+  }, [fixedContext, followPane, terminalOpen])
 
   useEffect(() => {
     if (!terminalOpen || !scopeOnline) return
@@ -210,7 +235,9 @@ export default function TerminalDrawer({
 
   const reportStatus = useCallback(
     (id: string, status: TerminalStatus, label: string, cwd: string, shell: string, pid?: number) => {
-      if (cwd) updateTerminalCwd(id, cwd)
+      // The PTY can report a canonical path that differs from the selected project path.
+      const previousCwd = workbenchStore.getState().terminals.find((term) => term.id === id)?.cwd
+      if (cwd && (!unified || !previousCwd)) updateTerminalCwd(id, cwd)
       setStatusMap((previous) => {
         const current = previous[id]
         return current?.status === status && current.label === label && current.shell === shell && current.pid === pid
@@ -218,7 +245,7 @@ export default function TerminalDrawer({
           : { ...previous, [id]: { status, label, shell, pid } }
       })
     },
-    [updateTerminalCwd],
+    [unified, updateTerminalCwd, workbenchStore],
   )
 
   function removeTerminal(id: string) {
@@ -455,7 +482,7 @@ export default function TerminalDrawer({
           )}
         </div>
         <div className="min-w-0 flex-1" />
-        {!followPane && differentDirectory && (
+        {!followPane && differentDirectory && !fixedMismatch && (
           <button
             type="button"
             onClick={() => openTerminalFor(focusedCwd, focusedRunnerId)}
@@ -509,15 +536,43 @@ export default function TerminalDrawer({
         </button>
       </div>
 
+      {terminalOpen && fixedMismatch && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/25 bg-warning/10 px-2.5 py-1.5">
+          <p role="status" className="min-w-0 flex-1 text-[11px] text-warning" title={scopeCwd}>
+            固定终端在 {runnerName(scopeRunnerId)} · {directoryName(scopeCwd)}，请确认执行目标。
+          </p>
+          {focusedCwd && (
+            <button
+              type="button"
+              className={`${toolbarButton} text-foreground`}
+              onClick={() => openTerminalFor(focusedCwd, focusedRunnerId)}
+            >
+              切换到当前会话的终端
+            </button>
+          )}
+          <button type="button" className={toolbarButton} onClick={() => setConfirmedFixedContext(fixedContext)}>
+            继续使用固定终端
+          </button>
+        </div>
+      )}
+
       {/* Keep mounted terminals alive so switching tabs preserves PTY state */}
       <div className="relative min-h-0 flex-1">
+        {terminalOpen && waitingForFollow && (
+          <div role="status" className="flex h-full items-center justify-center text-xs text-muted-foreground">
+            {contextPending ? '等待当前会话提供工作目录…' : `正在切换到 ${runnerName(focusedRunnerId)} 的终端…`}
+          </div>
+        )}
         <Suspense
           fallback={
             <div className="flex h-full items-center justify-center text-xs text-muted-foreground">加载终端…</div>
           }
         >
           {terminals
-            .filter((term) => (terminalOpen && term.id === activeTerminalId) || visited.includes(term.id))
+            .filter(
+              (term) =>
+                (terminalOpen && !waitingForFollow && term.id === activeTerminalId) || visited.includes(term.id),
+            )
             .map((term) => {
               const runnerId = term.runnerId ?? defaultRunnerId
               return (
@@ -526,7 +581,8 @@ export default function TerminalDrawer({
                   id={term.id}
                   runnerId={runnerId}
                   online={runnerInfo.get(runnerId)?.online ?? !runners}
-                  active={terminalOpen && term.id === activeTerminalId}
+                  active={terminalOpen && !waitingForFollow && term.id === activeTerminalId}
+                  inputEnabled={!waitingForFollow && !fixedMismatch}
                   initialCwd={term.cwd || (runnerId === scopeRunnerId ? scopeCwd : undefined)}
                   initialShell={term.shell}
                   onStatusChange={reportStatus}

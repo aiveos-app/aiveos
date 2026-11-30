@@ -91,6 +91,7 @@ interface PersistedWorkbench extends TabSelection {
   sidebarWidth: number
   terminalOpen: boolean
   terminalFollowPane: boolean
+  terminalFollowPaneExplicit?: true
   terminalHeight: number
   inspectorOpen: boolean
   terminals: TerminalTab[]
@@ -171,7 +172,8 @@ function defaultState(scope?: string): PersistedWorkbench {
     sidebarTab: 'agents',
     sidebarWidth: SIDEBAR_DEFAULT,
     terminalOpen: false,
-    terminalFollowPane: false,
+    terminalFollowPane: Boolean(scope),
+    terminalFollowPaneExplicit: undefined,
     terminalHeight: TERMINAL_DEFAULT,
     inspectorOpen: false,
     terminals: [first],
@@ -216,6 +218,9 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
     if (!raw) return fallback
     const stored = JSON.parse(raw) as Partial<PersistedWorkbench>
     const parsed = scope ? scopePersistedTabs(stored, scope) : stored
+    // Older layouts saved the fixed default even if the user never chose it.
+    const terminalFollowPaneExplicit =
+      parsed.terminalFollowPaneExplicit === true && typeof parsed.terminalFollowPane === 'boolean' ? true : undefined
     const terminals =
       Array.isArray(parsed.terminals) && parsed.terminals.length > 0 ? parsed.terminals : fallback.terminals
     const activeTerminalId = terminals.some((t) => t.id === parsed.activeTerminalId)
@@ -253,7 +258,9 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
       sidebarTab: parsed.sidebarTab === 'files' ? 'files' : 'agents',
       sidebarWidth: clamp(parsed.sidebarWidth ?? SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),
       terminalOpen: Boolean(parsed.terminalOpen),
-      terminalFollowPane: Boolean(parsed.terminalFollowPane),
+      terminalFollowPane:
+        scope && !terminalFollowPaneExplicit ? fallback.terminalFollowPane : Boolean(parsed.terminalFollowPane),
+      terminalFollowPaneExplicit,
       terminalHeight: clamp(parsed.terminalHeight ?? TERMINAL_DEFAULT, TERMINAL_MIN, TERMINAL_MAX),
       inspectorOpen: Boolean(parsed.inspectorOpen),
       terminals,
@@ -293,6 +300,7 @@ function pickPersisted(s: WorkbenchState): PersistedWorkbench {
     sidebarWidth: s.sidebarWidth,
     terminalOpen: s.terminalOpen,
     terminalFollowPane: s.terminalFollowPane,
+    terminalFollowPaneExplicit: s.terminalFollowPaneExplicit,
     terminalHeight: s.terminalHeight,
     inspectorOpen: s.inspectorOpen,
     terminals: s.terminals,
@@ -839,7 +847,7 @@ function initializeWorkbench(
     setTerminalHeight: (height) => commit(() => ({ terminalHeight: clamp(height, TERMINAL_MIN, TERMINAL_MAX) })),
     toggleTerminalMaximized: () => set((state) => ({ terminalMaximized: !state.terminalMaximized })),
 
-    setTerminalFollowPane: (follow) => commit(() => ({ terminalFollowPane: follow })),
+    setTerminalFollowPane: (follow) => commit(() => ({ terminalFollowPane: follow, terminalFollowPaneExplicit: true })),
     addTerminal: (cwd, shell, requested) => commit((state) => createTerminal(state, cwd, shell, scopeFor(requested))),
     renameTerminal: (id, title) =>
       commit((state) => ({

@@ -1085,7 +1085,12 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                 </>
               )}
             </main>
-            <TerminalDrawer contextCwd={focusCwd} contextRunnerId={focusRunnerId} runners={runnerSnapshot?.data} />
+            <TerminalDrawer
+              contextCwd={focusCwd}
+              contextRunnerId={focusRunnerId}
+              contextPending={Boolean(runnerSnapshot) && activeTab?.kind === 'chat' && !focusCwd}
+              runners={runnerSnapshot?.data}
+            />
           </div>
 
           <RunnerScopeContext.Provider value={visibleAgent?.runnerId ?? focusRunnerId}>
@@ -1158,6 +1163,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
           sessionsError={sessionsError}
           runners={runnerSnapshot?.data}
           runnerId={runnerSnapshot ? focusRunnerId : undefined}
+          terminalCwd={runnerSnapshot ? focusCwd : undefined}
           onSelectSession={handleSelectSession}
           onCreateSession={projects.length ? createSession : undefined}
           onFocusComposer={visibleAgent ? focusComposer : undefined}

@@ -22,7 +22,7 @@ const key = () => randomBytes(32).toString('hex')
 const base = mkdtempSync(path.join(os.tmpdir(), 'aiveos-browser-hub-'))
 const shell =
   process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe') : '/bin/sh'
-const readMarker = process.platform === 'win32' ? 'type pty-marker.txt' : 'cat pty-marker.txt'
+const readMarker = process.platform === 'win32' ? 'type' : 'cat'
 const config = {
   host: '127.0.0.1',
   port: 0,
@@ -84,13 +84,14 @@ async function startFixture(runner) {
   const directory = path.join(base, runner.id)
   mkdirSync(directory)
   runner.marker = `smoke-${runner.id}-${randomBytes(8).toString('hex')}`
-  writeFileSync(path.join(directory, 'pty-marker.txt'), runner.marker)
+  runner.markerFile = `pty-marker-${runner.id}.txt`
+  writeFileSync(path.join(directory, runner.markerFile), runner.marker)
   const app = Fastify({
     rewriteUrl(request) {
       const url = new URL(request.url, 'http://127.0.0.1')
       if (url.pathname !== '/ws/terminal') return request.url
-      // The fixture gives both runners the same logical workspace. Each local PTY uses its own temp directory.
-      runner.terminals.push(url.searchParams.get('cwd'))
+      // The same browser workspace path resolves to each Runner's own native directory.
+      runner.terminals.push({ cwd: url.searchParams.get('cwd'), id: url.searchParams.get('id') })
       if (url.searchParams.get('cwd') === cwd) url.searchParams.set('cwd', directory)
       return `${url.pathname}${url.search}`
     },
@@ -220,6 +221,7 @@ async function verify() {
     page.setDefaultTimeout(15_000)
     const errors = []
     const terminalReady = new Map()
+    const terminalInputs = []
     const terminalOutput = new Map()
     const terminalExit = new Set()
     page.on('pageerror', (error) => errors.push(error.message))
@@ -227,6 +229,10 @@ async function verify() {
       const match = /^\/r\/([^/]+)\/ws\/terminal$/.exec(new URL(socket.url()).pathname)
       if (!match) return
       const [, id] = match
+      socket.on('framesent', ({ payload }) => {
+        const frame = JSON.parse(payload.toString())
+        if (frame.type === 'input') terminalInputs.push({ runner: id, data: frame.data })
+      })
       socket.on('framereceived', ({ payload }) => {
         const frame = JSON.parse(payload.toString())
         if (frame.type === 'ready') terminalReady.set(id, frame)
@@ -325,46 +331,94 @@ async function verify() {
       ['本机已编辑', '构建机 文件内容'],
     )
     await localFile.getByText('本机已编辑', { exact: true }).click()
-    await page.getByRole('button', { name: '终端抽屉', exact: true }).click()
+    const terminalToggle = page.getByRole('button', { name: '终端抽屉', exact: true })
+    await terminalToggle.click()
     const terminal = page.getByRole('region', { name: '终端面板' })
     const terminalWorkspace = terminal.getByRole('button', { name: '终端工作区' })
+    const followPane = terminal.getByRole('button', { name: '跟随分屏' })
+    const input = terminal.locator('.xterm:visible .xterm-helper-textarea')
     async function waitForTerminal(runner) {
       await until(async () => terminalReady.has(runner.id), `${runner.id} native PTY ready`)
       const ready = terminalReady.get(runner.id)
       assert.equal(path.relative(path.join(base, runner.id), ready.cwd), '')
       assert.ok(ready.pid > 0)
+      return ready
     }
-    // Starting a terminal is lazy. Keep it visible until its socket has acknowledged the shell.
-    await waitForTerminal(runners[0])
-    await buildFile.getByText('构建机 文件内容').click()
-    await terminal.getByRole('button', { name: /切至 构建机/ }).click()
-    await waitForTerminal(runners[1])
-    assert.deepEqual(
-      runners.map(({ terminals }) => terminals),
-      [[cwd], [cwd]],
-    )
-    for (const runner of [...runners].reverse()) {
-      if (runner.id === 'local') {
-        await terminalWorkspace.click()
-        await page
-          .getByRole('menuitem')
-          .and(page.getByTitle(terminalReady.get('local').cwd, { exact: true }))
-          .click()
-      }
-      const input = terminal.locator('.xterm-helper-textarea:visible')
+    async function readNativeMarker(runner) {
+      const previous = terminalOutput.get(runner.id)?.length ?? 0
       await input.focus()
-      await page.keyboard.type(readMarker)
+      await page.keyboard.type(`${readMarker} ${runner.markerFile}`)
       await page.keyboard.press('Enter')
       await until(
-        async () => terminalOutput.get(runner.id)?.includes(runner.marker),
-        `${runner.id} native PTY reads its directory`,
+        async () => terminalOutput.get(runner.id)?.slice(previous).includes(runner.marker),
+        `${runner.id} native PTY reads its marker`,
       )
       assert.ok(
         runners.every((other) => other.id === runner.id || !terminalOutput.get(other.id)?.includes(runner.marker)),
       )
+    }
+    const localReady = await waitForTerminal(runners[0])
+    assert.equal(await followPane.getAttribute('aria-pressed'), 'true')
+    await buildFile.getByText('构建机 文件内容').click()
+    const buildReady = await waitForTerminal(runners[1])
+    assert.notEqual(localReady.pid, buildReady.pid)
+    await readNativeMarker(runners[1])
+    await localFile.getByText('本机已编辑', { exact: true }).click()
+    await readNativeMarker(runners[0])
+    assert.deepEqual(
+      runners.map(({ terminals }) => terminals),
+      [[{ cwd, id: null }], [{ cwd, id: null }]],
+    )
+    await followPane.click()
+    await buildFile.getByText('构建机 文件内容').click()
+    const switchTerminal = terminal.getByRole('button', { name: '切换到当前会话的终端', exact: true })
+    const confirmPinned = terminal.getByRole('button', { name: '继续使用固定终端', exact: true })
+    await confirmPinned.waitFor()
+    const previousInput = terminalInputs.length
+    await input.evaluate((textarea) => textarea.focus())
+    await page.keyboard.press('x')
+    await confirmPinned.click()
+    await readNativeMarker(runners[0])
+    const afterConfirmation = terminalInputs.slice(previousInput)
+    assert.ok(afterConfirmation.length > 0)
+    assert.ok(afterConfirmation.every(({ runner }) => runner === 'local'))
+    const typed = afterConfirmation
+      .map(({ data }) => data)
+      .join('')
+      .replaceAll('\x1b[I', '')
+      .replaceAll('\x1b[O', '')
+    assert.equal(typed, `${readMarker} ${runners[0].markerFile}\r`)
+
+    await localFile.getByText('本机已编辑', { exact: true }).click()
+    await buildFile.getByText('构建机 文件内容').click()
+    await switchTerminal.click()
+    await readNativeMarker(runners[1])
+
+    await terminalToggle.click()
+    await terminal.waitFor({ state: 'hidden' })
+    await page.reload()
+    await buildFile.getByText('构建机 文件内容').waitFor()
+    terminalReady.clear()
+    await terminalToggle.click()
+    const attachedBuild = await waitForTerminal(runners[1])
+    assert.ok(attachedBuild.attached)
+    assert.equal(attachedBuild.id, buildReady.id)
+    assert.equal(attachedBuild.pid, buildReady.pid)
+
+    for (const runner of [...runners].reverse()) {
+      await input.focus()
       await page.keyboard.type('exit')
       await page.keyboard.press('Enter')
       await until(async () => terminalExit.has(runner.id), `${runner.id} native PTY exited`)
+      if (runner.id === 'build') {
+        await terminalWorkspace.click()
+        await page.getByRole('menuitem', { name: /^本机/ }).click()
+        const attachedLocal = await waitForTerminal(runners[0])
+        assert.ok(attachedLocal.attached)
+        assert.equal(attachedLocal.id, localReady.id)
+        assert.equal(attachedLocal.pid, localReady.pid)
+        await confirmPinned.click()
+      }
     }
     const mobile = await context.newPage()
     await mobile.setViewportSize({ width: 390, height: 820 })

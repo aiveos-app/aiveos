@@ -1,9 +1,10 @@
-import type { SessionSummary } from '@aiveos/protocol'
+import type { Project, SessionSummary } from '@aiveos/protocol'
 import { filePathKey, normalizeFilePath } from './fileLink'
 
 export interface WorkspaceSessionGroup {
   key: string
   path: string
+  cwd: string
   name: string
   parent?: string
   sessions: SessionSummary[]
@@ -22,29 +23,38 @@ function compareSessions(a: SessionSummary, b: SessionSummary) {
   return sessionPriority(a) - sessionPriority(b) || b.updatedAt - a.updatedAt
 }
 
-export function groupSessionsByWorkspace(sessions: SessionSummary[]): WorkspaceSessionGroup[] {
+export function groupSessionsByWorkspace(
+  sessions: SessionSummary[],
+  projects: Project[] = [],
+): WorkspaceSessionGroup[] {
   const groups = new Map<string, WorkspaceSessionGroup>()
-  for (const session of [...sessions].sort(compareSessions)) {
-    const cwd = session.cwd || ''
+
+  function groupFor(cwd: string, name?: string) {
     const key = filePathKey(cwd)
-    let group = groups.get(key)
-    if (!group) {
-      const normalized = normalizeFilePath(cwd.replace(/\\/g, '/'))
-      const path = cwd.startsWith('\\\\') ? `/${normalized}` : normalized
-      group = {
-        key,
-        path,
-        name: path.split('/').filter(Boolean).at(-1) || path || '未指定工作目录',
-        sessions: [],
-        attention: 0,
-        working: 0,
-      }
-      groups.set(key, group)
+    const existing = groups.get(key)
+    if (existing) return existing
+    const normalized = normalizeFilePath(cwd.replace(/\\/g, '/'))
+    const path = cwd.startsWith('\\\\') ? `/${normalized}` : normalized
+    const group: WorkspaceSessionGroup = {
+      key,
+      path,
+      cwd,
+      name: name || path.split('/').filter(Boolean).at(-1) || path || '未指定工作目录',
+      sessions: [],
+      attention: 0,
+      working: 0,
     }
+    groups.set(key, group)
+    return group
+  }
+
+  for (const session of [...sessions].sort(compareSessions)) {
+    const group = groupFor(session.cwd || '')
     group.sessions.push(session)
     if (sessionPriority(session) === 0) group.attention++
     if (session.status === 'working') group.working++
   }
+  for (const project of projects) groupFor(project.path, project.name)
 
   const result = [...groups.values()]
   const nameCounts = new Map<string, number>()

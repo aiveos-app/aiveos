@@ -12,6 +12,7 @@ const threadId = '00000000-0000-4000-8000-000000000001'
 const newThreadId = '00000000-0000-4000-8000-000000000002'
 const requestId = 'approval-shared'
 const cwd = '/repos/same-path'
+const emptyProjectCwd = 'D:\\workspaces\\empty-project'
 const filePath = `${cwd}/same.txt`
 const imagePath = `${cwd}/same.png`
 const imageBytes = readFileSync(new URL('../public/icon-192.png', import.meta.url))
@@ -30,6 +31,7 @@ const fileContents = new Map(runners.map(({ id, name }) => [id, `${name} 文件�
 const faults = []
 const searches = []
 const creations = new Map()
+const pins = new Map()
 
 function summary(runner) {
   return {
@@ -43,6 +45,7 @@ function summary(runner) {
     createdAt: now,
     updatedAt: now,
     needsAttention: false,
+    pinned: pins.get(runner.id) ?? false,
   }
 }
 
@@ -104,12 +107,15 @@ async function routeHttp(route, mode = 'multi', settings) {
       },
     })
   }
-  if (endpoint === '/api/projects')
-    return route.fulfill({ json: { data: [{ id: 'same-id', name: '项目', path: cwd, isGitRepo: true }] } })
+  if (endpoint === '/api/projects') {
+    const data = [{ id: 'same-id', name: '项目', path: cwd, isGitRepo: true }]
+    if (id === 'build') data.push({ id: 'empty-project', name: '空项目', path: emptyProjectCwd, isGitRepo: false })
+    return route.fulfill({ json: { data } })
+  }
   if (endpoint === '/api/sessions') {
     if (route.request().method() === 'POST') {
       const options = route.request().postDataJSON()
-      const session = { ...summary(runner), id: newThreadId, title: `新会话 · ${runner.name}` }
+      const session = { ...summary(runner), id: newThreadId, title: `新会话 · ${runner.name}`, cwd: options.cwd }
       creations.set(id, { options, session })
       return route.fulfill({ status: 201, json: session })
     }
@@ -121,8 +127,15 @@ async function routeHttp(route, mode = 'multi', settings) {
     return route.fulfill({ json: { data: sessions.filter(({ title }) => title.includes(search)) } })
   }
   if (endpoint === `/api/sessions/${threadId}/open`) return route.fulfill({ json: summary(runner) })
-  if (endpoint === `/api/sessions/${threadId}`)
+  if (endpoint === `/api/sessions/${threadId}`) {
+    if (route.request().method() === 'PATCH') {
+      const { pinned } = route.request().postDataJSON()
+      assert.equal(typeof pinned, 'boolean')
+      pins.set(id, pinned)
+      return route.fulfill({ json: { ok: true } })
+    }
     return route.fulfill({ json: { session: summary(runner), turns: turns.get(id) } })
+  }
   const created = creations.get(id)
   if (created && endpoint === `/api/sessions/${newThreadId}/open`) return route.fulfill({ json: created.session })
   if (created && endpoint === `/api/sessions/${newThreadId}`)
@@ -408,6 +421,8 @@ try {
   const search = sidebar.getByRole('searchbox', { name: '搜索会话标题' })
   const localProjects = sidebar.getByRole('button', { name: '本机 的项目', exact: true })
   const buildProjects = sidebar.getByRole('button', { name: '构建机 的项目', exact: true })
+  await buildProjects.getByTitle('在线', { exact: true }).waitFor()
+  assert.equal((await buildProjects.getAttribute('aria-describedby')) !== null, true)
   await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor()
   await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor()
   await buildProjects.click()
@@ -437,7 +452,27 @@ try {
   await palette.getByRole('option', { name: /^会话 · 本机 本机$/ }).waitFor()
   await paletteSearch.press('Enter')
   await palette.waitFor({ state: 'hidden' })
-  await sidebar.getByRole('button', { name: '分屏打开 会话 · 构建机', exact: true }).click()
+  const buildSession = sidebar.getByTitle('会话 · 构建机', { exact: true })
+  const sessionMenu = page.getByRole('menu', { name: '会话操作', exact: true })
+  await buildSession.click({ button: 'right' })
+  assert.equal(await buildSession.getAttribute('aria-current'), null)
+  await sessionMenu.getByRole('menuitem', { name: '置顶', exact: true }).click()
+  await buildSession.getByLabel('已置顶').waitFor()
+  assert.deepEqual([...pins], [['build', true]])
+  await buildSession.press('Shift+F10')
+  await sessionMenu.getByRole('menuitem', { name: '取消置顶', exact: true }).click()
+  await buildSession.getByLabel('已置顶').waitFor({ state: 'hidden' })
+  await buildSession.click({ button: 'right' })
+  await sessionMenu.getByRole('menuitem', { name: '重命名', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: '重命名会话', exact: true })
+  assert.equal(await rename.getByRole('textbox').inputValue(), '会话 · 构建机')
+  await rename.getByRole('button', { name: '关闭', exact: true }).click()
+  await buildSession.click({ button: 'right' })
+  await sessionMenu.getByRole('menuitem', { name: '删除会话', exact: true }).click()
+  await page.getByText('删除这个会话？', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await buildSession.click({ button: 'right' })
+  await sessionMenu.getByRole('menuitem', { name: '分屏打开', exact: true }).click()
   const local = page.getByRole('region', { name: '会话 · 本机 · 本机', exact: true })
   const build = page.getByRole('region', { name: '会话 · 构建机 · 构建机', exact: true })
   await local.locator('textarea').waitFor()
@@ -643,11 +678,22 @@ try {
   await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: '会话', exact: true }).click()
   await sidebar.getByRole('button', { name: '在 构建机 新建会话', exact: true }).click()
   const creation = page.getByRole('dialog', { name: '新建会话 · 构建机', exact: true })
+  await creation.getByText(cwd, { exact: true }).waitFor()
+  await creation.getByRole('button', { name: '关闭', exact: true }).click()
+  const emptyProject = sidebar.getByTitle('D:/workspaces/empty-project', { exact: true })
+  assert.equal(await emptyProject.getAttribute('aria-expanded'), 'false')
+  await emptyProject.click({ button: 'right' })
+  assert.equal(await emptyProject.getAttribute('aria-expanded'), 'false')
+  await page
+    .getByRole('menu', { name: '项目操作', exact: true })
+    .getByRole('menuitem', { name: '在此目录新建会话' })
+    .click()
+  await creation.getByText(emptyProjectCwd, { exact: true }).waitFor()
   await creation.getByRole('button', { name: '开始', exact: true }).click()
   const createdChat = page.getByRole('region', { name: '新会话 · 构建机 · 构建机', exact: true })
   await createdChat.locator('textarea').waitFor()
   assert.deepEqual([...creations.keys()], ['build'])
-  assert.equal(creations.get('build').options.cwd, cwd)
+  assert.equal(creations.get('build').options.cwd, emptyProjectCwd)
   assert.equal(creations.get('build').options.provider, 'codex')
 
   await page.setViewportSize({ width: 390, height: 820 })

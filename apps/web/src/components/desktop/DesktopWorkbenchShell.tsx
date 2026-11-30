@@ -874,6 +874,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
             </div>
             <div hidden={sidebarTab !== 'agents'} className="min-h-0 flex-1 overflow-hidden">
               <DesktopAgentSidebar
+                menuContainer={portalContainer}
                 runners={runnerSnapshot?.data}
                 defaultRunnerId={primaryRunner}
                 activeRunnerId={focusRunnerId}

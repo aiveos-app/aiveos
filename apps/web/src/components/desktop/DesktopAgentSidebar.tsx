@@ -1,4 +1,15 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react'
 import {
   Bot,
   ChevronRight,
@@ -14,6 +25,7 @@ import {
   Server,
   X,
 } from 'lucide-react'
+import { ContextMenu } from 'radix-ui'
 import type { ProviderId, ProviderStatus, RunnerInfo, SessionSummary } from '@aiveos/protocol'
 import { useStore } from 'zustand'
 import { ApiError, getRunnerApi } from '../../lib/api'
@@ -46,6 +58,7 @@ import {
 
 type ProviderFilter = 'all' | ProviderId
 type SessionUpdate = (sessions: SessionSummary[], search: string) => SessionSummary[]
+type SessionActionMode = 'rename' | 'confirmDelete'
 
 interface SessionListResult {
   key: string
@@ -59,6 +72,7 @@ interface SessionTarget {
 }
 
 interface SidebarProps {
+  menuContainer: HTMLElement | null
   activeThreadId: string | null
   visibleThreadIds: string[]
   activeRunnerId?: string
@@ -103,6 +117,8 @@ const TOOL_BUTTON =
 
 const ROW_ACTION =
   'flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+const MENU_ITEM =
+  'flex min-h-8 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:text-muted-foreground'
 const RUNNER_COLLAPSE_KEY = 'aiveos.workbench.runnerCollapse.v1'
 
 export default memo(function DesktopAgentSidebar(props: SidebarProps) {
@@ -119,7 +135,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
   const [filter, setFilter] = useState<ProviderFilter>('all')
   const [project, setProjectValue] = useState<{ scope: string; path: string }>()
   const [showArchived, setShowArchived] = useState(false)
-  const [creationScope, setCreationScope] = useState<string>()
+  const [creationTarget, setCreationTarget] = useState<{ scope: string; cwd?: string }>()
   const [created, setCreated] = useState<{ scope: string; session: SessionSummary }>()
   const knownRunners = runners ?? [{ id: scope, name: '', online: true, lastSeen: null }]
   const showRunnerHeadings = knownRunners.length > 1
@@ -188,7 +204,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
   }, [targetOnline, workspace])
 
   useEffect(() => {
-    if (!creating) setCreationScope(undefined)
+    if (!creating) setCreationTarget(undefined)
   }, [creating])
 
   function clearSearch() {
@@ -197,8 +213,8 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
     searchInput.current?.focus()
   }
 
-  function createFor(id: string) {
-    setCreationScope(id)
+  function createFor(id: string, cwd?: string) {
+    setCreationTarget({ scope: id, cwd })
     setCreating(true)
   }
 
@@ -211,7 +227,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
 
   const fetching = loadingScopes.length > 0
 
-  const creationId = creationScope ?? toolbarScope
+  const creationId = creationTarget?.scope ?? toolbarScope
   const creationRunner = runners?.find((runner) => runner.id === creationId)
 
   return (
@@ -366,7 +382,9 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             const collapsed = search ? searchCollapsedRunners : runnerCollapsed
             const setCollapsed = search ? setSearchCollapsedRunners : setRunnerCollapsed
             const expanded = !showRunnerHeadings || collapsed[runner.id] !== true
-            const projectsId = `${runnerProjectsId}-${runner.id}`
+            const projectsId = `${runnerProjectsId}-projects-${runner.id}`
+            const statusId = `${runnerProjectsId}-status-${runner.id}`
+            const status = runner.online ? '在线' : '离线'
             return (
               <RunnerScopeContext.Provider key={runner.id} value={runner.id}>
                 {showRunnerHeadings && (
@@ -374,6 +392,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                     <button
                       type="button"
                       aria-label={`${runner.name} 的项目`}
+                      aria-describedby={statusId}
                       aria-expanded={expanded}
                       aria-controls={projectsId}
                       onClick={() =>
@@ -390,8 +409,13 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                       <span className="min-w-0 flex-1 truncate font-medium text-foreground/80" title={runner.name}>
                         {runner.name}
                       </span>
-                      <span className={runner.online ? 'text-success' : undefined}>
-                        {runner.online ? '在线' : '离线'}
+                      <span
+                        aria-hidden="true"
+                        title={status}
+                        className={`mr-1 size-1.5 shrink-0 rounded-full ${runner.online ? 'bg-success/70' : 'border border-muted-foreground/70'}`}
+                      />
+                      <span id={statusId} className="sr-only">
+                        {status}
                       </span>
                     </button>
                     <button
@@ -408,6 +432,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                 )}
                 <div id={projectsId} hidden={!expanded}>
                   <DesktopRunnerSessions
+                    menuContainer={props.menuContainer}
                     online={runner.online}
                     scoped={Boolean(runners)}
                     activeThreadId={!runners || activeRunnerId === runner.id ? props.activeThreadId : null}
@@ -420,6 +445,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                     onFetching={onFetching}
                     onSelectSession={props.onSelectSession}
                     onSplitSession={props.onSplitSession}
+                    onCreateSession={createFor}
                     filter={filter}
                     cwd={project?.scope === runner.id ? project.path : undefined}
                     showArchived={showArchived}
@@ -436,7 +462,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
         <RunnerScopeContext.Provider key={creationId} value={creationId}>
           <DesktopSessionCreation
             filter={filter}
-            cwd={project?.scope === creationId ? project.path : undefined}
+            cwd={creationTarget?.cwd ?? (project?.scope === creationId ? project.path : undefined)}
             runner={creationRunner}
             onClose={() => setCreating(false)}
             onCreated={(session) => {
@@ -530,6 +556,7 @@ function DesktopSessionCreation({
       onProviderChange={setProvider}
       projects={projects}
       initialCwd={cwd || lastSessionCwd || defaultCwd || projects[0]?.path || ''}
+      cwdHint={cwd ? '可选择允许工作区内的任意文件夹' : undefined}
       onCwdChange={workspace.getState().setLastSessionCwd}
       onClose={onClose}
       runnerName={runner?.name}
@@ -542,12 +569,14 @@ function DesktopSessionCreation({
 }
 
 function DesktopRunnerSessions({
+  menuContainer,
   activeThreadId,
   visibleThreadIds,
   canSplit,
   onFetching,
   onSelectSession,
   onSplitSession,
+  onCreateSession,
   online,
   scoped,
   filter,
@@ -556,9 +585,13 @@ function DesktopRunnerSessions({
   search,
   refresh,
   created,
-}: Pick<SidebarProps, 'activeThreadId' | 'visibleThreadIds' | 'canSplit' | 'onSelectSession' | 'onSplitSession'> & {
+}: Pick<
+  SidebarProps,
+  'menuContainer' | 'activeThreadId' | 'visibleThreadIds' | 'canSplit' | 'onSelectSession' | 'onSplitSession'
+> & {
   online: boolean
   onFetching: (id: string, fetching: boolean) => void
+  onCreateSession: (id: string, cwd: string) => void
   scoped: boolean
   filter: ProviderFilter
   cwd?: string
@@ -569,11 +602,13 @@ function DesktopRunnerSessions({
 }) {
   const scope = useRunnerId()
   const api = getRunnerApi(scope)
+  const workspace = getRunnerWorkspaceStore(scope)
+  const projects = useStore(workspace, (state) => state.projects)
   const expansionKey = runnerStorageKey('aiveos.desktopSessionGroups', scope)
   const [result, setResult] = useState<SessionListResult | null>(null)
   const [fetching, setFetching] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [actionsFor, setActionsFor] = useState<SessionSummary | null>(null)
+  const [sessionAction, setSessionAction] = useState<{ session: SessionSummary; mode?: SessionActionMode } | null>(null)
   const [groupExpansion, setGroupExpansion] = useState(() => readGroupExpansion(expansionKey))
   const [searchCollapsed, setSearchCollapsed] = useState<string[]>([])
   const sessionRequest = useRef<SessionUpdate[] | null>(null)
@@ -593,6 +628,10 @@ function DesktopRunnerSessions({
   useEffect(() => {
     if (scoped && online) return acquireRunnerSocket(scope)
   }, [online, scope, scoped])
+
+  useEffect(() => {
+    if (online) void workspace.getState().load()
+  }, [online, workspace])
 
   const loadSessions = useCallback(
     async (force = false) => {
@@ -658,7 +697,14 @@ function DesktopRunnerSessions({
   )
 
   const visible = result?.key === filterKey ? result : null
-  const groups = useMemo(() => groupSessionsByWorkspace(visible?.sessions ?? []), [visible])
+  const groups = useMemo(
+    () =>
+      groupSessionsByWorkspace(
+        visible?.sessions ?? [],
+        !search && !showArchived && filter === 'all' ? projects.filter((project) => !cwd || project.path === cwd) : [],
+      ),
+    [visible, search, showArchived, filter, projects, cwd],
+  )
   const selectedGroupKey = groups.find((group) => group.sessions.some((session) => session.id === activeThreadId))?.key
   const searching = Boolean(visible?.search)
 
@@ -700,8 +746,13 @@ function DesktopRunnerSessions({
     updateSessions((sessions) => sessions.filter((item) => item.id !== session.id))
   }
 
+  function updatePinned(session: SessionSummary, pinned: boolean) {
+    updateSessions((sessions) => sessions.map((item) => (item.id === session.id ? { ...item, pinned } : item)))
+  }
+
   async function saveSessionChange(session: SessionSummary, save: () => Promise<unknown>, onSaved: () => void) {
-    setActionsFor(null)
+    if (pendingActions.current.has(session.id)) return
+    setSessionAction(null)
     pendingActions.current.add(session.id)
     setError(null)
     try {
@@ -715,9 +766,10 @@ function DesktopRunnerSessions({
     }
   }
 
-  const openSessionActions = useCallback((session: SessionSummary) => {
-    if (!pendingActions.current.has(session.id)) setActionsFor(session)
+  const openSessionActions = useCallback((session: SessionSummary, mode?: SessionActionMode) => {
+    if (!pendingActions.current.has(session.id)) setSessionAction({ session, mode })
   }, [])
+  const actionsFor = sessionAction?.session
 
   return (
     <div className="space-y-1" aria-busy={fetching}>
@@ -726,7 +778,7 @@ function DesktopRunnerSessions({
           {error}
         </div>
       )}
-      {!visible && !online ? null : !visible && fetching ? (
+      {!visible && !online && groups.length === 0 ? null : !visible && fetching ? (
         <div role="status" className="py-10 text-center text-xs text-muted-foreground">
           加载中…
         </div>
@@ -749,54 +801,69 @@ function DesktopRunnerSessions({
           return (
             <section key={group.key} aria-label={group.path || group.name}>
               <h3>
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  title={group.path || group.name}
-                  onClick={() => toggleGroup(group.key, expanded)}
-                  className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none ${selected ? 'text-foreground' : 'text-muted-foreground'}`}
-                >
-                  <ChevronRight
-                    className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
-                    strokeWidth={1.7}
-                  />
-                  <FolderIcon className="size-4 shrink-0" strokeWidth={1.6} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-semibold text-foreground/90">{group.name}</span>
-                    {group.parent && (
-                      <span className="block truncate text-[10px] font-normal text-muted-foreground">
-                        {group.parent}
+                <SidebarContextMenu
+                  label="项目操作"
+                  container={menuContainer}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      title={group.path || group.name}
+                      onClick={() => toggleGroup(group.key, expanded)}
+                      className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none ${selected ? 'text-foreground' : 'text-muted-foreground'}`}
+                    >
+                      <ChevronRight
+                        className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
+                        strokeWidth={1.7}
+                      />
+                      <FolderIcon className="size-4 shrink-0" strokeWidth={1.6} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold text-foreground/90">{group.name}</span>
+                        {group.parent && (
+                          <span className="block truncate text-[10px] font-normal text-muted-foreground">
+                            {group.parent}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
-                  {!expanded && containsOpenSession && (
-                    <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
-                  )}
-                  {group.attention > 0 && (
-                    <span
-                      className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-warning"
-                      title={`${group.attention} 个待处理会话`}
-                    >
-                      <span className="size-1.5 rounded-full bg-warning" />
-                      {group.attention}
-                    </span>
-                  )}
-                  {group.working > 0 && (
-                    <span
-                      className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-success"
-                      title={`${group.working} 个运行中会话`}
-                    >
-                      <span className="size-1.5 rounded-full bg-success motion-safe:animate-pulse" />
-                      {group.working}
-                    </span>
-                  )}
-                  <span
-                    className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground"
-                    title={`${group.sessions.length} 个会话`}
+                      {!expanded && containsOpenSession && (
+                        <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
+                      )}
+                      {group.attention > 0 && (
+                        <span
+                          className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-warning"
+                          title={`${group.attention} 个待处理会话`}
+                        >
+                          <span className="size-1.5 rounded-full bg-warning" />
+                          {group.attention}
+                        </span>
+                      )}
+                      {group.working > 0 && (
+                        <span
+                          className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-success"
+                          title={`${group.working} 个运行中会话`}
+                        >
+                          <span className="size-1.5 rounded-full bg-success motion-safe:animate-pulse" />
+                          {group.working}
+                        </span>
+                      )}
+                      <span
+                        className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground"
+                        title={`${group.sessions.length} 个会话`}
+                      >
+                        {group.sessions.length}
+                      </span>
+                    </button>
+                  }
+                >
+                  <ContextMenu.Item
+                    className={MENU_ITEM}
+                    disabled={!online || !group.cwd}
+                    onSelect={() => onCreateSession(scope, group.cwd)}
                   >
-                    {group.sessions.length}
-                  </span>
-                </button>
+                    <Plus aria-hidden="true" className="size-3.5" />
+                    {online ? '在此目录新建会话' : 'Runner 离线，暂无法新建会话'}
+                  </ContextMenu.Item>
+                </SidebarContextMenu>
               </h3>
               {expanded && (
                 <ul className="ml-2.5 space-y-0.5 border-l border-border/70 pl-1.5">
@@ -807,9 +874,25 @@ function DesktopRunnerSessions({
                       selected={session.id === activeThreadId}
                       secondary={visibleThreadIds.includes(session.id)}
                       canSplit={canSplit}
+                      online={online}
+                      menuContainer={menuContainer}
                       onSelectSession={(session) => onSelectSession(session, scope)}
                       onSplitSession={(session) => onSplitSession(session, scope)}
                       onActions={openSessionActions}
+                      onToggleArchive={(session) =>
+                        void saveSessionChange(
+                          session,
+                          () => api.archiveSession(session.id, !session.archived),
+                          () => removeSession(session),
+                        )
+                      }
+                      onTogglePin={(session) =>
+                        void saveSessionChange(
+                          session,
+                          () => api.pinSession(session.id, !session.pinned),
+                          () => updatePinned(session, !session.pinned),
+                        )
+                      }
                     />
                   ))}
                 </ul>
@@ -827,7 +910,8 @@ function DesktopRunnerSessions({
       {actionsFor && (
         <SessionActions
           session={actionsFor}
-          onClose={() => setActionsFor(null)}
+          initialMode={sessionAction.mode}
+          onClose={() => setSessionAction(null)}
           onRename={(name) =>
             void saveSessionChange(
               actionsFor,
@@ -852,15 +936,13 @@ function DesktopRunnerSessions({
           }
           onArchived={() => {
             clearSessionLists(scope)
-            setActionsFor(null)
+            setSessionAction(null)
             removeSession(actionsFor)
           }}
           onPinned={(pinned) => {
             clearSessionLists(scope)
-            setActionsFor(null)
-            updateSessions((sessions) =>
-              sessions.map((item) => (item.id === actionsFor.id ? { ...item, pinned } : item)),
-            )
+            setSessionAction(null)
+            updatePinned(actionsFor, pinned)
           }}
         />
       )}
@@ -873,88 +955,165 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
   selected,
   secondary,
   canSplit,
+  online,
+  menuContainer,
   onSelectSession,
   onSplitSession,
   onActions,
+  onToggleArchive,
+  onTogglePin,
 }: {
   session: SessionSummary
   selected: boolean
   secondary: boolean
   canSplit: boolean
+  online: boolean
+  menuContainer: HTMLElement | null
   onSelectSession: (session: SessionSummary) => void
   onSplitSession: (session: SessionSummary) => void
-  onActions: (session: SessionSummary) => void
+  onActions: (session: SessionSummary, mode?: SessionActionMode) => void
+  onToggleArchive: (session: SessionSummary) => void
+  onTogglePin: (session: SessionSummary) => void
 }) {
   const title = session.title || '未命名会话'
   const status = SESSION_STATUS[session.status]
   const time = relativeTime(session.updatedAt)
   const providerName = PROVIDER_NAMES[session.provider] ?? session.provider
   return (
-    <li
-      className={`group relative flex items-center rounded-md transition-colors ${
-        selected
-          ? 'bg-[var(--workbench-selection)] text-foreground'
-          : secondary
-            ? 'bg-secondary text-foreground'
-            : 'text-foreground/85 hover:bg-secondary/55'
-      }`}
+    <SidebarContextMenu
+      label="会话操作"
+      container={menuContainer}
+      trigger={
+        <li
+          className={`group relative flex items-center rounded-md transition-colors ${
+            selected
+              ? 'bg-[var(--workbench-selection)] text-foreground'
+              : secondary
+                ? 'bg-secondary text-foreground'
+                : 'text-foreground/85 hover:bg-secondary/55'
+          }`}
+        >
+          <button
+            type="button"
+            aria-current={selected || undefined}
+            title={title}
+            onClick={() => onSelectSession(session)}
+            className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          >
+            <span
+              className="relative flex size-5 shrink-0 items-center justify-center rounded bg-secondary/50"
+              title={`${providerName} · ${status.label}`}
+            >
+              <ProviderIcon provider={session.provider} className="size-4" />
+              <span className="sr-only">
+                {providerName} · {status.label}
+              </span>
+              {session.status !== 'idle' && (
+                <span
+                  className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card ${status.color}`}
+                />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-2 text-[12.5px] leading-4 font-medium break-words">
+                {sidebarSessionTitle(session)}
+              </span>
+              <span className="mt-0.5 flex min-h-5 items-center gap-1.5 pr-12 text-[10px] leading-3.5 text-muted-foreground">
+                {session.pinned && <Pin className="size-3 shrink-0" strokeWidth={1.6} aria-label="已置顶" />}
+                {time && <span className="truncate">{time}</span>}
+              </span>
+            </span>
+          </button>
+          <div
+            className={`absolute right-1 bottom-1 flex items-center gap-0.5 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${selected || secondary ? 'opacity-100' : 'opacity-0'}`}
+          >
+            <button
+              type="button"
+              title={canSplit ? '分屏打开' : '已达到四分屏上限'}
+              aria-label={`分屏打开 ${title}`}
+              disabled={!canSplit}
+              onClick={() => onSplitSession(session)}
+              className={`${ROW_ACTION} disabled:opacity-30`}
+            >
+              <Columns2 className="size-3" strokeWidth={1.7} />
+            </button>
+            <button
+              type="button"
+              title="更多操作"
+              aria-label={`${title} 的更多操作`}
+              aria-haspopup="dialog"
+              onClick={() => onActions(session)}
+              className={ROW_ACTION}
+            >
+              <Ellipsis className="size-3.5" strokeWidth={1.7} />
+            </button>
+          </div>
+        </li>
+      }
     >
-      <button
-        type="button"
-        aria-current={selected || undefined}
-        title={title}
-        onClick={() => onSelectSession(session)}
-        className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-      >
-        <span
-          className="relative flex size-5 shrink-0 items-center justify-center rounded bg-secondary/50"
-          title={`${providerName} · ${status.label}`}
+      <ContextMenu.Item className={MENU_ITEM} disabled={!canSplit} onSelect={() => onSplitSession(session)}>
+        分屏打开
+      </ContextMenu.Item>
+      <ContextMenu.Separator className="my-1 h-px bg-border" />
+      <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => onActions(session, 'rename')}>
+        重命名
+      </ContextMenu.Item>
+      <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => onTogglePin(session)}>
+        {session.pinned ? '取消置顶' : '置顶'}
+      </ContextMenu.Item>
+      <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => onToggleArchive(session)}>
+        {session.archived ? '取消归档' : '归档'}
+      </ContextMenu.Item>
+      {session.canDelete !== false && (
+        <ContextMenu.Item
+          className={`${MENU_ITEM} text-destructive`}
+          disabled={!online}
+          onSelect={() => onActions(session, 'confirmDelete')}
         >
-          <ProviderIcon provider={session.provider} className="size-4" />
-          <span className="sr-only">
-            {providerName} · {status.label}
-          </span>
-          {session.status !== 'idle' && (
-            <span className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card ${status.color}`} />
-          )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-[12.5px] leading-4 font-medium break-words">
-            {sidebarSessionTitle(session)}
-          </span>
-          <span className="mt-0.5 flex min-h-5 items-center gap-1.5 pr-12 text-[10px] leading-3.5 text-muted-foreground">
-            {session.pinned && <Pin className="size-3 shrink-0" strokeWidth={1.6} aria-label="已置顶" />}
-            {time && <span className="truncate">{time}</span>}
-          </span>
-        </span>
-      </button>
-      <div
-        className={`absolute right-1 bottom-1 flex items-center gap-0.5 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${selected || secondary ? 'opacity-100' : 'opacity-0'}`}
-      >
-        <button
-          type="button"
-          title={canSplit ? '分屏打开' : '已达到四分屏上限'}
-          aria-label={`分屏打开 ${title}`}
-          disabled={!canSplit}
-          onClick={() => onSplitSession(session)}
-          className={`${ROW_ACTION} disabled:opacity-30`}
-        >
-          <Columns2 className="size-3" strokeWidth={1.7} />
-        </button>
-        <button
-          type="button"
-          title="更多操作"
-          aria-label={`${title} 的更多操作`}
-          aria-haspopup="dialog"
-          onClick={() => onActions(session)}
-          className={ROW_ACTION}
-        >
-          <Ellipsis className="size-3.5" strokeWidth={1.7} />
-        </button>
-      </div>
-    </li>
+          删除会话
+        </ContextMenu.Item>
+      )}
+    </SidebarContextMenu>
   )
 })
+
+function SidebarContextMenu({
+  trigger,
+  label,
+  container,
+  children,
+}: {
+  trigger: ReactElement
+  label: string
+  container: HTMLElement | null
+  children: ReactNode
+}) {
+  return (
+    <ContextMenu.Root modal={false}>
+      <ContextMenu.Trigger asChild onKeyDown={openContextMenuFromKeyboard}>
+        {trigger}
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal container={container}>
+        <ContextMenu.Content
+          aria-label={label}
+          collisionPadding={8}
+          className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
+        >
+          {children}
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  )
+}
+
+function openContextMenuFromKeyboard(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+  event.preventDefault()
+  const { left, bottom } = event.currentTarget.getBoundingClientRect()
+  event.currentTarget.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }),
+  )
+}
 
 function matchesTitle(title: string, query: string) {
   return title.toLocaleLowerCase().includes(query.toLocaleLowerCase())

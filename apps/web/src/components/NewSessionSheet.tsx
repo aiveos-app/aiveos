@@ -60,6 +60,7 @@ export default function NewSessionSheet({
   onProviderChange,
   projects,
   initialCwd,
+  cwdHint = '默认填入上次选择的目录，可选择允许工作区内的任意文件夹',
   onCwdChange,
   onClose,
   onCreated,
@@ -71,6 +72,7 @@ export default function NewSessionSheet({
   onProviderChange?: (id: ProviderId) => void
   projects: Project[]
   initialCwd: string
+  cwdHint?: string
   onCwdChange?: (cwd: string) => void
   onClose: () => void
   onCreated: (session: SessionSummary) => void
@@ -218,7 +220,7 @@ export default function NewSessionSheet({
             <span className="mt-0.5 shrink-0 text-primary">●</span>
             <span className="min-w-0">
               <span className="block truncate font-mono text-muted-foreground">{cwd || '未选择目录'}</span>
-              <span className="block">默认填入上次选择的目录，可选择允许工作区内的任意文件夹</span>
+              <span className="block">{cwdHint}</span>
             </span>
           </div>
         </Field>

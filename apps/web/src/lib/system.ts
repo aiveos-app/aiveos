@@ -43,6 +43,8 @@ const ERROR_LABELS: Record<string, string> = {
   update_dirty_release: '发布包无效，不能安装',
   update_start_failed: '启动升级失败',
   origin_not_allowed: '请求来源不被允许',
+  runner_offline: 'Runner 已离线',
+  unknown_runner: 'Runner 已移除',
   update_not_started: '升级没有启动成功',
   update_lost: '升级进程中断',
   update_timeout: '升级超时',
@@ -88,12 +90,16 @@ interface UpdateQuery {
   channel?: UpdateChannel
 }
 
+interface UpdateLoadOptions extends UpdateQuery {
+  reload?: boolean
+}
+
 interface UpdateState {
   status: UpdateStatus | null
   loading: boolean
   error: string | null
-  load: (options?: UpdateQuery) => Promise<void>
-  start: (selection: UpdateSelection) => Promise<void>
+  load: (options?: UpdateLoadOptions) => Promise<void>
+  start: (selection: UpdateSelection, reload?: boolean) => Promise<void>
 }
 
 function createUpdateStore(scope: string, hub = false) {
@@ -110,7 +116,7 @@ function createUpdateStore(scope: string, hub = false) {
     loading: false,
     error: null,
 
-    load: async ({ force = false, channel } = {}) => {
+    load: async ({ force = false, channel, reload = true } = {}) => {
       if (!force && !channel && pending) return
       const generation = ++request
       pending = true
@@ -129,7 +135,7 @@ function createUpdateStore(scope: string, hub = false) {
         if (status.current.channel === selected) activeChannel = undefined
         set({ status, error: null, loading: false })
         // A Runner-only update in the unified workspace leaves the Hub's web build intact.
-        if (upgraded && (hub || scope === routeRunnerId)) window.location.reload()
+        if (upgraded && (hub || (reload && scope === routeRunnerId))) window.location.reload()
       } catch (error) {
         if (generation !== request) return
         set({ error: errorLabel(error), loading: false })
@@ -138,7 +144,7 @@ function createUpdateStore(scope: string, hub = false) {
       }
     },
 
-    start: async (selection) => {
+    start: async (selection, reload = true) => {
       set({ loading: true })
       try {
         const { job } = await initiate(selection)
@@ -148,7 +154,7 @@ function createUpdateStore(scope: string, hub = false) {
         const status = get().status
         const next = status ? { ...status, channel: selection.channel, job, updateAvailable: false } : null
         set({ status: next, error: null, loading: false })
-        void get().load({ channel: selection.channel })
+        void get().load({ channel: selection.channel, reload })
       } catch (error) {
         set({ error: errorLabel(error), loading: false })
         throw error
@@ -169,7 +175,7 @@ function runnerUpdateStore(scope: string) {
   return store
 }
 
-export function useSystemStore() {
+export function useSystemStore({ reloadRunner = true }: { reloadRunner?: boolean } = {}) {
   const scope = useRunnerId()
   const runner = useStore(runnerUpdateStore(scope))
   const hub = useStore(hubUpdateStore)
@@ -177,17 +183,18 @@ export function useSystemStore() {
   const { load: loadHub, start: startHub } = hub
   const load = useCallback(
     ({ hub = false, ...options }: UpdateQuery & { hub?: boolean } = {}) =>
-      hub ? loadHub(options) : loadRunner(options),
-    [loadHub, loadRunner],
+      hub ? loadHub(options) : loadRunner({ ...options, reload: reloadRunner }),
+    [loadHub, loadRunner, reloadRunner],
   )
   const start = useCallback(
-    (hub: boolean, selection: UpdateSelection) => (hub ? startHub(selection) : startRunner(selection)),
-    [startHub, startRunner],
+    (hub: boolean, selection: UpdateSelection) => (hub ? startHub(selection) : startRunner(selection, reloadRunner)),
+    [startHub, startRunner, reloadRunner],
   )
   return {
     current: runner.status,
     hub: hub.status,
-    loading: runner.loading || hub.loading,
+    currentLoading: runner.loading,
+    hubLoading: hub.loading,
     currentError: runner.error,
     hubError: hub.error,
     load,

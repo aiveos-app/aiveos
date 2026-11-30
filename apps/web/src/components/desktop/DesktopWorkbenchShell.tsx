@@ -54,6 +54,8 @@ import {
   type WorkbenchSession,
 } from '../../lib/workbenchRunners'
 import type { FileRef } from '../../lib/fileLink'
+import type { SettingsRunnerTarget } from '../../pages/Settings'
+import type { SettingsSectionId } from './DesktopSettingsLayout'
 import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
 import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
@@ -162,6 +164,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
   focused,
   onLogout,
   onSelectSessionId,
+  settingsTarget,
 }: {
   tab: WorkbenchTab
   visible: boolean
@@ -169,6 +172,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
   focused: boolean
   onLogout: () => void
   onSelectSessionId: (id: string, runnerId?: string) => void
+  settingsTarget?: SettingsRunnerTarget
 }) {
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
@@ -261,7 +265,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
               onOpenDiffTab={(filePath, directory) => openDiffTab({ path: filePath, directory, runnerId })}
             />
           ) : (
-            <Settings onLogout={onLogout} embedded />
+            <Settings onLogout={onLogout} embedded target={settingsTarget} />
           )}
         </Suspense>
       </div>
@@ -293,6 +297,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const navigate = useNavigate()
   const workbenchStore = useWorkbenchStoreApi()
   const [runnerSnapshot, setRunnerSnapshot] = useState(initialRunners)
+  const runnerSnapshotEpoch = useRef(0)
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('agents')
   const primaryRunner = runnerSnapshot?.default ?? urlRunnerId
   const onlineScopes = runnerSnapshot
     ? runnerSnapshot.data.filter((runner) => runner.online).map((runner) => runner.id)
@@ -304,6 +310,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const pendingApprovals = approvals.length
 
   const tabs = useWorkbenchStore((s) => s.tabs)
+  const settingsReturn = useWorkbenchStore((s) => s.settingsReturn)
   const activeTabId = useWorkbenchStore((s) => s.activeTabId)
   const paneIds = useWorkbenchStore((s) => s.paneIds)
   const focusedPane = useWorkbenchStore((s) => s.focusedPane)
@@ -321,6 +328,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
   const openSettingsTab = useWorkbenchStore((s) => s.openSettingsTab)
+  const switchSettingsRunner = useWorkbenchStore((s) => s.switchSettingsRunner)
+  const removeRunnerSettings = useWorkbenchStore((s) => s.removeRunnerSettings)
   const closeTab = useWorkbenchStore((s) => s.closeTab)
   const setActiveTab = useWorkbenchStore((s) => s.setActiveTab)
   const closeAllTabs = useWorkbenchStore((s) => s.closeAllTabs)
@@ -355,6 +364,27 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const browsePane = useRef<number | undefined>(undefined)
   const previousTabId = useRef(activeTabId)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const onRunnersChanged = useCallback((snapshot: RunnerSnapshot) => {
+    runnerSnapshotEpoch.current++
+    setRunnerSnapshot(snapshot)
+  }, [])
+  const onRunnerRemoved = useCallback(
+    (id: string) => {
+      runnerSnapshotEpoch.current++
+      removeRunnerSettings(id, primaryRunner)
+      setRunnerSnapshot((current) => current && { ...current, data: current.data.filter((runner) => runner.id !== id) })
+    },
+    [primaryRunner, removeRunnerSettings],
+  )
+  const settingsTarget = runnerSnapshot && {
+    runners: runnerSnapshot.data,
+    section: settingsSection,
+    onSectionChange: setSettingsSection,
+    onSelectRunner: switchSettingsRunner,
+    onRunnersChanged,
+    onRunnerRemoved,
+  }
+  const knownRunnerIds = runnerSnapshot ? new Set(runnerSnapshot.data.map((runner) => runner.id)) : undefined
   const focusRunnerId = activeTab?.runnerId ?? primaryRunner
   const focusWorkspace = getRunnerWorkspaceStore(focusRunnerId)
   const workspace = useStore(focusWorkspace, (state) => state.defaultCwd)
@@ -364,6 +394,12 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const runnerName = (id?: string) =>
     runnerSnapshot?.data.find((runner) => runner.id === (id ?? primaryRunner))?.name ?? id
   const focusCwd = paneWorkingDirectory(activeTab, workspace, projects)
+  // Runner selection within Settings is an administrative action, independent of the workbench's terminal target.
+  const terminalContextTab =
+    activeTab?.kind === 'settings' ? tabs.find((tab) => tab.id === settingsReturn?.activeTabId) : activeTab
+  const terminalRunnerId = terminalContextTab?.runnerId ?? primaryRunner
+  const terminalWorkspace = getRunnerWorkspaceStore(terminalRunnerId).getState()
+  const terminalCwd = paneWorkingDirectory(terminalContextTab, terminalWorkspace.defaultCwd, terminalWorkspace.projects)
   const focusEngine = paneEngine(activeTab)
   const focusSessionStatus =
     activeTab?.kind === 'chat'
@@ -450,6 +486,23 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const mod = /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
   useDocumentTitle(activeTab?.title || '工作台')
 
+  useEffect(() => {
+    if (activeTab?.kind !== 'settings') setSettingsSection('agents')
+  }, [activeTab?.kind])
+
+  useEffect(() => {
+    if (!runnerSnapshot) return
+    for (const tab of tabs) {
+      if (
+        tab.kind === 'settings' &&
+        tab.runnerId &&
+        !runnerSnapshot.data.some((runner) => runner.id === tab.runnerId)
+      ) {
+        removeRunnerSettings(tab.runnerId, runnerSnapshot.default)
+      }
+    }
+  }, [removeRunnerSettings, runnerSnapshot, tabs])
+
   useEffect(() => focusSocket.onState(setConnection), [focusSocket])
   useEffect(() => {
     void focusWorkspace.getState().load()
@@ -459,9 +512,10 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
     let active = true
     const refresh = () => {
       if (document.visibilityState === 'hidden') return
+      const epoch = runnerSnapshotEpoch.current
       void readRunnerSnapshot().then(
         (snapshot) => {
-          if (active) setRunnerSnapshot(snapshot)
+          if (active && epoch === runnerSnapshotEpoch.current) setRunnerSnapshot(snapshot)
         },
         (error) => {
           if (active && error?.status === 401) onLogout()
@@ -985,6 +1039,9 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
               )}
               {[...visibleTabs, ...cachedTabs].map((tab, index) => {
                 if (!tab) return null
+                if (tab.kind === 'settings' && tab.runnerId && knownRunnerIds && !knownRunnerIds.has(tab.runnerId)) {
+                  return null
+                }
                 const visible = index < visibleTabs.length
                 const collapsed = visible && collapsedPanes[index]
                 const sameGroup = tabs.filter(
@@ -1052,6 +1109,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                         }
                         onLogout={onLogout}
                         onSelectSessionId={handleSelectSessionId}
+                        settingsTarget={tab.kind === 'settings' ? settingsTarget : undefined}
                       />
                     </RunnerScopeContext.Provider>
                   </section>
@@ -1086,9 +1144,9 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
               )}
             </main>
             <TerminalDrawer
-              contextCwd={focusCwd}
-              contextRunnerId={focusRunnerId}
-              contextPending={Boolean(runnerSnapshot) && activeTab?.kind === 'chat' && !focusCwd}
+              contextCwd={terminalCwd}
+              contextRunnerId={terminalRunnerId}
+              contextPending={Boolean(runnerSnapshot) && terminalContextTab?.kind === 'chat' && !terminalCwd}
               runners={runnerSnapshot?.data}
             />
           </div>

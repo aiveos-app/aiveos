@@ -329,6 +329,8 @@ export interface WorkbenchState extends PersistedWorkbench {
     opts?: OpenTabOptions,
   ) => void
   openSettingsTab: (runnerId?: string) => void
+  switchSettingsRunner: (runnerId: string) => void
+  removeRunnerSettings: (runnerId: string, fallbackRunnerId: string) => void
   updateChatTabMeta: (
     threadId: string,
     meta: {
@@ -484,6 +486,19 @@ function openOrFocusTab(state: WorkbenchState, tab: WorkbenchTab, opts?: OpenTab
   return { tabs, ...selectTab(state, tab, opts) }
 }
 
+function settingsTab(scope?: string): WorkbenchTab {
+  return { id: settingsTabId(scope), kind: 'settings', runnerId: scope, title: '设置' }
+}
+
+function replaceActiveSettings(state: WorkbenchState, activeId: string, target: WorkbenchTab): Partial<WorkbenchState> {
+  if (activeId === target.id) return {}
+  const targetExists = state.tabs.some((tab) => tab.id === target.id)
+  const tabs = targetExists
+    ? state.tabs.filter((tab) => tab.id !== activeId)
+    : state.tabs.map((tab) => (tab.id === activeId ? target : tab))
+  return { tabs, ...tabSelection([target.id], 0) }
+}
+
 function selectionAfterClose(previousTabs: WorkbenchTab[], tabs: WorkbenchTab[], current: TabSelection) {
   const panes = [...current.paneIds]
   const available = new Set(tabs.map((tab) => tab.id))
@@ -625,12 +640,30 @@ function initializeWorkbench(
         return openOrFocusTab(state, { id, kind: 'diff', runnerId: scope, path, title, directory }, opts)
       }),
 
-    openSettingsTab: (requested) => {
-      const scope = scopeFor(requested)
-      commit((state) =>
-        openOrFocusTab(state, { id: settingsTabId(scope), kind: 'settings', runnerId: scope, title: '设置' }),
-      )
-    },
+    openSettingsTab: (requested) => commit((state) => openOrFocusTab(state, settingsTab(scopeFor(requested)))),
+
+    switchSettingsRunner: (requested) =>
+      commit((state) => {
+        const target = settingsTab(scopeFor(requested))
+        const activeId = state.activeTabId
+        return activeId && isSettingsTabId(activeId)
+          ? replaceActiveSettings(state, activeId, target)
+          : openOrFocusTab(state, target)
+      }),
+
+    removeRunnerSettings: (requested, fallback) =>
+      commit((state) => {
+        const id = settingsTabId(scopeFor(requested))
+        if (!state.tabs.some((tab) => tab.id === id)) return {}
+
+        const target = settingsTab(scopeFor(fallback))
+        if (state.activeTabId === id && target.id !== id) return replaceActiveSettings(state, id, target)
+
+        const tabs = state.tabs.filter((tab) => tab.id !== id)
+        return state.activeTabId === id
+          ? { tabs, ...restoreSelection(tabs, state.settingsReturn), settingsReturn: null }
+          : { tabs }
+      }),
 
     updateChatTabMeta: (threadId, meta, requested) =>
       commit((state) => {

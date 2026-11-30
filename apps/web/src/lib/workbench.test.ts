@@ -380,6 +380,48 @@ describe('useWorkbenchStore', () => {
 })
 
 describe('multi-runner workbench', () => {
+  it('replaces the active settings target and keeps the original split when switching runners', () => {
+    const store = createWorkbenchStore('local')
+    const actions = store.getState()
+    actions.openChatTab({ threadId: 'left' })
+    actions.openChatTab({ threadId: 'right', runnerId: 'build' }, { split: true })
+    const original = store.getState()
+
+    actions.openSettingsTab('build')
+    actions.openSettingsTab('remote')
+    actions.switchSettingsRunner('local')
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([
+      ...original.paneIds,
+      settingsTabId('build'),
+      settingsTabId('local'),
+    ])
+    actions.switchSettingsRunner('build')
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([...original.paneIds, settingsTabId('build')])
+    expect(store.getState().activeTabId).toBe(settingsTabId('build'))
+    actions.closeTab(settingsTabId('build'))
+    expect(store.getState()).toMatchObject({ paneIds: original.paneIds, focusedPane: original.focusedPane })
+  })
+
+  it('removes only the deleted runner’s settings and replaces active settings with the fallback', () => {
+    const store = createWorkbenchStore('local')
+    const actions = store.getState()
+    actions.openChatTab({ threadId: 'left' })
+    actions.openChatTab({ threadId: 'right', runnerId: 'build' }, { split: true })
+    const original = store.getState()
+
+    actions.openSettingsTab('build')
+    actions.openSettingsTab('remote')
+    actions.removeRunnerSettings('build', 'local')
+    expect(store.getState().activeTabId).toBe(settingsTabId('remote'))
+    expect(store.getState().tabs.some((tab) => tab.id === settingsTabId('build'))).toBe(false)
+    expect(store.getState().tabs.some((tab) => tab.id === chatTabId('right', 'build'))).toBe(true)
+    actions.removeRunnerSettings('remote', 'local')
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([...original.paneIds, settingsTabId('local')])
+    expect(store.getState().activeTabId).toBe(settingsTabId('local'))
+    actions.closeTab(settingsTabId('local'))
+    expect(store.getState()).toMatchObject({ paneIds: original.paneIds, focusedPane: original.focusedPane })
+  })
+
   it('follows the focused pane by default while the legacy store starts fixed', () => {
     expect(createWorkbenchStore('local').getState().terminalFollowPane).toBe(true)
     expect(createWorkbenchStore().getState().terminalFollowPane).toBe(false)

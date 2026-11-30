@@ -18,7 +18,7 @@ const imageBytes = readFileSync(new URL('../public/icon-192.png', import.meta.ur
 const now = Date.now()
 const runners = [
   { id: 'local', name: '本机', online: true, lastSeen: null },
-  { id: 'build', name: '构建机', online: true, lastSeen: null },
+  { id: 'build', name: '构建机', online: true, lastSeen: null, managed: true },
 ]
 const turns = new Map(runners.map(({ id }) => [id, []]))
 const sockets = new Map()
@@ -54,8 +54,9 @@ function sendEvent(route, event) {
   route.send(JSON.stringify({ type: 'event', event }))
 }
 
-async function routeHttp(route, mode = 'multi') {
+async function routeHttp(route, mode = 'multi', settings) {
   const { pathname, searchParams } = new URL(route.request().url())
+  if (settings) settings.requests.push(`${route.request().method()} ${pathname}`)
   if (pathname === '/api/hub') {
     return mode === 'standalone'
       ? route.fulfill({ status: 404, json: { error: 'not_found' } })
@@ -63,8 +64,14 @@ async function routeHttp(route, mode = 'multi') {
   }
   if (pathname === '/api/auth/mode') return route.fulfill({ json: { authDisabled: mode === 'multi' } })
   if (pathname === '/api/auth/me') return route.fulfill({ json: { authenticated: true } })
+  if (pathname === '/api/auth/logout-all' && settings) return route.fulfill({ json: { ok: true } })
   if (pathname === '/api/runners') {
-    return route.fulfill({ json: { default: 'local', data: mode === 'single' ? runners.slice(0, 1) : runners } })
+    const data = mode === 'single' || settings?.removedBuild ? runners.slice(0, 1) : runners
+    return route.fulfill({ json: { default: 'local', data } })
+  }
+  if (pathname === '/api/runners/build' && settings && route.request().method() === 'DELETE') {
+    settings.removedBuild = true
+    return route.fulfill({ json: { ok: true } })
   }
   if (pathname === '/api/system/update') {
     return route.fulfill({ json: { scope: mode === 'standalone' ? 'standalone' : 'hub', supported: false } })
@@ -79,6 +86,24 @@ async function routeHttp(route, mode = 'multi') {
   }
   if (!runner.online) return route.fulfill({ status: 503, json: { error: 'runner_offline' } })
   if (endpoint === '/api/system/update') return route.fulfill({ json: { scope: 'runner', supported: false } })
+  if (endpoint === '/api/agents') return route.fulfill({ json: { data: [] } })
+  if (endpoint === '/api/health' && settings) {
+    const status = id === 'build' ? settings.buildHealth : 200
+    if (status !== 200) {
+      return route.fulfill({ status, json: { error: status === 503 ? 'runner_offline' : 'fixture_health_failed' } })
+    }
+    return route.fulfill({
+      json: {
+        ok: true,
+        uptime: 60,
+        build: { version: `fixture-${id}`, commit: null, dirty: false, builtAt: null },
+        buildOnDisk: null,
+        providers: [],
+        roots: [cwd],
+        terminal: { enabled: true },
+      },
+    })
+  }
   if (endpoint === '/api/projects')
     return route.fulfill({ json: { data: [{ id: 'same-id', name: '项目', path: cwd, isGitRepo: true }] } })
   if (endpoint === '/api/sessions') {
@@ -263,6 +288,97 @@ async function checkLegacyBoot(browser, origin, mode, base) {
   }
 }
 
+async function checkSettings(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
+  const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route, 'multi', fixture))
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(12_000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}/workbench?runner=local&thread=${threadId}`)
+    const localPane = page.getByRole('region', { name: '会话 · 本机 · 本机', exact: true })
+    await localPane.locator('textarea').fill('设置前草稿')
+
+    const openSettings = page
+      .getByRole('navigation', { name: '工作区导航' })
+      .getByRole('button', { name: '设置', exact: true })
+    const settingsCategory = (name) =>
+      page.getByRole('tablist', { name: '设置分类' }).getByRole('tab', { name, exact: true })
+    const target = page.getByRole('combobox', { name: '设置执行机' })
+    const system = settingsCategory('系统')
+    const retry = page.getByRole('button', { name: '重试读取系统信息' })
+    async function switchTarget(name) {
+      await target.click()
+      await page.getByRole('option', { name: new RegExp(`^${name}`) }).click()
+    }
+    async function expectVersion(name) {
+      await page.getByRole('button', { name: '版本信息详情' }).click()
+      const details = page.getByRole('dialog', { name: '版本信息' })
+      await details.getByText(`fixture-${name}`, { exact: true }).first().waitFor()
+      await page.keyboard.press('Escape')
+      await details.waitFor({ state: 'hidden' })
+    }
+
+    await openSettings.click()
+    await system.click()
+    await expectVersion('local')
+    await page.waitForURL(`${origin}/settings?runner=local`)
+    await switchTarget('构建机')
+    await page.waitForURL(`${origin}/settings?runner=build`)
+    assert.equal(await system.getAttribute('aria-selected'), 'true')
+    await page.getByText('无法读取版本信息', { exact: true }).waitFor()
+    async function retryBuildHealth(status) {
+      fixture.buildHealth = status
+      await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === '/r/build/api/health' && response.status() === status,
+        ),
+        retry.click(),
+      ])
+    }
+    await retryBuildHealth(503)
+    await page.getByText('当前执行机离线', { exact: true }).waitFor()
+    await retryBuildHealth(200)
+    await expectVersion('build')
+    const buildHealthRequests = fixture.requests.filter((request) => request === 'GET /r/build/api/health').length
+
+    await settingsCategory('更新').click()
+    await page.getByRole('tabpanel', { name: '更新' }).getByRole('button', { name: 'Hub详情' }).waitFor()
+    assert.ok(fixture.requests.includes('GET /r/build/api/system/update'))
+    assert.ok(fixture.requests.includes('GET /api/system/update'))
+
+    const management = settingsCategory('远程执行机')
+    await management.click()
+    await page.getByRole('button', { name: '构建机 的操作', exact: true }).click()
+    await page.getByRole('button', { name: '删除执行机', exact: true }).click()
+    await page.getByRole('button', { name: '确认删除', exact: true }).click()
+    await page.getByRole('button', { name: '构建机 的操作', exact: true }).waitFor({ state: 'hidden' })
+    assert.equal(await management.getAttribute('aria-selected'), 'true')
+    await page.waitForURL(`${origin}/settings?runner=local`)
+    assert.ok(fixture.requests.includes('DELETE /api/runners/build'))
+    await system.click()
+    await expectVersion('local')
+    assert.equal(
+      fixture.requests.filter((request) => request === 'GET /r/build/api/health').length,
+      buildHealthRequests,
+    )
+
+    await page.getByRole('button', { name: '关闭 设置', exact: true }).click()
+    await localPane.locator('textarea').waitFor()
+    assert.equal(await localPane.locator('textarea').inputValue(), '设置前草稿')
+    await openSettings.click()
+    await settingsCategory('安全').click()
+    await page.getByRole('button', { name: '登出所有设备', exact: true }).click()
+    await page.getByRole('button', { name: '确认登出所有设备', exact: true }).click()
+    await page.locator('#login-pin').waitFor()
+    assert.ok(fixture.requests.includes('POST /api/auth/logout-all'))
+  } finally {
+    await context.close()
+  }
+}
+
 const vite = await createServer({
   root: fileURLToPath(new URL('../', import.meta.url)),
   server: { host: '127.0.0.1', port: 0, open: false, watch: null, hmr: false },
@@ -281,7 +397,7 @@ try {
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
-  await context.route(/\/(?:r\/[^/]+\/)?api\//, routeHttp)
+  await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route))
   await context.routeWebSocket(/\/r\/[^/]+\/ws(?:\/terminal(?:\?.*)?)?$/, routeSocket)
   const page = await context.newPage()
   page.setDefaultTimeout(12_000)
@@ -559,6 +675,7 @@ try {
   assert.equal(hasHorizontalOverflow, false)
 
   await context.close()
+  await checkSettings(browser, origin)
   await checkLegacyBoot(browser, origin, 'standalone', '')
   await checkLegacyBoot(browser, origin, 'single', '/r/local')
   assert.deepEqual(faults, [])

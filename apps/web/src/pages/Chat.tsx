@@ -6,7 +6,7 @@ import type { AgentInput, AgentItem, ModelInfo, SessionStatus, SessionSummary, T
 import { ApiError, useRunnerApi } from '../lib/api'
 import { useRunnerSocket } from '../lib/ws'
 import { useApprovalStore } from '../lib/approvals'
-import { clearSessionLists } from '../lib/sessionLists'
+import { clearSessionLists, onSessionRenamed } from '../lib/sessionLists'
 import { createChatStore, registerChatStore } from '../lib/store'
 import {
   downloadMarkdown,
@@ -32,6 +32,8 @@ import { useRunnerId } from '../lib/runnerScope'
 import type { FileRef } from '../lib/fileLink'
 
 const PAGE_ITEMS = 60
+
+type SessionRename = { threadId: string; title: string }
 
 type ExportChoice =
   | { kind: 'session' }
@@ -99,6 +101,23 @@ function ChatView({
   }, [chatStore, embedded, runnerId, threadId])
 
   const [session, setSession] = useState<SessionSummary | null>(null)
+  const latestRename = useRef<SessionRename>(undefined)
+  useEffect(
+    () =>
+      onSessionRenamed(runnerId, (id, title) => {
+        if (id !== threadId) return
+        latestRename.current = { threadId: id, title }
+        setSession((current) => (current?.id === id ? { ...current, title } : current))
+      }),
+    [runnerId, threadId],
+  )
+  const setLoadedSession = useCallback((summary: SessionSummary, renameAtStart: SessionRename | undefined) => {
+    const rename = latestRename.current
+    // An earlier transcript request can finish after the rename has been saved.
+    setSession(
+      rename !== renameAtStart && rename?.threadId === summary.id ? { ...summary, title: rename.title } : summary,
+    )
+  }, [])
   useDocumentTitle(visible && !embedded ? session?.title || '对话' : null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -210,6 +229,7 @@ function ChatView({
   useEffect(() => {
     if (!threadId) return
     let cancelled = false
+    const renameAtStart = latestRename.current
     setLoading(true)
     setLoadError(null)
     setLoadErrorCode(null)
@@ -268,7 +288,7 @@ function ChatView({
         partialTurn.current = transcript.turns[0]?.hasEarlierItems ? transcript.turns[0].id : null
         setHasOlder(hasOlderRef.current)
         setOlderCursor(olderCursorRef.current)
-        setSession(transcript.session)
+        setLoadedSession(transcript.session, renameAtStart)
         setTurnModel(transcript.session.model ?? '')
         setTurnEffort(transcript.session.reasoningEffort ?? '')
         // Alongside model and effort, and for the same reason: this is what the
@@ -330,7 +350,7 @@ function ChatView({
       cancelled = true
       if (loadedThread.current === threadId) loadedThread.current = null
     }
-  }, [api, chatStore, threadId, loadAttempt])
+  }, [api, chatStore, threadId, loadAttempt, setLoadedSession])
 
   // -------------------------------------------------------------- events
 
@@ -358,7 +378,7 @@ function ChatView({
   // text and avoids the full-screen "加载中…" that a phone would otherwise
   // flash every time its screen turned off and on.
   const mergeLatestTranscript = useCallback(
-    (transcript: Transcript, before: Set<string>) => {
+    (transcript: Transcript, before: Set<string>, renameAtStart: SessionRename | undefined) => {
       if (!threadId || loadedThread.current !== threadId) return
       const items = transcript.turns.flatMap((turn) => turn.items)
       const open = transcript.turns.findLast((turn) => turn.status === 'inProgress')
@@ -376,7 +396,7 @@ function ChatView({
         gap ? before : undefined,
       )
       chatStore.setState({ status: transcript.session.status })
-      setSession(transcript.session)
+      setLoadedSession(transcript.session, renameAtStart)
 
       // Preserve a deeper cursor already loaded by the reader unless the latest page has a gap.
       if (gap || !olderCursorRef.current) {
@@ -387,7 +407,7 @@ function ChatView({
         setOlderCursor(olderCursorRef.current)
       }
     },
-    [chatStore, threadId],
+    [chatStore, setLoadedSession, threadId],
   )
 
   useEffect(() => {
@@ -397,6 +417,7 @@ function ChatView({
     let cancelled = false
     let writable = false
     const before = new Set(chatStore.getState().items.map((item) => item.id))
+    const renameAtStart = latestRename.current
     void api
       .openSession(threadId)
       .then(() => {
@@ -412,7 +433,7 @@ function ChatView({
       .then(() => (cancelled ? undefined : api.session(threadId, { items: PAGE_ITEMS })))
       .then((transcript) => {
         if (cancelled || !transcript) return
-        mergeLatestTranscript(transcript, before)
+        mergeLatestTranscript(transcript, before, renameAtStart)
         if (!writable) return
         setReadOnly(false)
         setReadOnlyMessage(null)
@@ -448,10 +469,11 @@ function ChatView({
       }
 
       const before = new Set(chatStore.getState().items.map((item) => item.id))
+      const renameAtStart = latestRename.current
       void api
         .session(threadId, { items: PAGE_ITEMS })
         .then((transcript) => {
-          if (!cancelled) mergeLatestTranscript(transcript, before)
+          if (!cancelled) mergeLatestTranscript(transcript, before, renameAtStart)
         })
         .catch(() => {
           // Best effort. The socket is back and live events are flowing again,

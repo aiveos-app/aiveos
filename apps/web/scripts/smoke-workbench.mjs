@@ -33,12 +33,13 @@ const faults = []
 const searches = []
 const creations = new Map()
 const pins = new Map()
+const titles = new Map()
 
 function summary(runner) {
   return {
     id: threadId,
     provider: 'codex',
-    title: `会话 · ${runner.name}`,
+    title: titles.get(runner.id) ?? `会话 · ${runner.name}`,
     preview: '',
     cwd,
     model: 'codex-mock',
@@ -133,9 +134,12 @@ async function routeHttp(route, mode = 'multi', settings) {
   if (endpoint === `/api/sessions/${threadId}/open`) return route.fulfill({ json: summary(runner) })
   if (endpoint === `/api/sessions/${threadId}`) {
     if (route.request().method() === 'PATCH') {
-      const { pinned } = route.request().postDataJSON()
-      assert.equal(typeof pinned, 'boolean')
-      pins.set(id, pinned)
+      const { name, pinned } = route.request().postDataJSON()
+      if (typeof name === 'string') titles.set(id, name)
+      else {
+        assert.equal(typeof pinned, 'boolean')
+        pins.set(id, pinned)
+      }
       return route.fulfill({ json: { ok: true } })
     }
     return route.fulfill({ json: { session: summary(runner), turns: turns.get(id) } })
@@ -489,6 +493,36 @@ try {
   await build.locator('textarea').waitFor()
   await local.getByRole('tab', { selected: true }).getByText('本机', { exact: true }).waitFor()
   await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '右侧检查器', exact: true }).click()
+  const inspector = page.getByRole('complementary', { name: '检查器', exact: true })
+  const recent = inspector.getByRole('region', { name: '最近 Agent', exact: true })
+  await recent.getByText('会话 · 构建机', { exact: true }).waitFor()
+  async function renameBuildSession(row, title) {
+    await row.click({ button: 'right' })
+    await sessionMenu.getByRole('menuitem', { name: '重命名', exact: true }).click()
+    await rename.getByRole('textbox').fill(title)
+    await rename.getByRole('button', { name: '保存', exact: true }).click()
+    const updatedRow = sidebar.getByTitle(title, { exact: true })
+    await updatedRow.waitFor()
+    return updatedRow
+  }
+  const newTitle = '构建会话新标题'
+  const renamedRow = await renameBuildSession(buildSession, newTitle)
+  const renamedPane = page.getByRole('region', { name: `${newTitle} · 构建机`, exact: true })
+  const renamedTab = renamedPane.getByRole('tab', { selected: true }).getByText(newTitle, { exact: true })
+  await renamedTab.waitFor()
+  await recent.getByText(newTitle, { exact: true }).waitFor()
+  assert.deepEqual([...titles], [['build', newTitle]])
+  await local.getByRole('tab', { selected: true }).getByText('会话 · 本机', { exact: true }).waitFor()
+  await recent.getByText('会话 · 本机', { exact: true }).waitFor()
+  sendEvent(sockets.get('build'), { kind: 'session.status', threadId, status: 'waitingInput' })
+  await renamedPane.getByRole('tab', { selected: true }).getByTitle('等待处理', { exact: true }).waitFor()
+  await inspector.getByText(newTitle, { exact: true }).waitFor()
+  await renamedTab.waitFor()
+  sendEvent(sockets.get('build'), { kind: 'session.status', threadId, status: 'idle' })
+  await renameBuildSession(renamedRow, '会话 · 构建机')
+  await recent.getByText('会话 · 构建机', { exact: true }).waitFor()
+  await inspector.getByRole('button', { name: '关闭检查器', exact: true }).click()
   const localBox = await local.boundingBox()
   const buildBox = await build.boundingBox()
   assert.ok(

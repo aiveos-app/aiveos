@@ -33,6 +33,7 @@ import {
   cachedSessionList,
   clearSessionLists,
   loadSessionList,
+  notifySessionRenamed,
   updateSessionListsStatus,
   withSessionStatus,
 } from '../../lib/sessionLists'
@@ -41,6 +42,7 @@ import { groupSessionsByWorkspace, sidebarSessionTitle } from '../../lib/desktop
 import { runnerStorageKey } from '../../lib/runner'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
 import { getRunnerWorkspaceStore, isPathInside } from '../../lib/workspace'
+import { useWorkbenchStore } from '../../lib/workbench'
 import { acquireRunnerSocket, getRunnerSocket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
 import Sheet from '../Sheet'
@@ -602,6 +604,7 @@ function DesktopRunnerSessions({
 }) {
   const scope = useRunnerId()
   const api = getRunnerApi(scope)
+  const updateChatTabMeta = useWorkbenchStore((state) => state.updateChatTabMeta)
   const workspace = getRunnerWorkspaceStore(scope)
   const projects = useStore(workspace, (state) => state.projects)
   const expansionKey = runnerStorageKey('aiveos.desktopSessionGroups', scope)
@@ -916,12 +919,15 @@ function DesktopRunnerSessions({
             void saveSessionChange(
               actionsFor,
               () => api.renameSession(actionsFor.id, name),
-              () =>
+              () => {
+                updateChatTabMeta(actionsFor.id, { title: name }, scope)
+                notifySessionRenamed(scope, actionsFor.id, name)
                 updateSessions((sessions, query) =>
                   matchesTitle(name, query)
                     ? sessions.map((item) => (item.id === actionsFor.id ? { ...item, title: name } : item))
                     : sessions.filter((item) => item.id !== actionsFor.id),
-                ),
+                )
+              },
             )
           }
           onDelete={() =>

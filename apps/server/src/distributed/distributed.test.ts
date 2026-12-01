@@ -715,6 +715,52 @@ describe('runner credential management', () => {
     ).toBe(400)
   })
 
+  it('renames remote and local runners by ID and keeps their names after a Hub restart', async () => {
+    const remote = await create('原执行机')
+    const patch = (id: string, name: string, headers = { cookie }) =>
+      admin.inject({ method: 'PATCH', url: `/api/runners/${id}`, headers, payload: { name } })
+    expect((await patch(remote.id, '无权限的名称', { cookie: '' })).statusCode).toBe(401)
+    expect((await patch(remote.id, '  ')).statusCode).toBe(400)
+    expect((await patch('missing', '不存在')).statusCode).toBe(404)
+    const remoteUpdated = await patch(remote.id, '  新执行机  ')
+    expect(remoteUpdated.statusCode).toBe(200)
+    expect(remoteUpdated.json()).toEqual({ id: remote.id, name: '新执行机' })
+    const localUpdated = await patch('local', '本地工作站')
+    expect(localUpdated.statusCode).toBe(200)
+    expect(localUpdated.json()).toEqual({ id: 'local', name: '本地工作站' })
+    expect((await list()).data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: remote.id, name: '新执行机', managed: true }),
+        expect.objectContaining({ id: 'local', name: '本地工作站' }),
+      ]),
+    )
+    const reloaded = new RunnerStore(storeFile)
+    expect(reloaded.list().find((runner) => runner.id === remote.id)).toEqual({
+      id: remote.id,
+      name: '新执行机',
+      tokenHash: tokenHash(remote.token),
+    })
+    const restarted = await createHub(
+      config,
+      [{ id: 'local', name: '本机', tokenHash: tokenHash(crypto.randomBytes(32).toString('hex')) }, ...reloaded.list()],
+      'local',
+      '',
+      undefined,
+      reloaded,
+    )
+    try {
+      const response = await restarted.inject({ url: '/api/runners', headers: { cookie } })
+      expect(response.json().data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: remote.id, name: '新执行机' }),
+          expect.objectContaining({ id: 'local', name: '本地工作站' }),
+        ]),
+      )
+    } finally {
+      await restarted.close()
+    }
+  })
+
   it('rotates the token so the old one no longer matches', async () => {
     const created = await create('机器C')
     const response = await admin.inject({

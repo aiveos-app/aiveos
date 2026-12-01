@@ -6,7 +6,7 @@ import websocket from '@fastify/websocket'
 import fastifyStatic from '@fastify/static'
 import type { Config } from '../config.js'
 import { build } from '../buildInfo.js'
-import type { CreateRunnerRequest } from '@aiveos/protocol'
+import type { CreateRunnerRequest, RenameRunnerRequest } from '@aiveos/protocol'
 import { COOKIE_NAME, verifySession } from '../auth/jwt.js'
 import { registerAuthRoutes } from '../routes/auth.js'
 import { registerSystemRoutes } from '../routes/system.js'
@@ -93,6 +93,9 @@ export async function createHub(
   )
   /** Runners created through the Hub — the only ones the UI may rotate or delete. */
   const remoteIds = new Set(runnerStore ? runnerStore.list().map((spec) => spec.id) : [])
+  const localEntry = remoteIds.has(defaultRunner) ? undefined : entries.get(defaultRunner)
+  const localName = localEntry && runnerStore?.localName(defaultRunner)
+  if (localEntry && localName) localEntry.spec = { ...localEntry.spec, name: localName }
   const sameOrigin = (origin: string | undefined, protocol: string, host: string | undefined) =>
     !origin ||
     (publicOrigins.length ? publicOrigins.includes(origin.toLowerCase()) : origin === `${protocol}://${host}`)
@@ -165,6 +168,20 @@ export async function createHub(
       app.log.info({ runner: id }, 'runner credential rotated')
       reply.header('cache-control', 'no-store')
       return { id, name: rotated.spec.name, token: rotated.token }
+    })
+
+    app.patch<{ Params: { id: string }; Body: Partial<RenameRunnerRequest> }>('/api/runners/:id', auth, async (req) => {
+      const { id } = req.params
+      const entry = entries.get(id)
+      if (!entry || (!remoteIds.has(id) && entry !== localEntry)) {
+        throw Object.assign(new Error('runner_not_found'), { statusCode: 404 })
+      }
+      entry.spec = write(() =>
+        entry === localEntry
+          ? { ...entry.spec, name: store.renameLocal(id, req.body?.name) }
+          : store.rename(id, req.body?.name),
+      )
+      return { id, name: entry.spec.name }
     })
 
     app.delete<{ Params: { id: string } }>('/api/runners/:id', auth, async (req) => {

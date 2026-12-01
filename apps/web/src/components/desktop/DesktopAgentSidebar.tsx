@@ -28,7 +28,8 @@ import {
 import { ContextMenu } from 'radix-ui'
 import type { ProviderId, ProviderStatus, RunnerInfo, SessionSummary } from '@aiveos/protocol'
 import { useStore } from 'zustand'
-import { ApiError, getRunnerApi } from '../../lib/api'
+import { api, ApiError, getRunnerApi } from '../../lib/api'
+import { runnerAdminError } from '../../lib/runnerAdmin'
 import {
   cachedSessionList,
   clearSessionLists,
@@ -46,6 +47,8 @@ import { useWorkbenchStore } from '../../lib/workbench'
 import { acquireRunnerSocket, getRunnerSocket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
 import Sheet from '../Sheet'
+import { Button } from '../ui/button'
+import { Input } from '../ui/input'
 import SessionActions from '../SessionActions'
 import ProviderIcon from '../ProviderIcon'
 import {
@@ -86,6 +89,7 @@ interface SidebarProps {
   setCreating: (creating: boolean) => void
   onSelectSession: (session: SessionSummary, runnerId: string) => void
   onSplitSession: (session: SessionSummary, runnerId: string) => void
+  onRunnerRenamed: (id: string, name: string) => void
 }
 
 const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -139,6 +143,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
   const [showArchived, setShowArchived] = useState(false)
   const [creationTarget, setCreationTarget] = useState<{ scope: string; cwd?: string }>()
   const [created, setCreated] = useState<{ scope: string; session: SessionSummary }>()
+  const [renamingRunner, setRenamingRunner] = useState<RunnerInfo>()
   const knownRunners = runners ?? [{ id: scope, name: '', online: true, lastSeen: null }]
   const showRunnerHeadings = knownRunners.length > 1
   const filteredRunner = runners?.find((runner) => runner.id === runnerFilter)
@@ -387,54 +392,59 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             const projectsId = `${runnerProjectsId}-projects-${runner.id}`
             const statusId = `${runnerProjectsId}-status-${runner.id}`
             const status = runner.online ? '在线' : '离线'
+            const heading = (
+              <div className="flex min-w-0 items-center rounded-md bg-secondary/55 pr-1 text-muted-foreground">
+                <button
+                  type="button"
+                  aria-label={`${runner.name} 的项目`}
+                  aria-describedby={statusId}
+                  aria-expanded={expanded}
+                  aria-controls={projectsId}
+                  onClick={() => setCollapsed((current) => ({ ...current, [runner.id]: current[runner.id] !== true }))}
+                  className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+                >
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
+                    strokeWidth={1.7}
+                  />
+                  <Server aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground" title={runner.name}>
+                    {runner.name}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    title={status}
+                    className={`mr-1 size-1.5 shrink-0 rounded-full ${runner.online ? 'bg-success/70' : 'border border-muted-foreground/70'}`}
+                  />
+                  <span id={statusId} className="sr-only">
+                    {status}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  title={`在 ${runner.name} 新建会话`}
+                  aria-label={`在 ${runner.name} 新建会话`}
+                  disabled={!runner.online}
+                  className={ROW_ACTION}
+                  onClick={() => createFor(runner.id)}
+                >
+                  <Plus aria-hidden="true" className="size-3" />
+                </button>
+              </div>
+            )
             return (
               <RunnerScopeContext.Provider key={runner.id} value={runner.id}>
-                {showRunnerHeadings && (
-                  <div className="flex min-w-0 items-center rounded-md bg-secondary/55 pr-1 text-muted-foreground">
-                    <button
-                      type="button"
-                      aria-label={`${runner.name} 的项目`}
-                      aria-describedby={statusId}
-                      aria-expanded={expanded}
-                      aria-controls={projectsId}
-                      onClick={() =>
-                        setCollapsed((current) => ({ ...current, [runner.id]: current[runner.id] !== true }))
-                      }
-                      className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-                    >
-                      <ChevronRight
-                        aria-hidden="true"
-                        className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
-                        strokeWidth={1.7}
-                      />
-                      <Server aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span
-                        className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground"
-                        title={runner.name}
-                      >
-                        {runner.name}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        title={status}
-                        className={`mr-1 size-1.5 shrink-0 rounded-full ${runner.online ? 'bg-success/70' : 'border border-muted-foreground/70'}`}
-                      />
-                      <span id={statusId} className="sr-only">
-                        {status}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      title={`在 ${runner.name} 新建会话`}
-                      aria-label={`在 ${runner.name} 新建会话`}
-                      disabled={!runner.online}
-                      className={ROW_ACTION}
-                      onClick={() => createFor(runner.id)}
-                    >
-                      <Plus aria-hidden="true" className="size-3" />
-                    </button>
-                  </div>
-                )}
+                {showRunnerHeadings &&
+                  (runner.managed || runner.id === defaultRunnerId ? (
+                    <SidebarContextMenu label="Runner 操作" trigger={heading} container={props.menuContainer}>
+                      <ContextMenu.Item className={MENU_ITEM} onSelect={() => setRenamingRunner(runner)}>
+                        重命名 Runner
+                      </ContextMenu.Item>
+                    </SidebarContextMenu>
+                  ) : (
+                    heading
+                  ))}
                 <div
                   id={projectsId}
                   hidden={!expanded}
@@ -467,6 +477,13 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             )
           })}
       </section>
+      {renamingRunner && (
+        <RenameRunnerSheet
+          runner={renamingRunner}
+          onClose={() => setRenamingRunner(undefined)}
+          onRenamed={props.onRunnerRenamed}
+        />
+      )}
       {creating && (
         <RunnerScopeContext.Provider key={creationId} value={creationId}>
           <DesktopSessionCreation
@@ -1088,6 +1105,66 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
     </SidebarContextMenu>
   )
 })
+
+function RenameRunnerSheet({
+  runner,
+  onClose,
+  onRenamed,
+}: {
+  runner: RunnerInfo
+  onClose: () => void
+  onRenamed: (id: string, name: string) => void
+}) {
+  const [name, setName] = useState(runner.name)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const trimmed = name.trim()
+  const canSave = Boolean(trimmed && trimmed !== runner.name && trimmed.length <= 100 && !busy)
+
+  async function save() {
+    if (!canSave) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const renamed = await api.renameRunner(runner.id, trimmed)
+      onRenamed(renamed.id, renamed.name)
+      onClose()
+    } catch (error) {
+      setError(runnerAdminError(error))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Sheet title="重命名 Runner" onClose={onClose} dismissable={!busy}>
+      <form
+        className="space-y-3 px-4 pt-2 pb-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void save()
+        }}
+      >
+        <Input
+          aria-label="Runner 名称"
+          autoFocus
+          maxLength={100}
+          value={name}
+          disabled={busy}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setName(event.target.value)}
+        />
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <Button type="submit" className="w-full" disabled={!canSave}>
+          {busy ? '保存中…' : '保存'}
+        </Button>
+      </form>
+    </Sheet>
+  )
+}
 
 function SidebarContextMenu({
   trigger,

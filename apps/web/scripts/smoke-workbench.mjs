@@ -34,6 +34,7 @@ const searches = []
 const creations = new Map()
 const pins = new Map()
 const titles = new Map()
+const runnerNames = new Map()
 
 function summary(runner) {
   return {
@@ -79,10 +80,20 @@ async function routeHttp(route, mode = 'multi', settings) {
     if (mode === 'single') {
       return route.fulfill({ json: { default: 'local', data: [{ ...runners[0], name: singleRunnerName }] } })
     }
-    const data = settings?.removedBuild ? runners.slice(0, 1) : runners
+    const data = (settings?.removedBuild ? runners.slice(0, 1) : runners).map((runner) => ({
+      ...runner,
+      name: runnerNames.get(runner.id) ?? runner.name,
+    }))
     return route.fulfill({
       json: { default: 'local', data: settings?.addedRunner ? [...data, settings.addedRunner] : data },
     })
+  }
+  const runnerToRename = /^\/api\/runners\/(local|build)$/.exec(pathname)?.[1]
+  if (runnerToRename && route.request().method() === 'PATCH') {
+    const { name } = route.request().postDataJSON()
+    if (name === '保存失败') return route.fulfill({ status: 500, json: { error: 'runner_store_unwritable' } })
+    runnerNames.set(runnerToRename, name)
+    return route.fulfill({ json: { id: runnerToRename, name } })
   }
   if (pathname === '/api/runners/build' && settings && route.request().method() === 'DELETE') {
     settings.removedBuild = true
@@ -538,6 +549,32 @@ try {
   await build.locator('textarea').waitFor()
   await local.getByRole('tab', { selected: true }).getByText('本机', { exact: true }).waitFor()
   await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).waitFor()
+  const runnerMenu = page.getByRole('menu', { name: 'Runner 操作', exact: true })
+  const renameRunner = page.getByRole('dialog', { name: '重命名 Runner', exact: true })
+  const runnerNameInput = renameRunner.getByRole('textbox', { name: 'Runner 名称', exact: true })
+  const saveRunnerName = renameRunner.getByRole('button', { name: '保存', exact: true })
+  await buildProjects.click({ button: 'right' })
+  await runnerMenu.getByRole('menuitem', { name: '重命名 Runner', exact: true }).click()
+  assert.equal(await runnerNameInput.inputValue(), '构建机')
+  assert.ok(await saveRunnerName.isDisabled())
+  await runnerNameInput.fill('保存失败')
+  await saveRunnerName.click()
+  await renameRunner.getByRole('alert').waitFor()
+  assert.equal(await runnerNameInput.inputValue(), '保存失败')
+  await runnerNameInput.fill('构建工作站')
+  await runnerNameInput.press('Enter')
+  await renameRunner.waitFor({ state: 'hidden' })
+  const renamedRunner = sidebar.getByRole('button', { name: '构建工作站 的项目', exact: true })
+  await renamedRunner.waitFor()
+  const renamedRunnerPane = page.getByRole('region', { name: '会话 · 构建机 · 构建工作站', exact: true })
+  await renamedRunnerPane.getByRole('tab', { selected: true }).getByText('构建工作站', { exact: true }).waitFor()
+  assert.equal(await renamedRunner.getAttribute('aria-expanded'), 'true')
+  await renamedRunner.press('Shift+F10')
+  await runnerMenu.getByRole('menuitem', { name: '重命名 Runner', exact: true }).click()
+  await runnerNameInput.fill('构建机')
+  await saveRunnerName.click()
+  await buildProjects.waitFor()
+  await build.locator('textarea').waitFor()
   await page.getByRole('button', { name: '右侧检查器', exact: true }).click()
   const inspector = page.getByRole('complementary', { name: '检查器', exact: true })
   const recent = inspector.getByRole('region', { name: '最近 Agent', exact: true })

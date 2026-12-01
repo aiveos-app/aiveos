@@ -15,6 +15,7 @@ import type {
   ModelInfo,
   Project,
   ProviderStatus,
+  RenameRunnerRequest,
   RunnerTokenResponse,
   SessionSummary,
   Transcript,
@@ -108,6 +109,11 @@ function createRunnerApi(scope: string) {
     runners: () => request<{ default: string; data: RunnerInfo[] }>('/api/runners'),
     createRunner: (name: string) =>
       request<RunnerTokenResponse>('/api/runners', { method: 'POST', body: JSON.stringify({ name }) }),
+    renameRunner: (id: string, name: string) =>
+      request<Pick<RunnerInfo, 'id' | 'name'>>(`/api/runners/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name } satisfies RenameRunnerRequest),
+      }),
     refreshRunnerToken: (id: string) =>
       request<RunnerTokenResponse>(`/api/runners/${encodeURIComponent(id)}/token`, { method: 'POST' }),
     deleteRunner: (id: string) => request<{ ok: true }>(`/api/runners/${encodeURIComponent(id)}`, { method: 'DELETE' }),

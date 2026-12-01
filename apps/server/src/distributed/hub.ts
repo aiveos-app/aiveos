@@ -27,7 +27,7 @@ await assertFree(withDefault ? [hubPort, runnerPort, codexPort] : [hubPort])
 const stateDir = process.env.AIVEOS_STATE_DIR?.trim() || statePath('hub')
 process.env.AIVEOS_STATE_DIR = stateDir
 const runnersFile = process.env.AIVEOS_RUNNERS_FILE?.trim() || path.join(stateDir, 'runners.json')
-const runnerStore = new RunnerStore(runnersFile)
+const runnerStore = new RunnerStore(runnersFile, path.join(stateDir, 'local-runner-name.json'))
 // Validate *after* prepending the default runner. The remote list may be
 // empty while the default runner is enabled — validating it alone would reject
 // that perfectly normal configuration.

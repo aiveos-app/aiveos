@@ -521,6 +521,10 @@ export interface CreateRunnerRequest {
   name: string
 }
 
+export interface RenameRunnerRequest {
+  name: string
+}
+
 /** The only response that ever carries a plaintext token; it is not stored. */
 export interface RunnerTokenResponse {
   id: string

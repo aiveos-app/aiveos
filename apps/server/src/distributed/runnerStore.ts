@@ -26,12 +26,20 @@ export class RunnerStoreError extends Error {
   }
 }
 
+function validateName(name: unknown): string {
+  const trimmed = typeof name === 'string' ? name.trim() : ''
+  if (!trimmed || trimmed.length > MAX_NAME) throw new RunnerStoreError('invalid_runner_name', 400)
+  return trimmed
+}
+
 export class RunnerStore {
   readonly #file: string
+  readonly #localNameFile: string
   #specs: RunnerSpec[]
 
-  constructor(file: string) {
+  constructor(file: string, localNameFile = path.join(path.dirname(file), 'local-runner-name.json')) {
     this.#file = file
+    this.#localNameFile = localNameFile
     this.#specs = load(file)
   }
 
@@ -44,8 +52,7 @@ export class RunnerStore {
    * in the Hub's entry map) so a generated id can never shadow a live one.
    */
   create(name: string, idTaken: (id: string) => boolean): { spec: RunnerSpec; token: string } {
-    const trimmed = typeof name === 'string' ? name.trim() : ''
-    if (!trimmed || trimmed.length > MAX_NAME) throw new RunnerStoreError('invalid_runner_name', 400)
+    const trimmed = validateName(name)
     if (this.#specs.length >= MAX_RUNNERS) throw new RunnerStoreError('runner_limit', 409)
 
     let id: string | undefined
@@ -63,6 +70,29 @@ export class RunnerStore {
     this.#persist([...this.#specs, spec])
     this.#specs.push(spec)
     return { spec: { ...spec }, token }
+  }
+
+  rename(id: string, name: unknown): RunnerSpec {
+    const index = this.#specs.findIndex((spec) => spec.id === id)
+    if (index === -1) throw new RunnerStoreError('runner_not_found', 404)
+    const spec = { ...this.#specs[index], name: validateName(name) }
+    const next = [...this.#specs]
+    next[index] = spec
+    this.#persist(next)
+    this.#specs = next
+    return { ...spec }
+  }
+
+  localName(id: string): string | undefined {
+    if (!fs.existsSync(this.#localNameFile)) return undefined
+    const saved = JSON.parse(fs.readFileSync(this.#localNameFile, 'utf8')) as { id?: string; name?: unknown } | null
+    return saved?.id === id ? validateName(saved.name) : undefined
+  }
+
+  renameLocal(id: string, name: unknown): string {
+    const trimmed = validateName(name)
+    this.#persist({ id, name: trimmed }, this.#localNameFile)
+    return trimmed
   }
 
   refresh(id: string): { spec: RunnerSpec; token: string } {
@@ -92,13 +122,13 @@ export class RunnerStore {
    * Write first, mutate memory only after the rename succeeds: a read-only
    * mount must leave the token still valid, not a half-applied rotation.
    */
-  #persist(specs: RunnerSpec[]): void {
+  #persist(data: RunnerSpec[] | { id: string; name: string }, file = this.#file): void {
     let temporary: string | undefined
     try {
-      fs.mkdirSync(path.dirname(this.#file), { recursive: true })
-      temporary = `${this.#file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
-      fs.writeFileSync(temporary, `${JSON.stringify(specs, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-      fs.renameSync(temporary, this.#file)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      temporary = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+      fs.writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+      fs.renameSync(temporary, file)
     } catch (error) {
       if (temporary) fs.rmSync(temporary, { force: true })
       throw new RunnerStoreError('runner_store_unwritable', 500, { cause: error })

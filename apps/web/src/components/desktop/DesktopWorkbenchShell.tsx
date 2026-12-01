@@ -41,7 +41,7 @@ import {
 } from '../../lib/workbench'
 import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
-import { getRunnerSnapshot, readRunnerSnapshot } from '../../lib/runnerSnapshot'
+import { clearRunnerSnapshot, getRunnerSnapshot, readRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
@@ -370,6 +370,17 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const onRunnersChanged = useCallback((snapshot: RunnerSnapshot) => {
     runnerSnapshotEpoch.current++
     setRunnerSnapshot(snapshot)
+  }, [])
+  const onRunnerRenamed = useCallback((id: string, name: string) => {
+    runnerSnapshotEpoch.current++
+    clearRunnerSnapshot()
+    setRunnerSnapshot(
+      (current) =>
+        current && {
+          ...current,
+          data: current.data.map((runner) => (runner.id === id ? { ...runner, name } : runner)),
+        },
+    )
   }, [])
   const onRunnerRemoved = useCallback(
     (id: string) => {
@@ -885,6 +896,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                 setCreating={setCreatingSession}
                 onSelectSession={handleSelectSession}
                 onSplitSession={handleSplitSession}
+                onRunnerRenamed={onRunnerRenamed}
               />
             </div>
             <div hidden={sidebarTab !== 'files'} className="min-h-0 flex-1 overflow-hidden">

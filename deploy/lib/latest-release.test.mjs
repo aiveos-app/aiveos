@@ -135,7 +135,18 @@ function remoteGitHub() {
       assert.equal(fields.prerelease, 'true')
       assert.equal(fields.make_latest, 'false')
       assert.equal(fields.target_commitish, state.tag)
-      assert.match(fields.body, /releases\/download\/latest\/hub-install\.sh/)
+      assert.match(fields.body, /^### Hub$/m)
+      assert.match(fields.body, /^### Runner$/m)
+      const commands = [...fields.body.matchAll(/^```(?:sh|powershell)\n([^\n]+)\n```$/gm)]
+      assert.equal(commands.length, 4)
+      for (const [index, file] of [
+        'hub-install.sh',
+        'hub-install.ps1',
+        'runner-install.sh',
+        'runner-install.ps1',
+      ].entries()) {
+        assert.ok(commands[index][1].includes(`${serverUrl}/${repo}/releases/download/latest/${file}`))
+      }
       state.operations.push('publish')
       state.latest.draft = false
       return ''

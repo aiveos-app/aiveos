@@ -129,21 +129,37 @@ jobs:
             cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           ## Install or upgrade
 
-          Linux / macOS:
+          ### Hub
+
+          Linux / macOS
 
           \`\`\`sh
           curl -LsSf $base/hub-install.sh | sh
-          curl -LsSf $base/runner-install.sh | sh
           \`\`\`
 
-          Windows PowerShell:
+          Windows PowerShell
 
           \`\`\`powershell
           & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '$base/hub-install.ps1').RawContentStream.ToArray())))
+          \`\`\`
+
+          ### Runner
+
+          After installing Hub, add a Runner in Settings to copy a command with its Hub address and connection token. You can also use the matching installer below and enter those values when prompted.
+
+          Linux / macOS
+
+          \`\`\`sh
+          curl -LsSf $base/runner-install.sh | sh
+          \`\`\`
+
+          Windows PowerShell
+
+          \`\`\`powershell
           & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '$base/runner-install.ps1').RawContentStream.ToArray())))
           \`\`\`
 
-          Run the Hub command first. Create a runner in Settings and enter its Hub address and connection token on the runner machine. Run the same installer again to upgrade.
+          Run the same installer again to upgrade.
           EOF
             gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes --notes-file "$RUNNER_TEMP/release-notes.md"
           fi

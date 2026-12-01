@@ -222,6 +222,7 @@ test('runner installs credentials and the independent manager handles a selected
     '--no-start',
     '--hub-url=https://hub.example.com:3000',
     `--runner-token-file=${credential}`,
+    '--non-interactive',
   ])
   assert.equal(result.code, 0, result.output)
   const env = readEnvFile(path.join(f.target, 'aiveos.env'))

@@ -16,6 +16,7 @@ AiveOS $role installer
   --target=<directory>       Installation directory
   --workspace=<directory>    Workspace (default: current directory)
   --yes                      Approve upgrades without prompting
+  --non-interactive          Install without prompts; use --hub-ca for a private CA
   --pm2-name=<name>          PM2 application name
   --port=<port>              Hub HTTP port (default: 24770)
   --runner-port=<port>       Private runner service port (Hub: 24771, Runner: 24780)

@@ -39,31 +39,37 @@ curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-ins
 
 ## 安装 Runner（默认正式发行版）
 
-1. 登录 Hub，在「设置 → 执行机器 → 添加执行机」填写名称，点击「生成令牌」，再点击「复制连接令牌」。令牌包含 Runner ID，只显示一次。
-2. 在远程 Runner 机器切换到项目目录，运行对应平台的命令。
+1. 登录 Hub，在「设置 → 执行机器 → 添加执行机」填写名称，点击「添加并生成安装命令」。
+2. 选择 Windows 或 Linux/macOS，确认 Hub 地址可从目标机器访问。有私有 CA 时，在「安装选项」填写目标机器上的 CA 公钥证书路径。
+3. 点击「复制安装命令」，在目标机器的项目目录打开 PowerShell 或终端，粘贴并运行。也可下载脚本。命令和脚本包含连接令牌，令牌只在本次对话框中显示。
+4. 安装器自动启动 Runner。回到 Hub 执行机器列表，确认新执行机显示「在线」。Runner 主动连接 Hub，默认私有服务端口为 `24780`，无需为远程 Runner 开放入站端口。
 
-   **Linux / macOS**
+生成的命令默认使用 Hub 当前的发布渠道，可在「安装选项」切换。无人值守 HTTPS 首装需要支持 `--non-interactive` 的安装器。使用旧版安装器时，公开 CA 的路径提示可直接按 Enter。
 
-   ```sh
-   curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.sh | sh
-   ```
+### 交互安装
 
-   **Windows PowerShell**
+展开「Docker / 手动配置」并复制连接令牌，在目标机器的项目目录运行对应平台的命令。
 
-   ```powershell
-   & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.ps1').RawContentStream.ToArray())))
-   ```
+**Linux / macOS**
 
-3. 按终端提示输入 Runner 可以访问的 Hub 实际地址（例如 `http://192.168.1.10:24770` 或 `https://hub.example.com`），然后粘贴刚复制的连接令牌并按 Enter。令牌输入过程隐藏内容。
+```sh
+curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.sh | sh
+```
 
-   ```text
-   Hub address:
-   Connection token (ID:token or token):
-   ```
+**Windows PowerShell**
 
-   安装器将 HTTP/HTTPS 地址转换为 WS/WSS。旧版独立 token 还需填写 Runner ID。HTTPS Hub 使用公开受信任的证书时，在 CA 路径提示处按 Enter。使用私有 CA 时，填写 Runner 机器上的 CA 公钥证书路径。
+```powershell
+& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/aiveos-app/aiveos/releases/latest/download/runner-install.ps1').RawContentStream.ToArray())))
+```
 
-4. 安装器自动准备并启动 Runner。回到 Hub 执行机器列表，确认新执行机显示「在线」。Runner 主动连接 Hub，默认私有服务端口为 `24780`，无需为远程 Runner 开放入站端口。
+按终端提示输入 Runner 可以访问的 Hub 实际地址（例如 `http://192.168.1.10:24770` 或 `https://hub.example.com`），然后粘贴连接令牌并按 Enter。令牌输入过程隐藏内容。
+
+```text
+Hub address:
+Connection token (ID:token or token):
+```
+
+安装器将 HTTP/HTTPS 地址转换为 WS/WSS。旧版独立 token 还需填写 Runner ID。HTTPS Hub 使用公开受信任的证书时，在 CA 路径提示处按 Enter。使用私有 CA 时，填写 Runner 机器上的 CA 公钥证书路径。
 
 ## 安装端口与网络代理
 
@@ -166,6 +172,7 @@ PowerShell 可在安装命令后追加相同参数。
 | `--public-origin` | 可选，Hub 首次安装时允许的浏览器 Origin，多个地址用逗号分隔，例如 `https://hub.example.com:8443` |
 | `--hub-url` / `--runner-id` / `--runner-token-file` / `--hub-ca` | Runner 首装配置 |
 | `--yes` | 自动确认升级 |
+| `--non-interactive` | 无人值守首装，Runner 需提供 Hub 地址和令牌文件。使用私有 CA 时另传 `--hub-ca` |
 | `--no-start` | 只准备部署文件 |
 | `--allow-root` | 明确允许以 root 用户安装 Hub |
 
@@ -183,7 +190,7 @@ PowerShell 可在安装命令后追加相同参数。
 | 现象 | 检查方式 |
 | --- | --- |
 | 安装脚本下载返回 HTTP `404` | 在 [GitHub Releases](https://github.com/aiveos-app/aiveos/releases) 确认对应渠道已发布，正式版使用默认地址，主分支开发版使用 `download/latest`。维护者可查看 [发布流程](releasing.md)。 |
-| 提示 `Interactive input requires a terminal` | 在具备交互能力的终端运行。自动升级使用 `--yes`，Runner 无人值守安装使用 `--hub-url` 与 `--runner-token-file` 等选项。 |
+| 提示 `Interactive input is unavailable` | 在具备交互能力的终端运行。自动升级使用 `--yes`，Runner 无人值守首装使用 `--non-interactive`、`--hub-url` 与 `--runner-token-file` 等选项。 |
 | 端口已被使用 | 首次安装时未指定的默认端口会自动避让。如显式指定的端口被占用，通过 `--port`、`--runner-port`、`--codex-port`、`--opencode-port` 选择可用且互不重复的端口。升级使用原有端口。 |
 | Nginx 反向代理后首页可访问，但 JS/CSS 返回 `403` | 检查请求响应是否为 `origin_not_allowed`，按 [Nginx 部署配置](hub-tls.md#3-公网由-nginx-提供-tls) 核对代理请求头、信任代理设置及可选的 Origin 白名单，然后重启 Hub。 |
 | 依赖安装或构建失败 | 检查 GitHub、npm registry、Node.js 下载源的网络连通性及系统构建工具链。 |

@@ -71,11 +71,18 @@ async function routeHttp(route, mode = 'multi', settings) {
   if (pathname === '/api/auth/me') return route.fulfill({ json: { authenticated: true } })
   if (pathname === '/api/auth/logout-all' && settings) return route.fulfill({ json: { ok: true } })
   if (pathname === '/api/runners') {
+    if (settings && route.request().method() === 'POST') {
+      const { name } = route.request().postDataJSON()
+      settings.addedRunner = { id: 'install-fixture', name, online: false, managed: true, lastSeen: null }
+      return route.fulfill({ status: 201, json: { ...settings.addedRunner, token: 'x'.repeat(48) } })
+    }
     if (mode === 'single') {
       return route.fulfill({ json: { default: 'local', data: [{ ...runners[0], name: singleRunnerName }] } })
     }
     const data = settings?.removedBuild ? runners.slice(0, 1) : runners
-    return route.fulfill({ json: { default: 'local', data } })
+    return route.fulfill({
+      json: { default: 'local', data: settings?.addedRunner ? [...data, settings.addedRunner] : data },
+    })
   }
   if (pathname === '/api/runners/build' && settings && route.request().method() === 'DELETE') {
     settings.removedBuild = true
@@ -378,6 +385,32 @@ async function checkSettings(browser, origin) {
 
     const management = settingsCategory('远程执行机')
     await management.click()
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+    await page.getByRole('button', { name: '添加执行机', exact: true }).click()
+    const addRunner = page.getByRole('dialog', { name: '添加执行机', exact: true })
+    await addRunner.getByRole('textbox').fill('安装测试执行机')
+    await addRunner.getByRole('button', { name: '添加并生成安装命令' }).click()
+    const install = page.getByRole('dialog', { name: '执行机已添加 · 安装测试执行机', exact: true })
+    const command = install.getByRole('textbox', { name: '安装命令', exact: true })
+    assert.match(await command.inputValue(), /runner-install\.ps1/)
+    await install.getByRole('textbox', { name: 'Hub 地址' }).fill('invalid')
+    assert.ok(await install.getByRole('button', { name: '复制安装命令' }).isDisabled())
+    await install.getByRole('textbox', { name: 'Hub 地址' }).fill('https://hub.example.com:8443/')
+    await install.getByRole('button', { name: 'Linux / macOS' }).click()
+    const shellInstall = await command.inputValue()
+    assert.match(shellInstall, /runner-install\.sh/)
+    assert.ok(shellInstall.includes('install-fixture:' + 'x'.repeat(48)))
+    assert.ok(shellInstall.includes('--hub-url=https://hub.example.com:8443'))
+    assert.ok(shellInstall.includes('--runner-token-file='))
+    await install.getByRole('button', { name: '复制安装命令' }).click()
+    await install.getByRole('button', { name: '已复制' }).waitFor()
+    assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'), shellInstall)
+    const download = page.waitForEvent('download')
+    await install.getByRole('button', { name: '下载脚本' }).click()
+    const file = await download
+    assert.equal(file.suggestedFilename(), 'aiveos-install-fixture-install.sh')
+    assert.equal(readFileSync(await file.path(), 'utf8'), '#!/bin/sh\n' + shellInstall + '\n')
+    await install.getByRole('button', { name: '关闭' }).click()
     await page.getByRole('button', { name: '构建机 的操作', exact: true }).click()
     await page.getByRole('button', { name: '删除执行机', exact: true }).click()
     await page.getByRole('button', { name: '确认删除', exact: true }).click()

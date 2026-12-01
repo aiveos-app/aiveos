@@ -633,7 +633,8 @@ async function stageManager(target, manifest, temp) {
 }
 
 async function question(prompt, secret = false) {
-  if (!process.stdin.isTTY) fail('Interactive input requires a terminal. Supply command-line options.')
+  if (flag('nonInteractive') || !process.stdin.isTTY)
+    fail('Interactive input is unavailable. Supply command-line options.')
   const output = secret
     ? new Writable({
         write(_chunk, _encoding, done) {
@@ -734,7 +735,7 @@ async function initialEnv(target, role, source, channel) {
     env.AIVEOS_RUNNER_ID = id
     env.AIVEOS_RUNNER_TOKEN = token
     let ca = option('hubCa')
-    if (!ca && url.protocol === 'wss:' && process.stdin.isTTY)
+    if (!ca && !flag('nonInteractive') && url.protocol === 'wss:' && process.stdin.isTTY)
       ca = await question('Private CA certificate path (Enter for public CA): ')
     if (ca) {
       const cert = path.join(data, 'hub-ca.pem')
@@ -1037,6 +1038,7 @@ async function main() {
     const manifest = await readManifest(source, channel, option('manifestUrl'), pinnedKey)
     if (request) checkRequest(request, manifest, env, target)
     if (installed && !request && !flag('yes')) {
+      if (flag('nonInteractive')) fail('An installation already exists. Use --target for a new installation.')
       const current = readJson(path.join(target, 'active-release.json'))
       console.log(`Installed: ${current?.serverVersion ?? 'unknown'} (${current?.commit ?? 'unknown'})`)
       console.log(`Release: ${manifest.serverVersion} (${manifest.commit})`)

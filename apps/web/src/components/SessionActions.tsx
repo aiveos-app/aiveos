@@ -9,6 +9,7 @@ type Mode = 'menu' | 'rename' | 'confirmDelete'
 
 export default function SessionActions({
   session,
+  initialMode = 'menu',
   onClose,
   onRename,
   onDelete,
@@ -16,6 +17,7 @@ export default function SessionActions({
   onPinned,
 }: {
   session: SessionSummary
+  initialMode?: Mode
   onClose: () => void
   onRename: (name: string) => void
   onDelete: () => void
@@ -30,7 +32,7 @@ export default function SessionActions({
   onPinned: (pinned: boolean) => void
 }) {
   const api = useRunnerApi()
-  const [mode, setMode] = useState<Mode>('menu')
+  const [mode, setMode] = useState<Mode>(initialMode)
   const [name, setName] = useState(session.title)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)

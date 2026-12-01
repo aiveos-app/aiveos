@@ -369,7 +369,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
         </div>
       )}
 
-      <section className="scroll-y min-h-0 flex-1 space-y-1 px-2 py-1" aria-label="会话列表" aria-busy={fetching}>
+      <section className="scroll-y min-h-0 flex-1 space-y-2 px-2 py-1" aria-label="会话列表" aria-busy={fetching}>
         {providerError && (
           <div role="alert" className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
             {providerError}
@@ -390,7 +390,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             return (
               <RunnerScopeContext.Provider key={runner.id} value={runner.id}>
                 {showRunnerHeadings && (
-                  <div className="flex min-w-0 items-center gap-1.5 px-1.5 pt-2 pb-0.5 text-[11px] text-muted-foreground">
+                  <div className="flex min-w-0 items-center rounded-md bg-secondary/55 pr-1 text-muted-foreground">
                     <button
                       type="button"
                       aria-label={`${runner.name} 的项目`}
@@ -400,7 +400,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                       onClick={() =>
                         setCollapsed((current) => ({ ...current, [runner.id]: current[runner.id] !== true }))
                       }
-                      className="flex min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+                      className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
                     >
                       <ChevronRight
                         aria-hidden="true"
@@ -408,7 +408,10 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                         strokeWidth={1.7}
                       />
                       <Server aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate font-medium text-foreground/80" title={runner.name}>
+                      <span
+                        className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground"
+                        title={runner.name}
+                      >
                         {runner.name}
                       </span>
                       <span
@@ -432,7 +435,11 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                     </button>
                   </div>
                 )}
-                <div id={projectsId} hidden={!expanded}>
+                <div
+                  id={projectsId}
+                  hidden={!expanded}
+                  className={showRunnerHeadings ? 'workbench-tree-children mt-1' : undefined}
+                >
                   <DesktopRunnerSessions
                     menuContainer={props.menuContainer}
                     online={runner.online}
@@ -801,6 +808,18 @@ function DesktopRunnerSessions({
               ? groupExpansion[group.key]
               : defaultExpanded
           const FolderIcon = expanded ? FolderOpen : Folder
+          const activity = group.attention
+            ? `${group.attention} 待处理`
+            : group.working
+              ? `${group.working} 运行中`
+              : ''
+          const projectCounts = [
+            group.attention && `${group.attention} 个待处理`,
+            group.working && `${group.working} 个运行中`,
+            `${group.sessions.length} 个会话`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
           return (
             <section key={group.key} aria-label={group.path || group.name}>
               <h3>
@@ -813,15 +832,20 @@ function DesktopRunnerSessions({
                       aria-expanded={expanded}
                       title={group.path || group.name}
                       onClick={() => toggleGroup(group.key, expanded)}
-                      className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none ${selected ? 'text-foreground' : 'text-muted-foreground'}`}
+                      className="flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-muted-foreground hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
                     >
                       <ChevronRight
+                        aria-hidden="true"
                         className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`}
                         strokeWidth={1.7}
                       />
-                      <FolderIcon className="size-4 shrink-0" strokeWidth={1.6} />
+                      <FolderIcon aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.6} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-semibold text-foreground/90">{group.name}</span>
+                        <span
+                          className={`block truncate text-xs font-medium ${selected ? 'text-foreground' : 'text-foreground/85'}`}
+                        >
+                          {group.name}
+                        </span>
                         {group.parent && (
                           <span className="block truncate text-[10px] font-normal text-muted-foreground">
                             {group.parent}
@@ -831,29 +855,11 @@ function DesktopRunnerSessions({
                       {!expanded && containsOpenSession && (
                         <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
                       )}
-                      {group.attention > 0 && (
-                        <span
-                          className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-warning"
-                          title={`${group.attention} 个待处理会话`}
-                        >
-                          <span className="size-1.5 rounded-full bg-warning" />
-                          {group.attention}
-                        </span>
-                      )}
-                      {group.working > 0 && (
-                        <span
-                          className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-success"
-                          title={`${group.working} 个运行中会话`}
-                        >
-                          <span className="size-1.5 rounded-full bg-success motion-safe:animate-pulse" />
-                          {group.working}
-                        </span>
-                      )}
                       <span
-                        className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground"
-                        title={`${group.sessions.length} 个会话`}
+                        className={`shrink-0 text-[10px] tabular-nums ${group.attention ? 'text-warning' : group.working ? 'text-success' : 'text-muted-foreground'}`}
+                        title={projectCounts}
                       >
-                        {group.sessions.length}
+                        {activity || group.sessions.length}
                       </span>
                     </button>
                   }
@@ -868,8 +874,8 @@ function DesktopRunnerSessions({
                   </ContextMenu.Item>
                 </SidebarContextMenu>
               </h3>
-              {expanded && (
-                <ul className="ml-2.5 space-y-0.5 border-l border-border/70 pl-1.5">
+              {expanded && group.sessions.length > 0 && (
+                <ul className="workbench-tree-children space-y-0.5">
                   {group.sessions.map((session) => (
                     <DesktopSessionRow
                       key={session.id}
@@ -993,7 +999,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
         <li
           className={`group relative flex items-center rounded-md transition-colors ${
             selected
-              ? 'bg-[var(--workbench-selection)] text-foreground'
+              ? 'workbench-tree-current text-foreground'
               : secondary
                 ? 'bg-secondary text-foreground'
                 : 'text-foreground/85 hover:bg-secondary/55'

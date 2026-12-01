@@ -17,6 +17,17 @@
   scrollbar-color: var(--raised-hover) transparent;
 }
 
+.workbench-tree-children {
+  margin-inline-start: 11px;
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.workbench-tree-current {
+  background: color-mix(in srgb, var(--workbench-selection), var(--workbench-focus) 11%);
+  box-shadow: inset 2px 0 var(--workbench-focus);
+}
+
 .workbench-icon {
   display: grid;
   place-items: center;

@@ -13,7 +13,7 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import Field from './Field'
 import SelectField from './SelectField'
-import { api } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
 import { PERMISSIONS, permissionCardsFor, usesPermissionCards, type PermissionCard } from '../lib/permission'
 import Sheet from './Sheet'
 import DirectoryPickerSheet from './DirectoryPickerSheet'
@@ -63,6 +63,7 @@ export default function NewSessionSheet({
   onCwdChange,
   onClose,
   onCreated,
+  runnerName,
 }: {
   provider: ProviderId
   /** Every known provider, so the sheet can offer a choice. */
@@ -73,7 +74,9 @@ export default function NewSessionSheet({
   onCwdChange?: (cwd: string) => void
   onClose: () => void
   onCreated: (session: SessionSummary) => void
+  runnerName?: string
 }) {
+  const api = useRunnerApi()
   const [cwd, setCwd] = useState(initialCwd)
   const [model, setModel] = useState<string>('')
   const [sandbox, setSandbox] = useState<SandboxMode>('workspace-write')
@@ -110,7 +113,7 @@ export default function NewSessionSheet({
     return () => {
       cancelled = true
     }
-  }, [provider])
+  }, [api, provider])
 
   async function create() {
     if (!cwd || busy) return
@@ -139,6 +142,7 @@ export default function NewSessionSheet({
     return (
       <DirectoryPickerSheet
         projects={projects}
+        title={runnerName ? `选择工作目录 · ${runnerName}` : undefined}
         initialPath={cwd || initialCwd}
         onClose={() => setPickingDirectory(false)}
         onSelect={(path) => {
@@ -152,7 +156,7 @@ export default function NewSessionSheet({
 
   return (
     <Sheet
-      title="新建会话"
+      title={runnerName ? `新建会话 · ${runnerName}` : '新建会话'}
       onClose={onClose}
       dismissable={!busy}
       footer={

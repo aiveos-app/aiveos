@@ -12,7 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import type { CodexGlobalCatalog, CodexGlobalCategory, CodexGlobalDocument } from '@aiveos/protocol'
-import { api, ApiError } from '../lib/api'
+import { ApiError, useRunnerApi } from '../lib/api'
 import Sheet from './Sheet'
 import FileBody, { isRenderable, SourcePreviewToggle } from './FileBody'
 import { Button } from './ui/button'
@@ -73,6 +73,7 @@ export default function CodexGlobalSection() {
 }
 
 export function CodexGlobalManager({ category, onClose }: { category: CodexGlobalCategory; onClose: () => void }) {
+  const api = useRunnerApi()
   const [catalog, setCatalog] = useState<CodexGlobalCatalog | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -102,7 +103,7 @@ export function CodexGlobalManager({ category, onClose }: { category: CodexGloba
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [api])
 
   useEffect(() => {
     void load()
@@ -132,7 +133,7 @@ export function CodexGlobalManager({ category, onClose }: { category: CodexGloba
     return () => {
       cancelled = true
     }
-  }, [selectedId, readAttempt])
+  }, [api, selectedId, readAttempt])
 
   const dirty = creating ? Boolean(skillName || newSkillText) : editing && draft !== document?.text
   function leave(action: () => void) {

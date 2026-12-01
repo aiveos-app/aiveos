@@ -3,12 +3,14 @@ import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
 import Sheet from '../components/Sheet'
 import { Button } from '../components/ui/button'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useWorkspaceStore } from '../lib/workspace'
-import { runnerPath, runnerStorageKey } from '../lib/runner'
+import { runnerPath } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
+import { terminalSessionKey } from '../lib/terminalSession'
 
 type ServerMessage =
   | { type: 'ready'; id: string; shell: string; cwd: string; attached: boolean; pid?: number }
@@ -19,17 +21,6 @@ type ServerMessage =
   | { type: 'pong' }
 
 type Status = 'connecting' | 'open' | 'exited' | 'error'
-
-/**
- * Which shell this browser tab owns.
- *
- * sessionStorage on purpose: it survives a reload (so a refresh lands back in
- * the same shell) and dies with the tab (so a second device, or a second tab,
- * gets its own). Deliberately *not* localStorage — sharing one shell between a
- * phone and a laptop is a different feature, and the resize fight between two
- * viewers of different widths is not worth it.
- */
-const ID_KEY = runnerStorageKey('aiveos.terminalId')
 
 /** Reconnect attempts before giving up and showing the retry screen. */
 const MAX_ATTEMPTS = 5
@@ -57,6 +48,9 @@ export interface TerminalPageProps {
   initialShell?: string
   embedded?: boolean
   visible?: boolean
+  inputEnabled?: boolean
+  touchControls?: boolean
+  autoFocus?: boolean
   onStatusChange?: (status: Status, label: string, cwd: string, shell: string, pid?: number) => void
 }
 
@@ -66,18 +60,24 @@ export default function TerminalPage({
   initialShell,
   embedded = false,
   visible = true,
+  inputEnabled = true,
+  touchControls = !embedded,
+  autoFocus = true,
   onStatusChange,
 }: TerminalPageProps = {}) {
-  const storageKey = terminalKey ? runnerStorageKey(`aiveos.terminalId.${terminalKey}`) : ID_KEY
+  const runnerId = useRunnerId()
+  const storageKey = terminalSessionKey(runnerId, terminalKey)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
   const launchCwd = useRef(initialCwd)
   if (embedded && !launchCwd.current) launchCwd.current = initialCwd || defaultCwd
   const reportedCwd = useRef('')
   const requestedCwd = embedded ? launchCwd.current || defaultCwd : defaultCwd
+  const canConnect = Boolean(requestedCwd) && Boolean(workspaceLoaded || initialCwd)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
+  const readySocketRef = useRef<WebSocket | null>(null)
   /** The shell this tab is attached to; updated by every `ready`. */
   const idRef = useRef<string | null>(null)
   /**
@@ -95,6 +95,7 @@ export default function TerminalPage({
   const exitedRef = useRef(false)
 
   const [status, setStatus] = useState<Status>('connecting')
+  const statusRef = useRef<Status>('connecting')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [shell, setShell] = useState('')
@@ -106,8 +107,21 @@ export default function TerminalPage({
   const [generation, setGeneration] = useState(0)
   const [moreKeys, setMoreKeys] = useState(false)
   const [confirmRestart, setConfirmRestart] = useState(false)
-  const visibleRef = useRef(visible)
-  visibleRef.current = visible
+  const inputAllowed = visible && inputEnabled
+  const acceptingInput = inputAllowed && status === 'open'
+  const inputAllowedRef = useRef(inputAllowed)
+  const autoFocusRef = useRef(autoFocus)
+  autoFocusRef.current = autoFocus
+
+  useLayoutEffect(() => {
+    inputAllowedRef.current = inputAllowed
+    if (termRef.current) termRef.current.options.disableStdin = !acceptingInput
+  }, [inputAllowed, acceptingInput])
+
+  const changeStatus = useCallback((next: Status) => {
+    statusRef.current = next
+    setStatus(next)
+  }, [])
 
   const setCtrl = useCallback((armed: boolean) => {
     ctrlArmedRef.current = armed
@@ -119,13 +133,34 @@ export default function TerminalPage({
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
   }, [])
 
+  const canSendInput = useCallback(() => {
+    const socket = socketRef.current
+    return (
+      inputAllowedRef.current &&
+      statusRef.current === 'open' &&
+      socket?.readyState === WebSocket.OPEN &&
+      readySocketRef.current === socket
+    )
+  }, [])
+
+  const sendInput = useCallback(
+    (data: string) => {
+      if (canSendInput()) send({ type: 'input', data })
+    },
+    [canSendInput, send],
+  )
+
   // ------------------------------------------------------------- terminal
 
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
 
-    idRef.current = sessionStorage.getItem(storageKey)
+    try {
+      idRef.current = sessionStorage.getItem(storageKey)
+    } catch {
+      idRef.current = null
+    }
 
     const term = new XTerm({
       // 13px remains compact while keeping shell output readable on a phone.
@@ -135,6 +170,7 @@ export default function TerminalPage({
       cursorBlink: true,
       scrollback: 5000,
       convertEol: false,
+      disableStdin: !canSendInput(),
       theme: {
         background: '#0f1115',
         foreground: '#d4d4d8',
@@ -172,24 +208,30 @@ export default function TerminalPage({
     syncSize()
 
     const dataSub = term.onData((data) => {
+      if (!canSendInput()) return
       if (ctrlArmedRef.current && data.length === 1) {
         const code = data.toUpperCase().charCodeAt(0)
         // Ctrl+A..Ctrl+Z map to 0x01..0x1a.
         if (code >= 65 && code <= 90) {
-          send({ type: 'input', data: String.fromCharCode(code - 64) })
+          sendInput(String.fromCharCode(code - 64))
           setCtrl(false)
           return
         }
         setCtrl(false)
       }
-      send({ type: 'input', data })
+      sendInput(data)
     })
 
     const observer = new ResizeObserver(syncSize)
     observer.observe(container)
     window.addEventListener('orientationchange', syncSize)
 
-    if (visibleRef.current && container.clientHeight && (embedded || window.matchMedia('(pointer: fine)').matches)) {
+    if (
+      autoFocusRef.current &&
+      inputAllowedRef.current &&
+      container.clientHeight &&
+      (embedded || window.matchMedia('(pointer: fine)').matches)
+    ) {
       term.focus()
     }
 
@@ -201,12 +243,13 @@ export default function TerminalPage({
       term.dispose()
       termRef.current = null
     }
-  }, [send, setCtrl, embedded])
+  }, [canSendInput, send, sendInput, setCtrl, embedded, storageKey])
 
   // --------------------------------------------------------------- socket
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Advancing the generation reconnects the same terminal.
   useEffect(() => {
-    if (!sized || !workspaceLoaded || !requestedCwd) return
+    if (!sized || !canConnect) return
     let disposed = false
     exitedRef.current = false
 
@@ -221,16 +264,10 @@ export default function TerminalPage({
     if (idRef.current) query.set('id', idRef.current)
     if (initialShell) query.set('shell', initialShell)
 
-    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws/terminal')}?${query}`)
+    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws/terminal', runnerId)}?${query}`)
     socketRef.current = socket
-    setStatus('connecting')
+    changeStatus('connecting')
     setError(null)
-
-    socket.onopen = () => {
-      if (disposed) return
-      attemptRef.current = 0
-      setStatus('open')
-    }
 
     socket.onmessage = (event) => {
       if (disposed) return
@@ -243,6 +280,11 @@ export default function TerminalPage({
       const term = termRef.current
       switch (msg.type) {
         case 'ready': {
+          readySocketRef.current = socket
+          attemptRef.current = 0
+          exitedRef.current = false
+          changeStatus('open')
+          setError(null)
           // The screen is about to be replaced wholesale by `snapshot`, so
           // whatever this xterm still holds (a previous connection's view after
           // a drop) has to go first or it shows through.
@@ -251,7 +293,11 @@ export default function TerminalPage({
           // storing the string "undefined" would then be sent back as one.
           if (msg.id) {
             idRef.current = msg.id
-            sessionStorage.setItem(storageKey, msg.id)
+            try {
+              sessionStorage.setItem(storageKey, msg.id)
+            } catch {
+              // The current connection can still reattach while this view is mounted.
+            }
           }
           setShell(msg.shell)
           setPid(msg.pid)
@@ -276,11 +322,11 @@ export default function TerminalPage({
           break
         case 'exit':
           exitedRef.current = true
-          setStatus('exited')
+          changeStatus('exited')
           term?.writeln(`\r\n\x1b[90m[进程已退出，代码 ${msg.exitCode}]\x1b[0m`)
           break
         case 'error':
-          setStatus('error')
+          changeStatus('error')
           setError(msg.message)
           break
         default:
@@ -291,26 +337,27 @@ export default function TerminalPage({
     socket.onclose = (event) => {
       if (disposed) return
       socketRef.current = null
+      readySocketRef.current = null
       // 4401 is the session cookie; 4400 means the server already said why.
       if (event.code === 4401) {
-        setStatus('error')
+        changeStatus('error')
         setError('登录已过期，请重新登录')
         return
       }
       if (event.code === 4400 || exitedRef.current) {
-        setStatus((prev) => (prev === 'error' ? prev : 'exited'))
+        if (statusRef.current !== 'error') changeStatus('exited')
         return
       }
       // An unexpected drop. Now that the shell outlives the socket, coming back
       // is lossless, so it is worth doing without being asked.
       if (attemptRef.current >= MAX_ATTEMPTS) {
-        setStatus('error')
+        changeStatus('error')
         setError('连接已断开，请重试')
         return
       }
       const delay = Math.min(500 * 2 ** attemptRef.current, MAX_BACKOFF)
       attemptRef.current++
-      setStatus('connecting')
+      changeStatus('connecting')
       retryRef.current = window.setTimeout(() => {
         retryRef.current = undefined
         setGeneration((g) => g + 1)
@@ -329,17 +376,19 @@ export default function TerminalPage({
       }
       socket.close()
       socketRef.current = null
+      readySocketRef.current = null
     }
-  }, [sized, generation, requestedCwd, workspaceLoaded, embedded, initialShell])
+  }, [sized, generation, requestedCwd, canConnect, embedded, initialShell, runnerId, storageKey, changeStatus])
 
   // Keepalive: phones drop idle sockets aggressively, and a shell that looks
   // alive but is not is worse than one that reconnects.
   useEffect(() => {
-    if (!visible) {
-      termRef.current?.blur()
+    if (!inputAllowed) termRef.current?.blur()
+    if (!acceptingInput) {
       setConfirmRestart(false)
+      if (ctrlArmedRef.current) setCtrl(false)
     }
-  }, [visible])
+  }, [inputAllowed, acceptingInput, setCtrl])
 
   useEffect(() => {
     const timer = setInterval(() => send({ type: 'ping' }), 45_000)
@@ -366,9 +415,15 @@ export default function TerminalPage({
    * dead socket means "same shell, new socket" — and that one must keep the id.
    */
   const onReopen = useCallback(() => {
-    if (socketRef.current?.readyState === WebSocket.OPEN) send({ type: 'restart' })
-    else retryNow()
-  }, [send, retryNow])
+    if (!inputAllowedRef.current || statusRef.current === 'connecting') return
+    const socket = socketRef.current
+    if (socket?.readyState === WebSocket.OPEN && readySocketRef.current === socket) {
+      changeStatus('connecting')
+      send({ type: 'restart' })
+    } else {
+      retryNow()
+    }
+  }, [changeStatus, send, retryNow])
 
   useEffect(() => {
     onStatusChange?.(status, error ?? '', cwd, shell, pid)
@@ -415,6 +470,7 @@ export default function TerminalPage({
             <button
               type="button"
               onClick={() => (status === 'open' ? setConfirmRestart(true) : onReopen())}
+              disabled={!inputAllowed || status === 'connecting'}
               aria-label={status === 'open' ? '重开终端' : '重连终端'}
               title={status === 'open' ? '重开终端' : '重连终端'}
               className="tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary"
@@ -425,13 +481,18 @@ export default function TerminalPage({
         </header>
       )}
 
+      {embedded && status === 'connecting' && (
+        <div role="status" className="shrink-0 border-b border-border px-3 py-2 text-xs text-muted-foreground">
+          {workspaceLoaded && !requestedCwd ? '当前 Runner 没有可用的工作目录' : '正在连接终端…'}
+        </div>
+      )}
       {(status === 'error' || status === 'exited') && (
         <div
           role="status"
           className="flex shrink-0 items-center gap-3 border-b border-border bg-card px-3 py-2 text-xs text-muted-foreground"
         >
           <span className="min-w-0 flex-1 break-words">{error ?? '终端进程已退出'}</span>
-          <Button type="button" size="sm" variant="secondary" onClick={onReopen}>
+          <Button type="button" size="sm" variant="secondary" disabled={!inputAllowed} onClick={onReopen}>
             重连
           </Button>
         </div>
@@ -440,16 +501,16 @@ export default function TerminalPage({
 
       {/* Phone keyboards have no Esc/Ctrl/arrows — this row is what makes the
           terminal usable at all on a touch device. */}
-      {!embedded && (
+      {touchControls && (
         <div className="shrink-0 border-t border-border bg-card">
           <div className="grid grid-cols-6 gap-1.5 px-2 py-2">
             <button
               type="button"
-              onClick={() => setCtrl(!ctrlArmed)}
+              onClick={() => canSendInput() && setCtrl(!ctrlArmed)}
               aria-pressed={ctrlArmed}
               aria-label={ctrlArmed ? '取消 Ctrl 组合键' : '按下 Ctrl 组合键'}
               onPointerDown={(event) => event.preventDefault()}
-              disabled={status !== 'open'}
+              disabled={!acceptingInput}
               className={`min-h-11 rounded-lg px-1 py-2 text-[12px] disabled:opacity-50 ${
                 ctrlArmed ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground'
               }`}
@@ -460,9 +521,9 @@ export default function TerminalPage({
               <button
                 type="button"
                 key={key.label}
-                onClick={() => send({ type: 'input', data: key.seq })}
+                onClick={() => sendInput(key.seq)}
                 onPointerDown={(event) => event.preventDefault()}
-                disabled={status !== 'open'}
+                disabled={!acceptingInput}
                 className="min-h-11 rounded-lg bg-secondary px-1 py-2 font-mono text-[12px] text-foreground/90 active:bg-raised disabled:opacity-50"
               >
                 {key.label}
@@ -475,9 +536,9 @@ export default function TerminalPage({
                 <button
                   type="button"
                   key={key.label}
-                  onClick={() => send({ type: 'input', data: key.seq })}
+                  onClick={() => sendInput(key.seq)}
                   onPointerDown={(event) => event.preventDefault()}
-                  disabled={status !== 'open'}
+                  disabled={!acceptingInput}
                   className="min-h-11 rounded-lg bg-secondary px-1 font-mono text-[12px] text-foreground/90 active:bg-raised disabled:opacity-50"
                 >
                   {key.label}
@@ -485,9 +546,20 @@ export default function TerminalPage({
               ))}
             </div>
           )}
+          {embedded && (
+            <button
+              type="button"
+              aria-expanded={moreKeys}
+              onClick={() => setMoreKeys((previous) => !previous)}
+              className="flex min-h-10 w-full items-center justify-center gap-2 px-2 text-xs text-muted-foreground"
+            >
+              <Keyboard aria-hidden="true" className="size-4" />
+              {moreKeys ? '收起按键' : '更多按键'}
+            </button>
+          )}
         </div>
       )}
-      {!embedded && visible && confirmRestart && (
+      {!embedded && acceptingInput && confirmRestart && (
         <Sheet title="重开终端" onClose={() => setConfirmRestart(false)}>
           <div className="space-y-4 px-4 pt-2 pb-4">
             <p className="text-sm leading-relaxed text-muted-foreground">当前终端内的进程会结束，并启动新的 Shell。</p>

@@ -1,9 +1,11 @@
-import { create } from 'zustand'
+import { createContext, useContext } from 'react'
+import { createStore, type StoreApi, useStore } from 'zustand'
 import type { FileEntry, ProviderId, SessionStatus } from '@aiveos/protocol'
 import { filePathKey } from './fileLink'
-import { runnerStorageKey } from './runner'
+import { runnerId, runnerStorageKey } from './runner'
+import { terminalSessionKey } from './terminalSession'
 
-export type WorkbenchTab =
+export type WorkbenchTab = { runnerId?: string } & (
   | {
       id: string
       kind: 'chat'
@@ -33,9 +35,11 @@ export type WorkbenchTab =
       kind: 'settings'
       title: string
     }
+)
 
 export interface TerminalTab {
   id: string
+  runnerId?: string
   title: string
   customTitle?: string
   shell?: string
@@ -87,13 +91,28 @@ interface PersistedWorkbench extends TabSelection {
   sidebarWidth: number
   terminalOpen: boolean
   terminalFollowPane: boolean
+  terminalFollowPaneExplicit?: true
   terminalHeight: number
   inspectorOpen: boolean
   terminals: TerminalTab[]
   activeTerminalId: string
 }
 
-const STORAGE_KEY = () => runnerStorageKey('aiveos.workbench.v1')
+const LEGACY_STORAGE_KEY = 'aiveos.workbench.v1'
+const UNIFIED_STORAGE_KEY = 'aiveos.workbench.runners.v1'
+
+function scopedTabId(id: string, scope?: string) {
+  return scope ? `runner:${scope}:${id}` : id
+}
+
+export const chatTabId = (threadId: string, scope?: string) => scopedTabId(`chat:${threadId}`, scope)
+export const fileTabId = (path: string, scope?: string) => scopedTabId(`file:${path}`, scope)
+export const diffTabId = (path?: string, scope?: string) => scopedTabId(`diff:${path ?? 'workspace'}`, scope)
+export const settingsTabId = (scope?: string) => (scope ? `settings:${scope}` : 'settings')
+
+export function isSettingsTabId(id: string | null) {
+  return id === 'settings' || id?.startsWith('settings:') === true
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -128,12 +147,12 @@ export function resizeColumnWidths(widths: number[], index: number, ratio: numbe
   return next
 }
 
-function defaultTerminal(): TerminalTab {
-  return { id: 'term-1', title: '终端 1' }
+function defaultTerminal(scope?: string): TerminalTab {
+  return { id: 'term-1', title: '终端 1', runnerId: scope }
 }
 
-function defaultState(): PersistedWorkbench {
-  const first = defaultTerminal()
+function defaultState(scope?: string): PersistedWorkbench {
+  const first = defaultTerminal(scope)
   return {
     tabs: [],
     activeTabId: null,
@@ -153,7 +172,8 @@ function defaultState(): PersistedWorkbench {
     sidebarTab: 'agents',
     sidebarWidth: SIDEBAR_DEFAULT,
     terminalOpen: false,
-    terminalFollowPane: false,
+    terminalFollowPane: Boolean(scope),
+    terminalFollowPaneExplicit: undefined,
     terminalHeight: TERMINAL_DEFAULT,
     inspectorOpen: false,
     terminals: [first],
@@ -161,12 +181,46 @@ function defaultState(): PersistedWorkbench {
   }
 }
 
-function loadPersisted(): PersistedWorkbench {
-  const fallback = defaultState()
+function scopePersistedTabs(parsed: Partial<PersistedWorkbench>, scope: string): Partial<PersistedWorkbench> {
+  const ids = new Map<string, string>()
+  const tabs = Array.isArray(parsed.tabs)
+    ? parsed.tabs.map((tab) => {
+        if (tab.runnerId) return tab
+        const id = tab.kind === 'settings' ? settingsTabId(scope) : scopedTabId(tab.id, scope)
+        ids.set(tab.id, id)
+        return { ...tab, id, runnerId: scope }
+      })
+    : []
+  const updateId = (id: string | null | undefined) => (id ? (ids.get(id) ?? id) : id)
+  const updateSelection = (selection: Partial<TabSelection>) => ({
+    ...selection,
+    activeTabId: updateId(selection.activeTabId),
+    secondaryTabId: updateId(selection.secondaryTabId),
+    paneIds: Array.isArray(selection.paneIds) ? selection.paneIds.map((id) => updateId(id) ?? null) : undefined,
+  })
+  return {
+    ...parsed,
+    ...updateSelection(parsed),
+    tabs,
+    terminals: Array.isArray(parsed.terminals)
+      ? parsed.terminals.map((term) => ({ ...term, runnerId: term.runnerId || scope }))
+      : undefined,
+    settingsReturn: parsed.settingsReturn ? (updateSelection(parsed.settingsReturn) as TabSelection) : null,
+  }
+}
+
+function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
+  const fallback = defaultState(scope)
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY())
+    const raw =
+      globalThis.localStorage?.getItem(storageKey) ??
+      (scope ? globalThis.localStorage?.getItem(runnerStorageKey(LEGACY_STORAGE_KEY, scope)) : null)
     if (!raw) return fallback
-    const parsed = JSON.parse(raw) as Partial<PersistedWorkbench>
+    const stored = JSON.parse(raw) as Partial<PersistedWorkbench>
+    const parsed = scope ? scopePersistedTabs(stored, scope) : stored
+    // Older layouts saved the fixed default even if the user never chose it.
+    const terminalFollowPaneExplicit =
+      parsed.terminalFollowPaneExplicit === true && typeof parsed.terminalFollowPane === 'boolean' ? true : undefined
     const terminals =
       Array.isArray(parsed.terminals) && parsed.terminals.length > 0 ? parsed.terminals : fallback.terminals
     const activeTerminalId = terminals.some((t) => t.id === parsed.activeTerminalId)
@@ -187,7 +241,7 @@ function loadPersisted(): PersistedWorkbench {
       active?.kind === 'settings' ? restoreSelection(tabs, parsed.settingsReturn, secondaryTabId) : null
     return {
       tabs,
-      ...(active?.kind === 'settings' ? tabSelection(['settings'], 0) : selection),
+      ...(active?.kind === 'settings' ? tabSelection([active.id], 0) : selection),
       splitRatio: normalizeSplitRatio(parsed.splitRatio),
       agentSplitRatio: normalizeSplitRatio(parsed.agentSplitRatio),
       gridColumnRatio: normalizeSplitRatio(parsed.gridColumnRatio),
@@ -204,7 +258,9 @@ function loadPersisted(): PersistedWorkbench {
       sidebarTab: parsed.sidebarTab === 'files' ? 'files' : 'agents',
       sidebarWidth: clamp(parsed.sidebarWidth ?? SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),
       terminalOpen: Boolean(parsed.terminalOpen),
-      terminalFollowPane: Boolean(parsed.terminalFollowPane),
+      terminalFollowPane:
+        scope && !terminalFollowPaneExplicit ? fallback.terminalFollowPane : Boolean(parsed.terminalFollowPane),
+      terminalFollowPaneExplicit,
       terminalHeight: clamp(parsed.terminalHeight ?? TERMINAL_DEFAULT, TERMINAL_MIN, TERMINAL_MAX),
       inspectorOpen: Boolean(parsed.inspectorOpen),
       terminals,
@@ -215,9 +271,9 @@ function loadPersisted(): PersistedWorkbench {
   }
 }
 
-function savePersisted(state: PersistedWorkbench): void {
+function savePersisted(storageKey: string, state: PersistedWorkbench): void {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY(), JSON.stringify(state))
+    globalThis.localStorage?.setItem(storageKey, JSON.stringify(state))
   } catch {
     // Storage quota or private mode failures should never break the workbench.
   }
@@ -244,6 +300,7 @@ function pickPersisted(s: WorkbenchState): PersistedWorkbench {
     sidebarWidth: s.sidebarWidth,
     terminalOpen: s.terminalOpen,
     terminalFollowPane: s.terminalFollowPane,
+    terminalFollowPaneExplicit: s.terminalFollowPaneExplicit,
     terminalHeight: s.terminalHeight,
     inspectorOpen: s.inspectorOpen,
     terminals: s.terminals,
@@ -256,12 +313,24 @@ export interface WorkbenchState extends PersistedWorkbench {
   commandPaletteOpen: boolean
 
   openChatTab: (
-    chat: { threadId: string; title?: string; provider?: ProviderId; status?: SessionStatus; cwd?: string },
+    chat: {
+      threadId: string
+      title?: string
+      provider?: ProviderId
+      status?: SessionStatus
+      cwd?: string
+      runnerId?: string
+    },
     opts?: OpenTabOptions,
   ) => void
-  openFileTab: (file: { path: string; title?: string; line?: number }, opts?: OpenTabOptions) => void
-  openDiffTab: (diff?: { path?: string; title?: string; directory?: boolean }, opts?: OpenTabOptions) => void
-  openSettingsTab: () => void
+  openFileTab: (file: { path: string; title?: string; line?: number; runnerId?: string }, opts?: OpenTabOptions) => void
+  openDiffTab: (
+    diff?: { path?: string; title?: string; directory?: boolean; runnerId?: string },
+    opts?: OpenTabOptions,
+  ) => void
+  openSettingsTab: (runnerId?: string) => void
+  switchSettingsRunner: (runnerId: string) => void
+  removeRunnerSettings: (runnerId: string, fallbackRunnerId: string) => void
   updateChatTabMeta: (
     threadId: string,
     meta: {
@@ -271,10 +340,11 @@ export interface WorkbenchState extends PersistedWorkbench {
       cwd?: string
       viewState?: 'loading' | 'ready' | 'readOnly' | 'error'
     },
+    runnerId?: string,
   ) => void
   closeTab: (id: string) => void
   closeAllTabs: (id: string) => void
-  fileChanged: (path: string, replacement?: FileEntry) => void
+  fileChanged: (path: string, replacement?: FileEntry, runnerId?: string) => void
   setActiveTab: (id: string) => void
   focusPane: (index: number) => void
   showTabInPane: (index: number, id: string) => void
@@ -296,9 +366,9 @@ export interface WorkbenchState extends PersistedWorkbench {
   setTerminalOpen: (open: boolean) => void
   setTerminalHeight: (height: number) => void
   toggleTerminalMaximized: () => void
-  addTerminal: (cwd?: string, shell?: string) => void
+  addTerminal: (cwd?: string, shell?: string, runnerId?: string) => void
   renameTerminal: (id: string, title: string) => void
-  openTerminalFor: (cwd: string) => void
+  openTerminalFor: (cwd: string, runnerId?: string) => void
   updateTerminalCwd: (id: string, cwd: string) => void
   setTerminalFollowPane: (follow: boolean) => void
   closeTerminal: (id: string) => void
@@ -358,11 +428,11 @@ function orderMixed(tabs: WorkbenchTab[], panes: (string | null)[], focused: num
 function selectTab(state: WorkbenchState, tab: WorkbenchTab, opts?: OpenTabOptions): Partial<WorkbenchState> {
   if (tab.kind === 'settings') {
     return {
-      ...tabSelection(['settings'], 0),
-      settingsReturn: state.activeTabId === 'settings' ? state.settingsReturn : restoreSelection(state.tabs, state),
+      ...tabSelection([tab.id], 0),
+      settingsReturn: isSettingsTabId(state.activeTabId) ? state.settingsReturn : restoreSelection(state.tabs, state),
     }
   }
-  const current = state.activeTabId === 'settings' ? (state.settingsReturn ?? restoreSelection(state.tabs)) : state
+  const current = isSettingsTabId(state.activeTabId) ? (state.settingsReturn ?? restoreSelection(state.tabs)) : state
   const panes = [...current.paneIds]
   const focused = current.focusedPane
   const existing = panes.indexOf(tab.id)
@@ -416,6 +486,19 @@ function openOrFocusTab(state: WorkbenchState, tab: WorkbenchTab, opts?: OpenTab
   return { tabs, ...selectTab(state, tab, opts) }
 }
 
+function settingsTab(scope?: string): WorkbenchTab {
+  return { id: settingsTabId(scope), kind: 'settings', runnerId: scope, title: '设置' }
+}
+
+function replaceActiveSettings(state: WorkbenchState, activeId: string, target: WorkbenchTab): Partial<WorkbenchState> {
+  if (activeId === target.id) return {}
+  const targetExists = state.tabs.some((tab) => tab.id === target.id)
+  const tabs = targetExists
+    ? state.tabs.filter((tab) => tab.id !== activeId)
+    : state.tabs.map((tab) => (tab.id === activeId ? target : tab))
+  return { tabs, ...tabSelection([target.id], 0) }
+}
+
 function selectionAfterClose(previousTabs: WorkbenchTab[], tabs: WorkbenchTab[], current: TabSelection) {
   const panes = [...current.paneIds]
   const available = new Set(tabs.map((tab) => tab.id))
@@ -438,7 +521,7 @@ function selectionAfterClose(previousTabs: WorkbenchTab[], tabs: WorkbenchTab[],
 }
 
 function resizePanes(state: WorkbenchState, count: PaneCount) {
-  if (state.activeTabId === 'settings') return {}
+  if (isSettingsTabId(state.activeTabId)) return {}
   const panes = [...state.paneIds]
   let focused = state.focusedPane
   if (count < panes.length) {
@@ -457,7 +540,7 @@ function resizePanes(state: WorkbenchState, count: PaneCount) {
   return orderMixed(state.tabs, panes, focused, state.agentPanePosition)
 }
 
-function createTerminal(state: WorkbenchState, cwd?: string, shell?: string): Partial<WorkbenchState> {
+function createTerminal(state: WorkbenchState, cwd?: string, shell?: string, scope?: string): Partial<WorkbenchState> {
   const nextNum =
     state.terminals.reduce((max, term) => {
       const match = term.id.match(/^term-(\d+)$/)
@@ -466,13 +549,14 @@ function createTerminal(state: WorkbenchState, cwd?: string, shell?: string): Pa
   const created: TerminalTab = {
     id: `term-${nextNum}`,
     title: `终端 ${nextNum}`,
+    runnerId: scope,
     cwd,
     shell,
     lastSelected: Math.max(0, ...state.terminals.map((term) => term.lastSelected ?? 0)) + 1,
   }
   // A closed tab's ID may be reused; it must never attach its predecessor's shell.
   try {
-    globalThis.sessionStorage?.removeItem(runnerStorageKey(`aiveos.terminalId.${created.id}`))
+    globalThis.sessionStorage?.removeItem(terminalSessionKey(scope ?? runnerId, created.id))
   } catch {
     // Storage may be unavailable.
   }
@@ -490,15 +574,21 @@ function activateTerminal(state: WorkbenchState, id: string): Partial<WorkbenchS
   }
 }
 
-export const useWorkbenchStore = create<WorkbenchState>((set) => {
-  const initial = loadPersisted()
+function initializeWorkbench(
+  set: StoreApi<WorkbenchState>['setState'],
+  storageKey: string,
+  defaultRunnerId?: string,
+): WorkbenchState {
+  const scopeFor = (scope?: string) =>
+    defaultRunnerId ? scope || defaultRunnerId : scope === runnerId ? undefined : scope
+  const initial = loadPersisted(storageKey, defaultRunnerId)
 
   const commit = (updater: (state: WorkbenchState) => Partial<WorkbenchState>) => {
     set((state) => {
       const patch = updater(state)
       if (!Object.keys(patch).length) return state
       const next = { ...state, ...patch }
-      savePersisted(pickPersisted(next))
+      savePersisted(storageKey, pickPersisted(next))
       return patch
     })
   }
@@ -508,9 +598,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
     terminalMaximized: false,
     commandPaletteOpen: false,
 
-    openChatTab: ({ threadId, title, provider, status, cwd }, opts) =>
+    openChatTab: ({ threadId, title, provider, status, cwd, runnerId: requested }, opts) =>
       commit((state) => {
-        const id = `chat:${threadId}`
+        const scope = scopeFor(requested)
+        const id = chatTabId(threadId, scope)
         const existing = state.tabs.find((t) => t.id === id)
         const resolvedTitle = title || (existing?.kind === 'chat' ? existing.title : '对话')
         return openOrFocusTab(
@@ -518,6 +609,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
           {
             id,
             kind: 'chat',
+            runnerId: scope,
             threadId,
             title: resolvedTitle,
             provider: provider ?? (existing?.kind === 'chat' ? existing.provider : undefined),
@@ -529,29 +621,53 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         )
       }),
 
-    openFileTab: ({ path, title, line }, opts) =>
+    openFileTab: ({ path, title, line, runnerId: requested }, opts) =>
       commit((state) => {
-        const id = `file:${path}`
+        const scope = scopeFor(requested)
+        const id = fileTabId(path, scope)
         const name = title || path.split(/[\\/]/).filter(Boolean).pop() || path
-        return openOrFocusTab(state, { id, kind: 'file', path, title: name, line }, opts)
+        return openOrFocusTab(state, { id, kind: 'file', runnerId: scope, path, title: name, line }, opts)
       }),
 
     openDiffTab: (diff, opts) =>
       commit((state) => {
         const path = diff?.path
-        const id = `diff:${path ?? 'workspace'}`
+        const scope = scopeFor(diff?.runnerId)
+        const id = diffTabId(path, scope)
         const title = diff?.title || (path ? `改动 · ${path.split(/[\\/]/).pop()}` : '工作区改动')
         const existing = state.tabs.find((tab) => tab.id === id)
         const directory = diff?.directory ?? (existing?.kind === 'diff' ? existing.directory : undefined)
-        return openOrFocusTab(state, { id, kind: 'diff', path, title, directory }, opts)
+        return openOrFocusTab(state, { id, kind: 'diff', runnerId: scope, path, title, directory }, opts)
       }),
 
-    openSettingsTab: () =>
-      commit((state) => openOrFocusTab(state, { id: 'settings', kind: 'settings', title: '设置' })),
+    openSettingsTab: (requested) => commit((state) => openOrFocusTab(state, settingsTab(scopeFor(requested)))),
 
-    updateChatTabMeta: (threadId, meta) =>
+    switchSettingsRunner: (requested) =>
       commit((state) => {
-        const id = `chat:${threadId}`
+        const target = settingsTab(scopeFor(requested))
+        const activeId = state.activeTabId
+        return activeId && isSettingsTabId(activeId)
+          ? replaceActiveSettings(state, activeId, target)
+          : openOrFocusTab(state, target)
+      }),
+
+    removeRunnerSettings: (requested, fallback) =>
+      commit((state) => {
+        const id = settingsTabId(scopeFor(requested))
+        if (!state.tabs.some((tab) => tab.id === id)) return {}
+
+        const target = settingsTab(scopeFor(fallback))
+        if (state.activeTabId === id && target.id !== id) return replaceActiveSettings(state, id, target)
+
+        const tabs = state.tabs.filter((tab) => tab.id !== id)
+        return state.activeTabId === id
+          ? { tabs, ...restoreSelection(tabs, state.settingsReturn), settingsReturn: null }
+          : { tabs }
+      }),
+
+    updateChatTabMeta: (threadId, meta, requested) =>
+      commit((state) => {
+        const id = chatTabId(threadId, scopeFor(requested))
         let changed = false
         const tabs = state.tabs.map((tab) => {
           if (tab.id !== id || tab.kind !== 'chat') return tab
@@ -586,8 +702,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         const index = state.tabs.findIndex((t) => t.id === id)
         if (index === -1) return {}
         const tabs = state.tabs.filter((t) => t.id !== id)
-        if (state.activeTabId === 'settings') {
-          if (id === 'settings') {
+        if (isSettingsTabId(state.activeTabId)) {
+          if (id === state.activeTabId) {
             const previous = restoreSelection(tabs, state.settingsReturn)
             return {
               tabs,
@@ -601,17 +717,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         return { tabs, ...selectionAfterClose(state.tabs, tabs, state) }
       }),
 
-    fileChanged: (filePath, replacement) =>
+    fileChanged: (filePath, replacement, requested) =>
       commit((state) => {
+        const scope = scopeFor(requested)
+        const key = filePathKey(filePath)
         const matching = state.tabs.filter(
           (tab) =>
-            (tab.kind === 'file' || tab.kind === 'diff') && tab.path && filePathKey(tab.path) === filePathKey(filePath),
+            tab.runnerId === scope &&
+            (tab.kind === 'file' || tab.kind === 'diff') &&
+            tab.path &&
+            filePathKey(tab.path) === key,
         )
         if (!matching.length) return {}
         const ids = new Set(matching.map((tab) => tab.id))
         if (!replacement) {
           const tabs = state.tabs.filter((tab) => !ids.has(tab.id))
-          return state.activeTabId === 'settings'
+          return isSettingsTabId(state.activeTabId)
             ? {
                 tabs,
                 settingsReturn: state.settingsReturn && selectionAfterClose(state.tabs, tabs, state.settingsReturn),
@@ -621,7 +742,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         const mapping = new Map<string, string>()
         const tabs = state.tabs.map((tab) => {
           if (!ids.has(tab.id) || (tab.kind !== 'file' && tab.kind !== 'diff')) return tab
-          const id = `${tab.kind}:${replacement.path}`
+          const id = tab.kind === 'file' ? fileTabId(replacement.path, scope) : diffTabId(replacement.path, scope)
           mapping.set(tab.id, id)
           return {
             ...tab,
@@ -654,7 +775,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         const target = state.tabs.find((tab) => tab.id === id)
         if (!target || target.kind === 'settings') return {}
         const tabs = state.tabs.filter((tab) => tab.kind === 'settings' || !samePane(target, tab))
-        if (state.activeTabId === 'settings') {
+        if (isSettingsTabId(state.activeTabId)) {
           return {
             tabs,
             settingsReturn: state.settingsReturn && selectionAfterClose(state.tabs, tabs, state.settingsReturn),
@@ -683,7 +804,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
     showTabInPane: (index, id) =>
       commit((state) => {
         if (
-          state.activeTabId === 'settings' ||
+          isSettingsTabId(state.activeTabId) ||
           index < 0 ||
           index >= state.paneIds.length ||
           !state.tabs.some((tab) => tab.id === id && tab.kind !== 'settings')
@@ -739,9 +860,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
       })),
     setAgentPanePosition: (position) =>
       commit((state) => {
-        if (state.activeTabId === 'settings' && state.settingsReturn) {
+        if (isSettingsTabId(state.activeTabId) && state.settingsReturn) {
           const { paneIds, focusedPane } = state.settingsReturn
-          return { settingsReturn: orderMixed(state.tabs, paneIds, focusedPane, position), agentPanePosition: position }
+          return {
+            settingsReturn: orderMixed(state.tabs, paneIds, focusedPane, position),
+            agentPanePosition: position,
+          }
         }
         return { ...orderMixed(state.tabs, state.paneIds, state.focusedPane, position), agentPanePosition: position }
       }),
@@ -756,26 +880,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
     setTerminalHeight: (height) => commit(() => ({ terminalHeight: clamp(height, TERMINAL_MIN, TERMINAL_MAX) })),
     toggleTerminalMaximized: () => set((state) => ({ terminalMaximized: !state.terminalMaximized })),
 
-    setTerminalFollowPane: (follow) => commit(() => ({ terminalFollowPane: follow })),
-    addTerminal: (cwd, shell) => commit((state) => createTerminal(state, cwd, shell)),
+    setTerminalFollowPane: (follow) => commit(() => ({ terminalFollowPane: follow, terminalFollowPaneExplicit: true })),
+    addTerminal: (cwd, shell, requested) => commit((state) => createTerminal(state, cwd, shell, scopeFor(requested))),
     renameTerminal: (id, title) =>
       commit((state) => ({
         terminals: state.terminals.map((term) =>
           term.id === id ? { ...term, customTitle: title.trim() || undefined } : term,
         ),
       })),
-    openTerminalFor: (cwd) =>
+    openTerminalFor: (cwd, requested) =>
       commit((state) => {
+        const scope = scopeFor(requested)
         const key = filePathKey(cwd)
-        const current = state.terminals.find(
-          (term) => term.id === state.activeTerminalId && term.cwd && filePathKey(term.cwd) === key,
+        const candidates = state.terminals.filter(
+          (term) => term.runnerId === scope && term.cwd && filePathKey(term.cwd) === key,
         )
-        const existing =
-          current ??
-          state.terminals
-            .filter((term) => term.cwd && filePathKey(term.cwd) === key)
-            .sort((a, b) => (b.lastSelected ?? 0) - (a.lastSelected ?? 0))[0]
-        return existing ? activateTerminal(state, existing.id) : createTerminal(state, cwd)
+        const current = candidates.find((term) => term.id === state.activeTerminalId)
+        const existing = current ?? candidates.sort((a, b) => (b.lastSelected ?? 0) - (a.lastSelected ?? 0))[0]
+        return existing ? activateTerminal(state, existing.id) : createTerminal(state, cwd, undefined, scope)
       }),
     updateTerminalCwd: (id, cwd) =>
       commit((state) => {
@@ -792,9 +914,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
         const index = state.terminals.findIndex((t) => t.id === id)
         if (index === -1) return {}
         const terminals = state.terminals.filter((t) => t.id !== id)
-        const cwd = state.terminals[index].cwd
+        const closing = state.terminals[index]
+        const key = filePathKey(closing.cwd ?? '')
         const sameScope = terminals
-          .filter((term) => filePathKey(term.cwd ?? '') === filePathKey(cwd ?? ''))
+          .filter((term) => term.runnerId === closing.runnerId && filePathKey(term.cwd ?? '') === key)
           .sort((a, b) => (b.lastSelected ?? 0) - (a.lastSelected ?? 0))
         const activeTerminalId =
           state.activeTerminalId === id
@@ -810,9 +933,38 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => {
 
     setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
     resetWorkbench: () => {
-      const fresh = defaultState()
-      savePersisted(fresh)
+      const fresh = defaultState(defaultRunnerId)
+      savePersisted(storageKey, fresh)
       set({ ...fresh, terminalMaximized: false, commandPaletteOpen: false })
     },
   }
-})
+}
+
+export function createWorkbenchStore(defaultRunnerId?: string) {
+  const storageKey = defaultRunnerId ? UNIFIED_STORAGE_KEY : runnerStorageKey(LEGACY_STORAGE_KEY)
+  return createStore<WorkbenchState>((set) => initializeWorkbench(set, storageKey, defaultRunnerId))
+}
+
+const legacyStore = createWorkbenchStore()
+const unifiedStores = new Map<string, ReturnType<typeof createWorkbenchStore>>()
+
+export function getUnifiedWorkbenchStore(defaultRunnerId: string) {
+  let store = unifiedStores.get(defaultRunnerId)
+  if (!store) {
+    store = createWorkbenchStore(defaultRunnerId)
+    unifiedStores.set(defaultRunnerId, store)
+  }
+  return store
+}
+
+export const WorkbenchStoreContext = createContext(legacyStore)
+
+export function useWorkbenchStoreApi() {
+  return useContext(WorkbenchStoreContext)
+}
+
+function useWorkbenchState<T>(selector: (state: WorkbenchState) => T) {
+  return useStore(useWorkbenchStoreApi(), selector)
+}
+
+export const useWorkbenchStore = Object.assign(useWorkbenchState, legacyStore)

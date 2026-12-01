@@ -12,6 +12,7 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import {
   ArrowUpCircle,
   ChevronRight,
+  ExternalLink,
   FolderOpen,
   LoaderCircle,
   LogOut,
@@ -41,14 +42,15 @@ import {
 } from '../lib/system'
 import CopyButton from '../components/CopyButton'
 import { Hint } from '../components/ui/tooltip'
-import { api } from '../lib/api'
+import { ApiError, useRunnerApi } from '../lib/api'
 import { agentStatus } from '../lib/agentStatus'
-import { runnerId, runnerSwitchUrl } from '../lib/runner'
+import { runnerId as routeRunnerId, runnerSwitchUrl } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
 import { clearRunnerSnapshot, getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
 import { clearProviderSnapshot, readProviderSnapshot } from '../lib/providerSnapshot'
 import { runnerAdminError, runnerConnectionToken, runnerEnvBlock } from '../lib/runnerAdmin'
 import { WEB_BUILD, buildLabel, builtAtLabel, halvesDiverge, serverRestartPending, uptimeLabel } from '../lib/build'
-import { socket, type ConnectionState } from '../lib/ws'
+import { useRunnerSocket, type ConnectionState } from '../lib/ws'
 import { useWorkbenchStore } from '../lib/workbench'
 import { useWorkspaceStore } from '../lib/workspace'
 import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
@@ -56,6 +58,7 @@ import Sheet, { SheetPresentation } from '../components/Sheet'
 import Field from '../components/Field'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 
 const CONN_TEXT: Record<ConnectionState, { label: string; tone: string }> = {
   open: { label: '已连接', tone: 'text-success' },
@@ -118,8 +121,34 @@ function MobileSettingsLayout({ children }: { children: React.ReactNode; hub: bo
   )
 }
 
-export default function Settings({ onLogout, embedded = false }: { onLogout: () => void; embedded?: boolean }) {
-  const [section, setSection] = useState<SettingsSectionId>('agents')
+export interface SettingsRunnerTarget {
+  runners: readonly RunnerInfo[]
+  section: SettingsSectionId
+  onSectionChange: (section: SettingsSectionId) => void
+  onSelectRunner: (runnerId: string) => void
+  onRunnersChanged: (snapshot: Awaited<ReturnType<typeof readRunnerSnapshot>>) => void
+  onRunnerRemoved: (runnerId: string) => void
+}
+
+interface SettingsProps {
+  onLogout: () => void
+  embedded?: boolean
+  target?: SettingsRunnerTarget
+}
+
+export default function Settings(props: SettingsProps) {
+  const runnerId = useRunnerId()
+  return <RunnerSettings key={runnerId} {...props} runnerId={runnerId} />
+}
+
+function RunnerSettings({ onLogout, embedded = false, runnerId, target }: SettingsProps & { runnerId: string }) {
+  const api = useRunnerApi()
+  const socket = useRunnerSocket()
+  const [localSection, setLocalSection] = useState<SettingsSectionId>('agents')
+  const section = target?.section ?? localSection
+  const setSection = target?.onSectionChange ?? setLocalSection
+  const onRunnersChanged = target?.onRunnersChanged
+  const unified = Boolean(target)
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoading = useWorkspaceStore((state) => state.loading)
@@ -133,6 +162,8 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
   const [logoutAllError, setLogoutAllError] = useState<string | null>(null)
   const [pickingDirectory, setPickingDirectory] = useState(false)
   const [health, setHealth] = useState<HealthResponse | null>(null)
+  const [healthError, setHealthError] = useState<string>()
+  const [healthAttempt, setHealthAttempt] = useState(0)
   // Hub-only runner management. `hub` stays false on a standalone server, which
   // is exactly what hides the section.
   const [hub, setHub] = useState(false)
@@ -143,6 +174,8 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
   const [runnerBusy, setRunnerBusy] = useState(false)
   const [runnerSheetError, setRunnerSheetError] = useState<string | null>(null)
   const [runnerCopied, setRunnerCopied] = useState<'connection' | 'env' | null>(null)
+  const selectedRunner = (target?.runners ?? runners).find((runner) => runner.id === runnerId)
+  const runnerOnline = selectedRunner?.online
 
   const showingSystem = !embedded || section === 'system'
   const showingRunners = !embedded || section === 'runners'
@@ -150,35 +183,44 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
 
   useEffect(() => {
     if (showingSystem) return socket.onState(setConn)
-  }, [showingSystem])
+  }, [showingSystem, socket])
 
   useEffect(() => {
     if (!showingSystem) return
     let cancelled = false
-    // Read the build stamps when the system settings open, which is
-    // the moment the question "is this the latest code?" is actually being asked.
+    setHealth(null)
+    setHealthError(undefined)
     api
       .health()
       .then((h) => {
         if (cancelled) return
         setHealth(h)
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setHealthError(
+          runnerOnline === false || !navigator.onLine || (error instanceof ApiError && error.code === 'runner_offline')
+            ? '当前执行机离线'
+            : '无法读取版本信息',
+        )
+      })
     return () => {
       cancelled = true
     }
-  }, [showingSystem])
+  }, [showingSystem, api, healthAttempt, runnerOnline])
 
   const reloadRunners = useCallback(async () => {
     clearRunnerSnapshot()
     const result = await readRunnerSnapshot()
     setRunners(result.data)
     setDefaultRunner(result.default)
-  }, [])
+    onRunnersChanged?.(result)
+  }, [onRunnersChanged])
 
   // Hub-only: `/api/hub` 404 is the standalone server, where there is no runner
   // concept at all and the section below must stay hidden.
   useEffect(() => {
+    if (unified) return
     let active = true
     api
       .hubMode()
@@ -189,9 +231,10 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
     return () => {
       active = false
     }
-  }, [])
+  }, [api, unified])
 
   useEffect(() => {
+    if (unified) return
     if (!hub || (!showingRunners && !showingUpdates)) return
     let active = true
     let pending = false
@@ -218,7 +261,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [hub, showingRunners, showingUpdates])
+  }, [hub, showingRunners, showingUpdates, unified])
 
   function closeRunnerSheet() {
     setRunnerSheet(null)
@@ -266,10 +309,14 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
     setRunnerSheetError(null)
     try {
       await api.deleteRunner(runner.id)
-      await reloadRunners().catch(() => undefined)
       closeRunnerSheet()
-      // The deleted runner's page has nowhere to go; leave the dead /r/<id> scope.
-      if (runner.id === runnerId && defaultRunner) window.location.assign(runnerSwitchUrl(defaultRunner))
+      if (target) {
+        target.onRunnerRemoved(runner.id)
+      } else if (runner.id === routeRunnerId && defaultRunner) {
+        window.location.assign(runnerSwitchUrl(defaultRunner))
+        return
+      }
+      await reloadRunners().catch(() => undefined)
     } catch (error) {
       setRunnerSheetError(runnerAdminError(error))
     } finally {
@@ -332,7 +379,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
         .filter(Boolean)
         .join(' · ')
   // The Hub's own default runner is not editable; only stored credentials are.
-  const managedRunners = runners.filter((runner) => runner.managed === true)
+  const managedRunners = (target?.runners ?? runners).filter((runner) => runner.managed === true)
   const Layout = embedded ? DesktopSettingsLayout : MobileSettingsLayout
   const logoutButton = (
     <button
@@ -353,14 +400,35 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
   return (
     <SheetPresentation centered={embedded}>
       <div className="h-full flex flex-col overflow-hidden">
-        <Layout hub={hub} section={section} onSectionChange={setSection}>
+        {target && selectedRunner && (
+          <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5">
+            <span className="text-xs text-muted-foreground">设置执行机</span>
+            <Select value={runnerId} onValueChange={target.onSelectRunner}>
+              <SelectTrigger
+                aria-label="设置执行机"
+                title={selectedRunner.name}
+                className="min-w-0 max-w-56 text-xs data-[size=default]:h-7"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {target.runners.map((runner) => (
+                  <SelectItem key={runner.id} value={runner.id}>
+                    {runner.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className={`text-[11px] ${selectedRunner.online ? 'text-success' : 'text-warning'}`}>
+              {selectedRunner.online ? '在线' : '离线'}
+            </span>
+          </div>
+        )}
+        <Layout hub={unified || hub} section={section} onSectionChange={setSection}>
           <AgentsSection />
           {embedded && <WorkbenchSection />}
 
-          <SystemUpdateSection
-            active={showingUpdates}
-            runnerName={runners.find((runner) => runner.id === runnerId)?.name}
-          />
+          <SystemUpdateSection active={showingUpdates} runnerName={selectedRunner?.name} unified={unified} />
 
           <Section section="workspace">
             <div className={`flex min-w-0 items-center ${embedded ? 'px-3' : 'pl-4 pr-1'}`}>
@@ -410,7 +478,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
             </InfoRow>
           </Section>
 
-          {hub && (
+          {(target || hub) && (
             <Section section="runners">
               {managedRunners.map((runner) => (
                 <div
@@ -478,7 +546,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
                 <code>{buildLabel(WEB_BUILD)}</code>
               </Detail>
               <p>{builtAtLabel(WEB_BUILD) ? `构建于 ${builtAtLabel(WEB_BUILD)}` : '开发模式'}</p>
-              <Detail label="服务端版本">{server?.version ?? '读取中…'}</Detail>
+              <Detail label="服务端版本">{server?.version ?? healthError ?? '读取中…'}</Detail>
               {server && (
                 <Detail label="服务端构建">
                   <code>{buildLabel(server)}</code>
@@ -486,6 +554,19 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
               )}
               {serverNote && <p>{serverNote}</p>}
             </InfoRow>
+            {healthError && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs text-warning">
+                <span role="status">{healthError}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  onClick={() => setHealthAttempt((attempt) => attempt + 1)}
+                >
+                  重试读取系统信息
+                </Button>
+              </div>
+            )}
             {restartPending && (
               <p role="status" className="px-4 py-3 text-xs text-warning">
                 服务端有新构建，待重启生效。
@@ -522,6 +603,15 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
             >
               dyb出品，必属精品！
             </div>
+            <a
+              href="https://github.com/aiveos-app/aiveos"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`flex w-full items-center justify-between gap-3 text-primary transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px]' : 'min-h-14 px-4 py-2 text-sm'}`}
+            >
+              GitHub 仓库
+              <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
+            </a>
           </Section>
 
           {!embedded && logoutButton}
@@ -531,7 +621,7 @@ export default function Settings({ onLogout, embedded = false }: { onLogout: () 
           <DirectoryPickerSheet
             projects={projects}
             initialPath={defaultCwd}
-            title="全局工作目录"
+            title={selectedRunner ? `${selectedRunner.name} 的工作目录` : '全局工作目录'}
             onClose={() => setPickingDirectory(false)}
             onSelect={(cwd) => {
               setDefaultCwd(cwd)
@@ -749,13 +839,25 @@ const UPDATE_REASONS: Record<string, string> = {
   manager_missing: '升级管理器未安装',
 }
 
-function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerName?: string }) {
-  const { current, hub, loading, currentError, hubError, load, start } = useSystemStore()
+function SystemUpdateSection({
+  active,
+  runnerName,
+  unified = false,
+}: {
+  active: boolean
+  runnerName?: string
+  unified?: boolean
+}) {
+  const runnerId = useRunnerId()
+  const { current, hub, currentLoading, hubLoading, currentError, hubError, load, start } = useSystemStore({
+    reloadRunner: !unified,
+  })
   const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
   const [starting, setStarting] = useState(false)
   const inRunner = Boolean(runnerId)
-  const currentLabel = inRunner ? (current?.sharedInstall ? '本机执行机' : runnerName || '当前执行机') : 'Hub'
-  const running = jobRunning(current?.job) || jobRunning(hub?.job)
+  const currentLabel = inRunner ? `Runner · ${runnerName || runnerId}` : 'AiveOS 灵舵'
+  const runnerRunning = jobRunning(current?.job)
+  const hubRunning = inRunner && jobRunning(hub?.job)
 
   useEffect(() => {
     if (!active) return
@@ -764,13 +866,13 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
   }, [active, load, inRunner])
 
   useEffect(() => {
-    if (!running) return
+    if (!runnerRunning && !hubRunning) return
     const timer = setInterval(() => {
-      void load()
-      if (inRunner) void load({ hub: true })
+      if (runnerRunning) void load()
+      if (hubRunning) void load({ hub: true })
     }, 1500)
     return () => clearInterval(timer)
-  }, [running, load, inRunner])
+  }, [runnerRunning, hubRunning, load])
 
   async function confirm() {
     if (!confirming) return
@@ -788,31 +890,23 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
   return (
     <>
       <Section section="updates">
-        {!current &&
-          (currentError ? (
-            <InfoRow label={currentLabel} value={<span className="text-destructive">无法检查更新</span>}>
-              <Detail label="错误信息">{currentError}</Detail>
-            </InfoRow>
-          ) : (
-            <div className="px-4 py-3 text-sm text-muted-foreground">加载中…</div>
-          ))}
-        {current && (
-          <UpdateRow
-            status={current}
-            label={currentLabel}
-            error={currentError}
-            loading={loading}
-            onCheck={() => void load({ force: true })}
-            onChannel={(channel) => void load({ force: true, channel })}
-            onUpgrade={(selection) => setConfirming({ which: 'current', selection })}
-          />
-        )}
-        {inRunner && hub && (
+        <UpdateRow
+          status={current}
+          label={currentLabel}
+          error={currentError}
+          loading={currentLoading}
+          onRetry={() => void load()}
+          onCheck={() => void load({ force: true })}
+          onChannel={(channel) => void load({ force: true, channel })}
+          onUpgrade={(selection) => setConfirming({ which: 'current', selection })}
+        />
+        {inRunner && (
           <UpdateRow
             status={hub}
             label="Hub"
             error={hubError}
-            loading={loading}
+            loading={hubLoading}
+            onRetry={() => void load({ hub: true })}
             onCheck={() => void load({ hub: true, force: true })}
             onChannel={(channel) => void load({ hub: true, force: true, channel })}
             onUpgrade={(selection) => setConfirming({ which: 'hub', selection })}
@@ -821,7 +915,11 @@ function SystemUpdateSection({ active, runnerName }: { active: boolean; runnerNa
       </Section>
 
       {confirming && (
-        <Sheet title="升级 AiveOS 灵舵" onClose={() => setConfirming(null)} dismissable={!starting}>
+        <Sheet
+          title={`升级 ${confirming.which === 'hub' ? 'Hub' : currentLabel}`}
+          onClose={() => setConfirming(null)}
+          dismissable={!starting}
+        >
           <div className="space-y-4 px-4 pt-2 pb-4">
             <p className="text-[13px] text-foreground/85">
               将安装{channelLabel(confirming.selection.channel)} {confirming.selection.commit.slice(0, 12)}。
@@ -856,18 +954,44 @@ function UpdateRow({
   label,
   error,
   loading,
+  onRetry,
   onCheck,
   onChannel,
   onUpgrade,
 }: {
-  status: UpdateStatus
+  status: UpdateStatus | null
   label: string
   error: string | null
   loading: boolean
+  onRetry: () => void
   onCheck: () => void
   onChannel: (channel: UpdateChannel) => void
   onUpgrade: (selection: UpdateSelection) => void
 }) {
+  const retry = error && (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="min-h-10 px-2 text-primary"
+      aria-label={`重试读取 ${label} 更新状态`}
+      onClick={onRetry}
+      disabled={loading}
+    >
+      {loading ? '重试中…' : '重试'}
+    </Button>
+  )
+  if (!status) {
+    return (
+      <InfoRow
+        label={label}
+        value={error ? <span className="text-destructive">无法读取更新状态</span> : '加载中…'}
+        action={retry}
+      >
+        {error ? <Detail label="错误信息">{error}</Detail> : <p>正在读取更新状态…</p>}
+      </InfoRow>
+    )
+  }
   const job = status.job
   const running = jobRunning(job)
   const failed = job?.status === 'failed' || job?.status === 'rolled_back'
@@ -880,13 +1004,13 @@ function UpdateRow({
   if (failed && job?.error) errors.add(errorLabel(job.error))
 
   let line: string
-  if (status.sharedInstall) line = '跟随 Hub 更新'
+  if (error) line = running ? '暂时无法读取升级进度' : '更新操作失败'
+  else if (status.sharedInstall) line = '跟随 Hub 更新'
   else if (!status.supported) line = UPDATE_REASONS[status.reason ?? ''] ?? '不支持一键升级'
   else if (running) line = phaseLabel(job?.phase)
   else if (failed) line = job?.status === 'rolled_back' ? '已回滚' : '升级失败'
   else if (status.feedError === 'update_not_configured') line = '未配置更新源'
   else if (status.feedError) line = '无法检查更新'
-  else if (error) line = '更新操作失败'
   else if (status.updateAvailable && latest) line = '可更新'
   else line = '已是最新'
 
@@ -900,39 +1024,40 @@ function UpdateRow({
           </span>
         }
         action={
-          status.supported &&
-          !status.sharedInstall &&
-          (running ? (
-            <LoaderCircle aria-label="升级中" className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          ) : status.updateAvailable && selection ? (
-            <Hint content={`升级到 ${latest}`}>
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                className="tap size-11 text-primary"
-                disabled={loading}
-                onClick={() => onUpgrade(selection)}
-                aria-label="升级"
-              >
-                <ArrowUpCircle className="size-4" />
-              </Button>
-            </Hint>
-          ) : status.feedError === 'update_not_configured' ? null : (
-            <Hint content="检查更新">
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                className="tap size-11"
-                disabled={loading}
-                onClick={onCheck}
-                aria-label="检查更新"
-              >
-                <RefreshCw className="size-4" />
-              </Button>
-            </Hint>
-          ))
+          retry ||
+          (status.supported &&
+            !status.sharedInstall &&
+            (running ? (
+              <LoaderCircle aria-label="升级中" className="size-4 shrink-0 animate-spin text-muted-foreground" />
+            ) : status.updateAvailable && selection ? (
+              <Hint content={`升级到 ${latest}`}>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  className="tap size-11 text-primary"
+                  disabled={loading}
+                  onClick={() => onUpgrade(selection)}
+                  aria-label="升级"
+                >
+                  <ArrowUpCircle className="size-4" />
+                </Button>
+              </Hint>
+            ) : status.feedError === 'update_not_configured' ? null : (
+              <Hint content="检查更新">
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  className="tap size-11"
+                  disabled={loading}
+                  onClick={onCheck}
+                  aria-label="检查更新"
+                >
+                  <RefreshCw className="size-4" />
+                </Button>
+              </Hint>
+            )))
         }
       >
         <Detail label="当前版本">{currentVersion}</Detail>
@@ -992,6 +1117,8 @@ function UpdateRow({
  * polls while `updating` is true instead of holding a request open.
  */
 function AgentsSection() {
+  const api = useRunnerApi()
+  const runnerId = useRunnerId()
   const [providers, setProviders] = useState<ProviderStatus[]>([])
   const [agents, setAgents] = useState<AgentRuntimeStatus[]>([])
   const [latest, setLatest] = useState<Record<string, string | null | undefined>>({})
@@ -1000,10 +1127,10 @@ function AgentsSection() {
   const [checking, setChecking] = useState<AgentRuntimeId | null>(null)
 
   const loadProviders = useCallback(() => {
-    void readProviderSnapshot(true)
+    void readProviderSnapshot(true, runnerId)
       .then((result) => setProviders(result.data))
       .catch(() => undefined)
-  }, [])
+  }, [runnerId])
 
   const load = useCallback(
     async (refreshingUpdate = false) => {
@@ -1012,14 +1139,14 @@ function AgentsSection() {
         setAgents(data)
         setError(null)
         if (refreshingUpdate && !data.some((agent) => agent.updating)) {
-          clearProviderSnapshot()
+          clearProviderSnapshot(runnerId)
           loadProviders()
         }
       } catch (err) {
         setError((err as Error).message)
       }
     },
-    [loadProviders],
+    [api, loadProviders, runnerId],
   )
 
   useEffect(() => {
@@ -1052,7 +1179,7 @@ function AgentsSection() {
     try {
       const { data } = await api.updateAgent(id)
       setAgents(data)
-      clearProviderSnapshot()
+      clearProviderSnapshot(runnerId)
       if (!data.some((agent) => agent.updating)) loadProviders()
       setLatest((prev) => {
         const next = { ...prev }

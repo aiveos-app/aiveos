@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileContent, FileEntry } from '@aiveos/protocol'
-import { api, ApiError } from './api'
+import { api, ApiError, getRunnerApi } from './api'
 import {
   clearFileSnapshots,
   getDirectorySnapshot,
   getFileSnapshot,
+  getRunnerFileSnapshots,
   invalidateDirectorySnapshot,
   readDirectorySnapshot,
   readFileSnapshot,
@@ -30,6 +31,26 @@ afterEach(() => {
 })
 
 describe('file snapshots', () => {
+  it('keeps identical file paths, in-flight reads and edits isolated by Runner', async () => {
+    const local = getRunnerFileSnapshots('local')
+    const remote = getRunnerFileSnapshots('remote')
+    const localRead = deferredRead()
+    vi.spyOn(getRunnerApi('local'), 'fileContent').mockReturnValue(localRead.promise)
+    vi.spyOn(getRunnerApi('remote'), 'fileContent').mockResolvedValue(saved)
+
+    const pending = local.readFileSnapshot(path)
+    expect(await remote.readFileSnapshot(path)).toBe(saved)
+    expect(local.getFileSnapshot(path)).toBeNull()
+    localRead.resolve(initial)
+    await pending
+    local.fileDrafts.set(path, { text: 'unsaved', base: initial })
+    local.savingFiles.add(path)
+    expect(local.getFileSnapshot(path)).toBe(initial)
+    expect(remote.getFileSnapshot(path)).toBe(saved)
+    expect(local.isFileSaving(path)).toBe(true)
+    expect(remote.hasFileEdits(path)).toBe(false)
+  })
+
   it('shares concurrent reads, reuses fresh content and preserves identity when revalidated', async () => {
     vi.useFakeTimers()
     const request = vi.spyOn(api, 'fileContent').mockResolvedValue({ ...initial })

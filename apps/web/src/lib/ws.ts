@@ -7,7 +7,8 @@ import type {
   SandboxMode,
   ServerMessage,
 } from '@aiveos/protocol'
-import { runnerPath } from './runner'
+import { runnerId, runnerPath } from './runner'
+import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
 
 export type ConnectionState = 'connecting' | 'open' | 'closed'
@@ -30,27 +31,23 @@ class AgentSocket {
   #state: ConnectionState = 'closed'
   #attempt = 0
   #timer?: number
-  #subscribed = new Set<string>()
+  #subscribed = new Map<string, number>()
   #eventListeners = new Set<EventListener>()
   #stateListeners = new Set<StateListener>()
   /** Resolvers for in-flight commands, keyed by our own correlation id. */
-  #pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+  #pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>()
   #seq = 0
   #started = false
+  #owners = 0
+
+  constructor(private readonly scope: string) {}
 
   get state(): ConnectionState {
     return this.#state
   }
 
   /**
-   * Whether `connect()` has ever been called.
-   *
-   * `state` alone cannot tell "not connected yet" from "the connection
-   * dropped": both are `closed`. Only the second one is worth putting on the
-   * user's screen, and a page mounts one frame before `App` calls `connect()`,
-   * so the banner needs the difference. It never goes back to false — a socket
-   * that has connected once and later drops is genuinely disconnected, which is
-   * the entire case the banner exists for.
+   * Separates an inactive client from an active client that has lost its connection.
    */
   get started(): boolean {
     return this.#started
@@ -67,6 +64,21 @@ class AgentSocket {
     return () => this.#stateListeners.delete(listener)
   }
 
+  acquire(): () => void {
+    this.#owners++
+    if (!this.#started) this.connect()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.#owners--
+      // React may reattach the same owner during this turn, including in Strict Mode.
+      queueMicrotask(() => {
+        if (this.#owners === 0) this.#disconnect()
+      })
+    }
+  }
+
   connect(): void {
     if (
       this.#socket &&
@@ -74,27 +86,17 @@ class AgentSocket {
     ) {
       return
     }
-    if (this.#timer) {
-      clearTimeout(this.#timer)
-      this.#timer = undefined
-    }
+    this.#clearRetryTimer()
+    if (this.#socket) this.#failPending('connection closed')
 
     this.#started = true
     this.#setState('connecting')
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws')}`)
+    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws', this.scope)}`)
     this.#socket = socket
 
-    socket.onopen = () => {
-      this.#attempt = 0
-      this.#setState('open')
-      // Replay subscriptions; they are not durable across sockets.
-      for (const threadId of this.#subscribed) {
-        this.#raw({ type: 'subscribe', threadId })
-      }
-    }
-
     socket.onmessage = (ev) => {
+      if (this.#socket !== socket) return
       let msg: ServerMessage
       try {
         msg = JSON.parse(ev.data)
@@ -102,25 +104,29 @@ class AgentSocket {
         return
       }
 
-      receiveApprovals(msg)
+      receiveApprovals(msg, this.scope)
       switch (msg.type) {
+        case 'hello':
+          if (this.#state === 'open') break
+          // The Hub can upgrade the browser socket before an offline runner is rejected.
+          // Only the runner's handshake confirms readiness and resets the backoff.
+          this.#attempt = 0
+          this.#setState('open')
+          for (const threadId of this.#subscribed.keys()) {
+            this.#raw({ type: 'subscribe', threadId })
+          }
+          break
         case 'event':
           for (const listener of this.#eventListeners) listener(msg.event)
           break
-        case 'ack': {
-          const waiter = msg.requestId ? this.#pending.get(msg.requestId) : undefined
-          if (waiter && msg.requestId) {
-            this.#pending.delete(msg.requestId)
-            waiter.resolve(msg.data)
-          }
-          break
-        }
+        case 'ack':
         case 'nack': {
-          const waiter = msg.requestId ? this.#pending.get(msg.requestId) : undefined
-          if (waiter && msg.requestId) {
-            this.#pending.delete(msg.requestId)
-            waiter.reject(new Error(msg.error))
-          }
+          const waiter = this.#pending.get(msg.requestId)
+          if (!waiter) break
+          clearTimeout(waiter.timer)
+          this.#pending.delete(msg.requestId)
+          if (msg.type === 'ack') waiter.resolve(msg.data)
+          else waiter.reject(new Error(msg.error))
           break
         }
         default:
@@ -129,6 +135,8 @@ class AgentSocket {
     }
 
     socket.onclose = () => {
+      if (this.#socket !== socket) return
+      this.#socket = undefined
       this.#setState('closed')
       this.#failPending('connection closed')
       this.#scheduleReconnect()
@@ -146,7 +154,7 @@ class AgentSocket {
   }
 
   #scheduleReconnect() {
-    if (this.#timer) return
+    if (!this.#started || this.#timer !== undefined) return
     const delay = Math.min(500 * 2 ** this.#attempt, MAX_BACKOFF)
     this.#attempt++
     this.#timer = window.setTimeout(() => {
@@ -155,24 +163,40 @@ class AgentSocket {
     }, delay)
   }
 
+  #clearRetryTimer() {
+    if (this.#timer === undefined) return
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+  }
+
+  #disconnect() {
+    this.#started = false
+    this.#attempt = 0
+    this.#clearRetryTimer()
+    const socket = this.#socket
+    this.#socket = undefined
+    socket?.close()
+    this.#failPending('connection closed')
+    this.#setState('closed')
+  }
+
   #failPending(reason: string) {
-    for (const [, waiter] of this.#pending) waiter.reject(new Error(reason))
+    for (const waiter of this.#pending.values()) {
+      clearTimeout(waiter.timer)
+      waiter.reject(new Error(reason))
+    }
     this.#pending.clear()
   }
 
   /** Reconnect immediately — used when the page becomes visible again. */
   wake(): void {
-    if (this.#state === 'open') return
+    if (!this.#started || this.#state === 'open') return
     this.#attempt = 0
-    if (this.#timer) {
-      clearTimeout(this.#timer)
-      this.#timer = undefined
-    }
     this.connect()
   }
 
   #raw(message: ClientMessage) {
-    if (this.#socket?.readyState === WebSocket.OPEN) {
+    if (this.#state === 'open' && this.#socket?.readyState === WebSocket.OPEN) {
       this.#socket.send(JSON.stringify(message))
     }
   }
@@ -181,30 +205,36 @@ class AgentSocket {
   #command(message: ClientMessage): Promise<unknown> {
     const clientRequestId = String(++this.#seq)
     return new Promise((resolve, reject) => {
-      if (this.#socket?.readyState !== WebSocket.OPEN) {
+      if (this.#state !== 'open' || this.#socket?.readyState !== WebSocket.OPEN) {
         reject(new Error('not connected'))
         return
       }
-      this.#pending.set(clientRequestId, { resolve, reject })
-      // `clientRequestId`, not `requestId` — spreading a message that already
-      // has a `requestId` of its own would overwrite it. See ClientRequest.
-      this.#socket.send(JSON.stringify({ ...message, clientRequestId }))
-      window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
         if (this.#pending.delete(clientRequestId)) {
           reject(new Error('request timed out — the server did not respond'))
         }
       }, 120_000)
+      this.#pending.set(clientRequestId, { resolve, reject, timer })
+      // `clientRequestId`, not `requestId` — spreading a message that already
+      // has a `requestId` of its own would overwrite it. See ClientRequest.
+      this.#socket.send(JSON.stringify({ ...message, clientRequestId }))
     })
   }
 
   subscribe(threadId: string): void {
-    this.#subscribed.add(threadId)
-    this.#raw({ type: 'subscribe', threadId })
+    const count = this.#subscribed.get(threadId) ?? 0
+    this.#subscribed.set(threadId, count + 1)
+    if (count === 0) this.#raw({ type: 'subscribe', threadId })
   }
 
   unsubscribe(threadId: string): void {
-    this.#subscribed.delete(threadId)
-    this.#raw({ type: 'unsubscribe', threadId })
+    const count = this.#subscribed.get(threadId) ?? 0
+    if (count === 1) {
+      this.#subscribed.delete(threadId)
+      this.#raw({ type: 'unsubscribe', threadId })
+    } else if (count > 1) {
+      this.#subscribed.set(threadId, count - 1)
+    }
   }
 
   startTurn(
@@ -229,13 +259,36 @@ class AgentSocket {
   }
 }
 
-export const socket = new AgentSocket()
+const sockets = new Map<string, AgentSocket>()
+
+export function getRunnerSocket(scope: string) {
+  let socket = sockets.get(scope)
+  if (!socket) {
+    socket = new AgentSocket(scope)
+    sockets.set(scope, socket)
+  }
+  return socket
+}
+
+export function useRunnerSocket() {
+  return getRunnerSocket(useRunnerId())
+}
+
+export function acquireRunnerSocket(scope: string) {
+  return getRunnerSocket(scope).acquire()
+}
+
+export const socket = getRunnerSocket(runnerId)
+
+function wakeRunnerSockets() {
+  for (const socket of sockets.values()) socket.wake()
+}
 
 // A phone that was backgrounded comes back with a dead socket. Reconnect as
 // soon as the page is visible again rather than waiting out the backoff.
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') socket.wake()
+    if (document.visibilityState === 'visible') wakeRunnerSockets()
   })
-  window.addEventListener('online', () => socket.wake())
+  window.addEventListener('online', wakeRunnerSockets)
 }

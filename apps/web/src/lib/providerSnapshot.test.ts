@@ -1,11 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { api } from './api'
-import { clearProviderSnapshot, getProviderSnapshot, readProviderSnapshot } from './providerSnapshot'
+import { api, getRunnerApi } from './api'
+import {
+  clearProviderSnapshot,
+  clearProviderSnapshots,
+  getProviderSnapshot,
+  readProviderSnapshot,
+} from './providerSnapshot'
 
 const result = { data: [], default: null }
 
 afterEach(() => {
-  clearProviderSnapshot()
+  clearProviderSnapshots()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -33,4 +38,16 @@ it('discards pending responses when provider configuration or authentication cha
   clearProviderSnapshot()
   await pending
   expect(getProviderSnapshot()).toBeUndefined()
+})
+
+it('isolates concurrent provider metadata and refreshes by runner', async () => {
+  const windows = vi.spyOn(getRunnerApi('windows'), 'providers').mockResolvedValue({ data: [], default: 'codex' })
+  const linux = vi.spyOn(getRunnerApi('linux'), 'providers').mockResolvedValue({ data: [], default: 'claude' })
+  await Promise.all([readProviderSnapshot(false, 'windows'), readProviderSnapshot(false, 'linux')])
+  expect(getProviderSnapshot('windows')?.default).toBe('codex')
+  expect(getProviderSnapshot('linux')?.default).toBe('claude')
+  clearProviderSnapshot('windows')
+  await Promise.all([readProviderSnapshot(false, 'windows'), readProviderSnapshot(false, 'linux')])
+  expect(windows).toHaveBeenCalledTimes(2)
+  expect(linux).toHaveBeenCalledTimes(1)
 })

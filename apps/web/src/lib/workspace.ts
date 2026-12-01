@@ -1,10 +1,8 @@
-import { create } from 'zustand'
+import { createStore, useStore } from 'zustand'
 import type { Project } from '@aiveos/protocol'
-import { api } from './api'
+import { getRunnerApi } from './api'
 import { runnerStorageKey } from './runner'
-
-const STORAGE_KEY = runnerStorageKey('aiveos.defaultCwd')
-const LAST_SESSION_STORAGE_KEY = runnerStorageKey('aiveos.lastSessionCwd')
+import { useRunnerId } from './runnerScope'
 
 function comparablePath(value: string): string {
   const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -43,33 +41,17 @@ export function chooseDefaultCwd(projects: Project[], preferred: string): string
   return preferred && workspaceRootFor(projects, preferred) ? preferred : (projects[0]?.path ?? '')
 }
 
-function readStoredCwd(): string {
+function readStoredDirectory(key: string): string {
   try {
-    return globalThis.localStorage?.getItem(STORAGE_KEY) ?? ''
+    return globalThis.localStorage?.getItem(key) ?? ''
   } catch {
     return ''
   }
 }
 
-function readStoredLastSessionCwd(): string {
+function persistDirectory(key: string, cwd: string): void {
   try {
-    return globalThis.localStorage?.getItem(LAST_SESSION_STORAGE_KEY) ?? ''
-  } catch {
-    return ''
-  }
-}
-
-function persistCwd(cwd: string): void {
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, cwd)
-  } catch {
-    // Private browsing and locked-down WebViews may reject storage writes.
-  }
-}
-
-function persistLastSessionCwd(cwd: string): void {
-  try {
-    globalThis.localStorage?.setItem(LAST_SESSION_STORAGE_KEY, cwd)
+    globalThis.localStorage?.setItem(key, cwd)
   } catch {
     // Private browsing and locked-down WebViews may reject storage writes.
   }
@@ -87,50 +69,71 @@ interface WorkspaceState {
   setLastSessionCwd: (cwd: string) => void
 }
 
-let pendingLoad: Promise<void> | null = null
+function createWorkspaceStore(scope: string) {
+  const defaultCwdKey = runnerStorageKey('aiveos.defaultCwd', scope)
+  const lastSessionCwdKey = runnerStorageKey('aiveos.lastSessionCwd', scope)
+  let pendingLoad: Promise<void> | null = null
 
-export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
-  projects: [],
-  defaultCwd: readStoredCwd(),
-  lastSessionCwd: readStoredLastSessionCwd(),
-  loading: false,
-  loaded: false,
-  error: null,
+  return createStore<WorkspaceState>((set, get) => ({
+    projects: [],
+    defaultCwd: readStoredDirectory(defaultCwdKey),
+    lastSessionCwd: readStoredDirectory(lastSessionCwdKey),
+    loading: false,
+    loaded: false,
+    error: null,
 
-  async load() {
-    if (get().loaded) return
-    if (pendingLoad) return pendingLoad
+    async load() {
+      if (get().loaded) return
+      if (pendingLoad) return pendingLoad
 
-    set({ loading: true, error: null })
-    pendingLoad = api
-      .projects()
-      .then(({ data }) => {
-        const defaultCwd = chooseDefaultCwd(data, get().defaultCwd || readStoredCwd())
-        const lastSessionCwd = chooseDefaultCwd(data, get().lastSessionCwd || readStoredLastSessionCwd() || defaultCwd)
-        persistCwd(defaultCwd)
-        persistLastSessionCwd(lastSessionCwd)
-        set({ projects: data, defaultCwd, lastSessionCwd, loaded: true })
-      })
-      .catch((err) => {
-        set({ error: (err as Error).message })
-      })
-      .finally(() => {
-        set({ loading: false })
-        pendingLoad = null
-      })
+      pendingLoad = getRunnerApi(scope)
+        .projects()
+        .then(({ data }) => {
+          const defaultCwd = chooseDefaultCwd(data, get().defaultCwd || readStoredDirectory(defaultCwdKey))
+          const lastSessionCwd = chooseDefaultCwd(
+            data,
+            get().lastSessionCwd || readStoredDirectory(lastSessionCwdKey) || defaultCwd,
+          )
+          persistDirectory(defaultCwdKey, defaultCwd)
+          persistDirectory(lastSessionCwdKey, lastSessionCwd)
+          set({ projects: data, defaultCwd, lastSessionCwd, loaded: true })
+        })
+        .catch((err) => {
+          set({ error: (err as Error).message })
+        })
+        .finally(() => {
+          pendingLoad = null
+          set({ loading: false })
+        })
+      set({ loading: true, error: null })
+      return pendingLoad
+    },
 
-    return pendingLoad
-  },
+    setDefaultCwd(cwd) {
+      const next = chooseDefaultCwd(get().projects, cwd)
+      persistDirectory(defaultCwdKey, next)
+      set({ defaultCwd: next })
+    },
 
-  setDefaultCwd(cwd) {
-    const next = chooseDefaultCwd(get().projects, cwd)
-    persistCwd(next)
-    set({ defaultCwd: next })
-  },
+    setLastSessionCwd(cwd) {
+      const next = chooseDefaultCwd(get().projects, cwd)
+      persistDirectory(lastSessionCwdKey, next)
+      set({ lastSessionCwd: next })
+    },
+  }))
+}
 
-  setLastSessionCwd(cwd) {
-    const next = chooseDefaultCwd(get().projects, cwd)
-    persistLastSessionCwd(next)
-    set({ lastSessionCwd: next })
-  },
-}))
+const stores = new Map<string, ReturnType<typeof createWorkspaceStore>>()
+
+export function getRunnerWorkspaceStore(scope: string) {
+  let store = stores.get(scope)
+  if (!store) {
+    store = createWorkspaceStore(scope)
+    stores.set(scope, store)
+  }
+  return store
+}
+
+export function useWorkspaceStore<T>(selector: (state: WorkspaceState) => T) {
+  return useStore(getRunnerWorkspaceStore(useRunnerId()), selector)
+}

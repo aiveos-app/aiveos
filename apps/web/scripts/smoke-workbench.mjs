@@ -1,0 +1,686 @@
+/** Browser smoke test for the Hub workbench with two independent mock runners.
+ * Run from the repo root: node apps/web/scripts/smoke-workbench.mjs
+ */
+import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
+import { createServer } from 'vite'
+
+const threadId = '00000000-0000-4000-8000-000000000001'
+const newThreadId = '00000000-0000-4000-8000-000000000002'
+const requestId = 'approval-shared'
+const cwd = '/repos/same-path'
+const filePath = `${cwd}/same.txt`
+const imagePath = `${cwd}/same.png`
+const imageBytes = readFileSync(new URL('../public/icon-192.png', import.meta.url))
+const now = Date.now()
+const runners = [
+  { id: 'local', name: '本机', online: true, lastSeen: null },
+  { id: 'build', name: '构建机', online: true, lastSeen: null, managed: true },
+]
+const turns = new Map(runners.map(({ id }) => [id, []]))
+const sockets = new Map()
+const sent = []
+const terminalEvents = new EventEmitter()
+const terminalInputs = []
+const fileSaves = []
+const fileContents = new Map(runners.map(({ id, name }) => [id, `${name} 文件内容`]))
+const faults = []
+const searches = []
+const creations = new Map()
+
+function summary(runner) {
+  return {
+    id: threadId,
+    provider: 'codex',
+    title: `会话 · ${runner.name}`,
+    preview: '',
+    cwd,
+    model: 'codex-mock',
+    status: 'idle',
+    createdAt: now,
+    updatedAt: now,
+    needsAttention: false,
+  }
+}
+
+function item(id, role, text) {
+  return { kind: 'message', id, role, text, status: 'completed' }
+}
+
+function sendEvent(route, event) {
+  route.send(JSON.stringify({ type: 'event', event }))
+}
+
+async function routeHttp(route, mode = 'multi', settings) {
+  const { pathname, searchParams } = new URL(route.request().url())
+  if (settings) settings.requests.push(`${route.request().method()} ${pathname}`)
+  if (pathname === '/api/hub') {
+    return mode === 'standalone'
+      ? route.fulfill({ status: 404, json: { error: 'not_found' } })
+      : route.fulfill({ json: { mode: 'hub' } })
+  }
+  if (pathname === '/api/auth/mode') return route.fulfill({ json: { authDisabled: mode === 'multi' } })
+  if (pathname === '/api/auth/me') return route.fulfill({ json: { authenticated: true } })
+  if (pathname === '/api/auth/logout-all' && settings) return route.fulfill({ json: { ok: true } })
+  if (pathname === '/api/runners') {
+    const data = mode === 'single' || settings?.removedBuild ? runners.slice(0, 1) : runners
+    return route.fulfill({ json: { default: 'local', data } })
+  }
+  if (pathname === '/api/runners/build' && settings && route.request().method() === 'DELETE') {
+    settings.removedBuild = true
+    return route.fulfill({ json: { ok: true } })
+  }
+  if (pathname === '/api/system/update') {
+    return route.fulfill({ json: { scope: mode === 'standalone' ? 'standalone' : 'hub', supported: false } })
+  }
+
+  const [, id, endpoint] =
+    mode === 'standalone' ? ['', 'local', pathname] : (/^\/r\/([^/]+)(\/api\/.*)$/.exec(pathname) ?? [])
+  const runner = runners.find((entry) => entry.id === id)
+  if (!runner) {
+    faults.push(`Unexpected HTTP ${route.request().method()} ${pathname}`)
+    return route.fulfill({ status: 404, json: { error: 'not_found' } })
+  }
+  if (!runner.online) return route.fulfill({ status: 503, json: { error: 'runner_offline' } })
+  if (endpoint === '/api/system/update') return route.fulfill({ json: { scope: 'runner', supported: false } })
+  if (endpoint === '/api/agents') return route.fulfill({ json: { data: [] } })
+  if (endpoint === '/api/health' && settings) {
+    const status = id === 'build' ? settings.buildHealth : 200
+    if (status !== 200) {
+      return route.fulfill({ status, json: { error: status === 503 ? 'runner_offline' : 'fixture_health_failed' } })
+    }
+    return route.fulfill({
+      json: {
+        ok: true,
+        uptime: 60,
+        build: { version: `fixture-${id}`, commit: null, dirty: false, builtAt: null },
+        buildOnDisk: null,
+        providers: [],
+        roots: [cwd],
+        terminal: { enabled: true },
+      },
+    })
+  }
+  if (endpoint === '/api/projects')
+    return route.fulfill({ json: { data: [{ id: 'same-id', name: '项目', path: cwd, isGitRepo: true }] } })
+  if (endpoint === '/api/sessions') {
+    if (route.request().method() === 'POST') {
+      const options = route.request().postDataJSON()
+      const session = { ...summary(runner), id: newThreadId, title: `新会话 · ${runner.name}` }
+      creations.set(id, { options, session })
+      return route.fulfill({ status: 201, json: session })
+    }
+    const search = searchParams.get('search') ?? ''
+    if (search) searches.push({ runner: id, search })
+    const sessions = [summary(runner)]
+    const created = creations.get(id)
+    if (created) sessions.push(created.session)
+    return route.fulfill({ json: { data: sessions.filter(({ title }) => title.includes(search)) } })
+  }
+  if (endpoint === `/api/sessions/${threadId}/open`) return route.fulfill({ json: summary(runner) })
+  if (endpoint === `/api/sessions/${threadId}`)
+    return route.fulfill({ json: { session: summary(runner), turns: turns.get(id) } })
+  const created = creations.get(id)
+  if (created && endpoint === `/api/sessions/${newThreadId}/open`) return route.fulfill({ json: created.session })
+  if (created && endpoint === `/api/sessions/${newThreadId}`)
+    return route.fulfill({ json: { session: created.session, turns: [] } })
+  if (endpoint === '/api/providers/codex/models')
+    return route.fulfill({ json: { data: [{ id: 'codex-mock', displayName: 'Codex mock', efforts: [] }] } })
+  if (endpoint === '/api/providers')
+    return route.fulfill({ json: { default: 'codex', data: [{ id: 'codex', name: 'Codex', available: true }] } })
+  if (endpoint === '/api/files') {
+    assert.equal(searchParams.get('path'), cwd)
+    return route.fulfill({
+      json: {
+        data: [
+          { name: 'same.txt', path: filePath, type: 'file' },
+          { name: 'same.png', path: imagePath, type: 'file' },
+        ],
+      },
+    })
+  }
+  if (endpoint === '/api/files/image') {
+    assert.equal(searchParams.get('path'), imagePath)
+    return route.fulfill({ contentType: 'image/png', body: imageBytes })
+  }
+  if (endpoint === '/api/files/diff') {
+    assert.equal(searchParams.get('path'), filePath)
+    const diff = [
+      'diff --git a/same.txt b/same.txt',
+      '--- a/same.txt',
+      '+++ b/same.txt',
+      '@@ -1 +1 @@',
+      '-原文件内容',
+      `+${runner.name} 的文件改动`,
+    ].join('\n')
+    return route.fulfill({ json: { diff } })
+  }
+  if (endpoint === '/api/files/content') {
+    if (route.request().method() === 'PUT') {
+      const { path, text } = route.request().postDataJSON()
+      assert.equal(path, filePath)
+      fileSaves.push({ runner: id, text })
+      fileContents.set(id, text)
+    } else {
+      assert.equal(searchParams.get('path'), filePath)
+    }
+    const text = fileContents.get(id)
+    return route.fulfill({ json: { path: filePath, text, truncated: false, bytes: Buffer.byteLength(text), rev: id } })
+  }
+  if (endpoint === '/api/features')
+    return route.fulfill({ json: { terminal: true, terminalReason: null, terminalShells: ['bash'] } })
+
+  faults.push(`Unexpected HTTP ${route.request().method()} ${pathname}`)
+  return route.fulfill({ status: 404, json: { error: 'not_found' } })
+}
+
+function routeSocket(route) {
+  const { pathname, searchParams } = new URL(route.url())
+  const parts = pathname.split('/')
+  const runner = runners.find(({ id }) => id === (parts[2] || 'local'))
+  if (!runner) throw new Error(`Unexpected socket: ${route.url()}`)
+  if (!runner.online) {
+    route.close({ code: 1013, reason: 'runner unavailable' })
+    return
+  }
+  if (parts[4] === 'terminal') {
+    const launchCwd = searchParams.get('cwd')
+    const attachment = searchParams.get('id')
+    const connection = { runner: runner.id, cwd: launchCwd, attachment }
+    terminalEvents.emit('connection', connection)
+    route.onMessage((raw) => {
+      const frame = JSON.parse(raw)
+      if (frame.type !== 'input') return
+      const input = { runner: runner.id, data: frame.data }
+      terminalInputs.push(input)
+      terminalEvents.emit('input', input)
+    })
+    route.send(
+      JSON.stringify({
+        type: 'ready',
+        id: `terminal-${runner.id}`,
+        shell: 'bash',
+        cwd: launchCwd,
+        attached: Boolean(attachment),
+      }),
+    )
+    route.send(JSON.stringify({ type: 'snapshot', data: '' }))
+    return
+  }
+  sockets.set(runner.id, route)
+  route.send(JSON.stringify({ type: 'hello', subscribed: [], pendingApprovalIds: [] }))
+
+  route.onMessage((raw) => {
+    const message = JSON.parse(raw)
+    if (message.type === 'subscribe' || message.type === 'unsubscribe') return
+    sent.push({ runner: runner.id, message })
+    route.send(JSON.stringify({ type: 'ack', requestId: message.clientRequestId, ok: true }))
+    if (message.type === 'answerApproval') {
+      sendEvent(route, { kind: 'approval.resolved', threadId, requestId: message.requestId })
+      return
+    }
+    assert.equal(message.type, 'startTurn')
+    const list = turns.get(runner.id)
+    const turnId = `turn-${list.length}`
+    const prompt = message.input.find(({ type }) => type === 'text').text
+    const items = [
+      item(`${turnId}-user`, 'user', prompt),
+      item(`${turnId}-reply`, 'assistant', `${runner.name} 回复 ${prompt}`),
+    ]
+    list.push({ id: turnId, items, status: 'completed' })
+    sendEvent(route, { kind: 'turn.started', threadId, turnId })
+    for (const value of items) sendEvent(route, { kind: 'item.completed', threadId, turnId, item: value })
+    sendEvent(route, { kind: 'turn.completed', threadId, turnId, status: 'completed' })
+  })
+}
+
+async function submit(pane, text, response) {
+  await pane.locator('textarea').fill(text)
+  await pane.getByRole('button', { name: '发送', exact: true }).click()
+  await pane.getByText(response, { exact: true }).waitFor()
+  assert.equal(await pane.locator('textarea').inputValue(), '')
+}
+
+async function selectLayout(page, name) {
+  await page.getByRole('button', { name: '分屏布局', exact: true }).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
+
+async function expectTerminalConnection(action, expected) {
+  const [[connection]] = await Promise.all([
+    once(terminalEvents, 'connection', { signal: AbortSignal.timeout(8000) }),
+    action(),
+  ])
+  assert.deepEqual(connection, expected)
+}
+
+async function openFile(page, sidebar, runner, name, split = false) {
+  await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: '文件', exact: true }).click()
+  const row = sidebar.getByRole('treeitem', { name, exact: true })
+  if (split) await row.getByRole('button', { name: `分屏打开 ${name}`, exact: true }).click()
+  else await row.click()
+  return page.getByRole('region', { name: `${name} · ${runner}`, exact: true })
+}
+
+async function checkLegacyBoot(browser, origin, mode, base) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 820 }, serviceWorkers: 'block' })
+  try {
+    const requests = new Set()
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      requests.add(new URL(route.request().url()).pathname)
+      return routeHttp(route, mode)
+    })
+    await context.routeWebSocket(/\/(?:r\/[^/]+\/)?ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(12_000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}/`)
+    await page.waitForURL(`${origin}${base}/`)
+    await page.getByText('会话 · 本机', { exact: true }).waitFor()
+    assert.ok(requests.has('/api/auth/me'))
+    assert.ok(requests.has(`${base}/api/projects`))
+    assert.ok(requests.has(`${base}/api/sessions`))
+  } finally {
+    await context.close()
+  }
+}
+
+async function checkSettings(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
+  const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route, 'multi', fixture))
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(12_000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}/workbench?runner=local&thread=${threadId}`)
+    const localPane = page.getByRole('region', { name: '会话 · 本机 · 本机', exact: true })
+    await localPane.locator('textarea').fill('设置前草稿')
+
+    const openSettings = page
+      .getByRole('navigation', { name: '工作区导航' })
+      .getByRole('button', { name: '设置', exact: true })
+    const settingsCategory = (name) =>
+      page.getByRole('tablist', { name: '设置分类' }).getByRole('tab', { name, exact: true })
+    const target = page.getByRole('combobox', { name: '设置执行机' })
+    const system = settingsCategory('系统')
+    const retry = page.getByRole('button', { name: '重试读取系统信息' })
+    async function switchTarget(name) {
+      await target.click()
+      await page.getByRole('option', { name: new RegExp(`^${name}`) }).click()
+    }
+    async function expectVersion(name) {
+      await page.getByRole('button', { name: '版本信息详情' }).click()
+      const details = page.getByRole('dialog', { name: '版本信息' })
+      await details.getByText(`fixture-${name}`, { exact: true }).first().waitFor()
+      await page.keyboard.press('Escape')
+      await details.waitFor({ state: 'hidden' })
+    }
+
+    await openSettings.click()
+    await system.click()
+    await expectVersion('local')
+    await page.waitForURL(`${origin}/settings?runner=local`)
+    await switchTarget('构建机')
+    await page.waitForURL(`${origin}/settings?runner=build`)
+    assert.equal(await system.getAttribute('aria-selected'), 'true')
+    await page.getByText('无法读取版本信息', { exact: true }).waitFor()
+    async function retryBuildHealth(status) {
+      fixture.buildHealth = status
+      await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === '/r/build/api/health' && response.status() === status,
+        ),
+        retry.click(),
+      ])
+    }
+    await retryBuildHealth(503)
+    await page.getByText('当前执行机离线', { exact: true }).waitFor()
+    await retryBuildHealth(200)
+    await expectVersion('build')
+    const buildHealthRequests = fixture.requests.filter((request) => request === 'GET /r/build/api/health').length
+
+    await settingsCategory('更新').click()
+    await page.getByRole('tabpanel', { name: '更新' }).getByRole('button', { name: 'Hub详情' }).waitFor()
+    assert.ok(fixture.requests.includes('GET /r/build/api/system/update'))
+    assert.ok(fixture.requests.includes('GET /api/system/update'))
+
+    const management = settingsCategory('远程执行机')
+    await management.click()
+    await page.getByRole('button', { name: '构建机 的操作', exact: true }).click()
+    await page.getByRole('button', { name: '删除执行机', exact: true }).click()
+    await page.getByRole('button', { name: '确认删除', exact: true }).click()
+    await page.getByRole('button', { name: '构建机 的操作', exact: true }).waitFor({ state: 'hidden' })
+    assert.equal(await management.getAttribute('aria-selected'), 'true')
+    await page.waitForURL(`${origin}/settings?runner=local`)
+    assert.ok(fixture.requests.includes('DELETE /api/runners/build'))
+    await system.click()
+    await expectVersion('local')
+    assert.equal(
+      fixture.requests.filter((request) => request === 'GET /r/build/api/health').length,
+      buildHealthRequests,
+    )
+
+    await page.getByRole('button', { name: '关闭 设置', exact: true }).click()
+    await localPane.locator('textarea').waitFor()
+    assert.equal(await localPane.locator('textarea').inputValue(), '设置前草稿')
+    await openSettings.click()
+    await settingsCategory('安全').click()
+    await page.getByRole('button', { name: '登出所有设备', exact: true }).click()
+    await page.getByRole('button', { name: '确认登出所有设备', exact: true }).click()
+    await page.locator('#login-pin').waitFor()
+    assert.ok(fixture.requests.includes('POST /api/auth/logout-all'))
+  } finally {
+    await context.close()
+  }
+}
+
+const vite = await createServer({
+  root: fileURLToPath(new URL('../', import.meta.url)),
+  server: { host: '127.0.0.1', port: 0, open: false, watch: null, hmr: false },
+})
+
+let browser
+try {
+  await vite.listen()
+  const { port } = vite.httpServer.address()
+  const origin = `http://127.0.0.1:${port}`
+  const executablePath = [
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  ].find(existsSync)
+  browser = await chromium.launch({ executablePath, headless: true })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
+  await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route))
+  await context.routeWebSocket(/\/r\/[^/]+\/ws(?:\/terminal(?:\?.*)?)?$/, routeSocket)
+  const page = await context.newPage()
+  page.setDefaultTimeout(12_000)
+  page.on('pageerror', (error) => faults.push(error.message))
+  await page.goto(`${origin}/`)
+  await page.waitForURL('**/workbench')
+  const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+  const search = sidebar.getByRole('searchbox', { name: '搜索会话标题' })
+  const localProjects = sidebar.getByRole('button', { name: '本机 的项目', exact: true })
+  const buildProjects = sidebar.getByRole('button', { name: '构建机 的项目', exact: true })
+  await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor()
+  await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor()
+  await buildProjects.click()
+  assert.equal(await buildProjects.getAttribute('aria-expanded'), 'false')
+  await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor({ state: 'hidden' })
+  assert.ok(await sidebar.getByTitle('会话 · 本机', { exact: true }).isVisible())
+  await search.fill('构建机')
+  await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor({ state: 'hidden' })
+  await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor()
+  assert.deepEqual(
+    searches.sort((first, second) => first.runner.localeCompare(second.runner)),
+    [
+      { runner: 'build', search: '构建机' },
+      { runner: 'local', search: '构建机' },
+    ],
+  )
+  await search.clear()
+  await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor()
+  await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor({ state: 'hidden' })
+  await buildProjects.press('Enter')
+  await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor()
+
+  await page.keyboard.press('ControlOrMeta+k')
+  const palette = page.getByRole('dialog', { name: '命令面板' })
+  const paletteSearch = palette.getByRole('combobox', { name: '搜索会话或命令' })
+  await paletteSearch.fill('会话 · 本机')
+  await palette.getByRole('option', { name: /^会话 · 本机 本机$/ }).waitFor()
+  await paletteSearch.press('Enter')
+  await palette.waitFor({ state: 'hidden' })
+  await sidebar.getByRole('button', { name: '分屏打开 会话 · 构建机', exact: true }).click()
+  const local = page.getByRole('region', { name: '会话 · 本机 · 本机', exact: true })
+  const build = page.getByRole('region', { name: '会话 · 构建机 · 构建机', exact: true })
+  await local.locator('textarea').waitFor()
+  await build.locator('textarea').waitFor()
+  await local.getByRole('tab', { selected: true }).getByText('本机', { exact: true }).waitFor()
+  await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).waitFor()
+  const localBox = await local.boundingBox()
+  const buildBox = await build.boundingBox()
+  assert.ok(
+    Math.abs(localBox.y - buildBox.y) <= 2 && buildBox.x >= localBox.x + localBox.width - 2,
+    'side-by-side panes',
+  )
+  await selectLayout(page, '上下分屏')
+  const top = await local.boundingBox()
+  const bottom = await build.boundingBox()
+  assert.ok(Math.abs(top.x - bottom.x) <= 2 && bottom.y >= top.y + top.height - 2, 'stacked panes')
+  await selectLayout(page, '四分屏')
+  assert.equal(await page.getByRole('region', { name: /^空白分屏 / }).count(), 2)
+  await selectLayout(page, '左右分屏')
+
+  await submit(local, '本机输入', '本机 回复 本机输入')
+  await submit(build, '构建机输入', '构建机 回复 构建机输入')
+  assert.deepEqual(
+    sent
+      .filter(({ message }) => message.type === 'startTurn')
+      .map(({ runner, message }) => [runner, message.threadId, message.input.at(-1).text]),
+    [
+      ['local', threadId, '本机输入'],
+      ['build', threadId, '构建机输入'],
+    ],
+  )
+  assert.equal(await local.getByText('构建机 回复 构建机输入').count(), 0)
+  assert.equal(await build.getByText('本机 回复 本机输入').count(), 0)
+
+  for (const runner of runners) {
+    const approval = {
+      threadId,
+      turnId: 'approval-turn',
+      requestId,
+      itemId: 'tool',
+      type: 'command',
+      title: `${runner.name} 审批`,
+      availableDecisions: ['accept'],
+    }
+    sendEvent(sockets.get(runner.id), { kind: 'approval.requested', approval })
+  }
+  await local.getByText('本机 审批').waitFor()
+  await build.getByText('构建机 审批').waitFor()
+  await local.getByRole('button', { name: /允许/ }).click()
+  await local.getByText('本机 审批').waitFor({ state: 'hidden' })
+  assert.ok(await build.getByText('构建机 审批').isVisible())
+  await build.getByRole('button', { name: /允许/ }).click()
+  await build.getByText('构建机 审批').waitFor({ state: 'hidden' })
+  assert.deepEqual(
+    sent
+      .filter(({ message }) => message.type === 'answerApproval')
+      .map(({ runner, message }) => [runner, message.requestId]),
+    [
+      ['local', requestId],
+      ['build', requestId],
+    ],
+  )
+
+  await local.locator('textarea').fill('本机草稿')
+  await build.locator('textarea').fill('构建机草稿')
+  await selectLayout(page, '单屏')
+  await local.waitFor({ state: 'hidden' })
+  assert.equal(await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).count(), 0)
+  assert.equal(await build.locator('textarea').inputValue(), '构建机草稿')
+  await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
+  await local.locator('textarea').waitFor()
+  assert.equal(await local.locator('textarea').inputValue(), '本机草稿')
+  await selectLayout(page, '左右分屏')
+  await build.locator('textarea').waitFor()
+  assert.equal(await build.locator('textarea').inputValue(), '构建机草稿')
+
+  runners[1].online = false
+  sockets.get('build').close({ code: 1013, reason: 'runner unavailable' })
+  await build.getByText(/连接已断开|正在连接服务器/).waitFor()
+  await build.getByRole('button', { name: '发送', exact: true }).click()
+  await build.getByText(/草稿已保留/).waitFor()
+  assert.equal(await build.locator('textarea').inputValue(), '构建机草稿')
+  await submit(local, '离线期间本机仍工作', '本机 回复 离线期间本机仍工作')
+  await localProjects.click()
+  assert.ok(await local.locator('textarea').isVisible())
+  await page.reload()
+  await local.locator('textarea').waitFor()
+  assert.equal(await localProjects.getAttribute('aria-expanded'), 'false')
+  await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor({ state: 'hidden' })
+  await localProjects.click()
+  await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor()
+  await build.getByText('Runner 已离线', { exact: true }).waitFor()
+  assert.equal(await page.locator('section.workbench-pane[data-pane]:visible').count(), 2)
+
+  runners[1].online = true
+  await build.locator('textarea').waitFor({ timeout: 20_000 })
+  await submit(build, '恢复后的构建机输入', '构建机 回复 恢复后的构建机输入')
+
+  await local.locator('textarea').click()
+  const localFile = await openFile(page, sidebar, '本机', 'same.txt')
+  await localFile.getByText('本机 文件内容').waitFor()
+  await build.locator('textarea').click()
+  const buildFile = await openFile(page, sidebar, '构建机', 'same.txt', true)
+  await buildFile.getByText('构建机 文件内容').waitFor()
+  await localFile.getByRole('button', { name: '编辑文件' }).click()
+  await localFile.getByRole('textbox', { name: '文件内容' }).fill('本机已编辑')
+  await localFile.getByRole('button', { name: '保存文件' }).click()
+  await localFile.getByText('本机已编辑').waitFor()
+  assert.deepEqual(fileSaves, [{ runner: 'local', text: '本机已编辑' }])
+  assert.ok(await buildFile.getByText('构建机 文件内容').isVisible())
+
+  await buildFile.getByText('构建机 文件内容').click()
+  const terminalToggle = page.getByRole('button', { name: '终端抽屉', exact: true })
+  const terminal = page.getByRole('region', { name: '终端面板' })
+  const terminalScope = terminal.getByRole('button', { name: '终端工作区' })
+  const followPane = terminal.getByRole('button', { name: '跟随分屏' })
+  const xtermInput = terminal.locator('.xterm:visible .xterm-helper-textarea')
+  async function expectTerminalInput(key, runner) {
+    await xtermInput.focus()
+    const [[input]] = await Promise.all([
+      once(terminalEvents, 'input', { signal: AbortSignal.timeout(8000) }),
+      page.keyboard.press(key),
+    ])
+    assert.deepEqual(input, { runner, data: key })
+  }
+  await expectTerminalConnection(() => terminalToggle.click(), { runner: 'build', cwd, attachment: null })
+  await page.waitForFunction(() => Object.values(sessionStorage).includes('terminal-build'))
+  assert.equal(await followPane.getAttribute('aria-pressed'), 'true')
+  await expectTerminalInput('b', 'build')
+  await expectTerminalConnection(() => localFile.getByText('本机已编辑').click(), {
+    runner: 'local',
+    cwd,
+    attachment: null,
+  })
+  await page.waitForFunction(() => Object.values(sessionStorage).includes('terminal-local'))
+  await buildFile.getByText('构建机 文件内容').click()
+  await expectTerminalInput('r', 'build')
+  await localFile.getByText('本机已编辑').click()
+  await expectTerminalInput('l', 'local')
+  assert.equal(await terminalScope.getAttribute('title'), `本机 · ${cwd}`)
+
+  await followPane.click()
+  await buildFile.getByText('构建机 文件内容').click()
+  const switchTerminal = terminal.getByRole('button', { name: '切换到当前会话的终端', exact: true })
+  const usePinnedTerminal = terminal.getByRole('button', { name: '继续使用固定终端', exact: true })
+  await usePinnedTerminal.waitFor()
+  const beforeMismatch = terminalInputs.length
+  // Try the real key path while the drawer has explicitly blocked input.
+  await xtermInput.evaluate((textarea) => textarea.focus())
+  await page.keyboard.press('x')
+  await usePinnedTerminal.click()
+  await expectTerminalInput('p', 'local')
+  assert.equal(terminalInputs.length, beforeMismatch + 1)
+
+  await localFile.getByText('本机已编辑').click()
+  await buildFile.getByText('构建机 文件内容').click()
+  await switchTerminal.click()
+  await expectTerminalInput('s', 'build')
+  assert.equal(await terminalScope.getAttribute('title'), `构建机 · ${cwd}`)
+  await terminalToggle.click()
+  await terminal.waitFor({ state: 'hidden' })
+
+  await page.reload()
+  await localFile.getByText('本机已编辑').waitFor()
+  assert.equal(await terminalToggle.getAttribute('aria-pressed'), 'false')
+  await expectTerminalConnection(() => terminalToggle.click(), { runner: 'build', cwd, attachment: 'terminal-build' })
+  await expectTerminalConnection(
+    async () => {
+      await terminalScope.click()
+      await page.getByRole('menuitem', { name: /本机/ }).click()
+    },
+    {
+      runner: 'local',
+      cwd,
+      attachment: 'terminal-local',
+    },
+  )
+  await terminalToggle.click()
+
+  await localFile.getByRole('button', { name: '查看文件改动', exact: true }).click()
+  const localDiff = page.getByRole('region', { name: '改动 · same.txt · 本机', exact: true })
+  await localDiff.getByText('本机 的文件改动', { exact: false }).waitFor()
+  await buildFile.getByRole('button', { name: '查看文件改动', exact: true }).click()
+  const buildDiff = page.getByRole('region', { name: '改动 · same.txt · 构建机', exact: true })
+  await buildDiff.getByText('构建机 的文件改动', { exact: false }).waitFor()
+  assert.equal(await buildDiff.getByText('本机 的文件改动', { exact: false }).count(), 0)
+
+  await localDiff.getByText('本机 的文件改动', { exact: false }).click()
+  const localMedia = await openFile(page, sidebar, '本机', 'same.png')
+  await localMedia.getByText('192 × 192', { exact: true }).waitFor()
+  await buildDiff.getByText('构建机 的文件改动', { exact: false }).click()
+  const buildMedia = await openFile(page, sidebar, '构建机', 'same.png')
+  await buildMedia.getByText('192 × 192', { exact: true }).waitFor()
+  assert.equal(
+    await localMedia.getByRole('img', { name: 'same.png' }).getAttribute('src'),
+    `/r/local/api/files/image?${new URLSearchParams({ path: imagePath })}`,
+  )
+  assert.equal(
+    await buildMedia.getByRole('img', { name: 'same.png' }).getAttribute('src'),
+    `/r/build/api/files/image?${new URLSearchParams({ path: imagePath })}`,
+  )
+
+  await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: '会话', exact: true }).click()
+  await sidebar.getByRole('button', { name: '在 构建机 新建会话', exact: true }).click()
+  const creation = page.getByRole('dialog', { name: '新建会话 · 构建机', exact: true })
+  await creation.getByRole('button', { name: '开始', exact: true }).click()
+  const createdChat = page.getByRole('region', { name: '新会话 · 构建机 · 构建机', exact: true })
+  await createdChat.locator('textarea').waitFor()
+  assert.deepEqual([...creations.keys()], ['build'])
+  assert.equal(creations.get('build').options.cwd, cwd)
+  assert.equal(creations.get('build').options.provider, 'codex')
+
+  await page.setViewportSize({ width: 390, height: 820 })
+  await page.waitForURL(`${origin}/r/build/chat/${newThreadId}`)
+  await page.locator('textarea').waitFor()
+  const sendTarget = await page.getByRole('button', { name: '发送', exact: true }).boundingBox()
+  assert.ok(sendTarget.height >= 44 && sendTarget.width >= 44, 'mobile send touch target')
+  const touchApproval = {
+    threadId: newThreadId,
+    turnId: 'approval-turn',
+    requestId,
+    itemId: 'tool',
+    type: 'command',
+    title: '手机审批',
+    availableDecisions: ['accept'],
+  }
+  sendEvent(sockets.get('build'), { kind: 'approval.requested', approval: touchApproval })
+  await page.getByText('手机审批').waitFor()
+  const approve = page.getByRole('button', { name: /允许/ })
+  const approveTarget = await approve.boundingBox()
+  assert.ok(approveTarget.height >= 44 && approveTarget.width >= 44, 'mobile approval touch target')
+  await approve.click()
+  await page.getByText('手机审批').waitFor({ state: 'hidden' })
+  const hasHorizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  assert.equal(hasHorizontalOverflow, false)
+
+  await context.close()
+  await checkSettings(browser, origin)
+  await checkLegacyBoot(browser, origin, 'standalone', '')
+  await checkLegacyBoot(browser, origin, 'single', '/r/local')
+  assert.deepEqual(faults, [])
+  console.log('Multi-runner workbench smoke passed.')
+} finally {
+  await browser?.close()
+  await vite.close()
+}

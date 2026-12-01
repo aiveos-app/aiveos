@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError } from './api'
+import { api, ApiError, getRunnerApi } from './api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -27,6 +27,21 @@ describe('API errors', () => {
       status: 409,
       code: 'session_in_use',
       message: 'This session is open in another Codex client.',
+    })
+  })
+
+  it('treats session identifiers as one URL segment inside the selected runner', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }))
+    vi.stubGlobal('fetch', fetch)
+    const runner = getRunnerApi('left')
+
+    await runner.openSession('native/thread#1')
+    await expect(runner.session('..')).rejects.toMatchObject({ status: 404 })
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/r/left/api/sessions/native%2Fthread%231/open', {
+      credentials: 'include',
+      headers: undefined,
+      method: 'POST',
     })
   })
 })

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, FileVideo, LoaderCircle } from 'lucide-react'
-import { fileDownloadUrl, fileVideoUrl } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
 import { isVideoFile } from '../lib/fileImage'
 import ImageFilePreview from './ImageFilePreview'
 
 export function FileDownloadLink({ path, className }: { path: string; className: string }) {
+  const { fileDownloadUrl } = useRunnerApi()
   return (
     <a href={fileDownloadUrl(path)} download aria-label="下载文件" title="下载文件" className={className}>
       <Download aria-hidden="true" className="size-4" />
@@ -13,6 +14,7 @@ export function FileDownloadLink({ path, className }: { path: string; className:
 }
 
 function VideoFilePreview({ path, visible, refresh }: { path: string; visible: boolean; refresh?: boolean }) {
+  const { fileDownloadUrl, fileVideoUrl } = useRunnerApi()
   const ref = useRef<HTMLVideoElement>(null)
   const [revision, setRevision] = useState(() => (refresh ? Date.now() : undefined))
   const [ready, setReady] = useState(false)

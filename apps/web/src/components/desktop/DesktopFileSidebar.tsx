@@ -12,8 +12,9 @@ import {
 } from 'lucide-react'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
 import type { FileEntry } from '@aiveos/protocol'
-import { api } from '../../lib/api'
+import { useRunnerApi } from '../../lib/api'
 import { filePathKey as pathKey } from '../../lib/fileLink'
+import { useRunnerId } from '../../lib/runnerScope'
 import FileActions from '../FileActions'
 import { useWorkspaceStore } from '../../lib/workspace'
 
@@ -93,6 +94,7 @@ function WorkspaceFileTree({
   onSplitFile,
   onOpenDiff,
 }: SidebarProps & { rootPath: string }) {
+  const api = useRunnerApi()
   const [directories, setDirectories] = useState<Record<string, Directory>>({})
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [focusedPath, setFocusedPath] = useState<string | null>(null)
@@ -100,32 +102,35 @@ function WorkspaceFileTree({
   const rowElements = useRef(new Map<string, HTMLDivElement>())
   const reveal = useRef<{ path: string | null; completed: boolean }>({ path: null, completed: false })
 
-  const loadDirectory = useCallback(async (path: string) => {
-    if (pending.current.has(path)) return
-    const request = {}
-    pending.current.set(path, request)
-    setDirectories((previous) => ({
-      ...previous,
-      [path]: { entries: previous[path]?.entries, loading: true },
-    }))
-    try {
-      const { data } = await api.files(path)
-      if (pending.current.get(path) !== request) return
-      const entries = data.sort(
-        (a, b) =>
-          Number(b.type === 'directory') - Number(a.type === 'directory') || a.name.localeCompare(b.name, 'zh-CN'),
-      )
-      setDirectories((previous) => ({ ...previous, [path]: { entries } }))
-    } catch (error) {
-      if (pending.current.get(path) !== request) return
+  const loadDirectory = useCallback(
+    async (path: string) => {
+      if (pending.current.has(path)) return
+      const request = {}
+      pending.current.set(path, request)
       setDirectories((previous) => ({
         ...previous,
-        [path]: { entries: previous[path]?.entries, error: (error as Error).message },
+        [path]: { entries: previous[path]?.entries, loading: true },
       }))
-    } finally {
-      if (pending.current.get(path) === request) pending.current.delete(path)
-    }
-  }, [])
+      try {
+        const { data } = await api.files(path)
+        if (pending.current.get(path) !== request) return
+        const entries = data.sort(
+          (a, b) =>
+            Number(b.type === 'directory') - Number(a.type === 'directory') || a.name.localeCompare(b.name, 'zh-CN'),
+        )
+        setDirectories((previous) => ({ ...previous, [path]: { entries } }))
+      } catch (error) {
+        if (pending.current.get(path) !== request) return
+        setDirectories((previous) => ({
+          ...previous,
+          [path]: { entries: previous[path]?.entries, error: (error as Error).message },
+        }))
+      } finally {
+        if (pending.current.get(path) === request) pending.current.delete(path)
+      }
+    },
+    [api],
+  )
 
   useEffect(() => {
     void loadDirectory(rootPath)
@@ -403,13 +408,14 @@ function WorkspaceFileTree({
 }
 
 export default function DesktopFileSidebar(props: SidebarProps) {
+  const runnerId = useRunnerId()
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
   const workspaceError = useWorkspaceStore((state) => state.error)
   const loadWorkspace = useWorkspaceStore((state) => state.load)
 
   if (workspaceLoaded && defaultCwd) {
-    return <WorkspaceFileTree key={defaultCwd} rootPath={defaultCwd} {...props} />
+    return <WorkspaceFileTree key={JSON.stringify([runnerId, defaultCwd])} rootPath={defaultCwd} {...props} />
   }
 
   return (

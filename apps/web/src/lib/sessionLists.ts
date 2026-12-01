@@ -1,30 +1,34 @@
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
-import { api } from './api'
+import { api, getRunnerApi } from './api'
+import { runnerId } from './runner'
 
 type SessionQuery = NonNullable<Parameters<typeof api.sessions>[0]>
 
 const MAX_CACHED_LISTS = 12
 const FRESH_FOR_MS = 15_000
-const snapshots = new Map<string, { data: SessionSummary[]; loadedAt: number }>()
-const requests = new Map<string, { promise: Promise<SessionSummary[]>; statuses: Map<string, SessionStatus> }>()
+const snapshots = new Map<string, { scope: string; data: SessionSummary[]; loadedAt: number }>()
+const requests = new Map<
+  string,
+  { scope: string; promise: Promise<SessionSummary[]>; statuses: Map<string, SessionStatus> }
+>()
 
-function keyFor(query: SessionQuery) {
-  return JSON.stringify([query.provider, query.cwd, Boolean(query.archived), query.limit, query.search || ''])
+function keyFor(query: SessionQuery, scope: string) {
+  return JSON.stringify([scope, query.provider, query.cwd, Boolean(query.archived), query.limit, query.search || ''])
 }
 
-export function cachedSessionList(query: SessionQuery) {
-  return snapshots.get(keyFor(query))?.data
+export function cachedSessionList(query: SessionQuery, scope = runnerId) {
+  return snapshots.get(keyFor(query, scope))?.data
 }
 
-export function loadSessionList(query: SessionQuery, force = false): Promise<SessionSummary[]> {
-  const key = keyFor(query)
+export function loadSessionList(query: SessionQuery, force = false, scope = runnerId): Promise<SessionSummary[]> {
+  const key = keyFor(query, scope)
   const pending = requests.get(key)
   if (pending) return pending.promise
   const cached = snapshots.get(key)
   if (!force && cached && Date.now() - cached.loadedAt < FRESH_FOR_MS) return Promise.resolve(cached.data)
 
   const statuses = new Map<string, SessionStatus>()
-  const promise = api
+  const promise = (scope === runnerId ? api : getRunnerApi(scope))
     .sessions(query)
     .then(({ data }) => {
       const sessions = statuses.size
@@ -35,7 +39,7 @@ export function loadSessionList(query: SessionQuery, force = false): Promise<Ses
         : data
       if (requests.get(key)?.promise === promise) {
         snapshots.delete(key)
-        snapshots.set(key, { data: sessions, loadedAt: Date.now() })
+        snapshots.set(key, { scope, data: sessions, loadedAt: Date.now() })
         if (snapshots.size > MAX_CACHED_LISTS) {
           const oldest = snapshots.keys().next().value
           if (oldest !== undefined) snapshots.delete(oldest)
@@ -46,7 +50,7 @@ export function loadSessionList(query: SessionQuery, force = false): Promise<Ses
     .finally(() => {
       if (requests.get(key)?.promise === promise) requests.delete(key)
     })
-  requests.set(key, { promise, statuses })
+  requests.set(key, { scope, promise, statuses })
   return promise
 }
 
@@ -58,14 +62,21 @@ export function withSessionStatus(sessions: SessionSummary[], id: string, status
   return next
 }
 
-export function updateSessionListsStatus(id: string, status: SessionStatus) {
+export function updateSessionListsStatus(id: string, status: SessionStatus, scope = runnerId) {
   for (const snapshot of snapshots.values()) {
-    snapshot.data = withSessionStatus(snapshot.data, id, status)
+    if (snapshot.scope === scope) snapshot.data = withSessionStatus(snapshot.data, id, status)
   }
-  for (const request of requests.values()) request.statuses.set(id, status)
+  for (const request of requests.values()) {
+    if (request.scope === scope) request.statuses.set(id, status)
+  }
 }
 
-export function clearSessionLists() {
-  snapshots.clear()
-  requests.clear()
+export function clearSessionLists(scope?: string) {
+  if (scope === undefined) {
+    snapshots.clear()
+    requests.clear()
+    return
+  }
+  for (const [key, entry] of snapshots) if (entry.scope === scope) snapshots.delete(key)
+  for (const [key, entry] of requests) if (entry.scope === scope) requests.delete(key)
 }

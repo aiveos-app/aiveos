@@ -1,4 +1,5 @@
-import { create } from 'zustand'
+import { useCallback } from 'react'
+import { createStore, useStore } from 'zustand'
 import type {
   UpdateChannel,
   UpdateJob,
@@ -7,7 +8,9 @@ import type {
   UpdateSelection,
   UpdateStatus,
 } from '@aiveos/protocol'
-import { api } from './api'
+import { getRunnerApi } from './api'
+import { runnerId as routeRunnerId } from './runner'
+import { useRunnerId } from './runnerScope'
 
 const PHASE_LABELS: Record<UpdatePhase, string> = {
   queued: '准备中',
@@ -40,6 +43,8 @@ const ERROR_LABELS: Record<string, string> = {
   update_dirty_release: '发布包无效，不能安装',
   update_start_failed: '启动升级失败',
   origin_not_allowed: '请求来源不被允许',
+  runner_offline: 'Runner 已离线',
+  unknown_runner: 'Runner 已移除',
   update_not_started: '升级没有启动成功',
   update_lost: '升级进程中断',
   update_timeout: '升级超时',
@@ -80,102 +85,119 @@ export function releaseSelection(info: UpdateReleaseInfo | null | undefined): Up
   return info?.commit ? { channel: info.channel, commit: info.commit, tag: info.tag } : null
 }
 
-interface SystemState {
-  current: UpdateStatus | null
-  hub: UpdateStatus | null
-  loading: boolean
-  currentError: string | null
-  hubError: string | null
-  load: (options?: { hub?: boolean; force?: boolean; channel?: UpdateChannel }) => Promise<void>
-  start: (hub: boolean, selection: UpdateSelection) => Promise<void>
+interface UpdateQuery {
+  force?: boolean
+  channel?: UpdateChannel
 }
 
-/**
- * App-update state shared by the banner and Settings.
- *
- * `current` is scoped by the URL (Hub on `/`, a runner under `/r/<id>/`);
- * `hub` is always the Hub process, so a runner page can still offer the Hub
- * row. The feeds are separate: each host has its own state and env.
- */
-let currentRequest = 0
-let hubRequest = 0
-let currentChannel: UpdateChannel | undefined
-let hubChannel: UpdateChannel | undefined
-let currentPending = false
-let hubPending = false
+interface UpdateLoadOptions extends UpdateQuery {
+  reload?: boolean
+}
 
-export const useSystemStore = create<SystemState>((set, get) => ({
-  current: null,
-  hub: null,
-  loading: false,
-  currentError: null,
-  hubError: null,
+interface UpdateState {
+  status: UpdateStatus | null
+  loading: boolean
+  error: string | null
+  load: (options?: UpdateLoadOptions) => Promise<void>
+  start: (selection: UpdateSelection, reload?: boolean) => Promise<void>
+}
 
-  load: async ({ hub = false, force = false, channel } = {}) => {
-    if (!force && !channel && (hub ? hubPending : currentPending)) return
-    const generation = hub ? ++hubRequest : ++currentRequest
-    if (hub) hubPending = true
-    else currentPending = true
-    if (channel) {
-      if (hub) hubChannel = channel
-      else currentChannel = channel
-    }
-    const selected = hub ? hubChannel : currentChannel
-    set({ loading: true })
-    try {
-      const status = force
-        ? hub
-          ? await api.hubCheckSystemUpdate(selected)
-          : await api.checkSystemUpdate(selected)
-        : hub
-          ? await api.hubSystemUpdate(selected)
-          : await api.systemUpdate(selected)
-      if (generation !== (hub ? hubRequest : currentRequest)) return
-      const previous = hub ? get().hub : get().current
-      const upgraded =
-        previous &&
-        status.job?.status === 'succeeded' &&
-        (previous.current.commit !== status.current.commit ||
-          (previous.job?.id === status.job.id && jobRunning(previous.job)))
-      if (status.current.channel === selected) {
-        if (hub) hubChannel = undefined
-        else currentChannel = undefined
+function createUpdateStore(scope: string, hub = false) {
+  const api = getRunnerApi(scope)
+  const read = hub ? api.hubSystemUpdate : api.systemUpdate
+  const check = hub ? api.hubCheckSystemUpdate : api.checkSystemUpdate
+  const initiate = hub ? api.hubStartSystemUpdate : api.startSystemUpdate
+  let request = 0
+  let activeChannel: UpdateChannel | undefined
+  let pending = false
+
+  return createStore<UpdateState>((set, get) => ({
+    status: null,
+    loading: false,
+    error: null,
+
+    load: async ({ force = false, channel, reload = true } = {}) => {
+      if (!force && !channel && pending) return
+      const generation = ++request
+      pending = true
+      if (channel) activeChannel = channel
+      const selected = activeChannel
+      set({ loading: true })
+      try {
+        const status = await (force ? check(selected) : read(selected))
+        if (generation !== request) return
+        const previous = get().status
+        const upgraded =
+          previous &&
+          status.job?.status === 'succeeded' &&
+          (previous.current.commit !== status.current.commit ||
+            (previous.job?.id === status.job.id && jobRunning(previous.job)))
+        if (status.current.channel === selected) activeChannel = undefined
+        set({ status, error: null, loading: false })
+        // A Runner-only update in the unified workspace leaves the Hub's web build intact.
+        if (upgraded && (hub || (reload && scope === routeRunnerId))) window.location.reload()
+      } catch (error) {
+        if (generation !== request) return
+        set({ error: errorLabel(error), loading: false })
+      } finally {
+        if (generation === request) pending = false
       }
-      set(
-        hub ? { hub: status, hubError: null, loading: false } : { current: status, currentError: null, loading: false },
-      )
-      if (upgraded) window.location.reload()
-    } catch (error) {
-      if (generation !== (hub ? hubRequest : currentRequest)) return
-      set(hub ? { hubError: errorLabel(error), loading: false } : { currentError: errorLabel(error), loading: false })
-    } finally {
-      if (generation === (hub ? hubRequest : currentRequest)) {
-        if (hub) hubPending = false
-        else currentPending = false
-      }
-    }
-  },
+    },
 
-  start: async (hub, selection) => {
-    set({ loading: true })
-    try {
-      const { job } = hub ? await api.hubStartSystemUpdate(selection) : await api.startSystemUpdate(selection)
-      if (hub) hubRequest++
-      else currentRequest++
-      // The service may restart before another status request finishes.
-      // Keep the accepted job immediately so polling resumes after reconnect.
-      set((state) => {
-        const status = hub ? state.hub : state.current
+    start: async (selection, reload = true) => {
+      set({ loading: true })
+      try {
+        const { job } = await initiate(selection)
+        request++
+        // The service may restart before another status request finishes.
+        // Keep the accepted job immediately so polling resumes after reconnect.
+        const status = get().status
         const next = status ? { ...status, channel: selection.channel, job, updateAvailable: false } : null
-        return hub
-          ? { hub: next, hubError: null, loading: false }
-          : { current: next, currentError: null, loading: false }
-      })
-      void get().load({ hub, channel: selection.channel })
-    } catch (error) {
-      const message = errorLabel(error)
-      set(hub ? { hubError: message, loading: false } : { currentError: message, loading: false })
-      throw error
-    }
-  },
-}))
+        set({ status: next, error: null, loading: false })
+        void get().load({ channel: selection.channel, reload })
+      } catch (error) {
+        set({ error: errorLabel(error), loading: false })
+        throw error
+      }
+    },
+  }))
+}
+
+const hubUpdateStore = createUpdateStore('', true)
+const runnerUpdateStores = new Map<string, ReturnType<typeof createUpdateStore>>()
+
+function runnerUpdateStore(scope: string) {
+  let store = runnerUpdateStores.get(scope)
+  if (!store) {
+    store = createUpdateStore(scope)
+    runnerUpdateStores.set(scope, store)
+  }
+  return store
+}
+
+export function useSystemStore({ reloadRunner = true }: { reloadRunner?: boolean } = {}) {
+  const scope = useRunnerId()
+  const runner = useStore(runnerUpdateStore(scope))
+  const hub = useStore(hubUpdateStore)
+  const { load: loadRunner, start: startRunner } = runner
+  const { load: loadHub, start: startHub } = hub
+  const load = useCallback(
+    ({ hub = false, ...options }: UpdateQuery & { hub?: boolean } = {}) =>
+      hub ? loadHub(options) : loadRunner({ ...options, reload: reloadRunner }),
+    [loadHub, loadRunner, reloadRunner],
+  )
+  const start = useCallback(
+    (hub: boolean, selection: UpdateSelection) => (hub ? startHub(selection) : startRunner(selection, reloadRunner)),
+    [startHub, startRunner, reloadRunner],
+  )
+  return {
+    current: runner.status,
+    hub: hub.status,
+    currentLoading: runner.loading,
+    hubLoading: hub.loading,
+    currentError: runner.error,
+    hubError: hub.error,
+    load,
+    start,
+  }
+}

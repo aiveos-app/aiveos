@@ -1,6 +1,8 @@
 import { createStore, useStore } from 'zustand'
 import type { AgentEvent, AgentItem, PlanStep, SessionStatus, TurnStatus, Usage } from '@aiveos/protocol'
 import { createTurnIndex } from './turnIndex'
+import { runnerId } from './runner'
+import { useRunnerId } from './runnerScope'
 
 export interface Stream {
   text: string
@@ -523,19 +525,22 @@ export type ChatStore = ReturnType<typeof createChatStore>
 const mountedChats = createStore<ReadonlyMap<string, ChatStore>>(() => new Map())
 const emptyChat = createChatStore()
 
-export function registerChatStore(threadId: string, store: ChatStore): () => void {
-  mountedChats.setState((stores) => new Map(stores).set(threadId, store), true)
+export function registerChatStore(threadId: string, store: ChatStore, scope = runnerId): () => void {
+  const key = JSON.stringify([scope, threadId])
+  mountedChats.setState((stores) => new Map(stores).set(key, store), true)
   return () => {
     mountedChats.setState((stores) => {
-      if (stores.get(threadId) !== store) return stores
+      if (stores.get(key) !== store) return stores
       const next = new Map(stores)
-      next.delete(threadId)
+      next.delete(key)
       return next
     }, true)
   }
 }
 
 export function useMountedChat<T>(threadId: string | undefined, selector: (state: ChatState) => T): T {
-  const store = useStore(mountedChats, (stores) => (threadId ? stores.get(threadId) : undefined))
+  const scope = useRunnerId()
+  const key = threadId ? JSON.stringify([scope, threadId]) : undefined
+  const store = useStore(mountedChats, (stores) => (key ? stores.get(key) : undefined))
   return useStore(store ?? emptyChat, selector)
 }

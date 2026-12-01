@@ -20,6 +20,8 @@ import { isSendKey } from '../lib/composerKeys'
 import { MAX_IMAGES, prepareImage, type PreparedImage } from '../lib/image'
 import { PERMISSIONS, type PermissionCard } from '../lib/permission'
 import { speechSupported, startDictation, type Dictation } from '../lib/speech'
+import { useRunnerId } from '../lib/runnerScope'
+import { chatDrafts } from '../lib/chatDrafts'
 
 export interface TurnOptions {
   approvalPolicy?: ApprovalPolicy
@@ -28,7 +30,7 @@ export interface TurnOptions {
 }
 
 interface Props {
-  onSend: (input: AgentInput[], opts?: TurnOptions) => void
+  onSend: (input: AgentInput[], opts?: TurnOptions) => Promise<boolean>
   onStop: () => void
   running: boolean
   disabled?: boolean
@@ -120,10 +122,6 @@ const DESKTOP_TRIGGER =
 
 const DESKTOP_COMPOSER_FRAME = 'workbench-chat-composer w-full min-w-0 shrink-0 px-4 pb-4 pt-2 lg:px-6'
 
-// Session views can be evicted from the cache while a prompt is being edited.
-// Keep the prompt and attachments with their session.
-const sessionDrafts = new Map<string, { text: string; images: PreparedImage[] }>()
-
 const Composer = memo(function Composer({
   onSend,
   onStop,
@@ -143,12 +141,12 @@ const Composer = memo(function Composer({
   commands,
   readOnly,
 }: Props) {
+  const runnerId = useRunnerId()
   const desktop = Boolean(desktopSessionId)
-  const draftId = sessionId ?? desktopSessionId
-  const [text, setText] = useState(() => (draftId ? (sessionDrafts.get(draftId)?.text ?? '') : ''))
-  const [images, setImages] = useState<PreparedImage[]>(() =>
-    draftId ? (sessionDrafts.get(draftId)?.images ?? []) : [],
-  )
+  const threadId = sessionId ?? desktopSessionId
+  const draftId = threadId ? JSON.stringify([runnerId, threadId]) : undefined
+  const [text, setText] = useState(() => (draftId ? (chatDrafts.get(draftId)?.text ?? '') : ''))
+  const [images, setImages] = useState<PreparedImage[]>(() => (draftId ? (chatDrafts.get(draftId)?.images ?? []) : []))
   const [imageError, setImageError] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
   const [preparing, setPreparing] = useState(false)
@@ -215,9 +213,9 @@ const Composer = memo(function Composer({
 
   useEffect(() => {
     if (!draftId) return
-    sessionDrafts.delete(draftId)
+    chatDrafts.delete(draftId)
     if (!text && images.length === 0) return
-    sessionDrafts.set(draftId, { text, images })
+    chatDrafts.set(draftId, { text, images })
   }, [draftId, images, text])
 
   useEffect(() => () => dictationRef.current?.stop(), [])
@@ -252,21 +250,26 @@ const Composer = memo(function Composer({
     textareaRef.current?.focus()
   }
 
-  function send() {
+  async function send() {
     if (!canSend) return
     const input: AgentInput[] = images.map(({ dataUrl }) => ({ type: 'image' as const, url: dataUrl }))
     if (text.trim()) input.push({ type: 'text', text: text.trim() })
 
     const selectedPermission = PERMISSIONS[permission]
-    onSend(input, {
+    setToolsOpen(false)
+    stopDictation()
+    const sent = await onSend(input, {
       approvalPolicy: selectedPermission.approvalPolicy,
       sandbox: selectedPermission.sandbox,
       effort: effort || undefined,
     })
-    setText('')
-    setImages([])
-    setToolsOpen(false)
-    stopDictation()
+    if (!sent) return
+    if (draftId) {
+      const stored = chatDrafts.get(draftId)
+      if (stored?.text === text && stored.images === images) chatDrafts.delete(draftId)
+    }
+    setText((current) => (current === text ? '' : current))
+    if (images.length > 0) setImages((current) => current.filter((image) => !images.includes(image)))
   }
 
   /**

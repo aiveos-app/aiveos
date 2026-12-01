@@ -1,6 +1,6 @@
 {
   "name": "@aiveos/web",
-  "version": "0.1.108",
+  "version": "0.1.116",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -11,6 +11,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:markdown-browser": "node scripts/check-markdown.mjs",
+    "test:workbench-browser": "node scripts/smoke-workbench.mjs",
+    "test:workbench-hub": "node scripts/smoke-workbench-hub.mjs",
     "test:coverage": "vitest run --coverage",
     "smoke": "node scripts/smoke-browser.mjs"
   },

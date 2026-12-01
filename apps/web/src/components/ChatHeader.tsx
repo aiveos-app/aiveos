@@ -26,6 +26,7 @@ export default function ChatHeader({
   hasDiff,
   downloading,
   embedded = false,
+  touchLayout = false,
   showPaneTitle = false,
   toolbarHost,
   onDownload,
@@ -41,6 +42,7 @@ export default function ChatHeader({
   hasDiff: boolean
   downloading: boolean
   embedded?: boolean
+  touchLayout?: boolean
   showPaneTitle?: boolean
   toolbarHost?: HTMLElement | null
   onDownload: () => void
@@ -50,6 +52,7 @@ export default function ChatHeader({
   // The live plan block behaves like a `plan` item for this preference.
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
   const title = session?.title || '会话'
+  const compact = embedded && !touchLayout
   const merged = embedded && toolbarHost !== undefined
   const failedTurn = status === 'idle' && turnStatus === 'failed'
   const statusText = readOnly ? '只读' : failedTurn ? '本轮失败' : (STATUS_LABEL[status] ?? status)
@@ -81,14 +84,14 @@ export default function ChatHeader({
       {embedded && (
         <UsageChip compact usage={usage} contextWindow={session?.contextWindow} provider={session?.provider} />
       )}
-      <DisplaySettings compact={embedded} />
-      <SessionInfo compact={embedded} provider={session?.provider} onDownload={onDownload} downloading={downloading} />
+      <DisplaySettings compact={compact} />
+      <SessionInfo compact={compact} provider={session?.provider} onDownload={onDownload} downloading={downloading} />
       {hasDiff && (
         <Button
           variant="ghost"
           size="icon"
           onClick={onShowDiff}
-          className={`shrink-0 text-muted-foreground ${embedded ? 'size-6 rounded-md [&_svg]:size-3.5' : 'tap rounded-lg'}`}
+          className={`shrink-0 text-muted-foreground ${compact ? 'size-6 rounded-md [&_svg]:size-3.5' : 'tap rounded-lg'}`}
           aria-label="查看改动"
         >
           <svg

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Check, Folder, HardDrive } from 'lucide-react'
 import type { FileEntry, Project } from '@aiveos/protocol'
-import { api } from '../lib/api'
+import { useRunnerApi } from '../lib/api'
 import { parentPath, workspaceRootFor } from '../lib/workspace'
 import { Button } from './ui/button'
 import Sheet from './Sheet'
@@ -19,6 +19,7 @@ export default function DirectoryPickerSheet({
   onClose: () => void
   onSelect: (path: string) => void
 }) {
+  const api = useRunnerApi()
   const initial = initialPath || projects[0]?.path || ''
   const [current, setCurrent] = useState(initial)
   const [entries, setEntries] = useState<FileEntry[]>([])
@@ -48,7 +49,7 @@ export default function DirectoryPickerSheet({
     return () => {
       cancelled = true
     }
-  }, [current])
+  }, [api, current])
 
   return (
     <Sheet title={title} onClose={onClose}>

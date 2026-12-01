@@ -11,6 +11,7 @@ export default function ChatLoadError({
   loadError,
   sessionInUse,
   providerMismatch = false,
+  runnerOffline = false,
   forking,
   forkError,
   onFork,
@@ -20,6 +21,7 @@ export default function ChatLoadError({
   loadError: string
   sessionInUse: boolean
   providerMismatch?: boolean
+  runnerOffline?: boolean
   forking: boolean
   forkError: string | null
   onFork: () => void
@@ -30,10 +32,20 @@ export default function ChatLoadError({
     <div className="h-full flex flex-col items-center justify-center gap-4 px-8 text-center">
       <div className="max-w-sm">
         <h1 className="text-base font-semibold text-foreground">
-          {sessionInUse ? '会话正在电脑端使用' : providerMismatch ? '会话配置不同' : '无法打开会话'}
+          {sessionInUse
+            ? '会话正在电脑端使用'
+            : providerMismatch
+              ? '会话配置不同'
+              : runnerOffline
+                ? 'Runner 已离线'
+                : '无法打开会话'}
         </h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          {sessionInUse ? '同一个会话不能被两个客户端同时写入。关闭电脑端的该会话后重试，或创建副本继续。' : loadError}
+          {sessionInUse
+            ? '同一个会话不能被两个客户端同时写入。关闭电脑端的该会话后重试，或创建副本继续。'
+            : runnerOffline
+              ? '恢复连接后会自动重新打开这个会话。'
+              : loadError}
         </p>
         {forkError && <p className="mt-2 text-xs text-destructive">{forkError}</p>}
       </div>

@@ -14,9 +14,20 @@ Hub，其他机器运行 runner 并主动连接 Hub。runner 不需要公网 IP�
                                                              └── PTY
 ```
 
-Hub 只提供登录、静态 Web、runner 名单和转发；provider、文件、图片、PTY 全部
-留在 runner。浏览器按 `/r/<runnerId>/...` 选择机器，每个标签页只连接一台
-runner；本地会话 / 审批 id 不跨 runner 混用。
+Hub 提供登录、静态 Web、Runner 名单和转发。代理、文件、图片和 PTY 都留在各自的
+Runner。统一工作台仍通过 `/r/<runnerId>/...` 请求资源，会话和审批以所属 Runner 区分。
+
+## 统一工作台
+
+Hub 配置了多台 Runner 时，桌面端可从 `/workbench` 进入。原有会话侧栏按 Runner 和工作目录分组，
+搜索可查找各台在线 Runner 的会话。点会话旁的分屏图标即可并排打开，顶部布局菜单支持单屏、
+上下分屏、左右分屏和最多四个窗格。拖动分隔线可调整比例。`Ctrl+K`（macOS 使用 `⌘K`）打开命令面板，
+可以跨 Runner 查找会话，也可以在焦点 Runner 上打开文件、改动和终端。手机沿用会话页和执行机器选择器。
+刷新后会恢复已打开的标签和分屏布局。
+
+标签提示和底部状态栏显示执行机器。从会话打开的文件跟随该会话，新建终端可以沿用焦点窗格的 Runner
+和目录。同一浏览器标签页刷新后会恢复终端抽屉，并尝试重新连接原 PTY。
+已有 `/r/<runnerId>/...` 链接会打开该 Runner 的目标会话。
 
 ## 数据与恢复
 
@@ -38,10 +49,15 @@ runner；本地会话 / 审批 id 不跨 runner 混用。
 | `apps/server/src/distributed/tunnel.ts` / `wire.ts` | 多路复用、超时、路径/头白名单、消息和队列限制 |
 | `apps/web/src/lib/runner.ts` | URL 作用域和存储键隔离 |
 | `apps/web/src/components/RunnerSelector.tsx` | 机器选择、在线状态 |
+| `apps/web/src/components/desktop/DesktopWorkbenchShell.tsx` | 桌面工作台和各窗格的 Runner 作用域 |
 
-浏览器先在 Hub 登录，再跳转默认机器 `/r/local/`。切换机器执行整页导航，避免
-旧会话、审批和内存缓存泄漏到另一台机器；旧回合继续执行。不同标签页可以同时
-打开不同机器。
+有可用 Chromium 或 Edge 的环境可运行以下浏览器验收。真实 Hub 验收使用两条临时 Runner 连接。
+
+```bash
+npm run test:workbench-browser --workspace=@aiveos/web
+npm run build:all
+npm run test:workbench-hub --workspace=@aiveos/web
+```
 
 ## 本机启动
 
@@ -183,7 +199,7 @@ Nginx 证书。完整配置见 [hub-tls.md](hub-tls.md)。
 
 以下能力**尚未实现**：
 
-- 跨 runner 的会话聚合、SQLite 索引和离线完整历史
+- Hub 持久化的 SQLite 会话索引和离线完整历史
 - 一次性配对码（目前是设置页里的一次性令牌展示）
 - 执行操作的持久幂等账本和结果查询
 - 事件序号、补发与一致性快照

@@ -36,6 +36,35 @@ describe('runner routing', () => {
     expect(scope.runnerStorageKey('aiveos.terminalId')).toBe('aiveos.terminalId.runner-b')
   })
 
+  it('keeps concurrent pane requests, project stores and stored directories bound to their runners', async () => {
+    const { getRunnerApi } = await import('./api')
+    const { getRunnerWorkspaceStore } = await import('./workspace')
+    const fetch = vi.fn(async (url: string) =>
+      Response.json({
+        data: [{ id: 'repo', name: 'Repo', path: url.startsWith('/r/windows/') ? 'D:\\repo' : '/repo' }],
+      }),
+    )
+    const storage = new Map<string, string>([
+      ['aiveos.defaultCwd.windows', 'D:\\repo\\src'],
+      ['aiveos.defaultCwd.linux', '/repo/docs'],
+    ])
+    vi.stubGlobal('fetch', fetch)
+    vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) })
+
+    const windows = getRunnerWorkspaceStore('windows')
+    const linux = getRunnerWorkspaceStore('linux')
+    await Promise.all([windows.getState().load(), linux.getState().load(), windows.getState().load()])
+
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/r/windows/api/projects', '/r/linux/api/projects'])
+    expect(windows.getState().defaultCwd).toBe('D:\\repo\\src')
+    expect(linux.getState().defaultCwd).toBe('/repo/docs')
+    windows.getState().setLastSessionCwd('D:\\repo\\test')
+    expect(storage.get('aiveos.lastSessionCwd.windows')).toBe('D:\\repo\\test')
+    expect(storage.get('aiveos.lastSessionCwd.linux')).toBe('/repo/docs')
+    expect(getRunnerApi('windows').imageUrl('shared')).toBe('/r/windows/api/images/shared')
+    expect(getRunnerApi('linux').fileDownloadUrl('/repo')).toBe('/r/linux/api/files/download?path=%2Frepo')
+  })
+
   it('keeps auth and runner management calls at the Hub level, not under /r/<id>', async () => {
     vi.stubGlobal('location', { pathname: '/r/runner-b/settings', search: '', hash: '' })
     vi.resetModules()

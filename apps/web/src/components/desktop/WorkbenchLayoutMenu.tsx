@@ -36,6 +36,30 @@ export function WorkbenchLayoutMenu({ container }: { container: HTMLElement | nu
   const direction = useWorkbenchStore((s) => s.splitDirection)
   const settings = useWorkbenchStore((s) => s.activeTabId === 'settings')
   const setPaneCount = useWorkbenchStore((s) => s.setPaneCount)
+  return (
+    <LayoutOptionsMenu
+      count={count}
+      direction={direction}
+      disabled={settings}
+      onSelect={setPaneCount}
+      container={container}
+    />
+  )
+}
+
+export function LayoutOptionsMenu({
+  count,
+  direction,
+  disabled,
+  onSelect,
+  container,
+}: {
+  count: number
+  direction: 'auto' | 'horizontal' | 'vertical'
+  disabled?: boolean
+  onSelect: (count: PaneCount, direction: 'auto' | 'horizontal' | 'vertical') => void
+  container: HTMLElement | null
+}) {
   const LayoutIcon =
     direction === 'horizontal' && count === 3
       ? Columns3
@@ -51,7 +75,7 @@ export function WorkbenchLayoutMenu({ container }: { container: HTMLElement | nu
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          disabled={settings}
+          disabled={disabled}
           title="分屏布局（Ctrl+\\ 增加分屏）"
           aria-label="分屏布局"
           className="workbench-icon"
@@ -62,7 +86,7 @@ export function WorkbenchLayoutMenu({ container }: { container: HTMLElement | nu
       <DropdownMenu.Portal container={container}>
         <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={8} className={menuClass}>
           {layouts.map(({ count: size, direction: axis, label, icon: Icon }) => (
-            <DropdownMenu.Item key={label} className={itemClass} onSelect={() => setPaneCount(size as PaneCount, axis)}>
+            <DropdownMenu.Item key={label} className={itemClass} onSelect={() => onSelect(size, axis)}>
               <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
               <span className="flex-1">{label}</span>
               {count === size &&

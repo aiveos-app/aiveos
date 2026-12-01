@@ -1,6 +1,6 @@
 import type { AgentEvent, ApprovalRequest } from '@aiveos/protocol'
 import { beforeEach, expect, it } from 'vitest'
-import { receiveApprovals, useApprovalStore } from './approvals'
+import { clearApprovalStores, getRunnerApprovalStore, receiveApprovals } from './approvals'
 import { createChatStore } from './store'
 
 const request = (id: string, threadId = 'agy:phone'): ApprovalRequest => ({
@@ -13,8 +13,8 @@ const request = (id: string, threadId = 'agy:phone'): ApprovalRequest => ({
   availableDecisions: ['accept', 'decline'],
 })
 const event = (event: AgentEvent) => receiveApprovals({ type: 'event', event })
-const pending = () => useApprovalStore.getState().pending
-beforeEach(() => useApprovalStore.setState({ pending: [] }))
+const pending = (scope = '') => getRunnerApprovalStore(scope).getState().pending
+beforeEach(clearApprovalStores)
 
 it('restores a replay received on the list page, survives transcript loading, and resolves on all devices', () => {
   const approval = request('a')
@@ -52,4 +52,24 @@ it('prunes only the completed turn in its own session', () => {
   expect(pending()).toEqual([first, other])
   event({ ...turn, status: 'completed' })
   expect(pending()).toEqual([other])
+})
+
+it('keeps matching request and session IDs isolated between runners', () => {
+  const first = request('shared')
+  const second = { ...first, title: 'other runner' }
+  receiveApprovals({ type: 'event', event: { kind: 'approval.requested', approval: first } }, 'local')
+  receiveApprovals({ type: 'event', event: { kind: 'approval.requested', approval: second } }, 'remote')
+  expect(pending('local')).toEqual([first])
+  expect(pending('remote')).toEqual([second])
+
+  receiveApprovals({ type: 'hello', subscribed: [], pendingApprovalIds: [] }, 'local')
+  expect(pending('local')).toEqual([])
+  expect(pending('remote')).toEqual([second])
+  receiveApprovals({ type: 'event', event: { kind: 'approval.requested', approval: first } }, 'local')
+  receiveApprovals(
+    { type: 'event', event: { kind: 'approval.resolved', threadId: second.threadId, requestId: second.requestId } },
+    'remote',
+  )
+  expect(pending('local')).toEqual([first])
+  expect(pending('remote')).toEqual([])
 })

@@ -1,36 +1,42 @@
-import { api } from './api'
+import { getRunnerApi } from './api'
+import { runnerId } from './runner'
 
-type ProviderSnapshot = Awaited<ReturnType<typeof api.providers>>
+type ProviderSnapshot = Awaited<ReturnType<ReturnType<typeof getRunnerApi>['providers']>>
 const FRESH_FOR_MS = 15_000
-let snapshot: ProviderSnapshot | undefined
-let expiresAt = 0
-let pending: Promise<ProviderSnapshot> | undefined
+interface SnapshotEntry {
+  snapshot?: ProviderSnapshot
+  expiresAt: number
+  pending?: Promise<ProviderSnapshot>
+}
+const entries = new Map<string, SnapshotEntry>()
 
-export function getProviderSnapshot() {
-  return Date.now() < expiresAt ? snapshot : undefined
+export function getProviderSnapshot(scope = runnerId) {
+  const entry = entries.get(scope)
+  return entry && Date.now() < entry.expiresAt ? entry.snapshot : undefined
 }
 
-export function readProviderSnapshot(force = false): Promise<ProviderSnapshot> {
-  if (pending) return pending
-  if (!force && snapshot && Date.now() < expiresAt) return Promise.resolve(snapshot)
-  const request = api
+export function readProviderSnapshot(force = false, scope = runnerId): Promise<ProviderSnapshot> {
+  const entry = entries.get(scope) ?? { expiresAt: 0 }
+  if (entry.pending) return entry.pending
+  if (!force && entry.snapshot && Date.now() < entry.expiresAt) return Promise.resolve(entry.snapshot)
+  entry.pending = getRunnerApi(scope)
     .providers()
     .then((result) => {
-      if (pending === request) {
-        snapshot = result
-        expiresAt = Date.now() + FRESH_FOR_MS
-      }
+      entry.snapshot = result
+      entry.expiresAt = Date.now() + FRESH_FOR_MS
       return result
     })
     .finally(() => {
-      if (pending === request) pending = undefined
+      entry.pending = undefined
     })
-  pending = request
-  return request
+  entries.set(scope, entry)
+  return entry.pending
 }
 
-export function clearProviderSnapshot() {
-  snapshot = undefined
-  expiresAt = 0
-  pending = undefined
+export function clearProviderSnapshot(scope = runnerId) {
+  entries.delete(scope)
+}
+
+export function clearProviderSnapshots() {
+  entries.clear()
 }

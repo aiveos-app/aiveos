@@ -82,7 +82,7 @@ function createFileSnapshots(runnerId: string) {
       if (!force && Date.now() - cached.fetchedAt < DIRECTORY_FRESH_MS) return Promise.resolve(cached.entries)
     }
 
-    const request = api.files(path).then(
+    const request = api.files(path, true).then(
       ({ data }) => {
         if (pendingDirectories.get(path) !== request) return getDirectorySnapshot(path) ?? data
         pendingDirectories.delete(path)

@@ -112,7 +112,7 @@ function WorkspaceFileTree({
         [path]: { entries: previous[path]?.entries, loading: true },
       }))
       try {
-        const { data } = await api.files(path)
+        const { data } = await api.files(path, true)
         if (pending.current.get(path) !== request) return
         const entries = data.sort(
           (a, b) =>

@@ -166,6 +166,12 @@ async function routeHttp(route, mode = 'multi', settings) {
         data: [
           { name: 'same.txt', path: filePath, type: 'file' },
           { name: 'same.png', path: imagePath, type: 'file' },
+          ...(searchParams.get('hidden') === 'true'
+            ? [
+                { name: '.gitignore', path: `${cwd}/.gitignore`, type: 'file' },
+                { name: '.github', path: `${cwd}/.github`, type: 'directory' },
+              ]
+            : []),
         ],
       },
     })
@@ -311,6 +317,12 @@ async function checkLegacyBoot(browser, origin, mode, base) {
     assert.ok(requests.has('/api/auth/me'))
     assert.ok(requests.has(`${base}/api/projects`))
     assert.ok(requests.has(`${base}/api/sessions`))
+
+    const navigation = page.getByRole('navigation', { name: '主导航' })
+    await navigation.getByRole('link', { name: '文件', exact: true }).click()
+    await page.getByText('.gitignore', { exact: true }).waitFor()
+    await page.getByText('.github', { exact: true }).waitFor()
+    await navigation.getByRole('link', { name: '会话', exact: true }).click()
 
     await page.setViewportSize({ width: 1440, height: 850 })
     const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
@@ -653,6 +665,8 @@ try {
   await local.locator('textarea').click()
   const localFile = await openFile(page, sidebar, '本机', 'same.txt')
   await localFile.getByText('本机 文件内容').waitFor()
+  await sidebar.getByRole('treeitem', { name: '.gitignore', exact: true }).waitFor()
+  await sidebar.getByRole('treeitem', { name: '.github', exact: true }).waitFor()
   await build.locator('textarea').click()
   const buildFile = await openFile(page, sidebar, '构建机', 'same.txt', true)
   await buildFile.getByText('构建机 文件内容').waitFor()

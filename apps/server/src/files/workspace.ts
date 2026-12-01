@@ -278,8 +278,7 @@ export async function writeFileText(
 
   // Temp file in the SAME directory: `rename` is only atomic within a
   // filesystem, and a temp in the OS directory turns the write into a copy that
-  // a crash can leave half-done. The leading dot keeps a crashed run's leftovers
-  // out of the file browser, which already hides dotfiles.
+  // a crash can leave half-done. The leading dot marks the temporary copy as hidden.
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${tempCounter++}.vbtmp`)
   try {
     await fs.writeFile(tmp, body)

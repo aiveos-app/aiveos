@@ -41,7 +41,7 @@ import {
 } from '../../lib/workbench'
 import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
-import { readRunnerSnapshot } from '../../lib/runnerSnapshot'
+import { getRunnerSnapshot, readRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
@@ -297,6 +297,9 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const navigate = useNavigate()
   const workbenchStore = useWorkbenchStoreApi()
   const [runnerSnapshot, setRunnerSnapshot] = useState(initialRunners)
+  const [scopedRunnerName] = useState(
+    () => getRunnerSnapshot()?.data.find((runner) => runner.id === urlRunnerId)?.name ?? (urlRunnerId || '本机'),
+  )
   const runnerSnapshotEpoch = useRef(0)
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('agents')
   const primaryRunner = runnerSnapshot?.default ?? urlRunnerId
@@ -446,10 +449,6 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
           (gridColumnRatio === (index === 0 || (paneIds.length === 4 && index === 2) ? 0 : 1) ||
             ((paneIds.length === 4 || index !== 0) && gridRowRatio === (index < 2 ? 0 : 1))),
   )
-  const visibleRunnerIds = new Set(
-    visibleTabs.flatMap((tab, index) => (tab && !collapsedPanes[index] ? [tab.runnerId ?? primaryRunner] : [])),
-  )
-  const isCrossRunnerSplit = visibleRunnerIds.size > 1
   const nextVisibleFocus = collapsedPanes[focusedPane] ? collapsedPanes.indexOf(false) : focusedPane
   const retainedPaneIds = useMemo(() => {
     const open = new Map(tabs.map((tab) => [tab.id, tab.kind]))
@@ -1052,6 +1051,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                       (tab.kind === 'chat' ? item.kind === 'chat' : item.kind === 'file' || item.kind === 'diff')),
                 )
                 const paneTabs = paneIds.length === 2 && mixedSplit ? sameGroup : [tab]
+                const paneRunnerName = runnerSnapshot ? runnerName(tab.runnerId ?? primaryRunner) : scopedRunnerName
                 return (
                   <section
                     key={tab.id}
@@ -1081,11 +1081,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                                 tabs={paneIds.length === 1 ? tabs : paneTabs}
                                 compact={paneIds.length > 1 && paneTabs.length === 1}
                                 contextPath={paneWorkingDirectory(tab, workspace, projects)}
-                                contextRunner={
-                                  tab.kind === 'chat' && isCrossRunnerSplit
-                                    ? runnerName(tab.runnerId ?? primaryRunner)
-                                    : undefined
-                                }
+                                contextRunner={tab.kind === 'chat' ? paneRunnerName : undefined}
                                 runnerName={runnerName}
                                 label={tab.kind === 'chat' ? 'Agent 会话标签' : '文件标签'}
                                 activeTabId={tab.id}

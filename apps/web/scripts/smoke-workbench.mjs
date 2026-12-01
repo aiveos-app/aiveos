@@ -13,6 +13,7 @@ const newThreadId = '00000000-0000-4000-8000-000000000002'
 const requestId = 'approval-shared'
 const cwd = '/repos/same-path'
 const emptyProjectCwd = 'D:\\workspaces\\empty-project'
+const singleRunnerName = '独立构建机'
 const filePath = `${cwd}/same.txt`
 const imagePath = `${cwd}/same.png`
 const imageBytes = readFileSync(new URL('../public/icon-192.png', import.meta.url))
@@ -69,7 +70,10 @@ async function routeHttp(route, mode = 'multi', settings) {
   if (pathname === '/api/auth/me') return route.fulfill({ json: { authenticated: true } })
   if (pathname === '/api/auth/logout-all' && settings) return route.fulfill({ json: { ok: true } })
   if (pathname === '/api/runners') {
-    const data = mode === 'single' || settings?.removedBuild ? runners.slice(0, 1) : runners
+    if (mode === 'single') {
+      return route.fulfill({ json: { default: 'local', data: [{ ...runners[0], name: singleRunnerName }] } })
+    }
+    const data = settings?.removedBuild ? runners.slice(0, 1) : runners
     return route.fulfill({ json: { default: 'local', data } })
   }
   if (pathname === '/api/runners/build' && settings && route.request().method() === 'DELETE') {
@@ -296,6 +300,12 @@ async function checkLegacyBoot(browser, origin, mode, base) {
     assert.ok(requests.has('/api/auth/me'))
     assert.ok(requests.has(`${base}/api/projects`))
     assert.ok(requests.has(`${base}/api/sessions`))
+
+    await page.setViewportSize({ width: 1440, height: 850 })
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
+    const tab = page.getByRole('tab', { selected: true })
+    await tab.getByText(mode === 'single' ? singleRunnerName : '本机', { exact: true }).waitFor()
   } finally {
     await context.close()
   }
@@ -540,7 +550,9 @@ try {
   await build.locator('textarea').fill('构建机草稿')
   await selectLayout(page, '单屏')
   await local.waitFor({ state: 'hidden' })
-  assert.equal(await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).count(), 0)
+  const singlePaneTab = build.getByRole('tab', { selected: true })
+  await singlePaneTab.getByText('构建机', { exact: true }).waitFor()
+  await singlePaneTab.getByText('· same-path', { exact: true }).waitFor()
   assert.equal(await build.locator('textarea').inputValue(), '构建机草稿')
   await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
   await local.locator('textarea').waitFor()
@@ -695,6 +707,17 @@ try {
   assert.deepEqual([...creations.keys()], ['build'])
   assert.equal(creations.get('build').options.cwd, emptyProjectCwd)
   assert.equal(creations.get('build').options.provider, 'codex')
+
+  await selectLayout(page, '单屏')
+  const buildProject = sidebar
+    .locator(`[id="${await buildProjects.getAttribute('aria-controls')}"]`)
+    .getByTitle(cwd, { exact: true })
+  if ((await buildProject.getAttribute('aria-expanded')) === 'false') await buildProject.click()
+  await sidebar.getByRole('button', { name: '分屏打开 会话 · 构建机', exact: true }).click()
+  await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).waitFor()
+  await createdChat.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).waitFor()
+  await createdChat.locator('textarea').click()
+  await selectLayout(page, '单屏')
 
   await page.setViewportSize({ width: 390, height: 820 })
   await page.waitForURL(`${origin}/r/build/chat/${newThreadId}`)

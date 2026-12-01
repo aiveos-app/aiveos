@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.66` / `web 0.1.123`。
+当前 workspace 版本：`server 0.1.67` / `web 0.1.124`。
 
 ### Added
 
@@ -33,6 +33,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ### Security
 
+- 升级 `ws` 到 8.23.1 和 `cross-spawn` 到 7.1.2，修复 WebSocket 内存耗尽和 Windows 批处理命令注入漏洞。
+- 升级 `@fastify/static` 到 11.0.0，并更新 `glob`、`minimatch`、React Router、Vite 等受影响的依赖。静态资源服务默认忽略以点开头的文件。
 - 升级 `fastify` 到 5.12.7、`@fastify/static` 到 10.1.6（修复目录遍历 /
   路径规范化相关的 4 个 advisory）、`@modelcontextprotocol/sdk` 到 1.32.1，
   以及传递依赖 `fast-uri`、`brace-expansion`。

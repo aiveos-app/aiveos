@@ -60,7 +60,13 @@ function Find-Node {
         }
     }
 
-    $arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+    # PSReadLine 2.0.0 can shadow the framework type in Windows PowerShell.
+    $osArchitecture = if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        [System.Runtime.InteropServices.RuntimeInformation, mscorlib]::OSArchitecture
+    } else {
+        [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    }
+    $arch = switch ([string]$osArchitecture) {
         'X64' { 'x64' }
         'Arm64' { 'arm64' }
         default { throw 'Install Node.js 22 or newer with npm first on this architecture.' }

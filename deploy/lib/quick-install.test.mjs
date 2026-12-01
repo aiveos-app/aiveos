@@ -206,9 +206,7 @@ terminal.onExit(({ exitCode }) => {
   })
 }
 
-test('one-line bootstrap verifies the independent manager and forwards the role, channel and terminal', {
-  timeout: 60_000,
-}, async (t) => {
+async function verifyBootstrap(t, { role = 'runner', installNode = false } = {}) {
   const f = fixture(t)
   const source = path.join(f.root, 'manager')
   fs.mkdirSync(source)
@@ -225,13 +223,36 @@ fs.writeFileSync(process.env.AIVEOS_BOOTSTRAP_RESULT, JSON.stringify({args: proc
   )
   const archive = path.join(f.root, 'manager.tar.gz')
   assert.equal(spawnSync('tar', ['-czf', archive, '-C', source, '.']).status, 0)
+  let nodeDistribution
+  if (installNode) {
+    const arch = ['arm64', 'aarch64'].includes(os.machine().toLowerCase()) ? 'arm64' : 'x64'
+    const dist = `node-${process.version}-win-${arch}`
+    const runtime = path.join(f.root, dist)
+    fs.mkdirSync(runtime)
+    fs.copyFileSync(process.execPath, path.join(runtime, 'node.exe'))
+    const archiveName = `${dist}.zip`
+    const nodeArchive = path.join(f.root, archiveName)
+    assertSuccess(spawnSync('tar', ['-caf', nodeArchive, '-C', f.root, dist], { encoding: 'utf8', windowsHide: true }))
+    nodeDistribution = {
+      archiveName,
+      nodeArchive,
+      checksum: sha256(nodeArchive),
+      installed: path.join(f.env.LOCALAPPDATA, 'aiveos', 'runtime', dist, 'node.exe'),
+    }
+  }
   const extension = windows ? 'ps1' : 'sh'
   const installer = fs.readFileSync(path.join(DEPLOY, `bootstrap.${extension}`), 'utf8').replace(/\r\n/g, '\n')
+  const downloads = []
   const server = http.createServer((req, res) => {
+    downloads.push(req.url)
     if (req.url === '/manager.tar.gz') res.end(fs.readFileSync(archive))
-    else {
+    else if (nodeDistribution && req.url === `/node-dist/${process.version}/SHASUMS256.txt`) {
+      res.end(`${nodeDistribution.checksum}  ${nodeDistribution.archiveName}\n`)
+    } else if (nodeDistribution && req.url === `/node-dist/${process.version}/${nodeDistribution.archiveName}`) {
+      res.end(fs.readFileSync(nodeDistribution.nodeArchive))
+    } else {
       const values = {
-        ROLE: 'runner',
+        ROLE: role,
         CHANNEL: 'latest',
         REPOSITORY: 'test/aiveos',
         MANIFEST_URL: `http://127.0.0.1:${server.address().port}/releases/download/latest/manifest.json`,
@@ -240,19 +261,27 @@ fs.writeFileSync(process.env.AIVEOS_BOOTSTRAP_RESULT, JSON.stringify({args: proc
         MANIFEST_PUBLIC_KEY: 'test-key',
         NODE_VERSION: process.version,
       }
-      res.end(installer.replace(/@([A-Z0-9_]+)@/g, (_, key) => `'${values[key]}'`))
+      const template = installNode
+        ? installer.replace('https://nodejs.org/dist/', `http://127.0.0.1:${server.address().port}/node-dist/`)
+        : installer
+      res.end(template.replace(/@([A-Z0-9_]+)@/g, (_, key) => `'${values[key]}'`))
     }
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
-  const url = `http://127.0.0.1:${server.address().port}/runner-install.${extension}`
+  const url = `http://127.0.0.1:${server.address().port}/${role}-install.${extension}`
   const command = windows ? 'powershell.exe' : '/bin/sh'
-  const args = windows
+  const setup = installNode
     ? [
-        '-NoProfile',
-        '-Command',
-        `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '${url}').RawContentStream.ToArray()))) '--no-start'`,
+        "$ErrorActionPreference = 'Stop'",
+        'Import-Module PSReadLine -RequiredVersion 2.0.0 -ErrorAction Stop',
+        '$env:Path = Join-Path $env:SystemRoot System32',
+        "if (Get-Command node.exe -ErrorAction SilentlyContinue) { throw 'Expected Node.js to be absent from PATH' }",
       ]
+    : []
+  const invoke = `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((Invoke-WebRequest -UseBasicParsing -Uri '${url}').RawContentStream.ToArray()))) '--no-start'`
+  const args = windows
+    ? ['-NoProfile', '-Command', [...setup, invoke].join('; ')]
     : ['-c', `curl -LsSf '${url}' | sh -s -- --no-start`]
   const options = { cwd: f.workspace, env: { ...f.env, AIVEOS_BOOTSTRAP_RESULT: resultFile } }
   const result = await runTerminal(command, args, options, [['Manager prompt:', 'ready']])
@@ -263,7 +292,7 @@ fs.writeFileSync(process.env.AIVEOS_BOOTSTRAP_RESULT, JSON.stringify({args: proc
     args: [
       'install',
       '--no-start',
-      '--role=runner',
+      `--role=${role}`,
       '--channel=latest',
       `--source=${base}`,
       `--manifest-url=${base}/releases/download/latest/manifest.json`,
@@ -272,4 +301,34 @@ fs.writeFileSync(process.env.AIVEOS_BOOTSTRAP_RESULT, JSON.stringify({args: proc
     answer: 'ready',
     tty: true,
   })
+  if (nodeDistribution) {
+    assert.ok(downloads.includes(`/node-dist/${process.version}/${nodeDistribution.archiveName}`))
+    assert.ok(fs.existsSync(nodeDistribution.installed))
+  }
+}
+
+test(
+  'one-line bootstrap verifies the independent manager and forwards the role, channel and terminal',
+  {
+    timeout: 60_000,
+  },
+  async (t) => verifyBootstrap(t),
+)
+
+test('Windows PowerShell installs Node.js with PSReadLine 2.0.0 loaded', {
+  skip: !windows,
+  timeout: 60_000,
+}, async (t) => {
+  const installed = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      "if (Get-Module -ListAvailable -Name PSReadLine | Where-Object { $_.Version.ToString() -eq '2.0.0' }) { exit 0 }; exit 1",
+    ],
+    { encoding: 'utf8', windowsHide: true },
+  )
+  if (installed.status === 1 && !installed.stderr) return t.skip('PSReadLine 2.0.0 is unavailable')
+  assertSuccess(installed)
+  await verifyBootstrap(t, { role: 'hub', installNode: true })
 })

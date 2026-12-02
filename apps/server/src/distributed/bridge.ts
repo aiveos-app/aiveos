@@ -59,8 +59,10 @@ export function connectRunner(options: BridgeOptions): () => void {
       handshakeTimeout: 10_000,
     })
     socket = channel
-    const streams = new Map<string, { socket: WebSocket; queued: { body: Buffer; binary: boolean }[]; bytes: number }>()
-    const requests = new Map<string, AbortController>()
+    const receive = bindExecutionBridge(options, {
+      send: (frame) => sendFrame(channel, frame),
+      onClose: (cleanup) => channel.on('close', cleanup),
+    })
     let lastPing = Date.now()
     channel.on('ping', () => {
       lastPing = Date.now()
@@ -69,133 +71,6 @@ export function connectRunner(options: BridgeOptions): () => void {
       if (Date.now() - lastPing > 75_000) channel.terminate()
     }, 15_000)
     watchdog.unref()
-    const fail = (id: string, error: string) => sendFrame(channel, { type: 'failure', id, error })
-
-    const receive = async (frame: Frame) => {
-      if (frame.type === 'http') {
-        if (!allowedPath(frame.path)) {
-          fail(frame.id, 'path_not_allowed')
-          return
-        }
-        const transfer = isFileTransferPath(frame.path)
-        if ((frame.range || frame.method === 'HEAD') && !transfer) {
-          fail(frame.id, 'path_not_allowed')
-          return
-        }
-        if (requests.size >= MAX_CHANNELS || requests.has(frame.id)) {
-          fail(frame.id, 'runner_busy')
-          return
-        }
-        const body = frame.body ? Buffer.from(frame.body, 'base64') : undefined
-        if (body && body.length > MAX_BODY) {
-          fail(frame.id, 'request_too_large')
-          return
-        }
-        const controller = new AbortController()
-        requests.set(frame.id, controller)
-        const timeout = setTimeout(() => controller.abort(), requestTimeout(frame.path))
-        try {
-          const response = await fetch(new URL(frame.path, local), {
-            method: frame.method,
-            headers: {
-              ...(body ? { 'content-type': 'application/json' } : {}),
-              ...(transfer && frame.range ? { range: frame.range } : {}),
-              authorization: `Bearer ${options.serviceToken}`,
-            },
-            body: body && frame.method !== 'GET' && frame.method !== 'HEAD' ? body : undefined,
-            signal: controller.signal,
-            redirect: 'error',
-          })
-          const chunks: Buffer[] = []
-          let bytes = 0
-          if (response.body) {
-            const reader = response.body.getReader()
-            try {
-              while (true) {
-                const { done, value } = await reader.read()
-                if (done) break
-                bytes += value.length
-                if (bytes > MAX_BODY) {
-                  controller.abort()
-                  throw new Error('response too large')
-                }
-                chunks.push(Buffer.from(value))
-              }
-            } finally {
-              reader.releaseLock()
-            }
-          }
-          const headers: Record<string, string> = {}
-          for (const name of transfer ? [...RESPONSE_HEADERS, ...TRANSFER_HEADERS] : RESPONSE_HEADERS) {
-            const value = response.headers.get(name)
-            if (value) headers[name] = value
-          }
-          sendFrame(channel, {
-            type: 'response',
-            id: frame.id,
-            status: response.status,
-            headers,
-            body: Buffer.concat(chunks).toString('base64'),
-          })
-        } catch {
-          fail(frame.id, 'runner_request_failed_result_unknown')
-        } finally {
-          clearTimeout(timeout)
-          requests.delete(frame.id)
-        }
-      } else if (frame.type === 'open') {
-        if (!allowedPath(frame.path, true)) {
-          fail(frame.id, 'path_not_allowed')
-          return
-        }
-        if (streams.size >= MAX_CHANNELS || streams.has(frame.id)) {
-          fail(frame.id, 'runner_busy')
-          return
-        }
-        const target = new URL(frame.path, local)
-        target.protocol = 'ws:'
-        const ws = new WebSocket(target, {
-          headers: { authorization: `Bearer ${options.serviceToken}` },
-          maxPayload: MAX_BODY,
-          handshakeTimeout: 10_000,
-        })
-        const stream = { socket: ws, queued: [] as { body: Buffer; binary: boolean }[], bytes: 0 }
-        streams.set(frame.id, stream)
-        ws.on('open', () => {
-          for (const message of stream.queued) sendData(ws, message.body, message.binary)
-          stream.queued = []
-          stream.bytes = 0
-        })
-        ws.on('message', (raw, binary) => {
-          if (!sendFrame(channel, { type: 'data', id: frame.id, body: rawBuffer(raw).toString('base64'), binary }))
-            ws.close()
-        })
-        const close = () => {
-          if (streams.delete(frame.id)) sendFrame(channel, { type: 'close', id: frame.id })
-        }
-        ws.on('close', close)
-        ws.on('error', close)
-      } else if (frame.type === 'data') {
-        const stream = streams.get(frame.id)
-        if (!stream) return
-        const body = Buffer.from(frame.body, 'base64')
-        if (stream.socket.readyState === WebSocket.CONNECTING) {
-          stream.bytes += body.length
-          if (stream.bytes > MAX_BUFFER) {
-            stream.socket.terminate()
-            return
-          }
-          stream.queued.push({ body, binary: frame.binary })
-        } else sendData(stream.socket, body, frame.binary)
-      } else if (frame.type === 'close') {
-        requests.get(frame.id)?.abort()
-        const stream = streams.get(frame.id)
-        streams.delete(frame.id)
-        if (stream?.socket.readyState === WebSocket.CONNECTING) stream.socket.terminate()
-        else stream?.socket.close()
-      }
-    }
-
     channel.on('open', () => {
       attempts = 0
       options.onStatus?.('connected')
@@ -213,13 +88,6 @@ export function connectRunner(options: BridgeOptions): () => void {
     })
     channel.on('close', () => {
       clearInterval(watchdog)
-      for (const request of requests.values()) request.abort()
-      for (const stream of streams.values()) {
-        if (stream.socket.readyState === WebSocket.CONNECTING) stream.socket.terminate()
-        else stream.socket.close()
-      }
-      requests.clear()
-      streams.clear()
       options.onStatus?.('disconnected')
       if (!stopped)
         timer = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5)) + Math.random() * 250)
@@ -231,4 +99,151 @@ export function connectRunner(options: BridgeOptions): () => void {
     clearTimeout(timer)
     socket?.terminate()
   }
+}
+
+export function bindExecutionBridge(
+  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'>,
+  channel: { send(frame: Frame): boolean; onClose(cleanup: () => void): void },
+): (frame: Frame) => Promise<void> {
+  const local = new URL(options.localUrl)
+  if (local.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(local.hostname))
+    throw new Error('runner local service must use loopback HTTP')
+  const streams = new Map<string, { socket: WebSocket; queued: { body: Buffer; binary: boolean }[]; bytes: number }>()
+  const requests = new Map<string, AbortController>()
+  const fail = (id: string, error: string) => channel.send({ type: 'failure', id, error })
+
+  const receive = async (frame: Frame) => {
+    if (frame.type === 'http') {
+      if (!allowedPath(frame.path)) {
+        fail(frame.id, 'path_not_allowed')
+        return
+      }
+      const transfer = isFileTransferPath(frame.path)
+      if ((frame.range || frame.method === 'HEAD') && !transfer) {
+        fail(frame.id, 'path_not_allowed')
+        return
+      }
+      if (requests.size >= MAX_CHANNELS || requests.has(frame.id)) {
+        fail(frame.id, 'runner_busy')
+        return
+      }
+      const body = frame.body ? Buffer.from(frame.body, 'base64') : undefined
+      if (body && body.length > MAX_BODY) {
+        fail(frame.id, 'request_too_large')
+        return
+      }
+      const controller = new AbortController()
+      requests.set(frame.id, controller)
+      const timeout = setTimeout(() => controller.abort(), requestTimeout(frame.path))
+      try {
+        const response = await fetch(new URL(frame.path, local), {
+          method: frame.method,
+          headers: {
+            ...(body ? { 'content-type': 'application/json' } : {}),
+            ...(transfer && frame.range ? { range: frame.range } : {}),
+            authorization: `Bearer ${options.serviceToken}`,
+          },
+          body: body && frame.method !== 'GET' && frame.method !== 'HEAD' ? body : undefined,
+          signal: controller.signal,
+          redirect: 'error',
+        })
+        const chunks: Buffer[] = []
+        let bytes = 0
+        if (response.body) {
+          const reader = response.body.getReader()
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              bytes += value.length
+              if (bytes > MAX_BODY) {
+                controller.abort()
+                throw new Error('response too large')
+              }
+              chunks.push(Buffer.from(value))
+            }
+          } finally {
+            reader.releaseLock()
+          }
+        }
+        const headers: Record<string, string> = {}
+        for (const name of transfer ? [...RESPONSE_HEADERS, ...TRANSFER_HEADERS] : RESPONSE_HEADERS) {
+          const value = response.headers.get(name)
+          if (value) headers[name] = value
+        }
+        channel.send({
+          type: 'response',
+          id: frame.id,
+          status: response.status,
+          headers,
+          body: Buffer.concat(chunks).toString('base64'),
+        })
+      } catch {
+        fail(frame.id, 'runner_request_failed_result_unknown')
+      } finally {
+        clearTimeout(timeout)
+        requests.delete(frame.id)
+      }
+    } else if (frame.type === 'open') {
+      if (!allowedPath(frame.path, true)) {
+        fail(frame.id, 'path_not_allowed')
+        return
+      }
+      if (streams.size >= MAX_CHANNELS || streams.has(frame.id)) {
+        fail(frame.id, 'runner_busy')
+        return
+      }
+      const target = new URL(frame.path, local)
+      target.protocol = 'ws:'
+      const ws = new WebSocket(target, {
+        headers: { authorization: `Bearer ${options.serviceToken}` },
+        maxPayload: MAX_BODY,
+        handshakeTimeout: 10_000,
+      })
+      const stream = { socket: ws, queued: [] as { body: Buffer; binary: boolean }[], bytes: 0 }
+      streams.set(frame.id, stream)
+      ws.on('open', () => {
+        for (const message of stream.queued) sendData(ws, message.body, message.binary)
+        stream.queued = []
+        stream.bytes = 0
+      })
+      ws.on('message', (raw, binary) => {
+        if (!channel.send({ type: 'data', id: frame.id, body: rawBuffer(raw).toString('base64'), binary })) ws.close()
+      })
+      const close = () => {
+        if (streams.delete(frame.id)) channel.send({ type: 'close', id: frame.id })
+      }
+      ws.on('close', close)
+      ws.on('error', close)
+    } else if (frame.type === 'data') {
+      const stream = streams.get(frame.id)
+      if (!stream) return
+      const body = Buffer.from(frame.body, 'base64')
+      if (stream.socket.readyState === WebSocket.CONNECTING) {
+        stream.bytes += body.length
+        if (stream.bytes > MAX_BUFFER) {
+          stream.socket.terminate()
+          return
+        }
+        stream.queued.push({ body, binary: frame.binary })
+      } else sendData(stream.socket, body, frame.binary)
+    } else if (frame.type === 'close') {
+      requests.get(frame.id)?.abort()
+      const stream = streams.get(frame.id)
+      streams.delete(frame.id)
+      if (stream?.socket.readyState === WebSocket.CONNECTING) stream.socket.terminate()
+      else stream?.socket.close()
+    }
+  }
+
+  channel.onClose(() => {
+    for (const request of requests.values()) request.abort()
+    for (const stream of streams.values()) {
+      if (stream.socket.readyState === WebSocket.CONNECTING) stream.socket.terminate()
+      else stream.socket.close()
+    }
+    requests.clear()
+    streams.clear()
+  })
+  return receive
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { FileImage, LoaderCircle } from 'lucide-react'
-import { useRunnerPath } from '../lib/runnerScope'
+import { useRunnerId } from '../lib/runnerScope'
+import { mediaUrl } from '../lib/runtime'
 
 /** Native image decoding, without reading raster files into JavaScript. */
 export default function ImageFilePreview({
@@ -14,7 +15,7 @@ export default function ImageFilePreview({
   refresh?: boolean
   desktop?: boolean
 }) {
-  const runnerPath = useRunnerPath()
+  const runnerId = useRunnerId()
   const [revision, setRevision] = useState(() => (refresh ? Date.now() : 0))
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
   const [failed, setFailed] = useState(false)
@@ -24,7 +25,7 @@ export default function ImageFilePreview({
   // SVG stays an image context even when the source contains scripts or links.
   const src =
     svgText === undefined
-      ? runnerPath(`/api/files/image?${query}`)
+      ? mediaUrl(runnerId, `/api/files/image?${query}`)
       : `data:image/svg+xml,${encodeURIComponent(svgText)}`
 
   return (

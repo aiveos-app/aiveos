@@ -53,3 +53,4 @@ Thumbs.db
 .multi-runner/
 runner-credentials.json
 /certs/
+.ai/

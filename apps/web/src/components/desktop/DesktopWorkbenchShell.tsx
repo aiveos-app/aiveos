@@ -43,6 +43,7 @@ import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { clearRunnerSnapshot, getRunnerSnapshot, readRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
+import { workbenchRuntime } from '../../lib/runtime'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
 import { getRunnerWorkspaceStore, useWorkspaceStore } from '../../lib/workspace'
@@ -793,10 +794,12 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
       className="desktop-workbench app-height flex flex-col overflow-hidden bg-background text-foreground"
     >
       <SheetPresentation centered container={portalContainer}>
-        <UpdateBanner
-          hubOnly={Boolean(runnerSnapshot)}
-          onViewDetails={() => openSettingsTab(runnerSnapshot ? focusRunnerId : undefined)}
-        />
+        {workbenchRuntime().hubUpdates !== false && (
+          <UpdateBanner
+            hubOnly={Boolean(runnerSnapshot)}
+            onViewDetails={() => openSettingsTab(runnerSnapshot ? focusRunnerId : undefined)}
+          />
+        )}
         <header className="grid h-[47px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(230px,410px)_minmax(0,1fr)] items-center gap-3 border-b border-border bg-[var(--workbench-toolbar)] px-3">
           <div className="flex min-w-0 items-center gap-2">
             <ChromeButton label="切换侧边栏" active={sidebarOpen} shortcut={mod + 'B'} onClick={toggleSidebar}>

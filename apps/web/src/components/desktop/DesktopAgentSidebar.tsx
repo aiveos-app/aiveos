@@ -42,6 +42,8 @@ import { relativeTime } from '../../lib/format'
 import { groupSessionsByWorkspace, sidebarSessionTitle } from '../../lib/desktopSessions'
 import { runnerStorageKey } from '../../lib/runner'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
+import { useRunnerConnectionLabel } from '../../lib/runtime'
+import { getRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerWorkspaceStore, isPathInside } from '../../lib/workspace'
 import { useWorkbenchStore } from '../../lib/workbench'
 import { acquireRunnerSocket, getRunnerSocket } from '../../lib/ws'
@@ -128,8 +130,10 @@ const MENU_ITEM =
 const RUNNER_COLLAPSE_KEY = 'aiveos.workbench.runnerCollapse.v1'
 
 export default memo(function DesktopAgentSidebar(props: SidebarProps) {
+  const connectionLabel = useRunnerConnectionLabel()
   const { runners, activeRunnerId, defaultRunnerId, creating, setCreating } = props
   const scope = useRunnerId()
+  const [scopedRunner] = useState(() => getRunnerSnapshot()?.data.find((runner) => runner.id === scope))
   const [runnerFilter, setRunnerFilter] = useState('')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
@@ -144,8 +148,8 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
   const [creationTarget, setCreationTarget] = useState<{ scope: string; cwd?: string }>()
   const [created, setCreated] = useState<{ scope: string; session: SessionSummary }>()
   const [renamingRunner, setRenamingRunner] = useState<RunnerInfo>()
-  const knownRunners = runners ?? [{ id: scope, name: '', online: true, lastSeen: null }]
-  const showRunnerHeadings = knownRunners.length > 1
+  const knownRunners = runners ?? [scopedRunner ?? { id: scope, name: '', online: true, lastSeen: null }]
+  const showRunnerHeadings = runners ? runners.length > 0 : Boolean(scopedRunner)
   const filteredRunner = runners?.find((runner) => runner.id === runnerFilter)
   const selectedRunner =
     filteredRunner ??
@@ -391,7 +395,8 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             const expanded = !showRunnerHeadings || collapsed[runner.id] !== true
             const projectsId = `${runnerProjectsId}-projects-${runner.id}`
             const statusId = `${runnerProjectsId}-status-${runner.id}`
-            const status = runner.online ? '在线' : '离线'
+            const connection = runner.online && showRunnerHeadings ? connectionLabel(runner.id) : undefined
+            const status = runner.online ? (connection ?? '在线') : '离线'
             const heading = (
               <div className="flex min-w-0 items-center rounded-md bg-secondary/55 pr-1 text-muted-foreground">
                 <button
@@ -412,6 +417,15 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                   <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground" title={runner.name}>
                     {runner.name}
                   </span>
+                  {connection && (
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 whitespace-nowrap text-[11px] tabular-nums"
+                      title={connection}
+                    >
+                      {connection}
+                    </span>
+                  )}
                   <span
                     aria-hidden="true"
                     title={status}

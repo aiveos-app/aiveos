@@ -208,6 +208,58 @@ test('manager installs a compiled app once and reuses its dependency cache for s
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'update-job.json'), 'utf8')).status, 'failed')
 })
 
+test('hosted Runner pairs once and keeps its identity through an update', async (t) => {
+  const f = await fixture(t)
+  const id = crypto.randomUUID()
+  const code = crypto.randomBytes(32).toString('hex')
+  let requests = 0
+  let pairing
+  const hosted = http.createServer(async (req, res) => {
+    assert.equal(req.url, '/api/hosted/pair')
+    requests++
+    const chunks = []
+    for await (const part of req) chunks.push(part)
+    pairing = JSON.parse(Buffer.concat(chunks).toString())
+    res.end('{}')
+  })
+  await new Promise((resolve) => hosted.listen(0, '127.0.0.1', resolve))
+  t.after(() => hosted.close())
+  const origin = `http://127.0.0.1:${hosted.address().port}`
+  const tokenFile = path.join(f.directory, 'pairing-code')
+  fs.writeFileSync(tokenFile, `${id}:${code}`)
+  f.release('stable', '111111111111')
+  const install = await f.run(manager, [
+    'install',
+    '--role=runner',
+    '--channel=stable',
+    `--source=${f.source}`,
+    `--target=${f.target}`,
+    `--hosted-url=${origin}`,
+    `--runner-token-file=${tokenFile}`,
+    '--no-start',
+    '--yes',
+  ])
+  assert.equal(install.code, 0, install.output)
+  assert.equal(pairing.id, id)
+  assert.ok(pairing.code === code)
+  const env = readEnvFile(path.join(f.target, 'aiveos.env'))
+  const local = JSON.parse(fs.readFileSync(env.AIVEOS_HOSTED_PAIRING_FILE, 'utf8'))
+  assert.ok(local.secret === pairing.secret)
+  assert.equal(local.endpoint, origin)
+  assert.equal(env.AIVEOS_HUB_URL, undefined)
+  f.release('latest', '222222222222')
+  const upgrade = await f.run(path.join(f.target, 'manager', 'manager.mjs'), [
+    'update',
+    `--target=${f.target}`,
+    '--channel=latest',
+    '--no-start',
+    '--yes',
+  ])
+  assert.equal(upgrade.code, 0, upgrade.output)
+  assert.equal(requests, 1)
+  assert.ok(JSON.parse(fs.readFileSync(env.AIVEOS_HOSTED_PAIRING_FILE, 'utf8')).secret === local.secret)
+})
+
 test('runner installs credentials and the independent manager handles a selected web update', async (t) => {
   const f = await fixture(t)
   const installed = f.release('stable', '111111111111')

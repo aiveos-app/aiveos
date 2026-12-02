@@ -45,7 +45,20 @@ export function runnerInstallCommand({
   const installer = 'https://github.com/aiveos-app/aiveos/releases/' + release + '/runner-install'
   const args = ['--hub-url=' + hubAddress, '--non-interactive']
   if (caPath) args.push('--hub-ca=' + caPath)
+  return runnerInstallScript({ platform, credential, installer, args })
+}
 
+export function runnerInstallScript({
+  platform,
+  credential,
+  installer,
+  args,
+}: {
+  platform: RunnerInstallPlatform
+  credential: string
+  installer: string
+  args: string[]
+}) {
   if (platform === 'windows') {
     return [
       '& {',

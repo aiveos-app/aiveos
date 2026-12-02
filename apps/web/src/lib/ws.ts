@@ -7,7 +7,8 @@ import type {
   SandboxMode,
   ServerMessage,
 } from '@aiveos/protocol'
-import { runnerId, runnerPath } from './runner'
+import { runnerId } from './runner'
+import { openRunnerSocket, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
 
@@ -27,7 +28,7 @@ const MAX_BACKOFF = 15_000
  * an app-server restart.
  */
 class AgentSocket {
-  #socket?: WebSocket
+  #socket?: RunnerSocket
   #state: ConnectionState = 'closed'
   #attempt = 0
   #timer?: number
@@ -91,8 +92,7 @@ class AgentSocket {
 
     this.#started = true
     this.#setState('connecting')
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws', this.scope)}`)
+    const socket = openRunnerSocket(this.scope, '/ws')
     this.#socket = socket
 
     socket.onmessage = (ev) => {

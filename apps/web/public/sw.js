@@ -8,7 +8,7 @@
  * Hard rule: never intercept /api or /ws. Caching an auth response or a
  * streamed event would be a correctness bug, not a performance win.
  */
-const VERSION = 'aiveos-v1'
+const VERSION = 'aiveos-v2'
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png']
 
 self.addEventListener('install', (event) => {
@@ -32,11 +32,11 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event
-  if (request.method !== 'GET') return
 
   const url = new URL(request.url)
   // Same-origin only; anything else is not ours to cache.
   if (url.origin !== self.location.origin) return
+  if (request.method !== 'GET') return
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/ws')) return
   if (/^\/r\/[^/]+\/(api|ws)(\/|$)/.test(url.pathname) || url.pathname.startsWith('/runner/')) return
 

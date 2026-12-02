@@ -674,7 +674,9 @@ async function initialEnv(target, role, source, channel) {
   const env = {
     AIVEOS_ROLE: role,
     AIVEOS_INSTALL_DIR: target,
-    AIVEOS_PM2_NAME: String(option('pm2Name') ?? (role === 'hub' ? 'aiveos' : 'aiveos-runner')),
+    AIVEOS_PM2_NAME: String(
+      option('pm2Name') ?? (role === 'hub' ? 'aiveos' : option('hostedUrl') ? 'aiveos-hosted-runner' : 'aiveos-runner'),
+    ),
     AIVEOS_STATE_DIR: stateDir,
     AIVEOS_ROOTS: workspaces.join(isWindows ? ';' : ':'),
     AIVEOS_TERMINAL: flag('noTerminal') ? 'off' : 'on',
@@ -717,6 +719,39 @@ async function initialEnv(target, role, source, channel) {
     }
     if (option('publicOrigin')) env.AIVEOS_PUBLIC_ORIGIN = String(option('publicOrigin'))
     else if (tls) env.AIVEOS_PUBLIC_ORIGIN = publicOrigins(Number(env.PORT), [], 'https').join(',')
+  } else if (option('hostedUrl')) {
+    const endpoint = new URL(String(option('hostedUrl')))
+    if (
+      (endpoint.protocol !== 'https:' && !(HTTP_TEST && isLocal(endpoint) && endpoint.protocol === 'http:')) ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.search ||
+      endpoint.hash ||
+      endpoint.pathname !== '/'
+    )
+      fail('Invalid hosted Runner address')
+    if (!option('runnerTokenFile')) fail('Hosted pairing requires --runner-token-file')
+    const credential = fs.readFileSync(path.resolve(String(option('runnerTokenFile'))), 'utf8').trim()
+    const pair = /^([a-f0-9-]{36}):([a-f0-9]{64})$/.exec(credential)
+    if (!pair) fail('Invalid hosted Runner pairing code')
+    ensureDir(data)
+    const pairingFile = path.join(data, 'hosted-runner.json')
+    const prior = readJson(pairingFile)
+    const secret =
+      prior?.endpoint === endpoint.origin && prior.runnerId === pair[1] && SHA.test(prior.secret)
+        ? prior.secret
+        : crypto.randomBytes(32).toString('hex')
+    json(pairingFile, { endpoint: endpoint.origin, runnerId: pair[1], secret })
+    const response = await fetch(new URL('/api/hosted/pair', endpoint), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: pair[1], code: pair[2], secret }),
+      signal: AbortSignal.timeout(15_000),
+      redirect: 'error',
+    })
+    if (!response.ok) fail('Hosted Runner pairing failed. Check the pairing code and try again.')
+    env.AIVEOS_HOSTED_PAIRING_FILE = pairingFile
+    env.AIVEOS_RUNNER_ID = pair[1]
   } else {
     const address = String(option('hubUrl') ?? (await question('Hub address: ')))
     const url = new URL(address.includes('://') ? address : `ws://${address}`)
@@ -944,10 +979,16 @@ async function main() {
   const role = String(option('role') ?? '')
   if (command === 'install' && !['hub', 'runner'].includes(role)) fail('--role=hub|runner is required')
   if (command !== 'install' && !option('target')) fail('--target is required')
-  const target = path.resolve(String(option('target') ?? defaultTarget(role)))
+  if (option('hostedUrl') && role !== 'runner') fail('--hosted-url is for Runner installations')
+  const target = path.resolve(String(option('target') ?? defaultTarget(option('hostedUrl') ? 'runner-hosted' : role)))
   const envFile = path.join(target, 'aiveos.env')
   let env = readEnvFile(envFile)
   let installed = Boolean(env.AIVEOS_ROLE)
+  if (installed && option('hostedUrl')) {
+    const pairing = env.AIVEOS_HOSTED_PAIRING_FILE && readJson(env.AIVEOS_HOSTED_PAIRING_FILE)
+    if (!pairing || pairing.endpoint !== new URL(String(option('hostedUrl'))).origin)
+      fail('Existing installation belongs to another connection mode or hosted site')
+  }
   if (command !== 'install' && !installed) fail('Update installation not found')
   if (installed && command === 'install' && env.AIVEOS_ROLE !== role) fail('Existing installation has a different role')
   if (installed && !env.AIVEOS_MANAGER) fail('Installation was not created by this manager')

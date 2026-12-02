@@ -1,17 +1,8 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
 import './styles.css'
-import App from './App'
-import { runnerBase } from './lib/runner'
+import { mountWorkbench } from './embedded'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <BrowserRouter basename={runnerBase || '/'}>
-      <App />
-    </BrowserRouter>
-  </StrictMode>,
-)
+const root = document.getElementById('root')
+if (root) mountWorkbench(root)
 
 // Registering the service worker is what makes "add to home screen" produce a
 // standalone app rather than a bookmark. Skipped in dev: a worker caching

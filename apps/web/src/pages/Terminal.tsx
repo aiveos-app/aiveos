@@ -8,7 +8,7 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useWorkspaceStore } from '../lib/workspace'
-import { runnerPath } from '../lib/runner'
+import { openRunnerSocket, type RunnerSocket } from '../lib/runtime'
 import { useRunnerId } from '../lib/runnerScope'
 import { terminalSessionKey } from '../lib/terminalSession'
 
@@ -76,8 +76,8 @@ export default function TerminalPage({
   const canConnect = Boolean(requestedCwd) && Boolean(workspaceLoaded || initialCwd)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
-  const socketRef = useRef<WebSocket | null>(null)
-  const readySocketRef = useRef<WebSocket | null>(null)
+  const socketRef = useRef<RunnerSocket | null>(null)
+  const readySocketRef = useRef<RunnerSocket | null>(null)
   /** The shell this tab is attached to; updated by every `ready`. */
   const idRef = useRef<string | null>(null)
   /**
@@ -253,7 +253,6 @@ export default function TerminalPage({
     let disposed = false
     exitedRef.current = false
 
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const query = new URLSearchParams({
       cwd: embedded ? reportedCwd.current || requestedCwd : requestedCwd,
       cols: String(sizeRef.current.cols),
@@ -264,7 +263,7 @@ export default function TerminalPage({
     if (idRef.current) query.set('id', idRef.current)
     if (initialShell) query.set('shell', initialShell)
 
-    const socket = new WebSocket(`${proto}//${location.host}${runnerPath('/ws/terminal', runnerId)}?${query}`)
+    const socket = openRunnerSocket(runnerId, `/ws/terminal?${query}`)
     socketRef.current = socket
     changeStatus('connecting')
     setError(null)

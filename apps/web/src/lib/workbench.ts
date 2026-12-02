@@ -4,6 +4,7 @@ import type { FileEntry, ProviderId, SessionStatus } from '@aiveos/protocol'
 import { filePathKey } from './fileLink'
 import { runnerId, runnerStorageKey } from './runner'
 import { terminalSessionKey } from './terminalSession'
+import { workbenchNamespace } from './runtime'
 
 export type WorkbenchTab = { runnerId?: string } & (
   | {
@@ -214,7 +215,9 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
   try {
     const raw =
       globalThis.localStorage?.getItem(storageKey) ??
-      (scope ? globalThis.localStorage?.getItem(runnerStorageKey(LEGACY_STORAGE_KEY, scope)) : null)
+      (scope && !workbenchNamespace()
+        ? globalThis.localStorage?.getItem(runnerStorageKey(LEGACY_STORAGE_KEY, scope))
+        : null)
     if (!raw) return fallback
     const stored = JSON.parse(raw) as Partial<PersistedWorkbench>
     const parsed = scope ? scopePersistedTabs(stored, scope) : stored
@@ -941,7 +944,9 @@ function initializeWorkbench(
 }
 
 export function createWorkbenchStore(defaultRunnerId?: string) {
-  const storageKey = defaultRunnerId ? UNIFIED_STORAGE_KEY : runnerStorageKey(LEGACY_STORAGE_KEY)
+  const base = defaultRunnerId ? UNIFIED_STORAGE_KEY : runnerStorageKey(LEGACY_STORAGE_KEY)
+  const namespace = workbenchNamespace()
+  const storageKey = namespace ? `${base}.${namespace}` : base
   return createStore<WorkbenchState>((set) => initializeWorkbench(set, storageKey, defaultRunnerId))
 }
 
@@ -949,10 +954,11 @@ const legacyStore = createWorkbenchStore()
 const unifiedStores = new Map<string, ReturnType<typeof createWorkbenchStore>>()
 
 export function getUnifiedWorkbenchStore(defaultRunnerId: string) {
-  let store = unifiedStores.get(defaultRunnerId)
+  const key = `${workbenchNamespace()}:${defaultRunnerId}`
+  let store = unifiedStores.get(key)
   if (!store) {
     store = createWorkbenchStore(defaultRunnerId)
-    unifiedStores.set(defaultRunnerId, store)
+    unifiedStores.set(key, store)
   }
   return store
 }

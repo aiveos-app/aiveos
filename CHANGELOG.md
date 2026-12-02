@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.67` / `web 0.1.124`。
+当前 workspace 版本：`server 0.1.68` / `web 0.1.131`。
 
 ### Added
 

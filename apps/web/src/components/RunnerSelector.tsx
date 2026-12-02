@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Monitor } from 'lucide-react'
 import { getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
 import { runnerId, runnerSwitchUrl, type RunnerInfo } from '../lib/runner'
+import { useRunnerConnectionLabel } from '../lib/runtime'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectValue, SelectTrigger } from './ui/select'
 
 export default function RunnerSelector({
@@ -13,6 +14,7 @@ export default function RunnerSelector({
 }) {
   const [runners, setRunners] = useState<RunnerInfo[]>(() => getRunnerSnapshot()?.data ?? [])
   const [error, setError] = useState(false)
+  const connectionLabel = useRunnerConnectionLabel()
   useEffect(() => {
     if (!runnerId) return
     let active = true
@@ -41,7 +43,8 @@ export default function RunnerSelector({
   if (!runnerId) return null
   const selected = runners.find((runner) => runner.id === runnerId)
   const choices = runners.length ? runners : [{ id: runnerId, name: runnerId, online: false, lastSeen: null }]
-  const status = error ? '状态获取失败' : !selected ? '连接中' : selected.online ? '在线' : '离线'
+  const connection = selected?.online && !error ? connectionLabel(runnerId) : undefined
+  const status = error ? '状态获取失败' : !selected ? '连接中' : selected.online ? (connection ?? '在线') : '离线'
   const dot = error || !selected ? 'bg-warning' : selected.online ? 'bg-success' : 'bg-muted-foreground'
   return (
     <div
@@ -65,7 +68,7 @@ export default function RunnerSelector({
           className={
             workbench
               ? 'h-[29px] max-w-[135px] min-w-0 gap-1.5 rounded-md border border-border bg-transparent px-2 text-[11px] text-muted-foreground shadow-none data-[size=default]:h-[29px] dark:bg-transparent dark:hover:bg-secondary'
-              : `${compact ? 'w-11 shrink-0 justify-center border-0 bg-transparent text-muted-foreground dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden' : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary'} h-11 gap-1.5 rounded-xl px-2 text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11`
+              : `${compact ? 'min-w-11 shrink-0 justify-center border-0 bg-transparent text-muted-foreground dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden' : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary'} h-11 gap-1.5 rounded-xl px-2 text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11`
           }
         >
           <SelectValue>
@@ -83,6 +86,11 @@ export default function RunnerSelector({
                 <Monitor aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
               ) : (
                 <span className="truncate">{selected?.name ?? runnerId}</span>
+              )}
+              {connection && !workbench && (
+                <span aria-hidden="true" className="shrink-0 whitespace-nowrap text-[11px] tabular-nums">
+                  {connection}
+                </span>
               )}
               <span className="sr-only">{status}</span>
             </span>
@@ -103,8 +111,8 @@ export default function RunnerSelector({
                 <span className="max-w-40 truncate" title={runner.name}>
                   {runner.name}
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  {!selected ? '连接中' : runner.online ? '在线' : '离线'}
+                <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  {!selected ? '连接中' : runner.online ? (connectionLabel(runner.id) ?? '在线') : '离线'}
                 </span>
               </SelectItem>
             ))}

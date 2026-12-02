@@ -44,6 +44,8 @@ import CopyButton from '../components/CopyButton'
 import RunnerInstallSheet from '../components/RunnerInstallSheet'
 import { Hint } from '../components/ui/tooltip'
 import { ApiError, useRunnerApi } from '../lib/api'
+import { useRunnerConnectionLabel, workbenchRuntime } from '../lib/runtime'
+import { InfoRow } from '../components/InfoRow'
 import { agentStatus } from '../lib/agentStatus'
 import { runnerId as routeRunnerId, runnerSwitchUrl } from '../lib/runner'
 import { useRunnerId } from '../lib/runnerScope'
@@ -98,10 +100,11 @@ const LOGIN_FOLLOW_UP: Record<string, string> = {
  */
 type RunnerSheet =
   | { kind: 'create' }
-  | { kind: 'secret'; id: string; name: string; token: string; source: 'created' | 'rotated' }
   | { kind: 'menu'; runner: RunnerInfo }
   | { kind: 'rotate'; runner: RunnerInfo }
   | { kind: 'delete'; runner: RunnerInfo }
+
+type RunnerInstall = { id: string; name: string; token: string; rotated: boolean }
 
 function MobileSettingsLayout({ children }: { children: React.ReactNode; hub: boolean }) {
   return (
@@ -139,12 +142,35 @@ interface SettingsProps {
 
 export default function Settings(props: SettingsProps) {
   const runnerId = useRunnerId()
-  return <RunnerSettings key={runnerId} {...props} runnerId={runnerId} />
+  // Adding the first Runner changes the default scope and remounts RunnerSettings.
+  const [runnerInstall, setRunnerInstall] = useState<RunnerInstall>()
+  return (
+    <RunnerSettings
+      key={runnerId}
+      {...props}
+      runnerId={runnerId}
+      runnerInstall={runnerInstall}
+      setRunnerInstall={setRunnerInstall}
+    />
+  )
 }
 
-function RunnerSettings({ onLogout, embedded = false, runnerId, target }: SettingsProps & { runnerId: string }) {
+function RunnerSettings({
+  onLogout,
+  embedded = false,
+  runnerId,
+  target,
+  runnerInstall,
+  setRunnerInstall,
+}: SettingsProps & {
+  runnerId: string
+  runnerInstall: RunnerInstall | undefined
+  setRunnerInstall: (install: RunnerInstall | undefined) => void
+}) {
   const api = useRunnerApi()
   const socket = useRunnerSocket()
+  const connectionLabel = useRunnerConnectionLabel()
+  const { SecuritySettings, revokeSessionsMessage } = workbenchRuntime()
   const [localSection, setLocalSection] = useState<SettingsSectionId>('agents')
   const section = target?.section ?? localSection
   const setSection = target?.onSectionChange ?? setLocalSection
@@ -275,9 +301,10 @@ function RunnerSettings({ onLogout, embedded = false, runnerId, target }: Settin
     setRunnerSheetError(null)
     try {
       const created = await api.createRunner(name)
-      await reloadRunners().catch(() => undefined)
       setRunnerName('')
-      setRunnerSheet({ kind: 'secret', id: created.id, name: created.name, token: created.token, source: 'created' })
+      closeRunnerSheet()
+      setRunnerInstall({ id: created.id, name: created.name, token: created.token, rotated: false })
+      await reloadRunners().catch(() => undefined)
     } catch (error) {
       setRunnerSheetError(runnerAdminError(error))
     } finally {
@@ -291,8 +318,9 @@ function RunnerSettings({ onLogout, embedded = false, runnerId, target }: Settin
     setRunnerSheetError(null)
     try {
       const rotated = await api.refreshRunnerToken(runner.id)
+      closeRunnerSheet()
+      setRunnerInstall({ id: rotated.id, name: rotated.name, token: rotated.token, rotated: true })
       await reloadRunners().catch(() => undefined)
-      setRunnerSheet({ kind: 'secret', id: rotated.id, name: rotated.name, token: rotated.token, source: 'rotated' })
     } catch (error) {
       setRunnerSheetError(runnerAdminError(error))
     } finally {
@@ -477,8 +505,10 @@ function RunnerSettings({ onLogout, embedded = false, runnerId, target }: Settin
                   <span className="min-w-0 flex-1 truncate text-sm">
                     <span className="font-medium text-foreground/90">{runner.name}</span>
                   </span>
-                  <span className={`shrink-0 text-xs ${runner.online ? 'text-success' : 'text-muted-foreground'}`}>
-                    {runner.online ? '在线' : '离线'}
+                  <span
+                    className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${runner.online ? 'text-success' : 'text-muted-foreground'}`}
+                  >
+                    {runner.online ? (connectionLabel(runner.id) ?? '在线') : '离线'}
                   </span>
                   {/* 刷新/删除很少用且不可撤销，收在操作入口里，避免误触。 */}
                   <button
@@ -565,6 +595,7 @@ function RunnerSettings({ onLogout, embedded = false, runnerId, target }: Settin
           </Section>
 
           <Section section="security">
+            {SecuritySettings && section === 'security' && <SecuritySettings />}
             <InfoRow label="连接保护" value={location.protocol === 'https:' ? 'HTTPS' : 'HTTP'}>
               <p>登录凭据通过 httpOnly Cookie 保存。公网访问应使用 HTTPS 反向代理。</p>
             </InfoRow>
@@ -619,7 +650,7 @@ function RunnerSettings({ onLogout, embedded = false, runnerId, target }: Settin
           <Sheet title="登出所有设备" onClose={() => setLogoutAllOpen(false)} dismissable={!logoutAllBusy}>
             <div className="space-y-4 px-4 pt-2 pb-4">
               <p className="text-[13px] text-foreground/85">
-                所有设备（包括当前设备）的登录态都会立即失效，需要重新输入 PIN。
+                {revokeSessionsMessage ?? '所有设备（包括当前设备）的登录态都会立即失效，需要重新输入 PIN。'}
               </p>
               {logoutAllError && <p className="text-[12px] text-destructive">{logoutAllError}</p>}
               <Button
@@ -674,15 +705,7 @@ function RunnerSettings({ onLogout, embedded = false, runnerId, target }: Settin
           </Sheet>
         )}
 
-        {runnerSheet?.kind === 'secret' && (
-          <RunnerInstallSheet
-            id={runnerSheet.id}
-            name={runnerSheet.name}
-            token={runnerSheet.token}
-            rotated={runnerSheet.source === 'rotated'}
-            onClose={closeRunnerSheet}
-          />
-        )}
+        {runnerInstall && <RunnerInstallSheet {...runnerInstall} onClose={() => setRunnerInstall(undefined)} />}
 
         {runnerSheet?.kind === 'menu' && (
           <Sheet title={runnerSheet.runner.name} label="执行机操作" onClose={closeRunnerSheet}>
@@ -802,15 +825,16 @@ function SystemUpdateSection({
   const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
   const [starting, setStarting] = useState(false)
   const inRunner = Boolean(runnerId)
+  const showHubUpdate = inRunner && workbenchRuntime().hubUpdates !== false
   const currentLabel = inRunner ? `Runner · ${runnerName || runnerId}` : 'AiveOS 灵舵'
   const runnerRunning = jobRunning(current?.job)
-  const hubRunning = inRunner && jobRunning(hub?.job)
+  const hubRunning = showHubUpdate && jobRunning(hub?.job)
 
   useEffect(() => {
     if (!active) return
     void load()
-    if (inRunner) void load({ hub: true })
-  }, [active, load, inRunner])
+    if (showHubUpdate) void load({ hub: true })
+  }, [active, load, showHubUpdate])
 
   useEffect(() => {
     if (!runnerRunning && !hubRunning) return
@@ -847,7 +871,7 @@ function SystemUpdateSection({
           onChannel={(channel) => void load({ force: true, channel })}
           onUpgrade={(selection) => setConfirming({ which: 'current', selection })}
         />
-        {inRunner && (
+        {showHubUpdate && (
           <UpdateRow
             status={hub}
             label="Hub"
@@ -1327,63 +1351,6 @@ function Section({ section, children }: { section: SettingsSectionId; children: 
       <h2 className="px-1 pb-2 text-[13px] font-medium text-muted-foreground">{label}</h2>
       <div className="surface-list overflow-hidden divide-y divide-border/70 shadow-sm">{children}</div>
     </section>
-  )
-}
-
-function InfoRow({
-  label,
-  value,
-  action,
-  children,
-}: {
-  label: string
-  value?: React.ReactNode
-  action?: React.ReactNode
-  children: React.ReactNode
-}) {
-  const desktop = useDesktopSettings()
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <div className="flex min-w-0 items-center">
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label={`${label}详情`}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          className={`flex min-w-0 flex-1 items-center gap-3 text-left transition-colors active:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${desktop ? 'min-h-11 px-3 hover:bg-secondary/60' : 'min-h-14 px-4'}`}
-        >
-          <span
-            className={`font-medium text-foreground/90 ${desktop ? 'min-w-0 truncate text-sm' : 'shrink-0 text-sm'}`}
-            title={desktop ? label : undefined}
-          >
-            {label}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">{value}</span>
-          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/60" />
-        </button>
-        {action && (
-          <div
-            className={`shrink-0 pr-2 ${desktop ? '[&_.tap]:size-7 [&_.tap]:min-h-7 [&_.tap]:min-w-7 [&_.tap]:rounded-md' : ''}`}
-          >
-            {action}
-          </div>
-        )}
-      </div>
-      {open && (
-        <Sheet
-          title={label}
-          closeLabel="完成"
-          onClose={() => setOpen(false)}
-          className="sm:inset-x-6 sm:bottom-6 sm:rounded-2xl"
-        >
-          <div className="space-y-5 px-5 pt-4 pb-6 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-            {children}
-          </div>
-        </Sheet>
-      )}
-    </>
   )
 }
 

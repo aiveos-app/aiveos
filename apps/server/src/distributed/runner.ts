@@ -1,16 +1,20 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import { connectRunner, parseHubUrl } from './bridge.js'
 import { assertFree, port, statePath } from './runtime.js'
 import { loadRunnerCa } from './tls.js'
 import { setRunnerConnected } from './runnerHealth.js'
 
-const runnerId = process.env.AIVEOS_RUNNER_ID
-const token = process.env.AIVEOS_RUNNER_TOKEN
-const hubUrl = process.env.AIVEOS_HUB_URL
-if (!runnerId || !/^[a-zA-Z0-9_-]{1,64}$/.test(runnerId) || !token || token.length < 32 || !hubUrl)
+const pairingFile = process.env.AIVEOS_HOSTED_PAIRING_FILE
+const hosted = pairingFile ? await import('./hostedRunner.js') : undefined
+const pairing = pairingFile && hosted ? hosted.parseHostedPairing(fs.readFileSync(pairingFile, 'utf8')) : undefined
+const runnerId = pairing?.runnerId ?? process.env.AIVEOS_RUNNER_ID
+const token = process.env.AIVEOS_RUNNER_TOKEN ?? ''
+const hubUrl = process.env.AIVEOS_HUB_URL ?? ''
+if (!runnerId || !/^[a-zA-Z0-9_-]{1,64}$/.test(runnerId) || (!pairing && (token.length < 32 || !hubUrl)))
   throw new Error('set RUNNER_ID, RUNNER_TOKEN (32+ characters), and HUB_URL')
-parseHubUrl(hubUrl)
-const ca = loadRunnerCa(hubUrl)
+if (!pairing) parseHubUrl(hubUrl)
+const ca = pairing ? undefined : loadRunnerCa(hubUrl)
 const httpPort = port(process.env.AIVEOS_RUNNER_PORT, 5901)
 const codexPort = port(process.env.CODEX_PORT, 6900)
 await assertFree([httpPort, codexPort])
@@ -43,18 +47,18 @@ await import('../index.js')
 executionReady = true
 if (shutdownRequested) process.emit('SIGTERM')
 else {
-  const stop = connectRunner({
-    hubUrl,
-    runnerId,
-    token,
-    ca,
+  const options = {
     localUrl: `http://127.0.0.1:${httpPort}`,
     serviceToken,
-    onStatus: (status) => {
+    onStatus: (status: string) => {
       setRunnerConnected(status === 'connected')
       console.log(`runner ${runnerId}: ${status}`)
     },
-  })
+  }
+  const stop =
+    pairing && hosted
+      ? hosted.connectHostedRunner({ ...options, pairing })
+      : connectRunner({ ...options, hubUrl, runnerId, token, ca })
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)
 }

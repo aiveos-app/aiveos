@@ -1,9 +1,13 @@
 {
   "name": "@aiveos/web",
-  "version": "0.1.124",
+  "version": "0.1.131",
   "private": true,
   "license": "MIT",
   "type": "module",
+  "exports": {
+    "./embedded": "./src/embedded.tsx",
+    "./styles.css": "./src/styles.css"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

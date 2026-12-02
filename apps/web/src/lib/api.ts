@@ -26,6 +26,7 @@ import type {
 } from '@aiveos/protocol'
 import { runnerId, runnerPath, type RunnerInfo } from './runner'
 import { useRunnerId } from './runnerScope'
+import { mediaUrl, workbenchRuntime } from './runtime'
 
 export class ApiError extends Error {
   constructor(
@@ -52,12 +53,16 @@ async function requestForRunner<T>(
   const hubLevel =
     path.startsWith('/api/auth/') || path === '/api/hub' || path === '/api/runners' || path.startsWith('/api/runners/')
   const scoped = options.hub || hubLevel ? path : runnerPath(path, scope)
-  const res = await fetch(scoped, {
-    // The session lives in an httpOnly cookie.
-    credentials: 'include',
-    headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
-    ...init,
-  })
+  const transport = workbenchRuntime().transport
+  const res =
+    transport && scope && !options.hub && !hubLevel
+      ? await transport.request(scope, path, init)
+      : await fetch(scoped, {
+          // The session lives in an httpOnly cookie.
+          credentials: 'include',
+          headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
+          ...init,
+        })
 
   if (res.status === 401) {
     throw new ApiError('unauthorized', 401, 'unauthorized')
@@ -82,6 +87,10 @@ async function requestForRunner<T>(
   return body as T
 }
 
+export function requestHub<T>(path: string, init?: RequestInit) {
+  return requestForRunner<T>('', path, init, { hub: true })
+}
+
 const qs = (params: Record<string, string | number | boolean | undefined>) => {
   const search = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
@@ -101,10 +110,9 @@ function createRunnerApi(scope: string) {
 
   return {
     // Relative URLs let media and download requests carry the session cookie.
-    imageUrl: (token: string) => runnerPath(`/api/images/${encodeURIComponent(token)}`, scope),
-    fileDownloadUrl: (path: string) => runnerPath(`/api/files/download${qs({ path })}`, scope),
-    fileVideoUrl: (path: string, revision?: number) =>
-      runnerPath(`/api/files/video${qs({ path, v: revision })}`, scope),
+    imageUrl: (token: string) => mediaUrl(scope, `/api/images/${encodeURIComponent(token)}`),
+    fileDownloadUrl: (path: string) => mediaUrl(scope, `/api/files/download${qs({ path })}`),
+    fileVideoUrl: (path: string, revision?: number) => mediaUrl(scope, `/api/files/video${qs({ path, v: revision })}`),
     hubMode: () => request<{ mode: 'hub' }>('/api/hub'),
     runners: () => request<{ default: string; data: RunnerInfo[] }>('/api/runners'),
     createRunner: (name: string) =>

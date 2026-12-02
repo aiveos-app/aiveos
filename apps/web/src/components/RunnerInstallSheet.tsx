@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Copy, Download } from 'lucide-react'
 import type { UpdateChannel } from '@aiveos/protocol'
 import { api } from '../lib/api'
+import { workbenchRuntime } from '../lib/runtime'
 import { runnerConnectionToken, runnerEnvBlock } from '../lib/runnerAdmin'
 import { runnerHubAddress, runnerInstallCommand, type RunnerInstallPlatform } from '../lib/runnerInstall'
 import Field from './Field'
@@ -50,6 +51,7 @@ export default function RunnerInstallSheet({
   rotated: boolean
   onClose: () => void
 }) {
+  const { runnerInstallation } = workbenchRuntime()
   const [platform, setPlatform] = useState<RunnerInstallPlatform>('windows')
   const [address, setAddress] = useState(window.location.origin)
   const [selectedChannel, setSelectedChannel] = useState<UpdateChannel>()
@@ -57,6 +59,7 @@ export default function RunnerInstallSheet({
   const [caPath, setCaPath] = useState('')
   const [copyResult, setCopyResult] = useState<{ value: string; succeeded: boolean }>()
   useEffect(() => {
+    if (runnerInstallation) return
     let active = true
     void api.hubSystemUpdate().then(
       ({ current }) => {
@@ -67,14 +70,17 @@ export default function RunnerInstallSheet({
     return () => {
       active = false
     }
-  }, [])
+  }, [runnerInstallation])
   const channel = selectedChannel ?? hubChannel
   const hubAddress = runnerHubAddress(address)
   const credential = runnerConnectionToken(id, token)
   const env = runnerEnvBlock(id, token)
   const hasTls = hubAddress && /^(https|wss):/.test(hubAddress)
-  const command = hubAddress
-    ? runnerInstallCommand({ platform, hubAddress, credential, channel, caPath: hasTls ? caPath.trim() : undefined })
+  const installOptions = hubAddress ? { platform, hubAddress, credential, channel } : undefined
+  const command = installOptions
+    ? runnerInstallation
+      ? runnerInstallation.command(installOptions)
+      : runnerInstallCommand({ ...installOptions, caPath: hasTls ? caPath.trim() : undefined })
     : ''
   const terminal = platform === 'windows' ? 'PowerShell' : '终端'
   const hubAddressHint = hubAddress && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(hubAddress).hostname)
@@ -144,9 +150,10 @@ export default function RunnerInstallSheet({
             </Button>
           </div>
         </fieldset>
-        <Field label="Hub 地址">
+        <Field label={runnerInstallation?.addressLabel ?? 'Hub 地址'}>
           <Input
-            aria-label="Hub 地址"
+            aria-label={runnerInstallation?.addressLabel ?? 'Hub 地址'}
+            readOnly={Boolean(runnerInstallation)}
             aria-invalid={!hubAddress}
             value={address}
             onChange={(event) => setAddress(event.target.value)}
@@ -176,7 +183,7 @@ export default function RunnerInstallSheet({
               </SelectContent>
             </Select>
           </Field>
-          {hasTls && (
+          {hasTls && !runnerInstallation && (
             <Field label="私有 CA 证书路径">
               <Input
                 aria-label="私有 CA 证书路径"
@@ -199,30 +206,35 @@ export default function RunnerInstallSheet({
             value={command}
             wrap="off"
           />
-          <p className="text-xs text-warning">命令和脚本含连接令牌。令牌只显示一次，请妥善保管。</p>
+          <p className="text-xs text-warning">
+            {runnerInstallation?.credentialNote ?? '命令和脚本含连接令牌。令牌只显示一次，请妥善保管。'}
+          </p>
           {copyResult && !copyResult.succeeded && (
             <p role="alert" className="text-xs text-destructive">
               复制失败，请手动选中文本复制。
             </p>
           )}
         </div>
-        <details className="space-y-3 text-xs text-muted-foreground">
-          <summary className="cursor-pointer">Docker / 手动配置</summary>
-          <pre className="scroll-x rounded-lg bg-secondary/60 p-3 text-foreground/90">
-            <code>{env}</code>
-          </pre>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={(event) => void copy(credential, event.currentTarget)}>
-              {copyResult?.value === credential && copyResult.succeeded ? '已复制' : '复制连接令牌'}
-            </Button>
-            <Button type="button" variant="outline" onClick={(event) => void copy(env, event.currentTarget)}>
-              {copyResult?.value === env && copyResult.succeeded ? '已复制' : '复制环境变量'}
-            </Button>
-          </div>
-          <p>
-            Docker 部署请将变量写入 .env.runner 后运行 <code>docker compose -f docker-compose.runner.yml up -d</code>。
-          </p>
-        </details>
+        {!runnerInstallation && (
+          <details className="space-y-3 text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Docker / 手动配置</summary>
+            <pre className="scroll-x rounded-lg bg-secondary/60 p-3 text-foreground/90">
+              <code>{env}</code>
+            </pre>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={(event) => void copy(credential, event.currentTarget)}>
+                {copyResult?.value === credential && copyResult.succeeded ? '已复制' : '复制连接令牌'}
+              </Button>
+              <Button type="button" variant="outline" onClick={(event) => void copy(env, event.currentTarget)}>
+                {copyResult?.value === env && copyResult.succeeded ? '已复制' : '复制环境变量'}
+              </Button>
+            </div>
+            <p>
+              Docker 部署请将变量写入 .env.runner 后运行 <code>docker compose -f docker-compose.runner.yml up -d</code>
+              。
+            </p>
+          </details>
+        )}
       </div>
     </Sheet>
   )

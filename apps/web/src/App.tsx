@@ -2,6 +2,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, 
 import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { LoaderCircle, RotateCcw, WifiOff } from 'lucide-react'
 import { api, ApiError } from './lib/api'
+import { setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
 import { acquireRunnerSocket, socket } from './lib/ws'
 import Sessions from './pages/Sessions'
 import BottomNav from './components/BottomNav'
@@ -21,7 +22,7 @@ import { clearChatDrafts } from './lib/chatDrafts'
 // The landing page stays eager; everything else is fetched when its route is
 // opened. That keeps xterm (Terminal) and react-markdown (Chat / Files) out of
 // the first load.
-const Login = lazy(() => import('./pages/Login'))
+const PinLogin = lazy(() => import('./pages/Login'))
 const Chat = lazy(() => import('./pages/Chat'))
 const Files = memo(lazy(() => import('./pages/Files')))
 const Terminal = memo(lazy(() => import('./pages/Terminal')))
@@ -73,7 +74,7 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
 
   return (
     <div className="app-height flex flex-col overflow-hidden">
-      <UpdateBanner />
+      {workbenchRuntime().hubUpdates !== false && <UpdateBanner />}
       <main className="relative min-h-0 flex-1">
         {pathname === '/' && <Sessions />}
         {chatIds.map((id) => (
@@ -111,11 +112,14 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
 type AuthState = 'checking' | 'authed' | 'anonymous' | 'offline'
 
 export default function App() {
+  const { Login = PinLogin, Setup, preferUnifiedWorkbench, verifySession, offlineMessage } = workbenchRuntime()
   const [auth, setAuth] = useState<AuthState>('checking')
   const [workbenchRunners, setWorkbenchRunners] = useState<Awaited<ReturnType<typeof readRunnerSnapshot>>>()
   const entryPath = useRef(window.location.pathname.replace(/\/+$/, '') || '/')
   const entrySearch = useRef(window.location.search)
   const logout = useCallback(() => {
+    setWorkbenchNamespace('')
+    setWorkbenchRunners(undefined)
     clearSessionLists()
     clearFileSnapshots()
     clearRunnerSnapshot()
@@ -128,6 +132,7 @@ export default function App() {
   /** Bumped by the retry button; the effect below re-runs on it. */
   const [bootAttempt, setBootAttempt] = useState(0)
   const location = useLocation()
+  const navigate = useNavigate()
   const isDesktop = useIsDesktop()
   // A runner prefix is part of every path under /r/<id>; the title is the same
   // page either way. Pages with real content override this below.
@@ -156,7 +161,11 @@ export default function App() {
         // is one cheap unauthenticated GET.
         const { authDisabled } = await api.authMode()
         if (cancelled) return
-        if (!authDisabled) await api.me()
+        if (!authDisabled) {
+          const namespace = verifySession ? await verifySession() : (await api.me(), '')
+          if (cancelled) return
+          setWorkbenchNamespace(namespace)
+        }
         // The old standalone server has no Hub endpoint; preserve that mode.
         const hub = await hubProbe
         if (cancelled) return
@@ -167,7 +176,14 @@ export default function App() {
           const runners = await readRunnerSnapshot()
           if (cancelled) return
           const validScope = !runnerId || runners.data.some((runner) => runner.id === runnerId)
-          if (validScope && (runners.data.length > 1 || (!runnerId && entryPath.current === '/workbench'))) {
+          if (preferUnifiedWorkbench && !validScope) {
+            window.location.replace('/workbench')
+            return
+          }
+          if (
+            preferUnifiedWorkbench ||
+            (validScope && (runners.data.length > 1 || (!runnerId && entryPath.current === '/workbench')))
+          ) {
             setWorkbenchRunners(runners)
           } else if (!runners.data.some((runner) => runner.id === runnerId)) {
             // A known scope that no longer exists keeps its page; a URL with no
@@ -197,7 +213,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [bootAttempt, logout])
+  }, [bootAttempt, logout, preferUnifiedWorkbench, verifySession])
 
   useEffect(() => {
     if (auth !== 'authed' || (workbenchRunners && (isDesktop || !runnerId))) return
@@ -217,14 +233,16 @@ export default function App() {
 
   useEffect(() => {
     if (auth !== 'authed' || isDesktop || !workbenchRunners || runnerId) return
+    if (Setup && routePath === '/setup') return
     const params = new URLSearchParams(location.search || entrySearch.current)
     const requestedRunner = workbenchRunners.data.find((runner) => runner.id === params.get('runner'))
     const scope = requestedRunner?.id ?? workbenchRunners.default
+    if (!scope) return
     const thread = params.get('thread')
     window.location.replace(
       `/r/${encodeURIComponent(scope)}${thread ? `/chat/${encodeURIComponent(thread)}` : routePath === '/workbench' ? '/' : routePath}`,
     )
-  }, [auth, isDesktop, workbenchRunners, location.search, routePath])
+  }, [auth, isDesktop, workbenchRunners, location.search, routePath, Setup])
 
   if (auth === 'checking') {
     return (
@@ -246,10 +264,10 @@ export default function App() {
           </span>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">连不上服务器</h1>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
-            检查网络连接，确认开发机上的服务已启动，然后重试。
+            {offlineMessage ?? '检查网络连接，确认开发机上的服务已启动，然后重试。'}
           </p>
           <p className="mt-3 break-all font-mono text-xs text-muted-foreground">{window.location.host}</p>
-          {bootError && (
+          {bootError && !offlineMessage && (
             <p role="status" className="mt-1 wrap-break-word text-xs text-muted-foreground">
               {bootError}
             </p>
@@ -297,6 +315,23 @@ export default function App() {
           />
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
+      </Suspense>
+    )
+  }
+
+  if (Setup && workbenchRunners && (routePath === '/setup' || workbenchRunners.data.length === 0)) {
+    if (routePath !== '/setup') return <Navigate to="/setup" replace />
+    return (
+      <Suspense fallback={<PageFallback full />}>
+        <Setup
+          initialRunners={workbenchRunners}
+          onContinue={(runners) => {
+            clearRunnerSnapshot()
+            setWorkbenchRunners(runners)
+            navigate('/workbench', { replace: true })
+          }}
+          onLogout={logout}
+        />
       </Suspense>
     )
   }

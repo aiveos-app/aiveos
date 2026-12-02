@@ -35,7 +35,7 @@ export function allowedPath(value: string, ws = false): boolean {
   if (ws) return pathname === '/ws' || pathname === '/ws/terminal'
   if (pathname === '/api/agent-profiles/antigravity/key') return true
   return (
-    /^\/api\/(?:health|features|providers(?:\/[^/]+\/models)?|projects|sessions(?:\/[^/]+(?:\/(?:open|fork))?)?|files(?:\/(?:content|diff|image|download|video))?|images\/[^/]+|agents(?:\/[^/]+\/(?:update|check))?|codex\/global(?:\/(?:document|skills))?|agent-profiles(?:\/(?:codex|claude|opencode|antigravity)(?:\/(?:profile-[a-f0-9]{16}|native)(?:\/activate|\/models)?|\/models)?)?|system\/update(?:\/check)?)$/.test(
+    /^\/api\/(?:health|features|providers(?:\/[^/]+\/models)?|projects|sessions(?:\/[^/]+(?:\/(?:open|fork|fork-turn))?)?|files(?:\/(?:content|diff|image|download|video))?|images\/[^/]+|agents(?:\/[^/]+\/(?:update|check))?|codex\/global(?:\/(?:document|skills))?|agent-profiles(?:\/(?:codex|claude|opencode|antigravity)(?:\/(?:profile-[a-f0-9]{16}|native)(?:\/activate|\/models)?|\/models)?)?|system\/update(?:\/check)?)$/.test(
       pathname,
     ) && !/%(?:2f|5c|2e)/i.test(pathname)
   )

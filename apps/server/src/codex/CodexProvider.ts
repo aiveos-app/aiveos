@@ -806,12 +806,17 @@ export class CodexProvider extends EventEmitter {
     }
   }
 
-  async forkSession(threadId: string): Promise<SessionSummary> {
+  forkSessionFromTurn(threadId: string, turnId: string, title: string): Promise<SessionSummary> {
+    return this.forkSession(threadId, { turnId, title })
+  }
+
+  async forkSession(threadId: string, branch?: { turnId: string; title: string }): Promise<SessionSummary> {
     const modelProvider = this.#currentModelProvider()
     const model = this.#connection?.()?.model
     const res = await this.#threadRpc<any>(threadId, 'thread/fork', {
       ...(modelProvider ? { modelProvider } : {}),
       ...(model ? { model } : {}),
+      ...(branch ? { lastTurnId: branch.turnId } : {}),
       excludeTurns: true,
       // A source thread may have an active goal. Copy it without immediately
       // starting work before the user sends the next message in the new thread.
@@ -819,6 +824,14 @@ export class CodexProvider extends EventEmitter {
     })
 
     const t = res.thread
+    if (branch) {
+      try {
+        await this.renameSession(t.id, branch.title)
+      } catch (err) {
+        await this.deleteSession(t.id).catch(() => undefined)
+        throw err
+      }
+    }
     const status = mapThreadStatus(t.status)
     this.#status.set(t.id, status)
     this.#attached.add(t.id)
@@ -828,7 +841,7 @@ export class CodexProvider extends EventEmitter {
     return {
       id: t.id,
       provider: this.id,
-      title: t.name ?? t.preview?.slice(0, 60) ?? 'Untitled',
+      title: branch?.title ?? t.name ?? t.preview?.slice(0, 60) ?? 'Untitled',
       preview: t.preview ?? '',
       cwd: res.cwd ?? t.cwd ?? '',
       projectId: res.cwd ?? t.cwd ?? null,

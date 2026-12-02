@@ -137,6 +137,27 @@ it('offers a copy on provider mismatch while keeping the source transcript reada
   expect((await app.inject('/api/sessions/a-source')).json().session.id).toBe('a-source')
 })
 
+it('branches through the selected turn and keeps the suffix when truncating a long title', async () => {
+  const provider = registry.require('alpha')
+  const originalTitle = '👩‍💻'.repeat(41) + '原始标题'
+  vi.spyOn(provider, 'getSession').mockResolvedValue({ ...row('a-source'), title: originalTitle })
+  const fork = vi.fn(async (_id: string, _turnId: string, title: string) => ({ ...row('a-branch'), title }))
+  provider.forkSessionFromTurn = fork
+  try {
+    expect((await app.inject('/api/sessions/a-source')).json().canForkFromTurn).toBe(true)
+    const url = '/api/sessions/a-source/fork-turn'
+    expect((await app.inject({ method: 'POST', url, payload: { turnId: '' } })).statusCode).toBe(400)
+    const result = await app.inject({ method: 'POST', url, payload: { turnId: 'turn-older' } })
+    const title = '👩‍💻'.repeat(40) + ' 分支'
+    expect(result.statusCode).toBe(201)
+    expect(result.json()).toMatchObject({ id: 'a-branch', title })
+    expect(fork).toHaveBeenCalledExactlyOnceWith('a-source', 'turn-older', title)
+    expect(await registry.forSession('a-branch')).toBe(provider)
+  } finally {
+    delete provider.forkSessionFromTurn
+  }
+})
+
 it('uses a provider history refresh on explicit open when available', async () => {
   const provider = registry.require('alpha')
   const resume = vi.spyOn(provider, 'resumeSession')

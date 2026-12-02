@@ -254,6 +254,7 @@ export async function readTranscriptMessages(
   file: string,
   size: number,
   neededPrompts: number,
+  anchorUuid?: string,
 ): Promise<{ messages: any[]; truncated: boolean }> {
   if (neededPrompts <= 0) return { messages: [], truncated: size > 0 }
   // A caller with no limit asks for the whole transcript. Starting at `size`
@@ -350,7 +351,11 @@ export async function readTranscriptMessages(
       // Only "enough prompts" or "the window covers the whole file" ends the
       // read. A boundary no longer does — the history on the other side of it
       // is exactly what this reader exists to return.
-      if (prompts >= neededPrompts || start === 0) {
+      if (anchorUuid) {
+        if (messages.some((message) => message.uuid === anchorUuid) || start === 0) {
+          return { messages, truncated: start > 0 }
+        }
+      } else if (prompts >= neededPrompts || start === 0) {
         // Drop whole turns before the requested window so `buildTurns` yields
         // exactly what was asked for. Starting at a prompt (never inside a
         // turn) is what keeps the first returned turn complete.

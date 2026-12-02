@@ -160,6 +160,7 @@ export interface AgentProvider {
   refreshSession?(sessionId: string): Promise<SessionSummary | null>
   /** Copy a session's history into a new session that can be controlled independently. */
   forkSession?(sessionId: string): Promise<SessionSummary>
+  forkSessionFromTurn?(sessionId: string, turnId: string, title: string): Promise<SessionSummary>
   renameSession(sessionId: string, name: string): Promise<void>
   deleteSession(sessionId: string): Promise<void>
   archiveSession?(sessionId: string, archived?: boolean): Promise<void>

@@ -238,6 +238,8 @@ function createRunnerApi(scope: string) {
       }),
     openSession: (id: string) => sessionRequest<SessionSummary>(id, '/open', { method: 'POST' }),
     forkSession: (id: string) => sessionRequest<SessionSummary>(id, '/fork', { method: 'POST' }),
+    forkSessionFromTurn: (id: string, turnId: string) =>
+      sessionRequest<SessionSummary>(id, '/fork-turn', { method: 'POST', body: JSON.stringify({ turnId }) }),
 
     // ---- files ----
     files: (path?: string, hidden = false) => request<{ data: FileEntry[] }>(`/api/files${qs({ path, hidden })}`),

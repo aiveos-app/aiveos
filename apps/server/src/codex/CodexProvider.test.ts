@@ -343,6 +343,26 @@ describe('CodexProvider session listing', () => {
     await provider.stop()
   })
 
+  it('forks through the selected Codex turn and names the new thread', async () => {
+    const request = vi
+      .spyOn(AppServerClient.prototype, 'request')
+      .mockResolvedValueOnce({ thread: { id: 'branch-1', status: { type: 'idle' } } })
+      .mockResolvedValueOnce({})
+    const provider = new CodexProvider({ workspaceRoots: [] })
+    await expect(provider.forkSessionFromTurn('source-1', 'turn-1', '原始会话 分支')).resolves.toMatchObject({
+      id: 'branch-1',
+      title: '原始会话 分支',
+    })
+    expect(request).toHaveBeenNthCalledWith(1, 'thread/fork', {
+      threadId: 'source-1',
+      lastTurnId: 'turn-1',
+      excludeTurns: true,
+      deferGoalContinuation: true,
+    })
+    expect(request).toHaveBeenNthCalledWith(2, 'thread/name/set', { threadId: 'branch-1', name: '原始会话 分支' })
+    await provider.stop()
+  })
+
   it('loads a compatible model before starting a turn after a profile switch', async () => {
     const request = vi
       .spyOn(AppServerClient.prototype, 'request')

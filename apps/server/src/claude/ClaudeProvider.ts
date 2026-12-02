@@ -92,7 +92,7 @@ import {
 } from './runtime.js'
 import { resolveClaudeBin } from '../agents/runtime.js'
 import { claudeProfileOptions, type AgentConnection } from '../agents/profileRuntime.js'
-import { buildTurns, readTranscriptMessages, UUID_RE } from './transcript.js'
+import { buildTurns, isUserPrompt, readTranscriptMessages, UUID_RE } from './transcript.js'
 import { TurnInput } from './turnInput.js'
 
 function contextWindowField(value: any): { contextWindow?: number } {
@@ -848,15 +848,53 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     if (session.mapper.retryNotice) this.#emit(session.mapper.retryNotice)
   }
 
-  async forkSession(sessionId: string): Promise<SessionSummary> {
-    const result = await sdkForkSession(sessionId)
+  async forkSessionFromTurn(sessionId: string, turnId: string, title: string): Promise<SessionSummary> {
+    const prefix = 'claude:turn:'
+    const startUuid = turnId.startsWith(prefix) ? turnId.slice(prefix.length) : ''
+    const live = this.#sessions.get(sessionId)
+    const last = live?.lastTurn
+    if (last?.turnId === turnId && last.status === 'inProgress') {
+      throw Object.assign(new Error('请等待本轮结束后再创建分支。'), { statusCode: 409 })
+    }
+    if (!UUID_RE.test(startUuid)) {
+      throw Object.assign(new Error('找不到本轮对话的分支位置。'), { statusCode: 409 })
+    }
+
+    const file = await this.#locateSessionFile(sessionId).catch(() => null)
+    const disk = file ? await readTranscriptMessages(file.file, file.size, 1, startUuid).catch(() => null) : null
+    const messages = disk?.messages ?? (await getSessionMessages(sessionId))
+    const start = messages.findIndex((message) => message.uuid === startUuid)
+    const livePrompts = new Set(
+      last?.turnId === turnId
+        ? live?.mapper
+            .itemsForTurn(turnId)
+            .filter((item) => item.kind === 'message' && item.role === 'user')
+            .map((item) => item.id)
+        : undefined,
+    )
+    let endUuid: string | undefined
+    if (start >= 0) {
+      for (const message of messages.slice(start)) {
+        if (message.uuid !== startUuid && isUserPrompt(message) && !livePrompts.has(`claude:user:${message.uuid}`))
+          break
+        if (!message.parent_tool_use_id && (message.type === 'assistant' || message.type === 'user')) {
+          endUuid = message.uuid
+        }
+      }
+    }
+    if (!endUuid) throw Object.assign(new Error('找不到本轮对话的分支位置。'), { statusCode: 409 })
+    return this.forkSession(sessionId, { upToMessageId: endUuid, title })
+  }
+
+  async forkSession(sessionId: string, branch?: { upToMessageId: string; title: string }): Promise<SessionSummary> {
+    const result = branch ? await sdkForkSession(sessionId, branch) : await sdkForkSession(sessionId)
     // Before the summary below, so the fork reports the model it inherited
     // instead of null. The SDK copies the transcript; it copies no settings.
     this.#prefs.copy(sessionId, result.sessionId)
     const info = await getSessionInfo(result.sessionId)
     return this.#summaryFromInfo({
       sessionId: result.sessionId,
-      summary: info?.customTitle ?? info?.summary ?? 'Fork',
+      summary: branch?.title ?? info?.customTitle ?? info?.summary ?? 'Fork',
       lastModified: Date.now(),
       cwd: info?.cwd,
       createdAt: Date.now(),

@@ -141,6 +141,15 @@ function ChatView({
   const [exportChoice, setExportChoice] = useState<ExportChoice | null>(null)
   const [forking, setForking] = useState(false)
   const [forkError, setForkError] = useState<string | null>(null)
+  const [canForkFromTurn, setCanForkFromTurn] = useState(false)
+  const [forkTurnId, setForkTurnId] = useState<string>()
+  const forkRequest = useRef<symbol | null>(null)
+  useLayoutEffect(
+    () => () => {
+      forkRequest.current = null
+    },
+    [threadId],
+  )
   /**
    * Older turns: whether more exist, how to ask for them, and the fetch in
    * flight.
@@ -237,6 +246,8 @@ function ChatView({
     setReadOnlyMessage(null)
     setForking(false)
     setForkError(null)
+    setForkTurnId(undefined)
+    setCanForkFromTurn(false)
     // Cleared with the rest of the per-session state: a notice left over from
     // the previous session would claim THIS conversation was cut short, and a
     // cursor from it would ask the new provider for turns that are not its own.
@@ -289,6 +300,7 @@ function ChatView({
         setHasOlder(hasOlderRef.current)
         setOlderCursor(olderCursorRef.current)
         setLoadedSession(transcript.session, renameAtStart)
+        setCanForkFromTurn(Boolean(transcript.canForkFromTurn))
         setTurnModel(transcript.session.model ?? '')
         setTurnEffort(transcript.session.reasoningEffort ?? '')
         // Alongside model and effort, and for the same reason: this is what the
@@ -397,6 +409,7 @@ function ChatView({
       )
       chatStore.setState({ status: transcript.session.status })
       setLoadedSession(transcript.session, renameAtStart)
+      setCanForkFromTurn(Boolean(transcript.canForkFromTurn))
 
       // Preserve a deeper cursor already loaded by the reader unless the latest page has a gap.
       if (gap || !olderCursorRef.current) {
@@ -834,19 +847,29 @@ function ChatView({
     onViewState?.(loading ? 'loading' : loadError ? 'error' : readOnly ? 'readOnly' : 'ready')
   }, [loading, loadError, readOnly, onViewState])
 
-  const forkAndContinue = useCallback(async () => {
-    if (!threadId || forking) return
-    setForking(true)
-    setForkError(null)
-    try {
-      const forked = await api.forkSession(threadId)
-      clearSessionLists()
-      onSelectSession?.(forked.id)
-    } catch (err) {
-      setForkError((err as Error).message)
-      setForking(false)
-    }
-  }, [api, threadId, forking, onSelectSession])
+  const forkAndContinue = useCallback(
+    async (fromTurn?: string) => {
+      if (!threadId || forkRequest.current) return
+      const request = Symbol()
+      forkRequest.current = request
+      setForkTurnId(fromTurn)
+      setForking(true)
+      setForkError(null)
+      try {
+        const forked = fromTurn ? await api.forkSessionFromTurn(threadId, fromTurn) : await api.forkSession(threadId)
+        clearSessionLists()
+        if (forkRequest.current === request) onSelectSession?.(forked.id)
+      } catch (err) {
+        if (forkRequest.current === request) setForkError((err as Error).message)
+      } finally {
+        if (forkRequest.current === request) {
+          forkRequest.current = null
+          setForking(false)
+        }
+      }
+    },
+    [api, threadId, onSelectSession],
+  )
 
   // --------------------------------------------------------------- render
 
@@ -887,7 +910,7 @@ function ChatView({
         runnerOffline={loadErrorCode === 'runner_offline'}
         forking={forking}
         forkError={forkError}
-        onFork={forkAndContinue}
+        onFork={() => void forkAndContinue()}
         onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
         onBack={() => onExit?.()}
       />
@@ -966,6 +989,10 @@ function ChatView({
               }
               onOpenFile={showFile}
               onDownloadTurn={requestTurnExport}
+              onForkTurn={canForkFromTurn ? forkAndContinue : undefined}
+              forkTurnId={forkTurnId}
+              forking={forking}
+              forkError={forkError}
               desktop={compact}
             />
           </div>
@@ -1062,7 +1089,7 @@ function ChatView({
                 message: readOnlyMessage ?? undefined,
                 error: forkError,
                 onRetry: () => setLoadAttempt((attempt) => attempt + 1),
-                onFork: forkAndContinue,
+                onFork: () => void forkAndContinue(),
               }
             : undefined
         }

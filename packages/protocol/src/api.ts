@@ -392,6 +392,8 @@ export interface TranscriptTurn {
 export interface Transcript {
   session: SessionSummary
   turns: TranscriptTurn[]
+  /** The session's provider can create a branch ending at a selected turn. */
+  canForkFromTurn?: boolean
   /**
    * Opaque cursor for loading the next (older) page, passed back verbatim as
    * the `cursor` query parameter of `GET /api/sessions/:id`.

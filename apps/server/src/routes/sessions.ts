@@ -31,6 +31,15 @@ const ALL_PROVIDERS = 'all'
  * a provider, which decides what matching means.
  */
 const MAX_SEARCH_LENGTH = 200
+const titleSegments = new Intl.Segmenter('zh', { granularity: 'grapheme' })
+
+function branchTitle(title: string): string {
+  const prefix = Array.from(titleSegments.segment(title.trim() || '会话'), ({ segment }) => segment)
+    .slice(0, 40)
+    .join('')
+    .trimEnd()
+  return `${prefix} 分支`
+}
 
 /**
  * Answer 404 when the provider turns out not to have the session, and rethrow
@@ -249,7 +258,7 @@ export function registerSessionRoutes(app: FastifyInstance, config: Config, prof
       ...(req.query.cursor ? { cursor: req.query.cursor } : {}),
     })
     if (!transcript) return reply.code(404).send({ error: 'session not found' })
-    return transcript
+    return provider.forkSessionFromTurn ? { ...transcript, canForkFromTurn: true } : transcript
   })
 
   app.patch<{
@@ -326,4 +335,28 @@ export function registerSessionRoutes(app: FastifyInstance, config: Config, prof
     registry.bind(provider.id, session.id)
     return reply.code(201).send(session)
   })
+
+  app.post<{ Params: { id: string }; Body: { turnId?: string } }>(
+    '/api/sessions/:id/fork-turn',
+    auth,
+    async (req, reply) => {
+      const turnId = req.body?.turnId
+      if (typeof turnId !== 'string' || !/^[a-zA-Z0-9:_-]{1,128}$/.test(turnId)) {
+        return reply.code(400).send({ error: 'invalid_turn_id' })
+      }
+      const { id } = req.params
+      const provider = await registry.forSession(id)
+      if (!provider) return reply.code(503).send({ error: 'no provider available' })
+      if (!provider.forkSessionFromTurn) return reply.code(501).send({ error: 'session_fork_not_supported' })
+      try {
+        const source = await provider.getSession(id)
+        if (!source) return reply.code(404).send({ error: 'session not found' })
+        const session = await provider.forkSessionFromTurn(id, turnId, branchTitle(source.title))
+        registry.bind(provider.id, session.id)
+        return reply.code(201).send(session)
+      } catch (err) {
+        return notFoundOr(err, reply)
+      }
+    },
+  )
 }

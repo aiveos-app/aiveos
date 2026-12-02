@@ -345,6 +345,60 @@ async function checkLegacyBoot(browser, origin, mode, base) {
   }
 }
 
+async function checkTurnFork(browser, origin, width) {
+  const context = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' })
+  const branchId = '00000000-0000-4000-8000-000000000003'
+  const source = summary(runners[1])
+  const branch = { ...source, id: branchId, title: `${source.title} 分支` }
+  const history = ['first', 'later'].map((id) => ({
+    id: `turn-${id}`,
+    status: 'completed',
+    items: [item(`prompt-${id}`, 'user', `问题 ${id}`), item(`reply-${id}`, 'assistant', `回应 ${id}`)],
+  }))
+  let requests = 0
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const path = new URL(route.request().url()).pathname
+      const base = '/r/build/api/sessions/'
+      if (path === `${base}${threadId}`) {
+        return route.fulfill({ json: { session: source, turns: history, canForkFromTurn: true } })
+      }
+      if (path === `${base}${threadId}/fork-turn`) {
+        assert.equal(route.request().method(), 'POST')
+        assert.deepEqual(route.request().postDataJSON(), { turnId: 'turn-first' })
+        if (requests++ === 0) return route.fulfill({ status: 409, json: { message: '请重试' } })
+        return route.fulfill({ status: 201, json: branch })
+      }
+      if (path === `${base}${branchId}/open`) return route.fulfill({ json: branch })
+      if (path === `${base}${branchId}`) {
+        return route.fulfill({ json: { session: branch, turns: history.slice(0, 1), canForkFromTurn: true } })
+      }
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(12_000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}/r/build/chat/${threadId}`)
+    const action = page.getByRole('button', { name: '从此处创建分支', exact: true }).first()
+    await action.waitFor()
+    assert.equal(
+      await action.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
+      '复制本轮对话',
+    )
+    await action.click()
+    await page.getByRole('alert').getByText('创建分支失败：请重试', { exact: true }).waitFor()
+    await action.click()
+    await page.waitForURL(new RegExp(`/chat/${branchId}(?:$|[?#])`))
+    await page.getByText('回应 first', { exact: true }).filter({ visible: true }).waitFor()
+    assert.equal(await page.getByText('回应 later', { exact: true }).filter({ visible: true }).count(), 0)
+    assert.equal(requests, 2)
+    await page.waitForLoadState('networkidle')
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkSettings(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
@@ -491,7 +545,7 @@ try {
   const search = sidebar.getByRole('searchbox', { name: '搜索会话标题' })
   const localProjects = sidebar.getByRole('button', { name: '本机 的项目', exact: true })
   const buildProjects = sidebar.getByRole('button', { name: '构建机 的项目', exact: true })
-  await buildProjects.getByTitle('在线', { exact: true }).waitFor()
+  await buildProjects.getByTitle('自建 Hub', { exact: true }).first().waitFor()
   assert.equal((await buildProjects.getAttribute('aria-describedby')) !== null, true)
   await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor()
   await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor()
@@ -865,6 +919,8 @@ try {
   await checkSettings(browser, origin)
   await checkLegacyBoot(browser, origin, 'standalone', '')
   await checkLegacyBoot(browser, origin, 'single', '/r/local')
+  await checkTurnFork(browser, origin, 1440)
+  await checkTurnFork(browser, origin, 390)
   assert.deepEqual(faults, [])
   console.log('Multi-runner workbench smoke passed.')
 } finally {

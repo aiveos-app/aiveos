@@ -75,6 +75,25 @@ function write(frames: any[]): { file: string; size: number } {
 }
 
 describe('Claude provider transcript pages', () => {
+  it('forks a persisted session through the selected Claude turn', async () => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', dir)
+    const provider = new ClaudeProvider({ workspaceRoots: [dir] })
+    const { id } = await provider.createSession({ cwd: dir })
+    const project = path.join(dir, 'projects', 'fixture')
+    fs.mkdirSync(project, { recursive: true })
+    const first = turn('first')
+    const source = [...first, ...turn('later')].map((message) => ({ ...message, sessionId: id, cwd: dir }))
+    fs.copyFileSync(write(source).file, path.join(project, `${id}.jsonl`))
+
+    const branch = await provider.forkSessionFromTurn(id, `claude:turn:${first[0].uuid}`, '原始会话 分支')
+    expect(branch).toMatchObject({ title: '原始会话 分支' })
+    expect(branch.id).not.toBe(id)
+    const forked = await provider.getTranscript(branch.id)
+    expect(forked?.turns).toHaveLength(1)
+    expect(forked?.turns[0].items).toContainEqual(expect.objectContaining({ kind: 'message', text: 'answer to first' }))
+    expect((await provider.getTranscript(id))?.turns).toHaveLength(2)
+  })
+
   it('paginates a JSONL turn across compaction, grouped text, and tool results while new turns arrive', async () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', dir)
     const provider = new ClaudeProvider({ workspaceRoots: [dir] })

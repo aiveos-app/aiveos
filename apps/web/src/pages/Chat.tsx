@@ -6,7 +6,7 @@ import type { AgentInput, AgentItem, ModelInfo, SessionStatus, SessionSummary, T
 import { ApiError, useRunnerApi } from '../lib/api'
 import { useRunnerSocket } from '../lib/ws'
 import { useApprovalStore } from '../lib/approvals'
-import { clearSessionLists, onSessionRenamed } from '../lib/sessionLists'
+import { notifySessionCreated, onSessionRenamed } from '../lib/sessionLists'
 import { createChatStore, registerChatStore } from '../lib/store'
 import {
   downloadMarkdown,
@@ -49,7 +49,7 @@ export interface ChatProps {
   onViewState?: (state: 'loading' | 'ready' | 'readOnly' | 'error') => void
   onSessionMeta?: (session: SessionSummary, status: SessionStatus) => void
   onOpenFileTab?: (ref: FileRef) => void
-  onSelectSession?: (id: string) => void
+  onSelectSession?: (session: SessionSummary) => void
   onExit?: () => void
 }
 
@@ -70,7 +70,9 @@ function RoutedChat(props: ChatProps) {
       {...props}
       threadId={props.threadId ?? threadId}
       onExit={props.onExit ?? (() => navigate('/'))}
-      onSelectSession={props.onSelectSession ?? ((id) => navigate(`/chat/${id}`, { replace: true }))}
+      onSelectSession={
+        props.onSelectSession ?? ((session) => navigate(`/chat/${encodeURIComponent(session.id)}`, { replace: true }))
+      }
     />
   )
 }
@@ -852,13 +854,15 @@ function ChatView({
       if (!threadId || forkRequest.current) return
       const request = Symbol()
       forkRequest.current = request
-      setForkTurnId(fromTurn)
       setForking(true)
       setForkError(null)
       try {
         const forked = fromTurn ? await api.forkSessionFromTurn(threadId, fromTurn) : await api.forkSession(threadId)
-        clearSessionLists()
-        if (forkRequest.current === request) onSelectSession?.(forked.id)
+        notifySessionCreated(runnerId, forked)
+        if (forkRequest.current === request) {
+          setForkTurnId(undefined)
+          onSelectSession?.(forked)
+        }
       } catch (err) {
         if (forkRequest.current === request) setForkError((err as Error).message)
       } finally {
@@ -868,8 +872,19 @@ function ChatView({
         }
       }
     },
-    [api, threadId, onSelectSession],
+    [api, runnerId, threadId, onSelectSession],
   )
+
+  const requestTurnFork = useCallback((id: string) => {
+    if (forkRequest.current) return
+    setForkError(null)
+    setForkTurnId(id)
+  }, [])
+
+  const closeTurnFork = () => {
+    setForkTurnId(undefined)
+    setForkError(null)
+  }
 
   // --------------------------------------------------------------- render
 
@@ -888,6 +903,7 @@ function ChatView({
     setShowDiff(false)
     setOpenFile(null)
     setExportChoice(null)
+    setForkTurnId(undefined)
   }, [visible])
 
   if (loading) {
@@ -989,10 +1005,8 @@ function ChatView({
               }
               onOpenFile={showFile}
               onDownloadTurn={requestTurnExport}
-              onForkTurn={canForkFromTurn ? forkAndContinue : undefined}
-              forkTurnId={forkTurnId}
+              onForkTurn={canForkFromTurn ? requestTurnFork : undefined}
               forking={forking}
-              forkError={forkError}
               desktop={compact}
             />
           </div>
@@ -1087,7 +1101,7 @@ function ChatView({
             ? {
                 forking,
                 message: readOnlyMessage ?? undefined,
-                error: forkError,
+                error: forkTurnId ? null : forkError,
                 onRetry: () => setLoadAttempt((attempt) => attempt + 1),
                 onFork: () => void forkAndContinue(),
               }
@@ -1107,6 +1121,27 @@ function ChatView({
           diff={diff}
           onCloseDiff={() => setShowDiff(false)}
         />
+      )}
+
+      {visible && forkTurnId && (
+        <Sheet title="创建会话分支" closeLabel="关闭" onClose={closeTurnFork} dismissable={!forking}>
+          <div className="space-y-3 px-4 pt-2 pb-4">
+            <p className="text-sm text-muted-foreground">新会话会保留选中的这一轮及之前的对话。</p>
+            {forkError && (
+              <p role="alert" className="text-xs text-destructive">
+                创建分支失败：{forkError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={closeTurnFork} disabled={forking} className="tap">
+                取消
+              </Button>
+              <Button type="button" onClick={() => void forkAndContinue(forkTurnId)} disabled={forking} className="tap">
+                {forking ? '正在创建分支…' : '确认创建'}
+              </Button>
+            </div>
+          </div>
+        </Sheet>
       )}
 
       {visible && exportChoice && (

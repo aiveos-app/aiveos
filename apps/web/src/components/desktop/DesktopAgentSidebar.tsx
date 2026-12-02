@@ -34,7 +34,9 @@ import {
   cachedSessionList,
   clearSessionLists,
   loadSessionList,
+  notifySessionCreated,
   notifySessionRenamed,
+  onSessionCreated,
   updateSessionListsStatus,
   withSessionStatus,
 } from '../../lib/sessionLists'
@@ -146,7 +148,6 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
   const [project, setProjectValue] = useState<{ scope: string; path: string }>()
   const [showArchived, setShowArchived] = useState(false)
   const [creationTarget, setCreationTarget] = useState<{ scope: string; cwd?: string }>()
-  const [created, setCreated] = useState<{ scope: string; session: SessionSummary }>()
   const [renamingRunner, setRenamingRunner] = useState<RunnerInfo>()
   const knownRunners = runners ?? [scopedRunner ?? { id: scope, name: '', online: true, lastSeen: null }]
   const showRunnerHeadings = runners ? runners.length > 0 : Boolean(scopedRunner)
@@ -484,7 +485,6 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                     showArchived={showArchived}
                     search={search}
                     refresh={refresh}
-                    created={created?.scope === runner.id ? created.session : undefined}
                   />
                 </div>
               </RunnerScopeContext.Provider>
@@ -506,8 +506,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             runner={creationRunner}
             onClose={() => setCreating(false)}
             onCreated={(session) => {
-              clearSessionLists(creationId)
-              setCreated({ scope: creationId, session })
+              notifySessionCreated(creationId, session)
               setCreating(false)
               props.onSelectSession(session, creationId)
             }}
@@ -624,7 +623,6 @@ function DesktopRunnerSessions({
   showArchived,
   search,
   refresh,
-  created,
 }: Pick<
   SidebarProps,
   'menuContainer' | 'activeThreadId' | 'visibleThreadIds' | 'canSplit' | 'onSelectSession' | 'onSplitSession'
@@ -638,7 +636,6 @@ function DesktopRunnerSessions({
   showArchived: boolean
   search: string
   refresh: number
-  created?: SessionSummary
 }) {
   const scope = useRunnerId()
   const api = getRunnerApi(scope)
@@ -655,7 +652,6 @@ function DesktopRunnerSessions({
   const sessionRequest = useRef<SessionUpdate[] | null>(null)
   const pendingActions = useRef(new Set<string>())
   const lastRefresh = useRef(refresh)
-  const lastCreated = useRef<SessionSummary>(null)
   const filterKey = JSON.stringify([filter, cwd, showArchived])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new search starts with all matching groups open.
@@ -773,15 +769,23 @@ function DesktopRunnerSessions({
     }
   }
 
-  useEffect(() => {
-    if (!created || lastCreated.current === created) return
-    lastCreated.current = created
-    if (showArchived || (filter !== 'all' && created.provider !== filter) || (cwd && !isPathInside(created.cwd, cwd)))
-      return
-    updateSessions((sessions, query) =>
-      matchesTitle(created.title, query) ? [created, ...sessions.filter((item) => item.id !== created.id)] : sessions,
-    )
-  }, [created, cwd, filter, showArchived, updateSessions])
+  useEffect(
+    () =>
+      onSessionCreated(scope, (session) => {
+        if (
+          Boolean(session.archived) !== showArchived ||
+          (filter !== 'all' && session.provider !== filter) ||
+          (cwd && !isPathInside(session.cwd, cwd))
+        )
+          return
+        updateSessions((sessions, query) =>
+          matchesTitle(session.title, query)
+            ? [session, ...sessions.filter((item) => item.id !== session.id)]
+            : sessions,
+        )
+      }),
+    [cwd, filter, scope, showArchived, updateSessions],
+  )
 
   function removeSession(session: SessionSummary) {
     updateSessions((sessions) => sessions.filter((item) => item.id !== session.id))

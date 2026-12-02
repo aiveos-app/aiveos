@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApprovalRequest, SessionSummary } from '@aiveos/protocol'
 import { getRunnerApi } from './api'
 import { getRunnerApprovalStore } from './approvals'
-import { onSessionRenamed } from './sessionLists'
+import { onSessionCreated, onSessionRenamed } from './sessionLists'
 import { acquireRunnerSocket, getRunnerSocket } from './ws'
 
 export type WorkbenchSession = SessionSummary & { runnerId?: string }
@@ -42,6 +42,8 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
   const [sessions, setSessions] = useState<WorkbenchSession[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
+  // A list request can return before the Runner has indexed a new session.
+  const pendingCreations = useRef(new Map<string, Map<string, SessionSummary>>())
 
   useEffect(() => {
     let cancelled = false
@@ -57,8 +59,12 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
     const detach = ids.map((id) => {
       const scope = unified ? id : ''
       const patches = new Map<string, Partial<SessionSummary>>()
+      const created = pendingCreations.current.get(id) ?? new Map<string, SessionSummary>()
+      pendingCreations.current.set(id, created)
       function patchSession(threadId: string, patch: Partial<SessionSummary>) {
         patches.set(threadId, { ...patches.get(threadId), ...patch })
+        const session = created.get(threadId)
+        if (session) created.set(threadId, { ...session, ...patch })
         setSessions((current) =>
           current.map((session) =>
             scopeOf(session) === scope && session.id === threadId ? { ...session, ...patch } : session,
@@ -66,7 +72,19 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
         )
       }
       const stopRenames = onSessionRenamed(id, (threadId, title) => patchSession(threadId, { title }))
-      if (!enabled) return stopRenames
+      const stopCreations = onSessionCreated(id, (session) => {
+        created.set(session.id, session)
+        setSessions((current) => [
+          { ...session, runnerId: unified ? id : undefined },
+          ...current.filter((existing) => scopeOf(existing) !== scope || existing.id !== session.id),
+        ])
+      })
+      if (!enabled) {
+        return () => {
+          stopRenames()
+          stopCreations()
+        }
+      }
 
       const unsubscribe = getRunnerSocket(id).onEvent((event) => {
         const patch =
@@ -82,7 +100,8 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
         .sessions({ provider: 'all', limit: 80 })
         .then(({ data }) => {
           if (cancelled) return
-          const next = data.map((session) => ({
+          for (const session of data) created.delete(session.id)
+          const next = [...created.values(), ...data].map((session) => ({
             ...session,
             ...patches.get(session.id),
             runnerId: unified ? id : undefined,
@@ -100,6 +119,7 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
         })
       return () => {
         stopRenames()
+        stopCreations()
         unsubscribe()
       }
     })

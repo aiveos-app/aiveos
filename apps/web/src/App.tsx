@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { LoaderCircle, RotateCcw, WifiOff } from 'lucide-react'
+import type { SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from './lib/api'
 import { setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
 import { acquireRunnerSocket, socket } from './lib/ws'
@@ -53,7 +54,7 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
   const chatIds = [...new Set([...(threadId ? [threadId] : []), ...recentChats])].slice(0, MAX_MOBILE_CHATS)
   const exitChat = useCallback(() => navigateRef.current('/'), [])
   const selectChat = useCallback(
-    (id: string) => navigateRef.current(`/chat/${encodeURIComponent(id)}`, { replace: true }),
+    (session: SessionSummary) => navigateRef.current(`/chat/${encodeURIComponent(session.id)}`, { replace: true }),
     [],
   )
 

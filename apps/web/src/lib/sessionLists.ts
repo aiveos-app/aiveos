@@ -4,6 +4,7 @@ import { runnerId } from './runner'
 
 type SessionQuery = NonNullable<Parameters<typeof api.sessions>[0]>
 type SessionRenameListener = (threadId: string, title: string) => void
+type SessionCreatedListener = (session: SessionSummary) => void
 
 const MAX_CACHED_LISTS = 12
 const FRESH_FOR_MS = 15_000
@@ -13,6 +14,25 @@ const requests = new Map<
   { scope: string; promise: Promise<SessionSummary[]>; statuses: Map<string, SessionStatus> }
 >()
 const renameListeners = new Map<string, Set<SessionRenameListener>>()
+const createdListeners = new Map<string, Set<SessionCreatedListener>>()
+
+export function onSessionCreated(scope: string, listener: SessionCreatedListener) {
+  let listeners = createdListeners.get(scope)
+  if (!listeners) {
+    listeners = new Set()
+    createdListeners.set(scope, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) createdListeners.delete(scope)
+  }
+}
+
+export function notifySessionCreated(scope: string, session: SessionSummary) {
+  clearSessionLists(scope)
+  for (const listener of createdListeners.get(scope) ?? []) listener(session)
+}
 
 export function onSessionRenamed(scope: string, listener: SessionRenameListener) {
   let listeners = renameListeners.get(scope)

@@ -164,7 +164,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
   header,
   focused,
   onLogout,
-  onSelectSessionId,
+  onSelectSession,
   settingsTarget,
 }: {
   tab: WorkbenchTab
@@ -172,7 +172,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
   header: ReactNode
   focused: boolean
   onLogout: () => void
-  onSelectSessionId: (id: string, runnerId?: string) => void
+  onSelectSession: (session: SessionSummary, runnerId?: string) => void
   settingsTarget?: SettingsRunnerTarget
 }) {
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
@@ -252,7 +252,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
               onViewState={handleViewState}
               onSessionMeta={handleSessionMeta}
               onOpenFileTab={openChatFile}
-              onSelectSession={(id) => onSelectSessionId(id, runnerId)}
+              onSelectSession={(session) => onSelectSession(session, runnerId)}
               onExit={exitChat}
             />
           ) : fixedView ? (
@@ -1120,7 +1120,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                           ) : null
                         }
                         onLogout={onLogout}
-                        onSelectSessionId={handleSelectSessionId}
+                        onSelectSession={handleSelectSession}
                         settingsTarget={tab.kind === 'settings' ? settingsTarget : undefined}
                       />
                     </RunnerScopeContext.Provider>

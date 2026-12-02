@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react'
 import type { AgentItem } from '@aiveos/protocol'
-import { Download, GitFork, LoaderCircle } from 'lucide-react'
+import { Download, GitFork } from 'lucide-react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { ChatStore, TurnTime } from '../lib/store'
@@ -33,9 +33,7 @@ const ChatItemList = memo(function ChatItemList({
   onOpenFile,
   onDownloadTurn,
   onForkTurn,
-  forkTurnId,
   forking,
-  forkError,
 }: {
   items: AgentItem[]
   /** When each turn began and ended, keyed by turn id. */
@@ -44,9 +42,7 @@ const ChatItemList = memo(function ChatItemList({
   running: boolean
   onDownloadTurn: (turnId: string, items: AgentItem[]) => void
   onForkTurn?: (turnId: string) => void
-  forkTurnId?: string
   forking: boolean
-  forkError: string | null
 } & TranscriptAppearance) {
   const prefs = useDisplayPrefs((state) => state.prefs)
   const canHaveRetries = useMemo(() => items.some((item) => item.kind === 'error'), [items])
@@ -133,9 +129,7 @@ const ChatItemList = memo(function ChatItemList({
               time={turnTimes[group.turnId]?.completedAt ?? null}
               onDownload={() => onDownloadTurn(group.turnId, group.items)}
               onFork={onForkTurn ? () => onForkTurn(group.turnId) : undefined}
-              forkPending={forking && forkTurnId === group.turnId}
               forkDisabled={forking}
-              forkError={forkTurnId === group.turnId ? forkError : null}
             />
           )}
         </div>
@@ -150,9 +144,7 @@ const ChatItemList = memo(function ChatItemList({
     onOpenFile,
     onDownloadTurn,
     onForkTurn,
-    forkTurnId,
     forking,
-    forkError,
     desktop,
     prefs.autoCollapse,
     prefs.foldFailedCommands,
@@ -208,9 +200,7 @@ function TurnActions({
   time,
   onDownload,
   onFork,
-  forkPending,
   forkDisabled,
-  forkError,
 }: {
   items: AgentItem[]
   chatStore: ChatStore
@@ -218,28 +208,22 @@ function TurnActions({
   time: number | null
   onDownload: () => void
   onFork?: () => void
-  forkPending: boolean
   forkDisabled: boolean
-  forkError: string | null
 }) {
   const button =
     'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground/70 active:bg-secondary'
   return (
-    <div className="mt-0.5 flex flex-wrap items-center justify-start gap-0.5">
+    <div className="mt-0.5 flex items-center justify-start gap-0.5">
       {onFork && (
         <button
           type="button"
           onClick={onFork}
           disabled={forkDisabled}
-          title={forkPending ? '正在创建分支…' : '从此处创建分支'}
-          aria-label={forkPending ? '正在创建分支…' : '从此处创建分支'}
+          title="从此处创建分支"
+          aria-label="从此处创建分支"
           className={`${button} hover:bg-secondary hover:text-foreground disabled:opacity-50`}
         >
-          {forkPending ? (
-            <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" strokeWidth={1.7} />
-          ) : (
-            <GitFork aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
-          )}
+          <GitFork aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
         </button>
       )}
       <CopyButton
@@ -260,11 +244,6 @@ function TurnActions({
       </button>
       {time !== null && (
         <span className="ml-1 text-[11px] leading-none text-muted-foreground/70">{formatClock(time)}</span>
-      )}
-      {forkError && (
-        <p role="alert" className="basis-full px-1 text-xs text-destructive">
-          创建分支失败：{forkError}
-        </p>
       )}
     </div>
   )

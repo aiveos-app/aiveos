@@ -356,8 +356,12 @@ async function checkTurnFork(browser, origin, width) {
     items: [item(`prompt-${id}`, 'user', `问题 ${id}`), item(`reply-${id}`, 'assistant', `回应 ${id}`)],
   }))
   let requests = 0
+  let releaseBranch
+  const branchResponse = new Promise((resolve) => {
+    releaseBranch = resolve
+  })
   try {
-    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, async (route) => {
       const path = new URL(route.request().url()).pathname
       const base = '/r/build/api/sessions/'
       if (path === `${base}${threadId}`) {
@@ -367,6 +371,7 @@ async function checkTurnFork(browser, origin, width) {
         assert.equal(route.request().method(), 'POST')
         assert.deepEqual(route.request().postDataJSON(), { turnId: 'turn-first' })
         if (requests++ === 0) return route.fulfill({ status: 409, json: { message: '请重试' } })
+        await branchResponse
         return route.fulfill({ status: 201, json: branch })
       }
       if (path === `${base}${branchId}/open`) return route.fulfill({ json: branch })
@@ -382,19 +387,55 @@ async function checkTurnFork(browser, origin, width) {
     await page.goto(`${origin}/r/build/chat/${threadId}`)
     const action = page.getByRole('button', { name: '从此处创建分支', exact: true }).first()
     await action.waitFor()
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    const inspector = page.getByRole('complementary', { name: '检查器' })
+    const inspectorToggle = page.getByRole('button', { name: '右侧检查器', exact: true })
+    const recent = inspector.getByRole('region', { name: '最近 Agent' })
+    const sidebarBranch = sidebar.getByTitle(branch.title, { exact: true })
+    const inspectorBranch = recent.getByRole('button', { name: new RegExp(branch.title) })
+    if (width === 1440) {
+      await sidebar.getByTitle(source.title, { exact: true }).waitFor()
+      if (!(await inspector.isVisible())) await inspectorToggle.click()
+      await recent.getByText(source.title, { exact: true }).waitFor()
+    }
     assert.equal(
       await action.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
       '复制本轮对话',
     )
+    const dialog = page.getByRole('dialog', { name: '创建会话分支', exact: true })
+    const confirm = dialog.getByRole('button', { name: '确认创建', exact: true })
     await action.click()
-    await page.getByRole('alert').getByText('创建分支失败：请重试', { exact: true }).waitFor()
+    await dialog.waitFor()
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(requests, 0)
     await action.click()
+    await confirm.click()
+    await dialog.getByRole('alert').getByText('创建分支失败：请重试', { exact: true }).waitFor()
+    await confirm.click()
+    const pending = dialog.getByRole('button', { name: '正在创建分支…', exact: true })
+    await pending.waitFor()
+    assert.equal(await pending.isDisabled(), true)
+    await page.keyboard.press('Escape')
+    assert.equal(await dialog.isVisible(), true)
+    releaseBranch()
     await page.waitForURL(new RegExp(`/chat/${branchId}(?:$|[?#])`))
+    await dialog.waitFor({ state: 'hidden' })
     await page.getByText('回应 first', { exact: true }).filter({ visible: true }).waitFor()
     assert.equal(await page.getByText('回应 later', { exact: true }).filter({ visible: true }).count(), 0)
     assert.equal(requests, 2)
+    if (width === 1440) {
+      await sidebarBranch.waitFor()
+      await inspectorBranch.waitFor()
+      assert.equal(await sidebarBranch.getAttribute('aria-current'), 'true')
+      assert.equal(await inspectorBranch.getAttribute('aria-current'), 'true')
+      await inspectorToggle.click()
+      await inspectorToggle.click()
+      await inspectorBranch.waitFor()
+    }
     await page.waitForLoadState('networkidle')
   } finally {
+    releaseBranch()
     await context.close()
   }
 }

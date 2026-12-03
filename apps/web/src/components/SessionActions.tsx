@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
 import { useRunnerApi } from '../lib/api'
 import Sheet from './Sheet'
+import SessionRenameSheet from './SessionRenameSheet'
 
 type Mode = 'menu' | 'rename' | 'confirmDelete'
 
@@ -19,7 +19,7 @@ export default function SessionActions({
   session: SessionSummary
   initialMode?: Mode
   onClose: () => void
-  onRename: (name: string) => void
+  onRename: (name: string) => void | Promise<void>
   onDelete: () => void
   /**
    * Reported AFTER the server accepted it, so the list never shows a state the
@@ -33,7 +33,6 @@ export default function SessionActions({
 }) {
   const api = useRunnerApi()
   const [mode, setMode] = useState<Mode>(initialMode)
-  const [name, setName] = useState(session.title)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -69,23 +68,7 @@ export default function SessionActions({
   }
 
   if (mode === 'rename') {
-    return (
-      <Sheet title="重命名会话" onClose={onClose}>
-        <div className="space-y-3 px-4 pt-2 pb-4">
-          {/* h-auto: the base is h-9, which is under the 44px touch target the
-              rest of this screen keeps. py-2.5 on 16px text lands on 44px. */}
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="h-auto py-2.5" />
-          {error && <div className="text-[12px] text-destructive">{error}</div>}
-          <Button
-            onClick={() => name.trim() && onRename(name.trim())}
-            disabled={!name.trim() || name.trim() === session.title}
-            className="tap h-auto w-full py-3 text-[15px]"
-          >
-            保存
-          </Button>
-        </div>
-      </Sheet>
-    )
+    return <SessionRenameSheet title={session.title} onClose={onClose} onRename={onRename} />
   }
 
   if (mode === 'confirmDelete') {

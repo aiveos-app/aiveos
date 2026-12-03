@@ -20,7 +20,7 @@ function formatLatency(latency: number | undefined) {
   if (latency !== undefined) return `${latency === 0 ? '<1' : latency} ms`
 }
 
-export function RunnerSidebarConnection({ scope }: { scope: string }) {
+export function RunnerConnectionDetails({ scope }: { scope: string }) {
   const connection = useRunnerConnectionLabel()(scope)
   const method = connection?.split(' · ', 1)[0]
   const mode = method === 'P2P' ? 'P2P' : method === '转发' || method === '中继' ? '转发' : undefined

@@ -1,15 +1,4 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactElement,
-  type ReactNode,
-} from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Bot,
   ChevronRight,
@@ -35,8 +24,8 @@ import {
   clearSessionLists,
   loadSessionList,
   notifySessionCreated,
-  notifySessionRenamed,
   onSessionCreated,
+  onSessionRenamed,
   updateSessionListsStatus,
   withSessionStatus,
 } from '../../lib/sessionLists'
@@ -46,7 +35,7 @@ import { runnerStorageKey } from '../../lib/runner'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
 import { getRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerWorkspaceStore, isPathInside } from '../../lib/workspace'
-import { useWorkbenchStore } from '../../lib/workbench'
+import { useRenameWorkbenchSession } from '../../lib/workbenchRunners'
 import { acquireRunnerSocket, getRunnerSocket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
 import Sheet from '../Sheet'
@@ -54,7 +43,8 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import SessionActions from '../SessionActions'
 import ProviderIcon from '../ProviderIcon'
-import RunnerConnectionStatus, { RunnerSidebarConnection } from '../RunnerConnectionStatus'
+import RunnerConnectionStatus, { RunnerConnectionDetails } from '../RunnerConnectionStatus'
+import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -127,8 +117,6 @@ const TOOL_BUTTON =
 
 const ROW_ACTION =
   'flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-const MENU_ITEM =
-  'flex min-h-8 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:text-muted-foreground'
 const RUNNER_COLLAPSE_KEY = 'aiveos.workbench.runnerCollapse.v1'
 
 export default memo(function DesktopAgentSidebar(props: SidebarProps) {
@@ -419,7 +407,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                   <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground" title={runner.name}>
                     {runner.name}
                   </span>
-                  {runner.online && <RunnerSidebarConnection scope={runner.id} />}
+                  {runner.online && <RunnerConnectionDetails scope={runner.id} />}
                   <span
                     aria-hidden="true"
                     title={status}
@@ -445,11 +433,11 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
               <RunnerScopeContext.Provider key={runner.id} value={runner.id}>
                 {showRunnerHeadings &&
                   (runner.managed || runner.id === defaultRunnerId ? (
-                    <SidebarContextMenu label="Runner 操作" trigger={heading} container={props.menuContainer}>
+                    <WorkbenchContextMenu label="Runner 操作" trigger={heading} container={props.menuContainer}>
                       <ContextMenu.Item className={MENU_ITEM} onSelect={() => setRenamingRunner(runner)}>
                         重命名 Runner
                       </ContextMenu.Item>
-                    </SidebarContextMenu>
+                    </WorkbenchContextMenu>
                   ) : (
                     heading
                   ))}
@@ -632,7 +620,7 @@ function DesktopRunnerSessions({
 }) {
   const scope = useRunnerId()
   const api = getRunnerApi(scope)
-  const updateChatTabMeta = useWorkbenchStore((state) => state.updateChatTabMeta)
+  const renameSession = useRenameWorkbenchSession()
   const workspace = getRunnerWorkspaceStore(scope)
   const projects = useStore(workspace, (state) => state.projects)
   const expansionKey = runnerStorageKey('aiveos.desktopSessionGroups', scope)
@@ -780,6 +768,19 @@ function DesktopRunnerSessions({
     [cwd, filter, scope, showArchived, updateSessions],
   )
 
+  useEffect(
+    () =>
+      onSessionRenamed(scope, (id, title) => {
+        if (search) void loadSessions(true)
+        updateSessions((sessions, query) =>
+          matchesTitle(title, query)
+            ? sessions.map((item) => (item.id === id ? { ...item, title } : item))
+            : sessions.filter((item) => item.id !== id),
+        )
+      }),
+    [loadSessions, scope, search, updateSessions],
+  )
+
   function removeSession(session: SessionSummary) {
     updateSessions((sessions) => sessions.filter((item) => item.id !== session.id))
   }
@@ -851,7 +852,7 @@ function DesktopRunnerSessions({
           return (
             <section key={group.key} aria-label={group.path || group.name}>
               <h3>
-                <SidebarContextMenu
+                <WorkbenchContextMenu
                   label="项目操作"
                   container={menuContainer}
                   trigger={
@@ -900,7 +901,7 @@ function DesktopRunnerSessions({
                     <Plus aria-hidden="true" className="size-3.5" />
                     {online ? '在此目录新建会话' : 'Runner 离线，暂无法新建会话'}
                   </ContextMenu.Item>
-                </SidebarContextMenu>
+                </WorkbenchContextMenu>
               </h3>
               {expanded && group.sessions.length > 0 && (
                 <ul className="workbench-tree-children space-y-0.5">
@@ -949,21 +950,10 @@ function DesktopRunnerSessions({
           session={actionsFor}
           initialMode={sessionAction.mode}
           onClose={() => setSessionAction(null)}
-          onRename={(name) =>
-            void saveSessionChange(
-              actionsFor,
-              () => api.renameSession(actionsFor.id, name),
-              () => {
-                updateChatTabMeta(actionsFor.id, { title: name }, scope)
-                notifySessionRenamed(scope, actionsFor.id, name)
-                updateSessions((sessions, query) =>
-                  matchesTitle(name, query)
-                    ? sessions.map((item) => (item.id === actionsFor.id ? { ...item, title: name } : item))
-                    : sessions.filter((item) => item.id !== actionsFor.id),
-                )
-              },
-            )
-          }
+          onRename={async (name) => {
+            await renameSession(scope, actionsFor.id, name)
+            setSessionAction(null)
+          }}
           onDelete={() =>
             void saveSessionChange(
               actionsFor,
@@ -1020,7 +1010,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
   const time = relativeTime(session.updatedAt)
   const providerName = PROVIDER_NAMES[session.provider] ?? session.provider
   return (
-    <SidebarContextMenu
+    <WorkbenchContextMenu
       label="会话操作"
       container={menuContainer}
       trigger={
@@ -1113,7 +1103,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
           删除会话
         </ContextMenu.Item>
       )}
-    </SidebarContextMenu>
+    </WorkbenchContextMenu>
   )
 })
 
@@ -1174,44 +1164,6 @@ function RenameRunnerSheet({
         </Button>
       </form>
     </Sheet>
-  )
-}
-
-function SidebarContextMenu({
-  trigger,
-  label,
-  container,
-  children,
-}: {
-  trigger: ReactElement
-  label: string
-  container: HTMLElement | null
-  children: ReactNode
-}) {
-  return (
-    <ContextMenu.Root modal={false}>
-      <ContextMenu.Trigger asChild onKeyDown={openContextMenuFromKeyboard}>
-        {trigger}
-      </ContextMenu.Trigger>
-      <ContextMenu.Portal container={container}>
-        <ContextMenu.Content
-          aria-label={label}
-          collisionPadding={8}
-          className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
-        >
-          {children}
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
-  )
-}
-
-function openContextMenuFromKeyboard(event: KeyboardEvent<HTMLElement>) {
-  if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
-  event.preventDefault()
-  const { left, bottom } = event.currentTarget.getBoundingClientRect()
-  event.currentTarget.dispatchEvent(
-    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }),
   )
 }
 

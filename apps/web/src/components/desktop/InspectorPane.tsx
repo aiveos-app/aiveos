@@ -1,5 +1,7 @@
 import { Activity, AlertTriangle, Clock3, GitBranch, X } from 'lucide-react'
-import type { WorkbenchApproval, WorkbenchSession } from '../../lib/workbenchRunners'
+import { useState, type ReactElement } from 'react'
+import { ContextMenu } from 'radix-ui'
+import { useRenameWorkbenchSession, type WorkbenchApproval, type WorkbenchSession } from '../../lib/workbenchRunners'
 import { useRunnerId } from '../../lib/runnerScope'
 import { useMountedChat } from '../../lib/store'
 import { useWorkbenchStore } from '../../lib/workbench'
@@ -7,8 +9,11 @@ import { sidebarSessionTitle } from '../../lib/desktopSessions'
 import { relativeTime } from '../../lib/format'
 import PlanCard from '../PlanCard'
 import ProviderIcon from '../ProviderIcon'
+import SessionRenameSheet from '../SessionRenameSheet'
+import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
 
 export default function InspectorPane({
+  menuContainer,
   sessions,
   approvals,
   runnerName,
@@ -19,6 +24,7 @@ export default function InspectorPane({
   onSelectSession,
   onSelectSessionId,
 }: {
+  menuContainer: HTMLElement | null
   sessions: WorkbenchSession[]
   approvals: WorkbenchApproval[]
   runnerName: (id?: string) => string | undefined
@@ -32,6 +38,8 @@ export default function InspectorPane({
   const inspectorOpen = useWorkbenchStore((s) => s.inspectorOpen)
   const setInspectorOpen = useWorkbenchStore((s) => s.setInspectorOpen)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
+  const renameSession = useRenameWorkbenchSession()
+  const [renaming, setRenaming] = useState<{ scope: string; session: WorkbenchSession }>()
 
   const scope = useRunnerId()
   const diff = useMountedChat(threadId, (s) => s.diff)
@@ -48,6 +56,19 @@ export default function InspectorPane({
     .filter((session) => !session.archived && !activeIds.has(sessionKey(session)))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 5)
+
+  function sessionMenu(session: WorkbenchSession, trigger: ReactElement) {
+    return (
+      <WorkbenchContextMenu label="会话操作" trigger={trigger} container={menuContainer}>
+        <ContextMenu.Item
+          className={MENU_ITEM}
+          onSelect={() => setRenaming({ scope: session.runnerId ?? scope, session })}
+        >
+          重命名
+        </ContextMenu.Item>
+      </WorkbenchContextMenu>
+    )
+  }
 
   return (
     <aside
@@ -108,7 +129,7 @@ export default function InspectorPane({
         </section>
 
         {/* Active Agents */}
-        <section className="space-y-2">
+        <section className="space-y-2" aria-label="活跃 Agent">
           <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <Activity className="size-3.5 text-success" strokeWidth={1.5} />
@@ -126,19 +147,22 @@ export default function InspectorPane({
             <ul className="space-y-1">
               {activeAgents.map((agent) => (
                 <li key={sessionKey(agent)}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectSession(agent)}
-                    title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
-                    className="flex w-full items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
-                  >
-                    <span
-                      className={`size-2 shrink-0 rounded-full ${
-                        agent.status === 'working' ? 'motion-safe:animate-pulse bg-success' : 'bg-warning'
-                      }`}
-                    />
-                    <span className="min-w-0 flex-1 truncate text-xs text-foreground">{agent.title || '未命名'}</span>
-                  </button>
+                  {sessionMenu(
+                    agent,
+                    <button
+                      type="button"
+                      onClick={() => onSelectSession(agent)}
+                      title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
+                      className="flex w-full items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
+                    >
+                      <span
+                        className={`size-2 shrink-0 rounded-full ${
+                          agent.status === 'working' ? 'motion-safe:animate-pulse bg-success' : 'bg-warning'
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs text-foreground">{agent.title || '未命名'}</span>
+                    </button>,
+                  )}
                 </li>
               ))}
             </ul>
@@ -158,23 +182,26 @@ export default function InspectorPane({
             <ul className="space-y-0.5">
               {recentAgents.map((agent) => (
                 <li key={sessionKey(agent)}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectSession(agent)}
-                    title={[agent.title || '未命名会话', runnerName(agent.runnerId), agent.cwd]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    aria-current={(agent.id === threadId && (agent.runnerId ?? scope) === scope) || undefined}
-                    className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${agent.id === threadId && (agent.runnerId ?? scope) === scope ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
-                  >
-                    <ProviderIcon provider={agent.provider} className="size-4" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs text-foreground/90">{sidebarSessionTitle(agent)}</span>
-                      <span className="block truncate text-[10px] leading-tight text-muted-foreground">
-                        {relativeTime(agent.updatedAt)}
+                  {sessionMenu(
+                    agent,
+                    <button
+                      type="button"
+                      onClick={() => onSelectSession(agent)}
+                      title={[agent.title || '未命名会话', runnerName(agent.runnerId), agent.cwd]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      aria-current={(agent.id === threadId && (agent.runnerId ?? scope) === scope) || undefined}
+                      className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${agent.id === threadId && (agent.runnerId ?? scope) === scope ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
+                    >
+                      <ProviderIcon provider={agent.provider} className="size-4" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs text-foreground/90">{sidebarSessionTitle(agent)}</span>
+                        <span className="block truncate text-[10px] leading-tight text-muted-foreground">
+                          {relativeTime(agent.updatedAt)}
+                        </span>
                       </span>
-                    </span>
-                  </button>
+                    </button>,
+                  )}
                 </li>
               ))}
             </ul>
@@ -200,6 +227,16 @@ export default function InspectorPane({
           </button>
         </section>
       </div>
+      {renaming && (
+        <SessionRenameSheet
+          title={renaming.session.title}
+          onClose={() => setRenaming(undefined)}
+          onRename={async (title) => {
+            await renameSession(renaming.scope, renaming.session.id, title)
+            setRenaming(undefined)
+          }}
+        />
+      )}
     </aside>
   )
 }

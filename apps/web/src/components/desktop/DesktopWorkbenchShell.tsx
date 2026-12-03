@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
 import UpdateBanner from '../UpdateBanner'
+import { RunnerConnectionDetails } from '../RunnerConnectionStatus'
 import { SheetPresentation } from '../Sheet'
 import {
   getUnifiedWorkbenchStore,
@@ -408,6 +409,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const [connection, setConnection] = useState(focusSocket.state)
   const runnerName = (id?: string) =>
     runnerSnapshot?.data.find((runner) => runner.id === (id ?? primaryRunner))?.name ?? id
+  const focusRunnerName = (runnerSnapshot ? runnerName(focusRunnerId) : scopedRunnerName) || 'Runner'
+  const focusConnectionText = `${focusRunnerName} ${connection === 'open' ? '已连接' : connection === 'connecting' ? '连接中' : '连接中断'}`
   const focusCwd = paneWorkingDirectory(activeTab, workspace, projects)
   // Runner selection within Settings is an administrative action, independent of the workbench's terminal target.
   const terminalContextTab =
@@ -1165,6 +1168,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
 
           <RunnerScopeContext.Provider value={visibleAgent?.runnerId ?? focusRunnerId}>
             <InspectorPane
+              menuContainer={portalContainer}
               sessions={sessions}
               approvals={approvals}
               runnerName={runnerName}
@@ -1190,15 +1194,15 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
             <Focus className="size-3.5" strokeWidth={1.6} />
             {paneIds.length > 1 ? `分屏 ${focusedPane + 1}` : '焦点'}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="flex min-w-0 items-center gap-1.5">
             <span
-              className={`size-1.5 rounded-full ${connection === 'open' ? 'bg-success' : connection === 'connecting' ? 'bg-warning' : 'bg-destructive'}`}
+              aria-hidden="true"
+              className={`size-1.5 shrink-0 rounded-full ${connection === 'open' ? 'bg-success' : connection === 'connecting' ? 'bg-warning' : 'bg-destructive'}`}
             />
-            {connection === 'open'
-              ? `${runnerName(focusRunnerId) ?? 'Runner'} 已连接`
-              : connection === 'connecting'
-                ? `${runnerName(focusRunnerId) ?? 'Runner'} 连接中`
-                : `${runnerName(focusRunnerId) ?? 'Runner'} 连接中断`}
+            <span className="truncate" title={focusConnectionText}>
+              {focusConnectionText}
+            </span>
+            {connection === 'open' && <RunnerConnectionDetails key={focusRunnerId} scope={focusRunnerId} />}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/90" title="焦点分屏引擎">
             {activeTab?.kind === 'chat' && <ProviderIcon provider={activeTab.provider} className="size-3.5" />}

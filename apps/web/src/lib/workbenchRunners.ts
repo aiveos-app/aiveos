@@ -1,12 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ApprovalRequest, SessionSummary } from '@aiveos/protocol'
 import { getRunnerApi } from './api'
 import { getRunnerApprovalStore } from './approvals'
-import { onSessionCreated, onSessionRenamed } from './sessionLists'
+import { clearSessionLists, notifySessionRenamed, onSessionCreated, onSessionRenamed } from './sessionLists'
+import { useWorkbenchStore } from './workbench'
 import { acquireRunnerSocket, getRunnerSocket } from './ws'
 
 export type WorkbenchSession = SessionSummary & { runnerId?: string }
 export type WorkbenchApproval = { approval: ApprovalRequest; runnerId: string }
+
+export function useRenameWorkbenchSession() {
+  const updateChatTabMeta = useWorkbenchStore((state) => state.updateChatTabMeta)
+  return useCallback(
+    async (scope: string, threadId: string, title: string) => {
+      await getRunnerApi(scope).renameSession(threadId, title)
+      clearSessionLists(scope)
+      updateChatTabMeta(threadId, { title }, scope)
+      notifySessionRenamed(scope, threadId, title)
+    },
+    [updateChatTabMeta],
+  )
+}
 
 export function useWorkbenchRunnerConnections(scopes: string[]) {
   const key = JSON.stringify(scopes)

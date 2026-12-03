@@ -114,7 +114,7 @@ function createRunnerApi(scope: string) {
     fileDownloadUrl: (path: string) => mediaUrl(scope, `/api/files/download${qs({ path })}`),
     fileVideoUrl: (path: string, revision?: number) => mediaUrl(scope, `/api/files/video${qs({ path, v: revision })}`),
     hubMode: () => request<{ mode: 'hub' }>('/api/hub'),
-    runners: () => request<{ default: string; data: RunnerInfo[] }>('/api/runners'),
+    runners: (signal?: AbortSignal) => request<{ default: string; data: RunnerInfo[] }>('/api/runners', { signal }),
     createRunner: (name: string) =>
       request<RunnerTokenResponse>('/api/runners', { method: 'POST', body: JSON.stringify({ name }) }),
     renameRunner: (id: string, name: string) =>
@@ -191,7 +191,8 @@ function createRunnerApi(scope: string) {
     // ---- app update ----
     // Scoped by default: on the Hub root this is the Hub, under /r/<id>/ it is the
     // runner. The `hub*` variants are for showing the Hub row from a runner page.
-    systemUpdate: (channel?: UpdateChannel) => request<UpdateStatus>(`/api/system/update${qs({ channel })}`),
+    systemUpdate: (channel?: UpdateChannel, signal?: AbortSignal) =>
+      request<UpdateStatus>(`/api/system/update${qs({ channel })}`, { signal }),
     checkSystemUpdate: (channel?: UpdateChannel) =>
       request<UpdateStatus>(`/api/system/update/check${qs({ channel })}`, { method: 'POST' }),
     startSystemUpdate: (selection: UpdateSelection) =>

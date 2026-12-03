@@ -90,7 +90,15 @@ export default function DesktopSettingsLayout({
   )
 }
 
-export function DesktopSettingsSection({ section, children }: { section: SettingsSectionId; children: ReactNode }) {
+export function DesktopSettingsSection({
+  section,
+  action,
+  children,
+}: {
+  section: SettingsSectionId
+  action?: ReactNode
+  children: ReactNode
+}) {
   const { label } = settingsSections[section]
   const selected = useContext(DesktopSettingsContext) === section
   const content = useRef<HTMLDivElement>(null)
@@ -111,9 +119,12 @@ export function DesktopSettingsSection({ section, children }: { section: Setting
     >
       <div className="max-w-[46rem] px-4 py-5 @min-[500px]:px-8 @min-[500px]:py-7">
         <section aria-label={label}>
-          <h2 className="mb-4 text-lg leading-tight font-semibold tracking-tight text-foreground @min-[500px]:text-xl">
-            {label}
-          </h2>
+          <div className="mb-4 flex items-center justify-between gap-3 [&_.tap]:min-h-8">
+            <h2 className="text-lg leading-tight font-semibold tracking-tight text-foreground @min-[500px]:text-xl">
+              {label}
+            </h2>
+            {action}
+          </div>
           <div className="overflow-hidden divide-y divide-border/70 rounded-lg border border-border bg-card/45">
             {children}
           </div>

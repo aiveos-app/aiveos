@@ -28,7 +28,8 @@ export default function UpdateBanner({
   onViewDetails?: () => void
 } = {}) {
   const runnerId = useRunnerId()
-  const canUpdateBatch = !hubOnly && Boolean(runnerId) && (getRunnerSnapshot()?.data.length ?? 0) > 1
+  const runners = getRunnerSnapshot()?.data ?? []
+  const canUpdateBatch = !hubOnly && Boolean(runnerId) && runners.length > 1
   const { current, hub, load, start, currentError, hubError } = useSystemStore({ reloadRunner: !canUpdateBatch })
   const [confirming, setConfirming] = useState<UpdateSelection | null>(null)
   const [batch, setBatch] = useState<UpdateSelection>()
@@ -86,6 +87,7 @@ export default function UpdateBanner({
   const batchDialog = batch && (
     <Suspense>
       <RunnerUpdateSheet
+        initialRunners={runners}
         preferred={{ id: runnerId, channel: batch.channel }}
         onClose={() => {
           setBatch(undefined)

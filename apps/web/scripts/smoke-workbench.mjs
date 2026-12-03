@@ -616,6 +616,10 @@ async function checkRunnerUpdates(browser, origin, width) {
   ]
   const attempts = new Map()
   const jobs = new Map()
+  let resumeLegacy
+  const slowLegacy = new Promise((resolve) => {
+    resumeLegacy = resolve
+  })
   const release = (channel) => ({
     serverVersion: '0.2.0',
     webVersion: '0.3.0',
@@ -625,7 +629,7 @@ async function checkRunnerUpdates(browser, origin, width) {
   })
   const fixture = { requests: [], buildHealth: 200 }
   try {
-    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, async (route) => {
       const { pathname } = new URL(route.request().url())
       if (pathname === '/api/runners') return route.fulfill({ json: { default: 'local', data: fleet } })
       const [, id, endpoint] = /^\/r\/([^/]+)(\/api\/.*)$/.exec(pathname) ?? []
@@ -650,19 +654,21 @@ async function checkRunnerUpdates(browser, origin, width) {
           return route.fulfill({ status: 202, json: { job } })
         }
         const job = jobs.get(id)
-        return route.fulfill({
-          json: {
-            scope: 'runner',
-            supported: !runner.sharedInstall,
-            sharedInstall: !!runner.sharedInstall,
-            current: { serverVersion: '0.1.0', channel },
-            channel,
-            activeTasks: runner.activeTasks,
-            latest,
-            updateAvailable: !runner.sharedInstall && !id.startsWith('current-') && !job,
-            job: job ? { ...job, status: 'succeeded', phase: 'done' } : null,
-          },
-        })
+        const status = {
+          scope: 'runner',
+          supported: !runner.sharedInstall,
+          sharedInstall: !!runner.sharedInstall,
+          current: { serverVersion: '0.1.0', channel },
+          channel,
+          activeTasks: runner.activeTasks,
+          latest,
+          updateAvailable: !runner.sharedInstall && !id.startsWith('current-') && !job,
+          job: job ? { ...job, status: 'succeeded', phase: 'done' } : null,
+        }
+        if (id !== 'legacy' || job) return route.fulfill({ json: status })
+        await slowLegacy
+        await route.fulfill({ json: status }).catch(() => undefined)
+        return
       }
       if (endpoint === '/api/providers') return route.fulfill({ json: { default: null, data: [] } })
       if (runner && ['/api/sessions', '/api/projects'].includes(endpoint)) return route.fulfill({ json: { data: [] } })
@@ -674,16 +680,21 @@ async function checkRunnerUpdates(browser, origin, width) {
     const page = await context.newPage()
     page.setDefaultTimeout(12_000)
     page.on('pageerror', (error) => faults.push(error.message))
-    await page.goto(`${origin}${width < 600 ? '/r/build/' : '/settings?runner=build'}`)
+    if (width < 600) await page.clock.install()
+    await page.goto(`${origin}${width < 600 ? '/r/build/settings' : '/settings?runner=build'}`)
     if (width >= 600) {
       await page.getByRole('tab', { name: '更新', exact: true }).click()
-      await page.getByRole('button', { name: '更新执行机', exact: true }).click()
-    } else {
-      await page.getByRole('button', { name: '升级', exact: true }).click()
     }
+    const section = page.getByRole('region', { name: '更新', exact: true })
+    await section.getByRole('button', { name: '批量更新', exact: true }).click()
     const updates = page.getByRole('dialog', { name: '更新执行机', exact: true })
     const runnerBox = (name) => updates.getByRole('checkbox', { name, exact: true })
-    await runnerBox('空闲执行机').waitFor()
+    const all = updates.getByRole('button', { name: '全部更新', exact: true })
+    const slowRow = updates
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('checkbox', { name: '旧版执行机', exact: true }) })
+    await slowRow.getByText('检查中', { exact: true }).waitFor()
+    await updates.getByRole('button', { name: '更新所选 (2)', exact: true }).waitFor()
     assert.equal(await runnerBox('构建机').isChecked(), true)
     assert.equal(await runnerBox('空闲执行机').isChecked(), true)
     assert.equal(await runnerBox('繁忙执行机').isChecked(), false)
@@ -691,12 +702,15 @@ async function checkRunnerUpdates(browser, origin, width) {
     assert.equal(await runnerBox('离线执行机').isDisabled(), true)
     assert.equal(await runnerBox('本机').isDisabled(), true)
     assert.equal(await runnerBox('已更新执行机 0').isDisabled(), true)
+    assert.equal(await all.isDisabled(), true)
 
     if (width >= 600) {
       await runnerBox('繁忙执行机').check()
       await updates.getByRole('button', { name: '更新所选 (3)', exact: true }).click()
       const confirm = page.getByRole('dialog', { name: '确认更新所选 Runner', exact: true })
       await confirm.getByText(/重启.*打断正在执行的任务/).waitFor()
+      await confirm.getByText('即将更新 3 台 Runner', { exact: true }).waitFor()
+      resumeLegacy()
       assert.equal(attempts.size, 0)
       await confirm.getByRole('button', { name: '确认更新', exact: true }).click()
       await updates.getByText('Runner 正在处理任务，未开始更新', { exact: true }).waitFor()
@@ -707,7 +721,13 @@ async function checkRunnerUpdates(browser, origin, width) {
       assert.equal(attempts.get('busy').requireIdle, undefined)
       assert.equal(attempts.has('legacy'), false)
     } else {
-      await updates.getByRole('button', { name: '全部更新', exact: true }).click()
+      await page.clock.fastForward(16_000)
+      await slowRow.getByText('检查超时', { exact: true }).waitFor()
+      assert.equal(await all.isEnabled(), true)
+      resumeLegacy()
+      await slowRow.getByRole('button', { name: '重试 旧版执行机', exact: true }).click()
+      await slowRow.getByText('任务状态未知', { exact: true }).waitFor()
+      await all.click()
       const confirm = page.getByRole('dialog', { name: '确认全部更新', exact: true })
       await confirm.getByText(/重启.*打断正在执行的任务/).waitFor()
       await confirm.getByText('即将更新 4 台 Runner').waitFor()
@@ -721,6 +741,7 @@ async function checkRunnerUpdates(browser, origin, width) {
       assert.ok([...attempts.values()].every(({ requireIdle }) => requireIdle === undefined))
     }
   } finally {
+    resumeLegacy()
     await context.close()
   }
 }

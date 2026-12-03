@@ -455,7 +455,7 @@ function RunnerSettings({
           <SystemUpdateSection
             active={showingUpdates}
             runnerName={selectedRunner?.name}
-            runnerCount={(target?.runners ?? runners).length}
+            runners={target?.runners ?? runners}
             unified={unified}
           />
 
@@ -828,16 +828,16 @@ const UPDATE_REASONS: Record<string, string> = {
 function SystemUpdateSection({
   active,
   runnerName,
-  runnerCount,
+  runners,
   unified = false,
 }: {
   active: boolean
   runnerName?: string
-  runnerCount: number
+  runners: readonly RunnerInfo[]
   unified?: boolean
 }) {
   const runnerId = useRunnerId()
-  const canUpdateBatch = runnerCount > 1 && Boolean(runnerId)
+  const canUpdateBatch = runners.length > 1 && Boolean(runnerId)
   const { current, hub, currentLoading, hubLoading, currentError, hubError, load, start } = useSystemStore({
     reloadRunner: !unified && !canUpdateBatch,
   })
@@ -880,14 +880,24 @@ function SystemUpdateSection({
 
   return (
     <>
-      <Section section="updates">
-        {canUpdateBatch && (
-          <div className="flex justify-end px-3 py-2">
-            <Button type="button" className="tap" onClick={() => setBatch({ channel: current?.channel })}>
-              更新执行机
+      <Section
+        section="updates"
+        action={
+          canUpdateBatch && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-haspopup="dialog"
+              className="tap gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setBatch({ channel: current?.channel })}
+            >
+              <ArrowUpCircle aria-hidden="true" className="size-4" strokeWidth={1.7} />
+              批量更新
             </Button>
-          </div>
-        )}
+          )
+        }
+      >
         <UpdateRow
           status={current}
           label={currentLabel}
@@ -917,6 +927,7 @@ function SystemUpdateSection({
 
       {batch && (
         <RunnerUpdateSheet
+          initialRunners={runners}
           preferred={batch.channel ? { id: runnerId, channel: batch.channel } : undefined}
           onClose={() => {
             setBatch(undefined)
@@ -1380,14 +1391,34 @@ function WorkbenchSection() {
   )
 }
 
-function Section({ section, children }: { section: SettingsSectionId; children: React.ReactNode }) {
+function Section({
+  section,
+  action,
+  children,
+}: {
+  section: SettingsSectionId
+  action?: React.ReactNode
+  children: React.ReactNode
+}) {
   const desktop = useDesktopSettings()
-  if (desktop) return <DesktopSettingsSection section={section}>{children}</DesktopSettingsSection>
+  if (desktop)
+    return (
+      <DesktopSettingsSection section={section} action={action}>
+        {children}
+      </DesktopSettingsSection>
+    )
 
   const { label } = settingsSections[section]
   return (
     <section className="mt-6 first:mt-4" aria-label={label}>
-      <h2 className="px-1 pb-2 text-[13px] font-medium text-muted-foreground">{label}</h2>
+      {action ? (
+        <div className="flex items-center justify-between gap-3 pl-1">
+          <h2 className="text-[13px] font-medium text-muted-foreground">{label}</h2>
+          {action}
+        </div>
+      ) : (
+        <h2 className="px-1 pb-2 text-[13px] font-medium text-muted-foreground">{label}</h2>
+      )}
       <div className="surface-list overflow-hidden divide-y divide-border/70 shadow-sm">{children}</div>
     </section>
   )

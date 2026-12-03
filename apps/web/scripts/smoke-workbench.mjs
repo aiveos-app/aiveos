@@ -376,7 +376,8 @@ async function checkLegacyBoot(browser, origin, mode, base) {
     if (mode === 'single') {
       const heading = sidebar.getByRole('button', { name: `${singleRunnerName} 的项目`, exact: true })
       await heading.getByTitle('在线', { exact: true }).waitFor()
-      assert.equal(await heading.getByTitle('自建 Hub', { exact: true }).count(), 0)
+      await heading.getByText(/^(?:<1|\d+) ms$/, { exact: true }).waitFor()
+      assert.equal(await heading.getByText('自建 Hub', { exact: true }).count(), 0)
       assert.equal(await page.getByText('OpenCode 不可用', { exact: true }).count(), 0)
       await sidebar.getByRole('button', { name: '筛选会话', exact: true }).press('Enter')
       const runner = page.getByRole('menuitemradio', { name: new RegExp(singleRunnerName) })
@@ -899,6 +900,7 @@ try {
   const localProjects = sidebar.getByRole('button', { name: '本机 的项目', exact: true })
   const buildProjects = sidebar.getByRole('button', { name: '构建机 的项目', exact: true })
   await buildProjects.getByTitle('在线', { exact: true }).waitFor()
+  await buildProjects.getByText(/^(?:<1|\d+) ms$/, { exact: true }).waitFor()
   assert.equal((await buildProjects.getAttribute('aria-describedby')) !== null, true)
   await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor()
   await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor()

@@ -1,7 +1,7 @@
 import type { RunnerInfo } from '@aiveos/protocol'
 import { useEffect, useState } from 'react'
 import { useRunnerConnectionLabel, workbenchRuntime } from '../lib/runtime'
-import { measureRunnerLatency } from '../lib/ws'
+import { getRunnerSocket, measureRunnerLatency } from '../lib/ws'
 
 export default function RunnerConnectionStatus({ runner }: { runner: Pick<RunnerInfo, 'id' | 'online'> }) {
   const connectionLabel = useRunnerConnectionLabel()
@@ -13,6 +13,28 @@ export default function RunnerConnectionStatus({ runner }: { runner: Pick<Runner
 function RunnerLatency({ scope }: { scope: string }) {
   const [latency, setLatency] = useState<number>()
   useEffect(() => measureRunnerLatency(scope, setLatency), [scope])
-  if (latency === undefined) return null
-  return `${latency === 0 ? '<1' : latency} ms`
+  return formatLatency(latency)
+}
+
+function formatLatency(latency: number | undefined) {
+  if (latency !== undefined) return `${latency === 0 ? '<1' : latency} ms`
+}
+
+export function RunnerSidebarConnection({ scope }: { scope: string }) {
+  const connection = useRunnerConnectionLabel()(scope)
+  const method = connection?.split(' · ', 1)[0]
+  const mode = method === 'P2P' ? 'P2P' : method === '转发' || method === '中继' ? '转发' : undefined
+  const reportedLatency = connection?.match(/(?:^| · )((?:<1|\d+(?:\.\d+)?) ms)$/)?.[1]
+  const sampleNeeded = !reportedLatency
+  const [sample, setSample] = useState<number>()
+  useEffect(() => {
+    if (sampleNeeded) return getRunnerSocket(scope).onLatency(setSample)
+  }, [scope, sampleNeeded])
+  const label = [mode, reportedLatency ?? formatLatency(sample)].filter(Boolean).join(' · ')
+  if (!label) return null
+  return (
+    <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums" title={label}>
+      {label}
+    </span>
+  )
 }

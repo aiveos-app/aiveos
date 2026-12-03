@@ -54,7 +54,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import SessionActions from '../SessionActions'
 import ProviderIcon from '../ProviderIcon'
-import RunnerConnectionStatus from '../RunnerConnectionStatus'
+import RunnerConnectionStatus, { RunnerSidebarConnection } from '../RunnerConnectionStatus'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -419,6 +419,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                   <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground" title={runner.name}>
                     {runner.name}
                   </span>
+                  {runner.online && <RunnerSidebarConnection scope={runner.id} />}
                   <span
                     aria-hidden="true"
                     title={status}

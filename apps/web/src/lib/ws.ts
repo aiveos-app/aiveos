@@ -16,6 +16,7 @@ export type ConnectionState = 'connecting' | 'open' | 'closed'
 
 type EventListener = (event: AgentEvent) => void
 type StateListener = (state: ConnectionState) => void
+type LatencyListener = (latency: number | undefined) => void
 
 const MAX_BACKOFF = 15_000
 
@@ -35,6 +36,11 @@ class AgentSocket {
   #subscribed = new Map<string, number>()
   #eventListeners = new Set<EventListener>()
   #stateListeners = new Set<StateListener>()
+  #latencyListeners = new Set<LatencyListener>()
+  #latency?: number
+  #latencyInterval?: number
+  #pingAt?: number
+  #pingTimeout?: number
   /** Resolvers for in-flight commands, keyed by our own correlation id. */
   #pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>()
   #seq = 0
@@ -63,6 +69,21 @@ class AgentSocket {
     this.#stateListeners.add(listener)
     listener(this.#state)
     return () => this.#stateListeners.delete(listener)
+  }
+
+  onLatency(listener: LatencyListener): () => void {
+    this.#latencyListeners.add(listener)
+    listener(this.#latency)
+    if (this.#latencyListeners.size === 1) {
+      this.#ping()
+      this.#latencyInterval = window.setInterval(() => this.#ping(), 30_000)
+    }
+    return () => {
+      this.#latencyListeners.delete(listener)
+      if (this.#latencyListeners.size === 0) {
+        clearInterval(this.#latencyInterval)
+      }
+    }
   }
 
   acquire(): () => void {
@@ -119,6 +140,9 @@ class AgentSocket {
         case 'event':
           for (const listener of this.#eventListeners) listener(msg.event)
           break
+        case 'pong':
+          if (this.#pingAt !== undefined) this.#finishPing(Math.round(performance.now() - this.#pingAt))
+          break
         case 'ack':
         case 'nack': {
           const waiter = this.#pending.get(msg.requestId)
@@ -150,7 +174,31 @@ class AgentSocket {
   #setState(state: ConnectionState) {
     if (this.#state === state) return
     this.#state = state
+    if (state === 'open') this.#ping()
+    else this.#finishPing()
     for (const listener of this.#stateListeners) listener(state)
+  }
+
+  #ping() {
+    if (
+      !this.#latencyListeners.size ||
+      document.hidden ||
+      this.#pingAt !== undefined ||
+      this.#state !== 'open' ||
+      this.#socket?.readyState !== WebSocket.OPEN
+    )
+      return
+    this.#pingAt = performance.now()
+    this.#pingTimeout = window.setTimeout(() => this.#finishPing(), 5_000)
+    this.#raw({ type: 'ping' })
+  }
+
+  #finishPing(latency?: number) {
+    clearTimeout(this.#pingTimeout)
+    this.#pingAt = undefined
+    if (latency === this.#latency) return
+    this.#latency = latency
+    for (const listener of this.#latencyListeners) listener(latency)
   }
 
   #scheduleReconnect() {
@@ -190,7 +238,11 @@ class AgentSocket {
 
   /** Reconnect immediately — used when the page becomes visible again. */
   wake(): void {
-    if (!this.#started || this.#state === 'open') return
+    if (!this.#started) return
+    if (this.#state === 'open') {
+      this.#ping()
+      return
+    }
     this.#attempt = 0
     this.connect()
   }

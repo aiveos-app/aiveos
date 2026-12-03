@@ -71,7 +71,8 @@ describe('service records', () => {
     expect(isSupportedVersion('2.3.0')).toBe(true)
     expect(isSupportedVersion('2.3.9')).toBe(true)
     expect(isSupportedVersion('2.2.5')).toBe(false)
-    expect(isSupportedVersion('2.4.0')).toBe(false)
+    expect(isSupportedVersion('2.4.4')).toBe(true)
+    expect(isSupportedVersion('2.5.0')).toBe(false)
     expect(isSupportedVersion('3.3.0')).toBe(false)
     expect(isSupportedVersion('nope')).toBe(false)
   })
@@ -104,7 +105,7 @@ describe('OpencodeService', () => {
     })
     const service = new OpencodeService({ port, noAttach: true, spawnImpl: spawnImpl as unknown as typeof spawn })
     try {
-      await expect(service.ensure()).rejects.toThrow('spawned opencode 2.2.5 is outside 2.3.x')
+      await expect(service.ensure()).rejects.toThrow('spawned opencode 2.2.5 is outside 2.3.x or 2.4.x')
       expect(children[0].exitCode !== null || children[0].signalCode !== null).toBe(true)
       expect(service.isOwned).toBe(false)
       expect(service.mode).toBe('none')

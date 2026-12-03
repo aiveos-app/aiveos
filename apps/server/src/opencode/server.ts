@@ -27,8 +27,9 @@ import { resolveOpencodeBin } from '../agents/runtime.js'
 import { opencodeProfileEnv, type AgentConnection } from '../agents/profileRuntime.js'
 import type { OpencodeInfo } from './types.js'
 
-/** The major/minor line this build was written against. */
-export const SUPPORTED_OPENCODE_MAJOR_MINOR = '2.3'
+// Keep existing runtime packs and external services usable during an app upgrade.
+const supportedVersionLines = ['2.3', '2.4']
+const supportedVersions = supportedVersionLines.map((line) => `${line}.x`).join(' or ')
 
 export interface ServiceRecord {
   id?: string
@@ -108,10 +109,9 @@ export function isLoopbackUrl(raw: string): boolean {
   }
 }
 
-/** `2.3.0` -> true when the major/minor line is the one this build supports. */
 export function isSupportedVersion(version: string): boolean {
   const match = /^(\d+)\.(\d+)(?:[.-]|$)/.exec(version)
-  return match ? `${match[1]}.${match[2]}` === SUPPORTED_OPENCODE_MAJOR_MINOR : false
+  return match ? supportedVersionLines.includes(`${match[1]}.${match[2]}`) : false
 }
 
 /** Strip the password from a child's output before it reaches the service log. */
@@ -302,7 +302,7 @@ export class OpencodeService extends EventEmitter {
       this.#log(`service record pid ${record.pid} != /api/info pid ${info.pid}; attaching to the live service`)
     }
     if (!isSupportedVersion(info.version)) {
-      this.#lastError = `unsupported opencode version ${info.version} (need ${SUPPORTED_OPENCODE_MAJOR_MINOR}.x)`
+      this.#lastError = `unsupported opencode version ${info.version} (need ${supportedVersions})`
       return null
     }
     this.#mode = 'attach'
@@ -397,7 +397,7 @@ export class OpencodeService extends EventEmitter {
             this.#log(`port ${port} answered with pid ${info.pid} (shim pid ${child.pid ?? 'none'})`)
           }
           if (!isSupportedVersion(info.version)) {
-            throw new Error(`spawned opencode ${info.version} is outside ${SUPPORTED_OPENCODE_MAJOR_MINOR}.x`)
+            throw new Error(`spawned opencode ${info.version} is outside ${supportedVersions}`)
           }
           this.#mode = 'managed'
           this.#baseUrl = `http://127.0.0.1:${port}`

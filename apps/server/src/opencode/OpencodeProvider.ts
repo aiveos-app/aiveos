@@ -81,6 +81,7 @@ interface ModelEntry {
 }
 
 const MODEL_TTL_MS = 5 * 60_000
+const MODEL_STARTUP_RETRY_DELAYS = [250, 500, 750]
 const ACTIVE_TTL_MS = 2_000
 const RECONNECT_DELAYS = [500, 1_000, 2_000, 5_000, 10_000, 15_000]
 
@@ -581,7 +582,19 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   }
 
   async #loadModels(): Promise<void> {
-    const response = await this.#requireClient().get<{ data: OpencodeModelInfo[] }>('/api/model?types=chat')
+    const client = this.#requireClient()
+    const endpoint = '/api/model?types=chat'
+    let response = await client.get<{ data: OpencodeModelInfo[] }>(endpoint)
+    // OpenCode 2.4 may report an empty catalogue while its providers initialize.
+    if (this.#modelsAt === 0) {
+      for (const delay of MODEL_STARTUP_RETRY_DELAYS) {
+        if (response.data?.length || this.#stopped) break
+        await sleep(delay)
+        if (this.#stopped || this.#client !== client) return
+        response = await client.get<{ data: OpencodeModelInfo[] }>(endpoint)
+      }
+    }
+    if (this.#client !== client) return
     this.#models = (response.data ?? [])
       .filter((model) => model.enabled !== false && model.type !== 'decision' && model.type !== 'image')
       .map((info) => ({ info, composite: composite({ providerID: info.providerID, id: info.modelID }) }))

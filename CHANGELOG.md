@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.73` / `web 0.1.146`。
+当前 workspace 版本：`server 0.1.74` / `web 0.1.146`。
 
 ### Added
 
@@ -49,6 +49,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
   验证，未启动 3000 服务。
 
 ### Changed
+
+- 更新 Codex 至 `0.174.0`、Claude Code 至 `2.1.336`、OpenCode 至 `2.4.4`，并更新 Antigravity 的 ACP SDK 至 `2.12.1`。OpenCode 继续兼容已有的 `2.3.x` 服务，首次加载时会短暂等待模型目录就绪。
 
 - 默认供应商配置改称「沿用执行机配置」，Antigravity 设置说明可复用执行机上的 agy Google 登录。
 

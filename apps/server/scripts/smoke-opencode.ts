@@ -134,7 +134,14 @@ try {
   if (!probe.available) throw new Error(`probe unavailable: ${probe.detail}`)
   log(`probe ${probe.version} (${probe.detail})`)
 
-  const models = await provider.listModels()
+  const models = await waitFor(
+    async () => {
+      const entries = await provider?.listModels()
+      return entries?.length ? entries : undefined
+    },
+    15_000,
+    'model catalogue',
+  )
   if (!models.some((model) => model.id === MODEL)) {
     throw new Error(`${MODEL} is not in the model list (set OPENCODE_SMOKE_MODEL)`)
   }

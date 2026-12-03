@@ -870,11 +870,12 @@ async function checkInspectorSessionActivity(browser, origin) {
     const initialLocalLists = localLists
     discovered = true
     sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'working' })
-    await active.getByText(agy.title, { exact: true }).waitFor()
+    const activeAgy = active.getByRole('button', { name: agy.title, exact: true })
+    await activeAgy.locator('img[src*="antigravity.png"]').waitFor()
     assert.equal(buildLists, initialBuildLists + 1)
     assert.equal(localLists, initialLocalLists)
     sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'idle' })
-    await active.getByText(agy.title, { exact: true }).waitFor({ state: 'hidden' })
+    await activeAgy.waitFor({ state: 'hidden' })
     await recent.getByText(agy.title, { exact: true }).waitFor()
     assert.equal(buildLists, initialBuildLists + 1)
   } finally {

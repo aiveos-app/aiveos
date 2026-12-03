@@ -151,14 +151,15 @@ export default function InspectorPane({
                       type="button"
                       onClick={() => onSelectSession(agent)}
                       title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
-                      className="flex w-full items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
+                      className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
                     >
+                      <ProviderIcon provider={agent.provider} />
+                      <span className="min-w-0 flex-1 truncate text-xs text-foreground">{agent.title || '未命名'}</span>
                       <span
                         className={`size-2 shrink-0 rounded-full ${
                           agent.status === 'working' ? 'motion-safe:animate-pulse bg-success' : 'bg-warning'
                         }`}
                       />
-                      <span className="min-w-0 flex-1 truncate text-xs text-foreground">{agent.title || '未命名'}</span>
                     </button>,
                   )}
                 </li>

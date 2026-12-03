@@ -1,8 +1,14 @@
 import { HOSTED_CHANNEL, HOSTED_VERSION, connectFramedChannel, type HostedPairing } from '@aiveos/protocol/hosted'
-import { RTCPeerConnection } from 'werift'
+import { type RTCIceCandidateInit, RTCPeerConnection } from 'werift'
 import { WebSocket } from 'ws'
 import { bindExecutionBridge, type BridgeOptions } from './bridge.js'
 import { parseFrame } from './wire.js'
+
+type ConnectionError = 'runner_negotiation_failed' | 'runner_ice_failed' | 'runner_connection_timeout'
+type HostedPeer = {
+  addCandidate?: (candidate: RTCIceCandidateInit | null) => void
+  stop: (error?: ConnectionError) => void
+}
 
 export function parseHostedPairing(raw: string): HostedPairing {
   const record: HostedPairing = JSON.parse(raw)
@@ -27,11 +33,12 @@ export function connectHostedRunner(
 ): () => void {
   const endpoint = new URL('/api/hosted/runner', options.pairing.endpoint)
   endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
+  endpoint.searchParams.set('trickle', 'true')
   let socket: WebSocket | undefined
   let retry: NodeJS.Timeout | undefined
   let stopped = false
   let attempts = 0
-  const peers = new Map<string, () => void>()
+  const peers = new Map<string, HostedPeer>()
 
   function connect() {
     if (stopped) return
@@ -60,7 +67,13 @@ export function connectHostedRunner(
           attempts = 0
           options.onStatus?.('connected')
         } else if (value.type === 'close' && typeof value.id === 'string') {
-          peers.get(value.id)?.()
+          peers.get(value.id)?.stop()
+        } else if (
+          value.type === 'candidate' &&
+          typeof value.id === 'string' &&
+          (value.candidate === null || typeof value.candidate?.candidate === 'string')
+        ) {
+          peers.get(value.id)?.addCandidate?.(value.candidate)
         } else if (
           value.type === 'offer' &&
           typeof value.id === 'string' &&
@@ -79,19 +92,61 @@ export function connectHostedRunner(
             iceUseDefaultStunServer: false,
           })
           let cleanup: (() => void) | undefined
+          let disconnectedTimer: NodeJS.Timeout | undefined
           const id: string = value.id
-          const stop = () => {
-            if (!peers.delete(id)) return
+          let hasRemoteMdns = /\.local\.?\s+\d+/i.test(value.sdp)
+          const stop = (error?: ConnectionError) => {
+            if (peers.get(id) !== session) return
+            peers.delete(id)
             clearTimeout(deadline)
+            clearTimeout(disconnectedTimer)
+            if (error) {
+              console.warn('Hosted Runner WebRTC connection failed', {
+                error,
+                relay: value.relay,
+                iceState: peer.iceConnectionState,
+                hasRemoteMdns,
+              })
+            }
             cleanup?.()
             void peer.close().catch(() => {})
-            send({ type: 'close', id })
+            send({ type: 'close', id, error })
           }
-          const deadline = setTimeout(stop, 35_000)
+          const deadline = setTimeout(() => stop('runner_connection_timeout'), 35_000)
           deadline.unref()
-          peers.set(id, stop)
+          const session: HostedPeer = { stop }
+          const trickleIce = value.trickleIce === true
+          const candidateQueue: (RTCIceCandidateInit | null)[] = []
+          let answerSent = false
+          if (trickleIce) {
+            const sendCandidate = (candidate: RTCIceCandidateInit | null) => {
+              if (peers.get(id) !== session) return
+              if (answerSent) send({ type: 'candidate', id, candidate })
+              else candidateQueue.push(candidate)
+            }
+            peer.onIceCandidate.subscribe((candidate) => {
+              if (candidate?.candidate) sendCandidate(candidate.toJSON())
+            })
+            peer.iceGatheringStateChange.subscribe((state) => {
+              if (state === 'complete') sendCandidate(null)
+            })
+            session.addCandidate = (candidate) => {
+              hasRemoteMdns ||= /\.local\.?\s+\d+/i.test(candidate?.candidate ?? '')
+              void peer.addIceCandidate(candidate).catch(() => stop('runner_negotiation_failed'))
+            }
+          }
+          peers.set(id, session)
           peer.connectionStateChange.subscribe((state) => {
-            if (state === 'failed' || state === 'closed' || state === 'disconnected') stop()
+            if (state === 'disconnected') {
+              disconnectedTimer ??= setTimeout(() => stop('runner_ice_failed'), 5000).unref()
+              return
+            }
+            clearTimeout(disconnectedTimer)
+            disconnectedTimer = undefined
+            if (state === 'failed') {
+              stop(peer.iceConnectionState === 'failed' ? 'runner_ice_failed' : 'runner_negotiation_failed')
+            }
+            if (state === 'closed') stop()
           })
           let bound = false
           peer.onDataChannel.subscribe((channel) => {
@@ -134,7 +189,7 @@ export function connectHostedRunner(
                 },
               },
               (frame) => {
-                void receive(parseFrame(Buffer.from(frame))).catch(stop)
+                void receive(parseFrame(Buffer.from(frame))).catch(() => stop())
               },
               stop,
             )
@@ -151,9 +206,19 @@ export function connectHostedRunner(
           })
           void (async () => {
             await peer.setRemoteDescription({ type: 'offer', sdp: value.sdp })
-            await peer.setLocalDescription(await peer.createAnswer())
-            if (peers.has(id) && peer.localDescription) send({ type: 'answer', id, sdp: peer.localDescription.sdp })
-          })().catch(stop)
+            const answer = await peer.createAnswer()
+            if (peers.get(id) !== session) return
+            if (trickleIce) {
+              // Trickle candidates separately so the browser receives each one once.
+              const sdp = answer.sdp.replace(/^a=(?:candidate:[^\r\n]*|end-of-candidates)\r?\n/gm, '')
+              send({ type: 'answer', id, sdp })
+              answerSent = true
+              for (const candidate of candidateQueue.splice(0)) send({ type: 'candidate', id, candidate })
+            }
+            await peer.setLocalDescription(answer)
+            if (!trickleIce && peers.get(id) === session && peer.localDescription)
+              send({ type: 'answer', id, sdp: peer.localDescription.sdp })
+          })().catch(() => stop('runner_negotiation_failed'))
         }
       } catch {
         signal.close(1008, 'invalid signaling message')
@@ -162,7 +227,7 @@ export function connectHostedRunner(
     signal.on('error', () => {})
     signal.on('close', () => {
       clearInterval(watchdog)
-      for (const close of peers.values()) close()
+      for (const peer of peers.values()) peer.stop()
       options.onStatus?.('disconnected')
       if (!stopped) retry = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5)))
     })
@@ -173,6 +238,6 @@ export function connectHostedRunner(
     stopped = true
     clearTimeout(retry)
     socket?.terminate()
-    for (const close of peers.values()) close()
+    for (const peer of peers.values()) peer.stop()
   }
 }

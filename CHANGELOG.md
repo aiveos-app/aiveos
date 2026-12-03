@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.74` / `web 0.1.148`。
+当前 workspace 版本：`server 0.1.75` / `web 0.1.148`。
 
 ### Added
 
@@ -80,6 +80,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 - 清理文档中的主机名、内网地址、进程号和内部路径。
 
 ### Fixed
+
+- Hosted Runner 支持增量交换 ICE 候选，并报告协商超时与连接失败原因。
 
 - 桌面检查器的「活跃 Agent」显示各会话的 Agent 图标。
 

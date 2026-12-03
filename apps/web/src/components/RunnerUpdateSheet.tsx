@@ -2,7 +2,15 @@ import type { RunnerInfo, UpdateChannel, UpdateJob, UpdateStatus } from '@aiveos
 import { LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getRunnerApi } from '../lib/api'
-import { channelLabel, errorLabel, jobRunning, phaseLabel, releaseLabel, releaseSelection } from '../lib/system'
+import {
+  channelLabel,
+  errorLabel,
+  jobRunning,
+  phaseLabel,
+  releaseLabel,
+  releaseSelection,
+  runnerUpdateStore,
+} from '../lib/system'
 import Sheet from './Sheet'
 import { Button } from './ui/button'
 
@@ -52,11 +60,11 @@ function updateMessage({ runner, status, error, checking, submitting }: RunnerUp
   if (submitting) return '提交中'
   if (checking) return '检查中'
   if (error) return error
+  if (status && jobRunning(status.job)) return phaseLabel(status.job?.phase)
   if (!runner.online) return '离线'
   if (!status) return '无法读取更新状态'
   if (status.sharedInstall) return '随 Hub 更新'
   if (!status.supported) return '不支持在线更新'
-  if (jobRunning(status.job)) return phaseLabel(status.job?.phase)
   if (status.job?.status === 'rolled_back' || status.job?.status === 'failed') {
     const result = status.job.status === 'rolled_back' ? '已回滚' : '更新失败'
     return status.job.error ? `${result} · ${errorLabel(status.job.error)}` : result
@@ -69,6 +77,13 @@ function updateMessage({ runner, status, error, checking, submitting }: RunnerUp
   return '任务状态未知'
 }
 
+function initialRow(runner: RunnerInfo): RunnerUpdate {
+  const { submitting, status } = runnerUpdateStore(runner.id).getState()
+  if (submitting) return { runner, submitting: true }
+  if (status && jobRunning(status.job)) return { runner, status }
+  return { runner, checking: runner.online }
+}
+
 export default function RunnerUpdateSheet({
   initialRunners,
   onClose,
@@ -79,12 +94,9 @@ export default function RunnerUpdateSheet({
   preferred?: { id: string; channel: UpdateChannel }
 }) {
   const [runnersAtOpen] = useState(initialRunners)
-  const [rows, setRows] = useState<RunnerUpdate[]>(() =>
-    runnersAtOpen.map((runner) => ({ runner, checking: runner.online })),
-  )
+  const [rows, setRows] = useState(() => runnersAtOpen.map(initialRow))
   const [checked, setChecked] = useState(() => new Map<string, boolean>())
   const [confirmation, setConfirmation] = useState<{ mode: 'selected' | 'all'; targets: RunnerUpdate[] }>()
-  const [starting, setStarting] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [readError, setReadError] = useState<string>()
   const preferredId = preferred?.id
@@ -93,14 +105,25 @@ export default function RunnerUpdateSheet({
   const requestScope = useRef<AbortController>(null)
 
   const checkRunner = useCallback(
-    async (runner: RunnerInfo, signal: AbortSignal) => {
+    async (runner: RunnerInfo, signal: AbortSignal, refresh = false) => {
+      const store = runnerUpdateStore(runner.id)
+      const { submitting } = store.getState()
       let result: RunnerUpdate
       try {
-        const channel = runner.id === preferredId ? preferredChannel : undefined
-        const status = await checkWithTimeout(signal, (requestSignal) =>
-          getRunnerApi(runner.id).systemUpdate(channel, requestSignal),
-        )
-        result = { runner, status }
+        if (submitting) await submitting
+        if (signal.aborted) return
+        const { status: cached, submissionError } = store.getState()
+        if (cached && jobRunning(cached.job) && !refresh) {
+          result = { runner, status: cached }
+        } else if (!runner.online) {
+          result = { runner, error: submissionError ?? undefined }
+        } else {
+          const channel = runner.id === preferredId ? preferredChannel : undefined
+          const status = await checkWithTimeout(signal, (requestSignal) =>
+            getRunnerApi(runner.id).systemUpdate(channel, requestSignal),
+          )
+          result = { runner, status, error: jobRunning(status.job) ? undefined : (submissionError ?? undefined) }
+        }
       } catch (error) {
         result = { runner, error: errorLabel(error) }
       }
@@ -113,7 +136,8 @@ export default function RunnerUpdateSheet({
     const controller = new AbortController()
     requestScope.current = controller
     for (const runner of runnersAtOpen) {
-      if (runner.online) void checkRunner(runner, controller.signal)
+      if (runner.online || runnerUpdateStore(runner.id).getState().submitting)
+        void checkRunner(runner, controller.signal)
     }
     return () => controller.abort()
   }, [runnersAtOpen, checkRunner])
@@ -126,9 +150,10 @@ export default function RunnerUpdateSheet({
     try {
       const { data } = await checkWithTimeout(signal, (requestSignal) => getRunnerApi('').runners(requestSignal))
       if (signal.aborted) return
-      setRows(data.map((runner) => ({ runner, checking: runner.online })))
+      setRows(data.map(initialRow))
       for (const runner of data) {
-        if (runner.online) void checkRunner(runner, signal)
+        runnerUpdateStore(runner.id).setState({ submissionError: null })
+        if (runner.online || runnerUpdateStore(runner.id).getState().submitting) void checkRunner(runner, signal, true)
       }
     } catch (error) {
       if (!signal.aborted) setReadError(errorLabel(error))
@@ -140,8 +165,9 @@ export default function RunnerUpdateSheet({
   function retry(runner: RunnerInfo) {
     const signal = requestScope.current?.signal
     if (!signal) return
-    setRows((current) => current.map((row) => (row.runner.id === runner.id ? { runner, checking: true } : row)))
-    void checkRunner(runner, signal)
+    runnerUpdateStore(runner.id).setState({ submissionError: null })
+    setRows((current) => current.map((row) => (row.runner.id === runner.id ? initialRow(runner) : row)))
+    void checkRunner(runner, signal, true)
   }
 
   function isChecked(row: RunnerUpdate) {
@@ -149,9 +175,12 @@ export default function RunnerUpdateSheet({
   }
 
   const checking = rows.filter((row) => row.checking).length
+  const starting = rows.some((row) => row.submitting)
   const eligible = rows.filter(available)
   const selected = eligible.filter(isChecked)
   const onStatus = useCallback((id: string, jobId: string, status: UpdateStatus) => {
+    const store = runnerUpdateStore(id)
+    if (store.getState().status?.job?.id === jobId) store.setState({ status })
     setRows((current) =>
       current.map((row) => (row.runner.id === id && row.status?.job?.id === jobId ? { ...row, status } : row)),
     )
@@ -162,7 +191,6 @@ export default function RunnerUpdateSheet({
     const { mode, targets } = confirmation
     const targetIds = new Set(targets.map(({ runner }) => runner.id))
     startLock.current = true
-    setStarting(true)
     setConfirmation(undefined)
     setChecked((current) => {
       const next = new Map(current)
@@ -177,18 +205,20 @@ export default function RunnerUpdateSheet({
           if (!status || !selection) return
           if (mode === 'selected' && status.activeTasks === false) selection.requireIdle = true
           let result: RunnerUpdate
+          const store = runnerUpdateStore(runner.id)
           try {
-            const { job } = await getRunnerApi(runner.id).startSystemUpdate(selection)
-            result = { runner, status: { ...status, job, updateAvailable: false } }
+            await store.getState().start(selection, false, status)
+            result = { runner, status: store.getState().status ?? status }
           } catch (error) {
             result = { runner, status, error: errorLabel(error) }
           }
-          setRows((current) => current.map((row) => (row.runner.id === runner.id ? result : row)))
+          if (!requestScope.current?.signal.aborted) {
+            setRows((current) => current.map((row) => (row.runner.id === runner.id ? result : row)))
+          }
         }),
       )
     } finally {
       startLock.current = false
-      setStarting(false)
     }
   }
 
@@ -197,7 +227,6 @@ export default function RunnerUpdateSheet({
       title={confirmation?.mode === 'all' ? '确认全部更新' : confirmation ? '确认更新所选 Runner' : '更新执行机'}
       onClose={confirmation ? () => setConfirmation(undefined) : onClose}
       closeLabel="关闭"
-      dismissable={!starting}
       footer={
         <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
           {confirmation ? (
@@ -269,7 +298,7 @@ export default function RunnerUpdateSheet({
                   {refreshing ? '正在刷新列表' : `正在检查 ${checking} 台`}
                 </>
               ) : starting ? (
-                '正在提交更新'
+                '正在提交更新，可以关闭窗口'
               ) : (
                 `${eligible.length} 台可更新`
               )}

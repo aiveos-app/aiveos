@@ -839,12 +839,21 @@ function SystemUpdateSection({
 }) {
   const runnerId = useRunnerId()
   const canUpdateBatch = runners.length > 1 && Boolean(runnerId)
-  const { current, hub, currentLoading, hubLoading, currentError, hubError, load, start } = useSystemStore({
-    reloadRunner: !unified && !canUpdateBatch,
-  })
+  const {
+    current,
+    hub,
+    currentLoading,
+    hubLoading,
+    currentSubmitting,
+    hubSubmitting,
+    currentError,
+    hubError,
+    load,
+    start,
+  } = useSystemStore({ reloadRunner: !unified && !canUpdateBatch })
   const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
   const [batch, setBatch] = useState<{ channel?: UpdateChannel }>()
-  const [starting, setStarting] = useState(false)
+  const submitting = confirming?.which === 'hub' ? hubSubmitting : currentSubmitting
   const inRunner = Boolean(runnerId)
   const showHubUpdate = inRunner && workbenchRuntime().hubUpdates !== false
   const currentLabel = inRunner ? `Runner · ${runnerName || runnerId}` : 'AiveOS 灵舵'
@@ -868,14 +877,11 @@ function SystemUpdateSection({
 
   async function confirm() {
     if (!confirming) return
-    setStarting(true)
     try {
       await start(confirming.which === 'hub', confirming.selection)
-      setConfirming(null)
+      setConfirming((current) => (current === confirming ? null : current))
     } catch {
       // The row renders the store's error.
-    } finally {
-      setStarting(false)
     }
   }
 
@@ -904,7 +910,8 @@ function SystemUpdateSection({
           label={currentLabel}
           error={currentError}
           loading={currentLoading}
-          onRetry={() => void load()}
+          submitting={currentSubmitting}
+          onRetry={() => void load({ force: true })}
           onCheck={() => void load({ force: true })}
           onChannel={(channel) => void load({ force: true, channel })}
           onUpgrade={(selection) => {
@@ -918,7 +925,8 @@ function SystemUpdateSection({
             label="Hub"
             error={hubError}
             loading={hubLoading}
-            onRetry={() => void load({ hub: true })}
+            submitting={hubSubmitting}
+            onRetry={() => void load({ hub: true, force: true })}
             onCheck={() => void load({ hub: true, force: true })}
             onChannel={(channel) => void load({ hub: true, force: true, channel })}
             onUpgrade={(selection) => setConfirming({ which: 'hub', selection })}
@@ -940,7 +948,7 @@ function SystemUpdateSection({
         <Sheet
           title={`升级 ${confirming.which === 'hub' ? 'Hub' : currentLabel}`}
           onClose={() => setConfirming(null)}
-          dismissable={!starting}
+          closeLabel={submitting ? '关闭' : '取消'}
         >
           <div className="space-y-4 px-4 pt-2 pb-4">
             <p className="text-[13px] text-foreground/85">
@@ -949,20 +957,19 @@ function SystemUpdateSection({
             </p>
             <Button
               type="button"
-              disabled={starting}
+              disabled={submitting}
               onClick={() => void confirm()}
               className="tap h-auto w-full py-3.5 text-[15px]"
             >
-              {starting ? '正在启动…' : '确认升级'}
+              {submitting ? '正在提交升级…' : '确认升级'}
             </Button>
             <Button
               type="button"
               variant="secondary"
-              disabled={starting}
               onClick={() => setConfirming(null)}
               className="tap h-auto w-full py-3.5 text-[15px]"
             >
-              取消
+              {submitting ? '关闭' : '取消'}
             </Button>
           </div>
         </Sheet>
@@ -976,6 +983,7 @@ function UpdateRow({
   label,
   error,
   loading,
+  submitting,
   onRetry,
   onCheck,
   onChannel,
@@ -985,6 +993,7 @@ function UpdateRow({
   label: string
   error: string | null
   loading: boolean
+  submitting: boolean
   onRetry: () => void
   onCheck: () => void
   onChannel: (channel: UpdateChannel) => void
@@ -1026,7 +1035,8 @@ function UpdateRow({
   if (failed && job?.error) errors.add(errorLabel(job.error))
 
   let line: string
-  if (error) line = running ? '暂时无法读取升级进度' : '更新操作失败'
+  if (submitting) line = '正在提交升级'
+  else if (error) line = running ? '暂时无法读取升级进度' : '更新操作失败'
   else if (status.sharedInstall) line = '跟随 Hub 更新'
   else if (!status.supported) line = UPDATE_REASONS[status.reason ?? ''] ?? '不支持一键升级'
   else if (running) line = phaseLabel(job?.phase)
@@ -1049,8 +1059,11 @@ function UpdateRow({
           retry ||
           (status.supported &&
             !status.sharedInstall &&
-            (running ? (
-              <LoaderCircle aria-label="升级中" className="size-4 shrink-0 animate-spin text-muted-foreground" />
+            (running || submitting ? (
+              <LoaderCircle
+                aria-label={submitting ? '正在提交升级' : '升级中'}
+                className="size-4 shrink-0 animate-spin text-muted-foreground"
+              />
             ) : status.updateAvailable && selection ? (
               <Hint content={`升级到 ${latest}`}>
                 <Button
@@ -1092,7 +1105,7 @@ function UpdateRow({
             <select
               id={`update-channel-${label}`}
               className="max-w-[60%] rounded-lg border border-border bg-background px-2 py-1.5 text-[12px] text-foreground"
-              disabled={loading || running}
+              disabled={loading || running || submitting}
               value={status.channel}
               onChange={(event) => onChannel(event.target.value as UpdateChannel)}
             >

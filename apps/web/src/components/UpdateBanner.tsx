@@ -30,14 +30,16 @@ export default function UpdateBanner({
   const runnerId = useRunnerId()
   const runners = getRunnerSnapshot()?.data ?? []
   const canUpdateBatch = !hubOnly && Boolean(runnerId) && runners.length > 1
-  const { current, hub, load, start, currentError, hubError } = useSystemStore({ reloadRunner: !canUpdateBatch })
+  const { current, hub, load, start, currentSubmitting, hubSubmitting, currentError, hubError } = useSystemStore({
+    reloadRunner: !canUpdateBatch,
+  })
   const [confirming, setConfirming] = useState<UpdateSelection | null>(null)
   const [batch, setBatch] = useState<UpdateSelection>()
-  const [starting, setStarting] = useState(false)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const navigate = useNavigate()
 
   const shared = hubOnly || current?.sharedInstall === true
+  const submitting = shared ? hubSubmitting : currentSubmitting
   const status = shared ? hub : current
   const job = status?.job
   const running = jobRunning(job)
@@ -98,20 +100,17 @@ export default function UpdateBanner({
   )
 
   const visible =
-    status?.supported && (running || failed || status.updateAvailable) && (running || dismissed !== identity)
+    status?.supported && (submitting || running || ((failed || status.updateAvailable) && dismissed !== identity))
 
   const error = (shared ? hubError : currentError) ?? (failed ? errorLabel(job?.error) : null)
 
   async function confirm() {
     if (!confirming) return
-    setStarting(true)
     try {
       await start(shared, confirming)
-      setConfirming(null)
+      setConfirming((current) => (current === confirming ? null : current))
     } catch {
       // The store keeps the error; the strip renders it below.
-    } finally {
-      setStarting(false)
     }
   }
 
@@ -132,19 +131,21 @@ export default function UpdateBanner({
         <div role="status" className="shrink-0 border-b border-primary/20 bg-primary/10 px-3 py-1.5 text-[12px]">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-              {running
-                ? `正在升级：${phaseLabel(job?.phase)}`
-                : failed
-                  ? job?.status === 'rolled_back'
-                    ? '上次升级已回滚'
-                    : '上次升级失败'
-                  : `有新版本 ${version}`}
+              {submitting
+                ? '正在提交升级'
+                : running
+                  ? `正在升级：${phaseLabel(job?.phase)}`
+                  : failed
+                    ? job?.status === 'rolled_back'
+                      ? '上次升级已回滚'
+                      : '上次升级失败'
+                    : `有新版本 ${version}`}
             </span>
             {running ? (
               <button type="button" onClick={viewDetails} className="tap shrink-0 rounded-lg px-2 py-1 text-primary">
                 查看
               </button>
-            ) : confirming ? null : (
+            ) : confirming || submitting ? null : (
               <>
                 <button
                   type="button"
@@ -179,19 +180,18 @@ export default function UpdateBanner({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  disabled={starting}
+                  disabled={submitting}
                   onClick={() => void confirm()}
                   className="tap flex-1 rounded-lg bg-primary py-1.5 font-medium text-primary-foreground disabled:opacity-50"
                 >
-                  {starting ? '正在启动…' : '确认升级'}
+                  {submitting ? '正在提交升级…' : '确认升级'}
                 </button>
                 <button
                   type="button"
-                  disabled={starting}
                   onClick={() => setConfirming(null)}
                   className="tap flex-1 rounded-lg border border-border py-1.5 text-muted-foreground disabled:opacity-50"
                 >
-                  取消
+                  {submitting ? '关闭' : '取消'}
                 </button>
               </div>
             </div>

@@ -636,9 +636,19 @@ async function checkRunnerUpdates(browser, origin, width) {
   ]
   const attempts = new Map()
   const jobs = new Map()
+  let submissionCount = 0
+  let hubJob
   let resumeLegacy
   const slowLegacy = new Promise((resolve) => {
     resumeLegacy = resolve
+  })
+  let resumeSubmission
+  const slowSubmission = new Promise((resolve) => {
+    resumeSubmission = resolve
+  })
+  let resumeHubSubmission
+  const slowHubSubmission = new Promise((resolve) => {
+    resumeHubSubmission = resolve
   })
   const release = (channel) => ({
     serverVersion: '0.2.0',
@@ -652,6 +662,25 @@ async function checkRunnerUpdates(browser, origin, width) {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, async (route) => {
       const { pathname } = new URL(route.request().url())
       if (pathname === '/api/runners') return route.fulfill({ json: { default: 'local', data: fleet } })
+      if (pathname === '/api/system/update') {
+        const channel = 'stable'
+        if (route.request().method() === 'POST') {
+          await slowHubSubmission
+          hubJob = { id: 'job-hub', status: 'running', phase: 'downloading', target: { channel } }
+          return route.fulfill({ status: 202, json: { job: hubJob } })
+        }
+        return route.fulfill({
+          json: {
+            scope: 'hub',
+            supported: true,
+            current: { serverVersion: '0.1.0', channel },
+            channel,
+            latest: release(channel),
+            updateAvailable: !hubJob,
+            job: hubJob ?? null,
+          },
+        })
+      }
       const [, id, endpoint] = /^\/r\/([^/]+)(\/api\/.*)$/.exec(pathname) ?? []
       const runner = fleet.find((runner) => runner.id === id)
       if (runner && endpoint === '/api/system/update') {
@@ -659,6 +688,7 @@ async function checkRunnerUpdates(browser, origin, width) {
         const latest = release(channel)
         if (route.request().method() === 'POST') {
           const body = route.request().postDataJSON()
+          submissionCount++
           attempts.set(id, body)
           assert.deepEqual(
             { channel: body.channel, tag: body.tag, commit: body.commit },
@@ -668,6 +698,7 @@ async function checkRunnerUpdates(browser, origin, width) {
               commit: latest.commit,
             },
           )
+          await slowSubmission
           if (id === 'build' && body.requireIdle) return route.fulfill({ status: 409, json: { error: 'runner_busy' } })
           const job = { id: `job-${id}`, status: 'running', phase: 'restarting', target: { channel } }
           jobs.set(id, job)
@@ -706,13 +737,23 @@ async function checkRunnerUpdates(browser, origin, width) {
       await page.getByRole('tab', { name: '更新', exact: true }).click()
     }
     const section = page.getByRole('region', { name: '更新', exact: true })
-    await section.getByRole('button', { name: '批量更新', exact: true }).click()
+    const openBatch = section.getByRole('button', { name: '批量更新', exact: true })
+    await openBatch.click()
     const updates = page.getByRole('dialog', { name: '更新执行机', exact: true })
     const runnerBox = (name) => updates.getByRole('checkbox', { name, exact: true })
     const all = updates.getByRole('button', { name: '全部更新', exact: true })
     const slowRow = updates
       .getByRole('listitem')
       .filter({ has: page.getByRole('checkbox', { name: '旧版执行机', exact: true }) })
+    async function reopenWhileSubmitting() {
+      await updates.getByText('正在提交更新，可以关闭窗口', { exact: true }).waitFor()
+      await updates.getByRole('button', { name: '关闭', exact: true }).click()
+      await updates.waitFor({ state: 'hidden' })
+      await openBatch.click()
+      await updates.getByText('提交中', { exact: true }).first().waitFor()
+      assert.equal(await all.isDisabled(), true)
+      resumeSubmission()
+    }
     await slowRow.getByText('检查中', { exact: true }).waitFor()
     await updates.getByRole('button', { name: '更新所选 (2)', exact: true }).waitFor()
     assert.equal(await runnerBox('构建机').isChecked(), true)
@@ -733,6 +774,7 @@ async function checkRunnerUpdates(browser, origin, width) {
       resumeLegacy()
       assert.equal(attempts.size, 0)
       await confirm.getByRole('button', { name: '确认更新', exact: true }).click()
+      await reopenWhileSubmitting()
       await updates.getByText('Runner 正在处理任务，未开始更新', { exact: true }).waitFor()
       await updates.getByText('更新成功', { exact: true }).nth(1).waitFor()
       assert.equal(attempts.get('idle').requireIdle, true)
@@ -756,12 +798,26 @@ async function checkRunnerUpdates(browser, origin, width) {
       assert.equal(await runnerBox('旧版执行机').isChecked(), false)
       await updates.getByRole('button', { name: '全部更新', exact: true }).click()
       await confirm.getByRole('button', { name: '确认更新', exact: true }).click()
+      await reopenWhileSubmitting()
       await updates.getByText('更新成功', { exact: true }).first().waitFor()
       assert.deepEqual([...attempts.keys()].sort(), ['build', 'busy', 'idle', 'legacy'])
       assert.ok([...attempts.values()].every(({ requireIdle }) => requireIdle === undefined))
     }
+    assert.equal(submissionCount, attempts.size)
+    await updates.getByRole('button', { name: '关闭', exact: true }).click()
+    await section.getByRole('button', { name: '升级', exact: true }).click()
+    const hubUpdate = page.getByRole('dialog', { name: '升级 Hub', exact: true })
+    await hubUpdate.getByRole('button', { name: '确认升级', exact: true }).click()
+    await hubUpdate.getByText('正在提交升级…', { exact: true }).waitFor()
+    await hubUpdate.getByRole('button', { name: '关闭', exact: true }).first().click()
+    await hubUpdate.waitFor({ state: 'hidden' })
+    await section.getByText('正在提交升级', { exact: true }).waitFor()
+    resumeHubSubmission()
+    await section.getByText('下载中', { exact: true }).waitFor()
   } finally {
     resumeLegacy()
+    resumeSubmission()
+    resumeHubSubmission()
     await context.close()
   }
 }

@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.72` / `web 0.1.142`。
+当前 workspace 版本：`server 0.1.72` / `web 0.1.143`。
 
 ### Added
 
@@ -74,6 +74,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 - 清理文档中的主机名、内网地址、进程号和内部路径。
 
 ### Fixed
+
+- 提交应用升级后可以关闭更新窗口，重新打开时可继续查看批量 Runner 的提交状态和更新进度。
 
 - Antigravity 按当前 agy 设置选择原生认证方式，避免旧 Gemini API Key 覆盖 Google 账号登录。
 

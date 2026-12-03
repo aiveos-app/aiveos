@@ -99,8 +99,10 @@ interface UpdateState {
   status: UpdateStatus | null
   loading: boolean
   error: string | null
+  submitting: Promise<void> | null
+  submissionError: string | null
   load: (options?: UpdateLoadOptions) => Promise<void>
-  start: (selection: UpdateSelection, reload?: boolean) => Promise<void>
+  start: (selection: UpdateSelection, reload?: boolean, initialStatus?: UpdateStatus) => Promise<void>
 }
 
 function createUpdateStore(scope: string, hub = false) {
@@ -116,6 +118,8 @@ function createUpdateStore(scope: string, hub = false) {
     status: null,
     loading: false,
     error: null,
+    submitting: null,
+    submissionError: null,
 
     load: async ({ force = false, channel, reload = true } = {}) => {
       if (!force && !channel && pending) return
@@ -123,7 +127,7 @@ function createUpdateStore(scope: string, hub = false) {
       pending = true
       if (channel) activeChannel = channel
       const selected = activeChannel
-      set({ loading: true })
+      set({ loading: true, ...(force ? { submissionError: null } : {}) })
       try {
         const status = await (force ? check(selected) : read(selected))
         if (generation !== request) return
@@ -134,7 +138,7 @@ function createUpdateStore(scope: string, hub = false) {
           (previous.current.commit !== status.current.commit ||
             (previous.job?.id === status.job.id && jobRunning(previous.job)))
         if (status.current.channel === selected) activeChannel = undefined
-        set({ status, error: null, loading: false })
+        set({ status, error: null, loading: false, ...(jobRunning(status.job) ? { submissionError: null } : {}) })
         // A Runner-only update in the unified workspace leaves the Hub's web build intact.
         if (upgraded && (hub || (reload && scope === routeRunnerId))) window.location.reload()
       } catch (error) {
@@ -145,21 +149,28 @@ function createUpdateStore(scope: string, hub = false) {
       }
     },
 
-    start: async (selection, reload = true) => {
-      set({ loading: true })
-      try {
-        const { job } = await initiate(selection)
-        request++
-        // The service may restart before another status request finishes.
-        // Keep the accepted job immediately so polling resumes after reconnect.
-        const status = get().status
-        const next = status ? { ...status, channel: selection.channel, job, updateAvailable: false } : null
-        set({ status: next, error: null, loading: false })
-        void get().load({ channel: selection.channel, reload })
-      } catch (error) {
-        set({ error: errorLabel(error), loading: false })
-        throw error
-      }
+    start: (selection, reload = true, initialStatus) => {
+      const inFlight = get().submitting
+      if (inFlight) return inFlight
+      // Keep the POST alive when its confirmation window is dismissed.
+      const submission = initiate(selection)
+        .then(({ job }) => {
+          request++
+          // The service may restart before another status request finishes.
+          // Keep the accepted job immediately so polling resumes after reconnect.
+          const status = initialStatus ?? get().status
+          const next = status ? { ...status, channel: selection.channel, job, updateAvailable: false } : null
+          set({ status: next, error: null })
+          if (!initialStatus) void get().load({ channel: selection.channel, reload })
+          else pending = false
+        })
+        .catch((error) => {
+          set({ submissionError: errorLabel(error) })
+          throw error
+        })
+        .finally(() => set({ submitting: null, loading: pending }))
+      set({ submitting: submission, submissionError: null })
+      return submission
     },
   }))
 }
@@ -167,7 +178,7 @@ function createUpdateStore(scope: string, hub = false) {
 const hubUpdateStore = createUpdateStore('', true)
 const runnerUpdateStores = new Map<string, ReturnType<typeof createUpdateStore>>()
 
-function runnerUpdateStore(scope: string) {
+export function runnerUpdateStore(scope: string) {
   let store = runnerUpdateStores.get(scope)
   if (!store) {
     store = createUpdateStore(scope)
@@ -196,8 +207,10 @@ export function useSystemStore({ reloadRunner = true }: { reloadRunner?: boolean
     hub: hub.status,
     currentLoading: runner.loading,
     hubLoading: hub.loading,
-    currentError: runner.error,
-    hubError: hub.error,
+    currentSubmitting: Boolean(runner.submitting),
+    hubSubmitting: Boolean(hub.submitting),
+    currentError: runner.submissionError ?? runner.error,
+    hubError: hub.submissionError ?? hub.error,
     load,
     start,
   }

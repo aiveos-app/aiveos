@@ -144,7 +144,7 @@ async function routeHttp(route, mode = 'multi', settings) {
     }
     const search = searchParams.get('search') ?? ''
     if (search) searches.push({ runner: id, search })
-    const sessions = [summary(runner)]
+    const sessions = [mode === 'single' ? { ...summary(runner), cwd: 'D:\\workspaces\\same-path\\' } : summary(runner)]
     const created = creations.get(id)
     if (created) sessions.push(created.session)
     return route.fulfill({ json: { data: sessions.filter(({ title }) => title.includes(search)) } })
@@ -335,6 +335,15 @@ async function checkLegacyBoot(browser, origin, mode, base) {
     await page.goto(`${origin}/`)
     await page.waitForURL(`${origin}${base}/`)
     await page.getByText('会话 · 本机', { exact: true }).waitFor()
+    const row = page.locator(`[data-session-id="${threadId}"]`)
+    await row.getByText('same-path', { exact: true }).waitFor()
+    assert.equal(await row.getByText('执行中', { exact: true }).count(), 0)
+    sendEvent(sockets.get('local'), { kind: 'session.status', threadId, status: 'working' })
+    const status = row.getByText('执行中', { exact: true })
+    await status.locator('[aria-hidden="true"]').waitFor()
+    assert.equal(await row.getByText('same-path', { exact: true }).isVisible(), true)
+    sendEvent(sockets.get('local'), { kind: 'session.status', threadId, status: 'idle' })
+    await status.waitFor({ state: 'hidden' })
     assert.ok(requests.has('/api/auth/me'))
     assert.ok(requests.has(`${base}/api/projects`))
     assert.ok(requests.has(`${base}/api/sessions`))

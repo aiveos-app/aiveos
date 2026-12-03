@@ -1,6 +1,6 @@
 import { memo } from 'react'
-import type { SessionSummary } from '@aiveos/protocol'
-import { relativeTime, shortPath } from '../lib/format'
+import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
+import { relativeTime } from '../lib/format'
 import ProviderIcon from './ProviderIcon'
 
 /**
@@ -16,23 +16,21 @@ const PROVIDER_TAG: Record<string, string> = {
   codex: 'border-tag-cyan/35 bg-tag-cyan/12 text-tag-cyan',
 }
 
-const STATUS_TEXT: Record<string, string> = {
-  working: '执行中',
-  waitingApproval: '等待授权',
-  waitingInput: '等待输入',
-  error: '出错',
+const STATUS: Record<Exclude<SessionStatus, 'idle'>, { label: string; tone: string }> = {
+  working: { label: '执行中', tone: 'text-success' },
+  waitingApproval: { label: '等待授权', tone: 'text-warning' },
+  waitingInput: { label: '等待输入', tone: 'text-warning' },
+  error: { label: '出错', tone: 'text-destructive' },
 }
 
-function StatusPill({ status }: { status: string }) {
-  const label = STATUS_TEXT[status]
-  if (!label) return null
+function StatusLabel({ label, tone, pulse = false }: { label: string; tone: string; pulse?: boolean }) {
   return (
-    <span
-      className={`shrink-0 ${
-        status === 'working' ? 'text-success' : status === 'error' ? 'text-destructive' : 'text-warning'
-      }`}
-    >
-      · {label}
+    <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap ${tone}`}>
+      <span
+        aria-hidden="true"
+        className={`size-1.5 shrink-0 rounded-full bg-current ${pulse ? 'motion-safe:animate-pulse' : ''}`}
+      />
+      {label}
     </span>
   )
 }
@@ -48,6 +46,8 @@ export default memo(function SessionRow({
   onOpen: (session: SessionSummary) => void
   onActions: (session: SessionSummary) => void
 }) {
+  const directory = session.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? session.cwd
+  const status = session.status === 'idle' ? undefined : STATUS[session.status]
   return (
     // data-session-id is how the list remembers the row the user was looking at.
     <li data-session-id={session.id}>
@@ -96,11 +96,11 @@ export default memo(function SessionRow({
               <ProviderIcon provider={session.provider} className="size-3.5" />
               {providerName}
             </span>
-            {session.status !== 'idle' && <StatusPill status={session.status} />}
+            {status && <StatusLabel {...status} pulse={session.status === 'working'} />}
             {session.needsAttention && session.status !== 'waitingApproval' && session.status !== 'waitingInput' && (
-              <span className="shrink-0 text-warning">· 等待你</span>
+              <StatusLabel label="等待你" tone="text-warning" />
             )}
-            <span className="min-w-0 truncate font-mono text-[11px]">{shortPath(session.cwd, 1)}</span>
+            {directory && <span className="min-w-0 truncate font-mono text-[11px]">{directory}</span>}
           </div>
         </button>
 

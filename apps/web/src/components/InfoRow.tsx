@@ -5,11 +5,13 @@ import { useDesktopSettings } from './desktop/DesktopSettingsLayout'
 
 export function InfoRow({
   label,
+  dialogTitle,
   value,
   action,
   children,
 }: {
   label: string
+  dialogTitle?: string
   value?: React.ReactNode
   action?: React.ReactNode
   children: React.ReactNode
@@ -46,7 +48,8 @@ export function InfoRow({
       </div>
       {open && (
         <Sheet
-          title={label}
+          title={dialogTitle ?? label}
+          wrapTitle={Boolean(dialogTitle)}
           closeLabel="完成"
           onClose={() => setOpen(false)}
           className="sm:inset-x-6 sm:bottom-6 sm:rounded-2xl"

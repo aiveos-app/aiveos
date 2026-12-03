@@ -369,6 +369,9 @@ async function checkLegacyBoot(browser, origin, mode, base) {
       await navigation.getByRole('link', { name: '设置', exact: true }).click()
       await page.getByText('OpenCode', { exact: true }).waitFor()
       await page.getByText('不可用', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'OpenCode详情', exact: true }).click()
+      const agent = page.getByRole('dialog', { name: `OpenCode | ${singleRunnerName}`, exact: true })
+      await agent.getByRole('button', { name: '关闭', exact: true }).click()
       await navigation.getByRole('link', { name: '会话', exact: true }).click()
     }
 
@@ -828,7 +831,19 @@ async function checkSettings(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
   try {
-    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route, 'multi', fixture))
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname.endsWith('/api/agent-profiles')) {
+        return route.fulfill({ json: { data: { codex: [] }, active: { codex: null } } })
+      }
+      if (pathname.endsWith('/api/codex/global')) {
+        return route.fulfill({ json: { codexHome: '', entries: [], warnings: [], memoryEnabled: null } })
+      }
+      if (pathname.endsWith('/api/agents/codex/network-proxy')) {
+        return route.fulfill({ json: { supported: true, managed: true, url: '', noProxy: '' } })
+      }
+      return routeHttp(route, 'multi', fixture)
+    })
     await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
     const page = await context.newPage()
     page.setDefaultTimeout(12_000)
@@ -856,8 +871,16 @@ async function checkSettings(browser, origin) {
       await page.keyboard.press('Escape')
       await details.waitFor({ state: 'hidden' })
     }
+    async function expectAgentRunner(name) {
+      await settingsCategory('代理').click()
+      await page.getByRole('button', { name: 'codex详情', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: `codex | ${name}`, exact: true })
+      await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+    }
 
     await openSettings.click()
+    await expectAgentRunner('本机')
     await system.click()
     await expectVersion('local')
     await page.waitForURL(`${origin}/settings?runner=local`)
@@ -886,6 +909,7 @@ async function checkSettings(browser, origin) {
     await expectVersion('build')
     const buildHealthRequests = fixture.requests.filter((request) => request === 'GET /r/build/api/health').length
 
+    await expectAgentRunner('构建机')
     await settingsCategory('更新').click()
     await page.getByRole('tabpanel', { name: '更新' }).getByRole('button', { name: 'Hub详情' }).waitFor()
     assert.ok(fixture.requests.includes('GET /r/build/api/system/update'))

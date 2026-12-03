@@ -450,7 +450,7 @@ function RunnerSettings({
           </div>
         )}
         <Layout hub={unified || hub} section={section} onSectionChange={setSection}>
-          <AgentsSection />
+          <AgentsSection runnerName={selectedRunner?.name || runnerId || '本机'} />
           {embedded && <WorkbenchSection />}
 
           <SystemUpdateSection
@@ -1160,7 +1160,7 @@ function UpdateRow({
  * release. Installing one is a background npm job on the executor, so this row
  * polls while `updating` is true instead of holding a request open.
  */
-function AgentsSection() {
+function AgentsSection({ runnerName }: { runnerName: string }) {
   const api = useRunnerApi()
   const runnerId = useRunnerId()
   const [providers, setProviders] = useState<ProviderStatus[]>([])
@@ -1255,6 +1255,7 @@ function AgentsSection() {
           <InfoRow
             key={id}
             label={name}
+            dialogTitle={`${name} | ${runnerName}`}
             value={
               <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
                 <span className={status.tone}>{status.label}</span>

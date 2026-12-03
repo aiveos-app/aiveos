@@ -27,6 +27,7 @@ export function SheetPresentation({
 
 interface SheetProps {
   title?: string
+  wrapTitle?: boolean
   label?: string
   closeLabel?: string
   onClose: () => void
@@ -38,6 +39,7 @@ interface SheetProps {
 
 function CenteredSheet({
   title,
+  wrapTitle,
   label,
   closeLabel = '取消',
   onClose,
@@ -75,7 +77,13 @@ function CenteredSheet({
           }}
         >
           <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
-            <Dialog.Title className={title ? 'flex-1 truncate text-sm font-semibold' : 'sr-only'}>
+            <Dialog.Title
+              className={
+                title
+                  ? `flex-1 text-sm font-semibold ${wrapTitle ? 'min-w-0 [overflow-wrap:anywhere]' : 'truncate'}`
+                  : 'sr-only'
+              }
+            >
               {title ?? label ?? '操作面板'}
             </Dialog.Title>
             {title && dismissable && (
@@ -117,6 +125,7 @@ export default function Sheet(props: SheetProps) {
 
 function MobileSheet({
   title,
+  wrapTitle,
   label,
   closeLabel = '取消',
   onClose,
@@ -146,7 +155,13 @@ function MobileSheet({
         <SheetHeader className="shrink-0 flex-row items-center gap-0 px-4 pt-2 pb-1">
           {/* Always present: a titleless dialog has no accessible name, and
               every sheet here would be titleless without this. */}
-          <SheetTitle className={title ? 'flex-1 text-left text-base font-medium' : 'sr-only'}>
+          <SheetTitle
+            className={
+              title
+                ? `flex-1 text-left text-base font-medium ${wrapTitle ? 'min-w-0 [overflow-wrap:anywhere]' : ''}`
+                : 'sr-only'
+            }
+          >
             {title ?? label ?? '操作面板'}
           </SheetTitle>
           {title && dismissable && (

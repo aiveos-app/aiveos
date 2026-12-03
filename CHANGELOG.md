@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.71` / `web 0.1.142`。
+当前 workspace 版本：`server 0.1.72` / `web 0.1.142`。
 
 ### Added
 
@@ -74,6 +74,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 - 清理文档中的主机名、内网地址、进程号和内部路径。
 
 ### Fixed
+
+- Antigravity 按当前 agy 设置选择原生认证方式，避免旧 Gemini API Key 覆盖 Google 账号登录。
 
 - 批量更新入口移至设置分区标题，打开后立即显示已知 Runner。检查结果逐台返回，超时的 Runner 可单独重试。
 - 修复 Windows PowerShell 5.1 加载 PSReadLine 2.0.0 后，安装器自动安装 Node.js 时检测系统架构失败的问题。

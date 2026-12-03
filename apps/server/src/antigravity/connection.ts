@@ -31,15 +31,21 @@ export function findCli(override?: string): string | undefined {
   ].find(existsSync)
 }
 
-/** ACP does not load the CLI's Gemini key from its native dotenv file. */
+/** Read the native Gemini API configuration without overriding agy's account login. */
 export function nativeApiKeyConnection(homeDir = os.homedir(), env = process.env) {
   const dir = path.join(homeDir, '.gemini')
   try {
-    const settings = JSON.parse(readFileSync(path.join(dir, 'settings.json'), 'utf8'))
-    const authType = settings?.security?.auth?.selectedType
-    if (authType && authType !== 'gemini-api-key') return undefined
-  } catch {
-    // An installation may configure an API key without a settings file.
+    const settings = JSON.parse(readFileSync(path.join(dir, 'antigravity-cli', 'settings.json'), 'utf8'))
+    if (settings?.modelProvider !== 'gemini') return undefined
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return undefined
+    try {
+      const settings = JSON.parse(readFileSync(path.join(dir, 'settings.json'), 'utf8'))
+      const authType = settings?.security?.auth?.selectedType
+      if (authType && authType !== 'gemini-api-key') return undefined
+    } catch {
+      // Older installations could configure an API key without a settings file.
+    }
   }
   let nativeEnv: NodeJS.ProcessEnv = {}
   try {

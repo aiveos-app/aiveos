@@ -553,6 +553,27 @@ describe('Antigravity ACP session lifecycle', () => {
     expect(nativeApiKeyConnection(cwd, {})).toBeUndefined()
   })
 
+  it('follows current agy settings when legacy Gemini credentials are present', async () => {
+    const dir = path.join(cwd, '.gemini')
+    const settingsDir = path.join(dir, 'antigravity-cli')
+    mkdirSync(settingsDir, { recursive: true })
+    writeFileSync(
+      path.join(dir, 'settings.json'),
+      JSON.stringify({ security: { auth: { selectedType: 'gemini-api-key' } } }),
+    )
+    writeFileSync(
+      path.join(dir, '.env'),
+      'GEMINI_API_KEY=legacy-key\nGOOGLE_GEMINI_BASE_URL=https://legacy.example.test\n',
+    )
+    const settings = path.join(settingsDir, 'settings.json')
+    writeFileSync(settings, '{}')
+    expect(nativeApiKeyConnection(cwd, {})).toBeUndefined()
+    expect(nativeApiKeyConnection(cwd, { GEMINI_API_KEY: 'env-key' })).toBeUndefined()
+
+    writeFileSync(settings, '{"modelProvider":"gemini"}')
+    expect(nativeApiKeyConnection(cwd, { GEMINI_API_KEY: 'env-key' })?.apiKey).toBe('env-key')
+  })
+
   it('lists and resumes CLI history using the native id, scoped to allowed workspaces', async () => {
     agent.onRequest('session/list', ({ params }) =>
       params.cursor

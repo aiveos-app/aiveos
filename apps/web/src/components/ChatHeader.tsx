@@ -7,7 +7,6 @@ import { useDisplayPrefs } from '../lib/displayPrefs'
 import DisplaySettings from './DisplaySettings'
 import SessionInfo, { SessionInfoDetails } from './SessionInfo'
 import Sheet from './Sheet'
-import UsageChip from './UsageChip'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import PlanCard from './PlanCard'
@@ -65,7 +64,13 @@ export default function ChatHeader({
     : failedTurn
       ? { label: '本轮失败', tone: 'text-destructive' }
       : STATUS_PRESENTATION[status]
-  const sessionInfo = { provider: session?.provider, onDownload, downloading }
+  const sessionInfo = {
+    provider: session?.provider,
+    usage,
+    contextWindow: session?.contextWindow,
+    onDownload,
+    downloading,
+  }
   const statusLine = (
     <div
       className={`flex min-w-0 items-center text-[11px] text-muted-foreground ${embedded ? 'flex-1 gap-1.5' : 'gap-2 px-4'}`}
@@ -83,7 +88,6 @@ export default function ChatHeader({
           <span className="truncate">{shortPath(session.cwd, 2, '')}</span>
         </span>
       )}
-      {!embedded && <UsageChip usage={usage} contextWindow={session?.contextWindow} provider={session?.provider} />}
     </div>
   )
 
@@ -93,9 +97,6 @@ export default function ChatHeader({
         <span className={`shrink-0 px-1 text-[10px] ${readOnly ? 'text-warning' : 'text-destructive'}`}>
           {statusText}
         </span>
-      )}
-      {embedded && (
-        <UsageChip compact usage={usage} contextWindow={session?.contextWindow} provider={session?.provider} />
       )}
       <DisplaySettings compact={compact} />
       {compact ? (

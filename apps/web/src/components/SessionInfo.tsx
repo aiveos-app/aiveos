@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Download, Info, Loader2 } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import type { ProviderId } from '@aiveos/protocol'
+import type { ProviderId, Usage } from '@aiveos/protocol'
 import { useRunnerApi } from '../lib/api'
 import { currentProvider } from '../lib/currentProvider'
 import { useRunnerId } from '../lib/runnerScope'
 import { getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
+import SessionUsage from './SessionUsage'
 
 interface SessionInfoProps {
   provider?: ProviderId
+  usage: Usage | null
+  contextWindow?: number
   onDownload: () => void
   downloading: boolean
 }
@@ -33,9 +36,11 @@ export default function SessionInfo(props: SessionInfoProps) {
           sideOffset={6}
           collisionPadding={12}
           onOpenAutoFocus={(event) => event.preventDefault()}
-          className="z-50 w-60 max-w-[calc(100vw-24px)] rounded-xl border border-border bg-popover px-3.5 py-3 shadow-xl outline-none"
+          className="z-50 w-72 max-w-[calc(100vw-24px)] rounded-xl border border-border bg-popover px-3.5 py-3 shadow-xl outline-none"
         >
-          <SessionInfoDetails {...props} />
+          <div className="scroll-y max-h-[calc(var(--radix-popover-content-available-height)-1.5rem)]">
+            <SessionInfoDetails {...props} />
+          </div>
           <Popover.Arrow className="fill-popover" width={10} height={5} />
         </Popover.Content>
       </Popover.Portal>
@@ -43,7 +48,7 @@ export default function SessionInfo(props: SessionInfoProps) {
   )
 }
 
-export function SessionInfoDetails({ provider, onDownload, downloading }: SessionInfoProps) {
+export function SessionInfoDetails({ provider, usage, contextWindow, onDownload, downloading }: SessionInfoProps) {
   const api = useRunnerApi()
   const runnerId = useRunnerId()
   const [supplier, setSupplier] = useState<ReturnType<typeof currentProvider>>(null)
@@ -120,6 +125,7 @@ export function SessionInfoDetails({ provider, onDownload, downloading }: Sessio
           </dd>
         </div>
       </dl>
+      <SessionUsage usage={usage} contextWindow={contextWindow} />
       <div className="mt-3 border-t border-border pt-2">
         <button
           type="button"

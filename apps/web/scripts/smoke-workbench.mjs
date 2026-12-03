@@ -397,7 +397,7 @@ async function checkLegacyBoot(browser, origin, mode, base) {
 async function checkTurnFork(browser, origin, width) {
   const context = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' })
   const branchId = '00000000-0000-4000-8000-000000000003'
-  const source = summary(runners[1])
+  const source = { ...summary(runners[1]), contextWindow: 475_000 }
   const branch = { ...source, id: branchId, title: `${source.title} 分支` }
   const history = ['first', 'later'].map((id) => ({
     id: `turn-${id}`,
@@ -427,6 +427,8 @@ async function checkTurnFork(browser, origin, width) {
       if (path === `${base}${branchId}`) {
         return route.fulfill({ json: { session: branch, turns: history.slice(0, 1), canForkFromTurn: true } })
       }
+      if (path === '/r/build/api/agent-profiles')
+        return route.fulfill({ json: { data: { codex: [] }, active: { codex: null } } })
       return routeHttp(route)
     })
     await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
@@ -446,6 +448,21 @@ async function checkTurnFork(browser, origin, width) {
       await sidebar.getByTitle(source.title, { exact: true }).waitFor()
       if (!(await inspector.isVisible())) await inspectorToggle.click()
       await recent.getByText(source.title, { exact: true }).waitFor()
+      assert.equal(await page.getByText('— / 475k', { exact: true }).count(), 0)
+      await page.getByRole('button', { name: '会话运行信息', exact: true }).click()
+      const info = page.getByRole('dialog', { name: '会话运行信息', exact: true })
+      const usage = info.getByRole('region', { name: '上下文用量', exact: true })
+      await usage.getByText('— / 475k', { exact: true }).waitFor()
+      sendEvent(sockets.get('build'), {
+        kind: 'usage.updated',
+        threadId,
+        usage: { promptTokens: 402_000, cachedTokens: 201_000, outputTokens: 400, reasoningOutputTokens: 50 },
+      })
+      await usage.getByText('85% · 402k / 475k', { exact: true }).waitFor()
+      assert.equal(await usage.getByText('201k · 50%', { exact: true }).count(), 1)
+      await page.keyboard.press('Escape')
+      await info.waitFor({ state: 'hidden' })
+      assert.equal(await page.getByText('85% · 402k / 475k', { exact: true }).count(), 0)
     }
     assert.equal(
       await action.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
@@ -580,18 +597,19 @@ async function checkMobileChatPresentation(browser, origin) {
       turnId: 'mobile',
       diff: '--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new',
     })
-    const usage = page.getByRole('button', { name: '查看上下文用量', exact: true })
-    await usage.getByText('29% · 138k', { exact: true }).waitFor()
-    assert.match(
-      await usage.locator('[aria-hidden]').evaluate((element) => getComputedStyle(element).backgroundImage),
-      /29%/,
-    )
+    assert.equal(await page.getByRole('button', { name: '查看上下文用量', exact: true }).count(), 0)
     assert.equal(await page.getByRole('button', { name: '查看改动', exact: true }).count(), 0)
     const more = page.getByRole('button', { name: '更多会话操作', exact: true })
     await more.click()
     await page.getByRole('menuitem', { name: '会话运行信息', exact: true }).click()
     const info = page.getByRole('dialog', { name: '会话运行信息', exact: true })
     await info.getByText('测试供应商', { exact: true }).waitFor()
+    const usage = info.getByRole('region', { name: '上下文用量', exact: true })
+    await usage.getByText('29% · 138k / 475k', { exact: true }).waitFor()
+    assert.match(
+      await usage.locator('[aria-hidden]').evaluate((element) => getComputedStyle(element).backgroundImage),
+      /29%/,
+    )
     assert.equal(await info.getByRole('button', { name: '下载会话 Markdown', exact: true }).isVisible(), true)
     await info.getByRole('button', { name: '关闭', exact: true }).click()
     await more.click()

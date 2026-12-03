@@ -113,8 +113,8 @@ async function routeHttp(route, mode = 'multi', settings) {
   if (!runner.online) return route.fulfill({ status: 503, json: { error: 'runner_offline' } })
   if (endpoint === '/api/system/update') return route.fulfill({ json: { scope: 'runner', supported: false } })
   if (endpoint === '/api/agents') return route.fulfill({ json: { data: [] } })
-  if (endpoint === '/api/health' && settings) {
-    const status = id === 'build' ? settings.buildHealth : 200
+  if (endpoint === '/api/health' && (settings || mode === 'single')) {
+    const status = id === 'build' && settings ? settings.buildHealth : 200
     if (status !== 200) {
       return route.fulfill({ status, json: { error: status === 503 ? 'runner_offline' : 'fixture_health_failed' } })
     }
@@ -168,6 +168,12 @@ async function routeHttp(route, mode = 'multi', settings) {
     return route.fulfill({ json: { session: created.session, turns: [] } })
   if (endpoint === '/api/providers/codex/models')
     return route.fulfill({ json: { data: [{ id: 'codex-mock', displayName: 'Codex mock', efforts: [] }] } })
+  if (mode === 'single' && endpoint === '/api/agent-profiles')
+    return route.fulfill({ json: { data: { opencode: [] }, active: { opencode: null } } })
+  if (mode === 'single' && endpoint === '/api/providers')
+    return route.fulfill({
+      json: { default: 'opencode', data: [{ id: 'opencode', displayName: 'OpenCode', available: false }] },
+    })
   if (endpoint === '/api/providers')
     return route.fulfill({ json: { default: 'codex', data: [{ id: 'codex', name: 'Codex', available: true }] } })
   if (endpoint === '/api/files') {
@@ -260,6 +266,10 @@ function routeSocket(route) {
 
   route.onMessage((raw) => {
     const message = JSON.parse(raw)
+    if (message.type === 'ping') {
+      route.send(JSON.stringify({ type: 'pong' }))
+      return
+    }
     if (message.type === 'subscribe' || message.type === 'unsubscribe') return
     sent.push({ runner: runner.id, message })
     route.send(JSON.stringify({ type: 'ack', requestId: message.clientRequestId, ok: true }))
@@ -335,8 +345,36 @@ async function checkLegacyBoot(browser, origin, mode, base) {
     await page.getByText('.github', { exact: true }).waitFor()
     await navigation.getByRole('link', { name: '会话', exact: true }).click()
 
+    if (mode === 'single') {
+      await page.getByText('会话 · 本机', { exact: true }).waitFor()
+      const selector = page.getByRole('combobox', { name: `执行机器：${singleRunnerName}，在线`, exact: true })
+      await selector.waitFor()
+      assert.equal(await selector.textContent(), '在线')
+      assert.equal(await page.getByText('OpenCode 不可用', { exact: true }).count(), 0)
+      await selector.press('Enter')
+      const runner = page.getByRole('option', { name: new RegExp(singleRunnerName) })
+      await runner.getByText(/^(?:<1|\d+) ms$/).waitFor()
+      assert.equal(await runner.getByText('自建 Hub', { exact: true }).count(), 0)
+      await page.keyboard.press('Escape')
+      await navigation.getByRole('link', { name: '设置', exact: true }).click()
+      await page.getByText('OpenCode', { exact: true }).waitFor()
+      await page.getByText('不可用', { exact: true }).waitFor()
+      await navigation.getByRole('link', { name: '会话', exact: true }).click()
+    }
+
     await page.setViewportSize({ width: 1440, height: 850 })
     const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    if (mode === 'single') {
+      const heading = sidebar.getByRole('button', { name: `${singleRunnerName} 的项目`, exact: true })
+      await heading.getByTitle('在线', { exact: true }).waitFor()
+      assert.equal(await heading.getByTitle('自建 Hub', { exact: true }).count(), 0)
+      assert.equal(await page.getByText('OpenCode 不可用', { exact: true }).count(), 0)
+      await sidebar.getByRole('button', { name: '筛选会话', exact: true }).press('Enter')
+      const runner = page.getByRole('menuitemradio', { name: new RegExp(singleRunnerName) })
+      await runner.getByText(/^(?:<1|\d+) ms$/).waitFor()
+      assert.equal(await runner.getByText('自建 Hub', { exact: true }).count(), 0)
+      await page.keyboard.press('Escape')
+    }
     await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
     const tab = page.getByRole('tab', { selected: true })
     await tab.getByText(mode === 'single' ? singleRunnerName : '本机', { exact: true }).waitFor()
@@ -477,6 +515,12 @@ async function checkSettings(browser, origin) {
     await system.click()
     await expectVersion('local')
     await page.waitForURL(`${origin}/settings?runner=local`)
+    assert.equal(await target.textContent(), '本机')
+    await target.click()
+    const targetOption = page.getByRole('option', { name: /^构建机/ })
+    await targetOption.getByText(/^(?:<1|\d+) ms$/).waitFor()
+    assert.equal(await targetOption.getByText('自建 Hub', { exact: true }).count(), 0)
+    await page.keyboard.press('Escape')
     await switchTarget('构建机')
     await page.waitForURL(`${origin}/settings?runner=build`)
     assert.equal(await system.getAttribute('aria-selected'), 'true')
@@ -586,7 +630,7 @@ try {
   const search = sidebar.getByRole('searchbox', { name: '搜索会话标题' })
   const localProjects = sidebar.getByRole('button', { name: '本机 的项目', exact: true })
   const buildProjects = sidebar.getByRole('button', { name: '构建机 的项目', exact: true })
-  await buildProjects.getByTitle('自建 Hub', { exact: true }).first().waitFor()
+  await buildProjects.getByTitle('在线', { exact: true }).waitFor()
   assert.equal((await buildProjects.getAttribute('aria-describedby')) !== null, true)
   await sidebar.getByTitle('会话 · 本机', { exact: true }).waitFor()
   await sidebar.getByTitle('会话 · 构建机', { exact: true }).waitFor()

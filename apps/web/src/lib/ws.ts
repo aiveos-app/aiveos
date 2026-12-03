@@ -278,6 +278,38 @@ export function acquireRunnerSocket(scope: string) {
   return getRunnerSocket(scope).acquire()
 }
 
+export function measureRunnerLatency(scope: string, onSample: (latency: number) => void) {
+  const socket = openRunnerSocket(scope, '/ws')
+  let sentAt: number | undefined
+  const timer = window.setTimeout(close, 5_000)
+
+  function close() {
+    clearTimeout(timer)
+    socket.onmessage = null
+    socket.close()
+  }
+
+  socket.onclose = () => clearTimeout(timer)
+  socket.onmessage = (event) => {
+    let message: ServerMessage
+    try {
+      message = JSON.parse(event.data)
+    } catch {
+      return
+    }
+    // The runner's hello arrives after the Hub has established the tunnel.
+    if (message?.type === 'hello' && sentAt === undefined) {
+      sentAt = performance.now()
+      socket.send(JSON.stringify({ type: 'ping' } satisfies ClientMessage))
+    } else if (message?.type === 'pong' && sentAt !== undefined) {
+      const latency = Math.round(performance.now() - sentAt)
+      close()
+      onSample(latency)
+    }
+  }
+  return close
+}
+
 export const socket = getRunnerSocket(runnerId)
 
 function wakeRunnerSockets() {

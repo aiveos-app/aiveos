@@ -44,7 +44,6 @@ import { relativeTime } from '../../lib/format'
 import { groupSessionsByWorkspace, sidebarSessionTitle } from '../../lib/desktopSessions'
 import { runnerStorageKey } from '../../lib/runner'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
-import { useRunnerConnectionLabel } from '../../lib/runtime'
 import { getRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerWorkspaceStore, isPathInside } from '../../lib/workspace'
 import { useWorkbenchStore } from '../../lib/workbench'
@@ -55,6 +54,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import SessionActions from '../SessionActions'
 import ProviderIcon from '../ProviderIcon'
+import RunnerConnectionStatus from '../RunnerConnectionStatus'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -132,7 +132,6 @@ const MENU_ITEM =
 const RUNNER_COLLAPSE_KEY = 'aiveos.workbench.runnerCollapse.v1'
 
 export default memo(function DesktopAgentSidebar(props: SidebarProps) {
-  const connectionLabel = useRunnerConnectionLabel()
   const { runners, activeRunnerId, defaultRunnerId, creating, setCreating } = props
   const scope = useRunnerId()
   const [scopedRunner] = useState(() => getRunnerSnapshot()?.data.find((runner) => runner.id === scope))
@@ -291,20 +290,23 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-44 rounded-lg">
-            {runners && runners.length > 1 && (
+            {showRunnerHeadings && (
               <>
                 <DropdownMenuLabel className="text-xs text-muted-foreground">Runner</DropdownMenuLabel>
                 <DropdownMenuRadioGroup
-                  value={runnerFilter}
+                  value={knownRunners.length === 1 ? knownRunners[0].id : runnerFilter}
                   onValueChange={(value) => {
                     setRunnerFilter(value)
                     setProject('')
                   }}
                 >
-                  <DropdownMenuRadioItem value="">全部 Runner</DropdownMenuRadioItem>
-                  {runners.map(({ id, name }) => (
-                    <DropdownMenuRadioItem key={id} value={id}>
-                      {name}
+                  {knownRunners.length > 1 && <DropdownMenuRadioItem value="">全部 Runner</DropdownMenuRadioItem>}
+                  {knownRunners.map((runner) => (
+                    <DropdownMenuRadioItem key={runner.id} value={runner.id} textValue={runner.name}>
+                      <span className="max-w-40 truncate">{runner.name}</span>
+                      <span className="ml-auto whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                        <RunnerConnectionStatus runner={runner} />
+                      </span>
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
@@ -396,8 +398,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             const expanded = !showRunnerHeadings || collapsed[runner.id] !== true
             const projectsId = `${runnerProjectsId}-projects-${runner.id}`
             const statusId = `${runnerProjectsId}-status-${runner.id}`
-            const connection = runner.online && showRunnerHeadings ? connectionLabel(runner.id) : undefined
-            const status = runner.online ? (connection ?? '在线') : '离线'
+            const status = runner.online ? '在线' : '离线'
             const heading = (
               <div className="flex min-w-0 items-center rounded-md bg-secondary/55 pr-1 text-muted-foreground">
                 <button
@@ -418,15 +419,6 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                   <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground" title={runner.name}>
                     {runner.name}
                   </span>
-                  {connection && (
-                    <span
-                      aria-hidden="true"
-                      className="shrink-0 whitespace-nowrap text-[11px] tabular-nums"
-                      title={connection}
-                    >
-                      {connection}
-                    </span>
-                  )}
                   <span
                     aria-hidden="true"
                     title={status}

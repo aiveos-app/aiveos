@@ -1,5 +1,6 @@
 import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
+import RunnerConnectionStatus from '../components/RunnerConnectionStatus'
 import AgentProfilesSection from '../components/AgentProfilesSection'
 import CodexGlobalSection from '../components/CodexGlobalSection'
 import DesktopSettingsLayout, {
@@ -197,6 +198,7 @@ function RunnerSettings({
   const [runners, setRunners] = useState<RunnerInfo[]>(() => getRunnerSnapshot()?.data ?? [])
   const [defaultRunner, setDefaultRunner] = useState(() => getRunnerSnapshot()?.default ?? '')
   const [runnerSheet, setRunnerSheet] = useState<RunnerSheet | null>(null)
+  const [runnerSelectOpen, setRunnerSelectOpen] = useState(false)
   const [runnerName, setRunnerName] = useState('')
   const [runnerBusy, setRunnerBusy] = useState(false)
   const [runnerSheetError, setRunnerSheetError] = useState<string | null>(null)
@@ -416,18 +418,26 @@ function RunnerSettings({
         {target && selectedRunner && (
           <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5">
             <span className="text-xs text-muted-foreground">设置执行机</span>
-            <Select value={runnerId} onValueChange={target.onSelectRunner}>
+            <Select
+              open={runnerSelectOpen}
+              onOpenChange={setRunnerSelectOpen}
+              value={runnerId}
+              onValueChange={target.onSelectRunner}
+            >
               <SelectTrigger
                 aria-label="设置执行机"
                 title={selectedRunner.name}
                 className="min-w-0 max-w-56 text-xs data-[size=default]:h-7"
               >
-                <SelectValue />
+                <SelectValue>{selectedRunner.name}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {target.runners.map((runner) => (
-                  <SelectItem key={runner.id} value={runner.id}>
-                    {runner.name}
+                  <SelectItem key={runner.id} value={runner.id} textValue={runner.name}>
+                    <span className="max-w-40 truncate">{runner.name}</span>
+                    <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                      {runnerSelectOpen && <RunnerConnectionStatus runner={runner} />}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>

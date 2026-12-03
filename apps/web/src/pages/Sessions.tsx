@@ -441,10 +441,8 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
     [sessions],
   )
 
-  // Storage can contain a value from an older build. Keep the header usable
-  // until the provider list effect normalizes that value back to `all`.
   const unavailable = providers.filter(
-    (provider) => !provider.available && (filter === 'all' || provider.id === filter),
+    (provider) => provider.id !== 'opencode' && !provider.available && (filter === 'all' || provider.id === filter),
   )
 
   useEffect(() => {

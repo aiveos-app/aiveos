@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Monitor } from 'lucide-react'
 import { getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
 import { runnerId, runnerSwitchUrl, type RunnerInfo } from '../lib/runner'
-import { useRunnerConnectionLabel } from '../lib/runtime'
+import RunnerConnectionStatus from './RunnerConnectionStatus'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectValue, SelectTrigger } from './ui/select'
 
 export default function RunnerSelector({
@@ -14,7 +14,7 @@ export default function RunnerSelector({
 }) {
   const [runners, setRunners] = useState<RunnerInfo[]>(() => getRunnerSnapshot()?.data ?? [])
   const [error, setError] = useState(false)
-  const connectionLabel = useRunnerConnectionLabel()
+  const [open, setOpen] = useState(false)
   useEffect(() => {
     if (!runnerId) return
     let active = true
@@ -43,8 +43,7 @@ export default function RunnerSelector({
   if (!runnerId) return null
   const selected = runners.find((runner) => runner.id === runnerId)
   const choices = runners.length ? runners : [{ id: runnerId, name: runnerId, online: false, lastSeen: null }]
-  const connection = selected?.online && !error ? connectionLabel(runnerId) : undefined
-  const status = error ? '状态获取失败' : !selected ? '连接中' : selected.online ? (connection ?? '在线') : '离线'
+  const status = error ? '状态获取失败' : !selected ? '连接中' : selected.online ? '在线' : '离线'
   const dot = error || !selected ? 'bg-warning' : selected.online ? 'bg-success' : 'bg-muted-foreground'
   return (
     <div
@@ -56,6 +55,8 @@ export default function RunnerSelector({
     >
       {!compact && <span className="shrink-0 text-muted-foreground">执行机器</span>}
       <Select
+        open={open}
+        onOpenChange={setOpen}
         value={runnerId}
         onValueChange={(value) => {
           if (value !== runnerId) window.location.assign(runnerSwitchUrl(value))
@@ -75,7 +76,7 @@ export default function RunnerSelector({
             <span className="relative flex min-w-0 items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className={`${compact ? 'absolute -right-1 -top-0.5 ring-2 ring-background' : 'shrink-0'} size-1.5 rounded-full ${dot}`}
+                className={`${compact ? 'absolute top-0 right-0 ring-2 ring-background' : 'shrink-0'} size-1.5 rounded-full ${dot}`}
               />
               {workbench ? (
                 <>
@@ -83,14 +84,9 @@ export default function RunnerSelector({
                   <span className="truncate">{selected?.name ?? runnerId}</span>
                 </>
               ) : compact ? (
-                <Monitor aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+                <Monitor aria-hidden="true" className="mr-1 size-[18px]" strokeWidth={1.8} />
               ) : (
                 <span className="truncate">{selected?.name ?? runnerId}</span>
-              )}
-              {connection && !workbench && (
-                <span aria-hidden="true" className="shrink-0 whitespace-nowrap text-[11px] tabular-nums">
-                  {connection}
-                </span>
               )}
               <span className="sr-only">{status}</span>
             </span>
@@ -104,7 +100,12 @@ export default function RunnerSelector({
           <SelectGroup>
             <SelectLabel className="px-2 pb-2 text-[11px] font-normal">执行机器</SelectLabel>
             {choices.map((runner) => (
-              <SelectItem key={runner.id} value={runner.id} className="min-h-11 rounded-lg py-2">
+              <SelectItem
+                key={runner.id}
+                value={runner.id}
+                textValue={runner.name}
+                className="min-h-11 rounded-lg py-2"
+              >
                 <span
                   className={`size-1.5 shrink-0 rounded-full ${runner.online ? 'bg-success' : 'bg-muted-foreground'}`}
                 />
@@ -112,7 +113,7 @@ export default function RunnerSelector({
                   {runner.name}
                 </span>
                 <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                  {!selected ? '连接中' : runner.online ? (connectionLabel(runner.id) ?? '在线') : '离线'}
+                  {open && (selected ? <RunnerConnectionStatus runner={runner} /> : '连接中')}
                 </span>
               </SelectItem>
             ))}

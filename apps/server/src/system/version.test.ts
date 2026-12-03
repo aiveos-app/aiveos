@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UpdateChannel } from '@aiveos/protocol'
-import { compareVersions, updateAvailable } from './version.js'
+import { cachedUpdateAvailable, compareVersions, updateAvailable } from './version.js'
 
 const latest = (serverVersion: string, webVersion: string, channel: UpdateChannel = 'stable', commit = 'abc') => ({
   serverVersion,
@@ -58,5 +58,16 @@ describe('updateAvailable', () => {
   it('does not offer the same commit or a stable downgrade', () => {
     expect(updateAvailable(current('0.1.31', '0.1.57', 'stable', 'abc'), latest('0.1.31', '0.1.57'))).toBe(false)
     expect(updateAvailable(current('0.1.31', '0.1.57'), latest('0.1.30', '0.1.99'))).toBe(false)
+  })
+})
+
+describe('cachedUpdateAvailable', () => {
+  it('requires at least one workspace to advance and neither to downgrade', () => {
+    const installed = current('0.1.31', '0.1.57', 'latest')
+    expect(cachedUpdateAvailable(installed, latest('0.1.31', '0.1.58'))).toBe(true)
+    expect(cachedUpdateAvailable(installed, latest('0.1.32', '0.1.57'))).toBe(true)
+    expect(cachedUpdateAvailable(installed, latest('0.1.32', '0.1.56'))).toBe(false)
+    expect(cachedUpdateAvailable(installed, latest('0.1.30', '0.1.58'))).toBe(false)
+    expect(cachedUpdateAvailable(installed, latest('0.1.31', '0.1.57', 'latest'))).toBe(false)
   })
 })

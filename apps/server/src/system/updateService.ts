@@ -28,7 +28,28 @@ import {
   writeJob,
 } from './job.js'
 import { runPm2 } from './pm2.js'
-import { readWebVersion, updateAvailable } from './version.js'
+import { cachedUpdateAvailable, readWebVersion, updateAvailable } from './version.js'
+
+const STATUS_FEED_TIMEOUT_MS = 8_000
+
+async function previewRelease(feed: UpdateFeed, force: boolean, channel: UpdateChannel): Promise<FeedRelease> {
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  // Give the response a shorter deadline than the shared manager check, which
+  // can still finish and refresh the cache for the next status request.
+  try {
+    return await Promise.race([
+      feed.latest(force, channel),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject(new FeedError('feed_timeout', 'release check timed out')),
+          STATUS_FEED_TIMEOUT_MS,
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
 
 export class UpdateError extends Error {
   constructor(
@@ -85,6 +106,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     const channel = selectedChannel ?? (!job || isTerminal(job.status) ? current.channel : job.target.channel)
     let latest: UpdateReleaseInfo | null = null
     let feedError: string | null = null
+    let latestFromCache = false
     let available = false
 
     // Polling an active job must not wait for another network request.
@@ -93,10 +115,16 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
         feedError = 'update_not_configured'
       } else {
         try {
-          latest = (await feed.latest(force, channel)).info
+          latest = (await previewRelease(feed, force, channel)).info
           available = updateAvailable(current, latest)
         } catch (error) {
           feedError = error instanceof FeedError ? error.code : 'feed_unreachable'
+          const cached = feed.cached(channel)?.info
+          if (cached && cachedUpdateAvailable(current, cached)) {
+            latest = cached
+            latestFromCache = true
+            available = true
+          }
         }
       }
     }
@@ -112,6 +140,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       current,
       channel,
       latest,
+      ...(latestFromCache ? { latestFromCache: true } : {}),
       updateAvailable: available,
       checking: false,
       feedError,

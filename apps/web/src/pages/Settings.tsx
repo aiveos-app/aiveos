@@ -1041,6 +1041,7 @@ function UpdateRow({
   else if (!status.supported) line = UPDATE_REASONS[status.reason ?? ''] ?? '不支持一键升级'
   else if (running) line = phaseLabel(job?.phase)
   else if (failed) line = job?.status === 'rolled_back' ? '已回滚' : '升级失败'
+  else if (status.latestFromCache && status.updateAvailable && latest) line = '可更新 · 缓存'
   else if (status.feedError === 'update_not_configured') line = '未配置更新源'
   else if (status.feedError) line = '无法检查更新'
   else if (status.updateAvailable && latest) line = '可更新'
@@ -1051,7 +1052,15 @@ function UpdateRow({
       <InfoRow
         label={label}
         value={
-          <span className={failed || errors.size ? 'text-destructive' : status.updateAvailable ? 'text-primary' : ''}>
+          <span
+            className={
+              failed || error || (errors.size && !status.latestFromCache)
+                ? 'text-destructive'
+                : status.updateAvailable
+                  ? 'text-primary'
+                  : ''
+            }
+          >
             {line}
           </span>
         }
@@ -1115,7 +1124,7 @@ function UpdateRow({
           </div>
         )}
         <Detail label="更新状态">{line}</Detail>
-        {latest && <Detail label="可用版本">{latest}</Detail>}
+        {latest && <Detail label={status.latestFromCache ? '缓存版本' : '可用版本'}>{latest}</Detail>}
         {status.feedError === 'update_not_configured' && <p>请在执行机配置更新源。</p>}
         {errors.size > 0 && (
           <Detail label="错误信息">

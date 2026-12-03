@@ -713,6 +713,7 @@ async function checkRunnerUpdates(browser, origin, width) {
           channel,
           activeTasks: runner.activeTasks,
           latest,
+          ...(id === 'idle' && !job ? { latestFromCache: true, feedError: 'feed_timeout' } : {}),
           updateAvailable: !runner.sharedInstall && !id.startsWith('current-') && !job,
           job: job ? { ...job, status: 'succeeded', phase: 'done' } : null,
         }
@@ -756,6 +757,7 @@ async function checkRunnerUpdates(browser, origin, width) {
     }
     await slowRow.getByText('检查中', { exact: true }).waitFor()
     await updates.getByRole('button', { name: '更新所选 (2)', exact: true }).waitFor()
+    await updates.getByText('最新开发版 · 0.2.0 / 0.3.0 · 缓存', { exact: true }).waitFor()
     assert.equal(await runnerBox('构建机').isChecked(), true)
     assert.equal(await runnerBox('空闲执行机').isChecked(), true)
     assert.equal(await runnerBox('繁忙执行机').isChecked(), false)

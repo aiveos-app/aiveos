@@ -1,8 +1,11 @@
 import { execFile } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import { promisify } from 'node:util'
 import type { UpdateChannel, UpdateReleaseInfo } from '@aiveos/protocol'
 import type { Config } from '../config.js'
+import { readEnvFile } from './manager.js'
 
 const execFileAsync = promisify(execFile)
 const VERSION_RE = /^\d+\.\d+\.\d+$/
@@ -49,8 +52,8 @@ async function managerCheck(config: Config, channel: UpdateChannel): Promise<unk
  * location from the browser. Cache entries are independent for each channel.
  */
 export class UpdateFeed {
-  #cache = new Map<UpdateChannel, { at: number; release: FeedRelease }>()
-  #inflight = new Map<UpdateChannel, Promise<FeedRelease>>()
+  #cache = new Map<UpdateChannel, { at: number; source: string; release: FeedRelease }>()
+  #inflight = new Map<string, Promise<FeedRelease>>()
   readonly #check: ManagerCheck
 
   constructor(
@@ -67,19 +70,67 @@ export class UpdateFeed {
 
   async latest(force = false, channel = this.config.update.channel): Promise<FeedRelease> {
     if (!this.configured()) throw new FeedError('update_not_configured', 'update feed is not configured')
+    const source = this.#sourceKey()
     const cached = this.#cache.get(channel)
-    if (!force && cached && Date.now() - cached.at < this.config.update.ttlMs) return cached.release
-    const pending = this.#inflight.get(channel)
+    const requestKey = `${source}:${channel}`
+    const pending = this.#inflight.get(requestKey)
     if (pending) return pending
+    if (!force && cached?.source === source && Date.now() - cached.at < this.config.update.ttlMs) return cached.release
     const request = this.#check(channel)
       .then((raw) => {
         const release = parseRelease(raw, channel)
-        this.#cache.set(channel, { at: Date.now(), release })
+        if (this.#sourceKey() !== source) throw new FeedError('feed_unreachable', 'update source changed during check')
+        this.#cache.set(channel, { at: Date.now(), source, release })
+        this.#persist(channel, source, raw)
         return release
       })
-      .finally(() => this.#inflight.delete(channel))
-    this.#inflight.set(channel, request)
+      .catch((error) => {
+        if (cached && cached.source === source) cached.at = -Infinity
+        throw error
+      })
+      .finally(() => this.#inflight.delete(requestKey))
+    this.#inflight.set(requestKey, request)
     return request
+  }
+
+  cached(channel: UpdateChannel): FeedRelease | null {
+    const source = this.#sourceKey()
+    const cached = this.#cache.get(channel)
+    if (cached?.source === source) return cached.release
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.#cacheFile(channel), 'utf8'))
+      return saved?.source === source ? parseRelease(saved.manifest, channel) : null
+    } catch {
+      return null
+    }
+  }
+
+  #sourceKey(): string {
+    const env = readEnvFile(path.join(this.config.installDir, 'aiveos.env'))
+    return createHash('sha256')
+      .update(JSON.stringify([env.AIVEOS_UPDATE_SOURCE ?? this.config.update.source, env.AIVEOS_UPDATE_PUBLIC_KEY]))
+      .digest('hex')
+  }
+
+  #cacheFile(channel: UpdateChannel): string {
+    return path.join(this.config.stateDir, `update-release-${channel}.json`)
+  }
+
+  #persist(channel: UpdateChannel, source: string, manifest: unknown): void {
+    const file = this.#cacheFile(channel)
+    const temporary = `${file}.${randomUUID()}.tmp`
+    try {
+      fs.mkdirSync(this.config.stateDir, { recursive: true })
+      fs.writeFileSync(temporary, JSON.stringify({ source, manifest }), { flag: 'wx', mode: 0o600 })
+      fs.renameSync(temporary, file)
+    } catch {
+      // Cache write failures should not discard a successful online result.
+      try {
+        fs.rmSync(temporary, { force: true })
+      } catch {
+        // The state directory may be read-only.
+      }
+    }
   }
 }
 

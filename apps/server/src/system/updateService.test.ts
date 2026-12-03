@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Config } from '../config.js'
-import { UpdateFeed } from './feed.js'
+import { FeedError, UpdateFeed } from './feed.js'
 import { requestPath, readJob } from './job.js'
 import { createUpdateService } from './updateService.js'
 
@@ -11,7 +11,7 @@ const dirs: string[] = []
 const commit = 'ab'.repeat(6)
 const target = { channel: 'latest' as const, commit, tag: 'latest' }
 
-function fixture(hasActiveTasks?: () => boolean) {
+function fixture(hasActiveTasks?: () => boolean, buildVersion = '0.1.0') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-update-service-'))
   dirs.push(dir)
   const managerPath = path.join(dir, 'manager', 'manager.mjs')
@@ -29,7 +29,7 @@ function fixture(hasActiveTasks?: () => boolean) {
       ttlMs: 60_000,
     },
   } as Config
-  const feed = new UpdateFeed(config, async (channel) => ({
+  const check = vi.fn<NonNullable<ConstructorParameters<typeof UpdateFeed>[1]>>(async (channel) => ({
     format: 2,
     channel,
     tag: channel === 'latest' ? 'latest' : 'v0.2.0',
@@ -39,9 +39,10 @@ function fixture(hasActiveTasks?: () => boolean) {
     commit,
     artifacts: { app: { file: 'app.tar.gz', sha256: 'a'.repeat(64), bytes: 12 } },
   }))
+  const feed = new UpdateFeed(config, check)
   const pm2 = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }))
   const service = createUpdateService(config, {
-    buildVersion: '0.1.0',
+    buildVersion,
     deployment: {
       scope: 'runner',
       role: 'runner',
@@ -56,14 +57,74 @@ function fixture(hasActiveTasks?: () => boolean) {
     runPm2: pm2,
     hasActiveTasks,
   })
-  return { service, pm2, dir, managerPath }
+  return { service, pm2, dir, managerPath, check }
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
 describe('web upgrade manager integration', () => {
+  it('returns a newer cached release on timeout and caches a successful late response', async () => {
+    vi.useFakeTimers()
+    const { service, check } = fixture()
+    const online = await service.status(true, 'latest')
+    expect(online.latest).toMatchObject(target)
+
+    const nextCommit = 'cd'.repeat(6)
+    check.mockImplementationOnce(
+      async () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                format: 2,
+                channel: 'latest',
+                tag: 'latest',
+                dirty: false,
+                serverVersion: '0.3.0',
+                webVersion: '0.2.0',
+                commit: nextCommit,
+                artifacts: { app: { file: 'app.tar.gz', sha256: 'a'.repeat(64), bytes: 12 } },
+              }),
+            9_000,
+          ),
+        ),
+    )
+    const slow = service.status(true, 'latest')
+    await vi.advanceTimersByTimeAsync(8_000)
+    await expect(slow).resolves.toMatchObject({
+      latest: target,
+      updateAvailable: true,
+      latestFromCache: true,
+      feedError: 'feed_timeout',
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    check.mockRejectedValue(new FeedError('feed_unreachable', 'offline'))
+    await expect(service.status(true, 'latest')).resolves.toMatchObject({
+      latest: { commit: nextCommit, serverVersion: '0.3.0' },
+      updateAvailable: true,
+      latestFromCache: true,
+      feedError: 'feed_unreachable',
+    })
+    await expect(service.start(target)).rejects.toMatchObject({ code: 'feed_unavailable' })
+  })
+
+  it.each(['0.2.0', '0.3.0'])('hides cached releases when the installed server is already %s', async (version) => {
+    const { service, check, dir } = fixture(undefined, version)
+    const web = path.join(dir, 'apps', 'web')
+    fs.mkdirSync(web, { recursive: true })
+    fs.writeFileSync(path.join(web, 'package.json'), JSON.stringify({ version: '0.2.0' }))
+    await service.status(true, 'latest')
+    check.mockRejectedValue(new FeedError('feed_unreachable', 'offline'))
+    await expect(service.status(true, 'latest')).resolves.toMatchObject({
+      latest: null,
+      updateAvailable: false,
+      feedError: 'feed_unreachable',
+    })
+  })
+
   it('previews a channel without modifying the installation and pins the confirmed release', async () => {
     const { service, pm2, dir, managerPath } = fixture()
     const status = await service.status(true, 'latest')

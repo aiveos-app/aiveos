@@ -69,7 +69,7 @@ function updateMessage({ runner, status, error, checking, submitting }: RunnerUp
     const result = status.job.status === 'rolled_back' ? '已回滚' : '更新失败'
     return status.job.error ? `${result} · ${errorLabel(status.job.error)}` : result
   }
-  if (status.feedError) return errorLabel(status.feedError)
+  if (status.feedError && !status.latestFromCache) return errorLabel(status.feedError)
   if (!status.updateAvailable) return status.job?.status === 'succeeded' ? '更新成功' : '已是最新'
   if (!releaseSelection(status.latest)) return '版本信息不完整'
   if (status.activeTasks === true) return '有任务进行中'
@@ -330,7 +330,7 @@ export default function RunnerUpdateSheet({
                   error ||
                   status?.job?.status === 'failed' ||
                   status?.job?.status === 'rolled_back' ||
-                  status?.feedError
+                  (status?.feedError && !status.latestFromCache)
                 const color = failed
                   ? 'text-destructive'
                   : status?.activeTasks && status.updateAvailable
@@ -357,6 +357,7 @@ export default function RunnerUpdateSheet({
                         {latest && status.updateAvailable && !row.submitting && (
                           <span className="block break-words text-[11px] text-muted-foreground tabular-nums">
                             {channelLabel(latest.channel)} · {latest.serverVersion} / {latest.webVersion}
+                            {status.latestFromCache && ' · 缓存'}
                           </span>
                         )}
                       </span>

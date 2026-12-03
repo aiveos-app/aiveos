@@ -1,11 +1,20 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateChannel } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { UpdateFeed } from './feed.js'
 
+const directories: string[] = []
+
 function config(overrides: Partial<Config['update']> = {}): Config {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-update-feed-'))
+  directories.push(directory)
   return {
+    installDir: directory,
+    stateDir: directory,
     update: {
       enabled: true,
       source: 'https://github.com/example/aiveos',
@@ -16,6 +25,10 @@ function config(overrides: Partial<Config['update']> = {}): Config {
     },
   } as Config
 }
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true })
+})
 
 function manifest(channel: UpdateChannel = 'stable', overrides: Record<string, unknown> = {}) {
   return {
@@ -68,6 +81,20 @@ describe('UpdateFeed', () => {
     await feed.latest(false, 'latest')
     await feed.latest(true)
     expect(check.mock.calls).toEqual([['stable'], ['latest'], ['stable']])
+  })
+
+  it('retains the last validated release across a restart and isolates channels and update sources', async () => {
+    const settings = config()
+    const initial = new UpdateFeed(settings, async (channel) => manifest(channel))
+    const saved = await initial.latest()
+    const restarted = new UpdateFeed(settings, async (channel) => manifest(channel, { dirty: true }))
+
+    await expect(restarted.latest(true)).rejects.toMatchObject({ code: 'feed_dirty' })
+    expect(restarted.cached('stable')).toEqual(saved)
+    expect(restarted.cached('latest')).toBeNull()
+    fs.writeFileSync(path.join(settings.installDir, 'aiveos.env'), 'AIVEOS_UPDATE_SOURCE=https://mirror.example.test\n')
+    expect(restarted.cached('stable')).toBeNull()
+    expect(initial.cached('stable')).toBeNull()
   })
 
   it('requires the installed manager and configured source', async () => {

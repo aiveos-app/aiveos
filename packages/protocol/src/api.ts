@@ -233,6 +233,7 @@ export interface UpdateStatus {
   /** Channel currently being checked. It can differ from the installed channel. */
   channel: UpdateChannel
   latest: UpdateReleaseInfo | null
+  latestFromCache?: boolean
   updateAvailable: boolean
   checking: boolean
   feedError: string | null

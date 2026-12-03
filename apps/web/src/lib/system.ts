@@ -37,6 +37,8 @@ const ERROR_LABELS: Record<string, string> = {
   update_invalid_target: '升级目标无效，请重新检查更新',
   update_target_changed: '发布版本已变化，请重新检查并确认升级',
   feed_unavailable: '连接更新源失败，请检查网络',
+  feed_unreachable: '连接更新源失败，请检查网络',
+  feed_timeout: '连接更新源超时',
   feed_unauthorized: '更新源鉴权失败',
   feed_invalid: '更新包信息无效',
   feed_dirty: '发布包标记为 dirty，不能安装',

@@ -47,3 +47,11 @@ export function updateAvailable(current: UpdateCurrentInfo, latest: UpdateReleas
   if (server < 0) return false
   return !current.webVersion || compareVersions(latest.webVersion, current.webVersion) >= 0
 }
+
+/** Cached releases are eligible only for forward version upgrades. */
+export function cachedUpdateAvailable(current: UpdateCurrentInfo, latest: UpdateReleaseInfo): boolean {
+  if (current.commit === latest.commit) return false
+  const server = compareVersions(latest.serverVersion, current.serverVersion)
+  const web = current.webVersion ? compareVersions(latest.webVersion, current.webVersion) : 0
+  return server >= 0 && web >= 0 && (server > 0 || web > 0)
+}

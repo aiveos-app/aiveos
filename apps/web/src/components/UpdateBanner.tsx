@@ -139,7 +139,7 @@ export default function UpdateBanner({
                     ? job?.status === 'rolled_back'
                       ? '上次升级已回滚'
                       : '上次升级失败'
-                    : `有新版本 ${version}`}
+                    : `有新版本 ${version}${status.latestFromCache ? '（缓存）' : ''}`}
             </span>
             {running ? (
               <button type="button" onClick={viewDetails} className="tap shrink-0 rounded-lg px-2 py-1 text-primary">

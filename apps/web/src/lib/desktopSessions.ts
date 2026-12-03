@@ -1,4 +1,4 @@
-import type { Project, SessionSummary } from '@aiveos/protocol'
+import type { Project, SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { filePathKey, normalizeFilePath } from './fileLink'
 
 export interface WorkspaceSessionGroup {
@@ -10,6 +10,10 @@ export interface WorkspaceSessionGroup {
   sessions: SessionSummary[]
   attention: number
   working: number
+}
+
+export function isActiveSessionStatus(status: SessionStatus | undefined) {
+  return status === 'working' || status === 'waitingApproval' || status === 'waitingInput'
 }
 
 function sessionPriority(session: SessionSummary) {

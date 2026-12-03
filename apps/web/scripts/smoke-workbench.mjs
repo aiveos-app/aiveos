@@ -827,6 +827,61 @@ async function checkRunnerUpdates(browser, origin, width) {
   }
 }
 
+async function checkInspectorSessionActivity(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
+  const agy = {
+    ...summary(runners[1]),
+    id: 'agy:inspector-smoke',
+    provider: 'antigravity',
+    title: 'Antigravity 新会话',
+    updatedAt: now - 60_000,
+  }
+  const history = Array.from({ length: 5 }, (_, index) => ({
+    ...summary(runners[1]),
+    id: `00000000-0000-4000-8000-00000000001${index}`,
+    title: `较早的会话 ${index + 1}`,
+  }))
+  let discovered = false
+  let buildLists = 0
+  let localLists = 0
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const { pathname, searchParams } = new URL(route.request().url())
+      if (searchParams.get('limit') === '80') {
+        if (pathname === '/r/build/api/sessions') {
+          buildLists++
+          return route.fulfill({ json: { data: discovered ? [...history, agy] : history } })
+        }
+        if (pathname === '/r/local/api/sessions') localLists++
+      }
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(8_000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}/workbench`)
+    await page.getByRole('button', { name: '右侧检查器', exact: true }).click()
+    const inspector = page.getByRole('complementary', { name: '检查器' })
+    const active = inspector.getByRole('region', { name: '活跃 Agent' })
+    const recent = inspector.getByRole('region', { name: '最近 Agent' })
+    await recent.getByText('较早的会话 1', { exact: true }).waitFor()
+    const initialBuildLists = buildLists
+    const initialLocalLists = localLists
+    discovered = true
+    sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'working' })
+    await active.getByText(agy.title, { exact: true }).waitFor()
+    assert.equal(buildLists, initialBuildLists + 1)
+    assert.equal(localLists, initialLocalLists)
+    sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'idle' })
+    await active.getByText(agy.title, { exact: true }).waitFor({ state: 'hidden' })
+    await recent.getByText(agy.title, { exact: true }).waitFor()
+    assert.equal(buildLists, initialBuildLists + 1)
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkSettings(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
@@ -1396,6 +1451,7 @@ try {
   assert.equal(hasHorizontalOverflow, false)
 
   await context.close()
+  await checkInspectorSessionActivity(browser, origin)
   await checkSettings(browser, origin)
   await checkRunnerUpdates(browser, origin, 1440)
   await checkRunnerUpdates(browser, origin, 390)

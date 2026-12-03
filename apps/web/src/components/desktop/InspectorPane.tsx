@@ -5,7 +5,7 @@ import { useRenameWorkbenchSession, type WorkbenchApproval, type WorkbenchSessio
 import { useRunnerId } from '../../lib/runnerScope'
 import { useMountedChat } from '../../lib/store'
 import { useWorkbenchStore } from '../../lib/workbench'
-import { sidebarSessionTitle } from '../../lib/desktopSessions'
+import { isActiveSessionStatus, sidebarSessionTitle } from '../../lib/desktopSessions'
 import { relativeTime } from '../../lib/format'
 import PlanCard from '../PlanCard'
 import ProviderIcon from '../ProviderIcon'
@@ -47,9 +47,7 @@ export default function InspectorPane({
 
   if (!inspectorOpen) return null
 
-  const activeAgents = sessions.filter(
-    (s) => s.status === 'working' || s.status === 'waitingApproval' || s.status === 'waitingInput',
-  )
+  const activeAgents = sessions.filter((session) => isActiveSessionStatus(session.status))
   const sessionKey = (session: WorkbenchSession) => `${session.runnerId ?? scope}:${session.id}`
   const activeIds = new Set(activeAgents.map(sessionKey))
   const recentAgents = sessions

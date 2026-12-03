@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ApprovalRequest, SessionSummary } from '@aiveos/protocol'
+import type { ApprovalRequest, SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { getRunnerApi } from './api'
 import { getRunnerApprovalStore } from './approvals'
+import { isActiveSessionStatus } from './desktopSessions'
 import { clearSessionLists, notifySessionRenamed, onSessionCreated, onSessionRenamed } from './sessionLists'
 import { useWorkbenchStore } from './workbench'
 import { acquireRunnerSocket, getRunnerSocket } from './ws'
@@ -73,6 +74,10 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
     const detach = ids.map((id) => {
       const scope = unified ? id : ''
       const patches = new Map<string, Partial<SessionSummary>>()
+      const knownStatuses = new Map<string, SessionStatus>()
+      const missingDuringRequest = new Set<string>()
+      let fetching = false
+      let initial = true
       const created = pendingCreations.current.get(id) ?? new Map<string, SessionSummary>()
       pendingCreations.current.set(id, created)
       function patchSession(threadId: string, patch: Partial<SessionSummary>) {
@@ -100,37 +105,54 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
         }
       }
 
-      const unsubscribe = getRunnerSocket(id).onEvent((event) => {
-        const patch =
-          event.kind === 'session.status'
-            ? { status: event.status }
-            : event.kind === 'turn.completed' && event.status !== 'inProgress'
-              ? { updatedAt: event.at ?? Date.now() }
-              : undefined
-        if (!patch || !('threadId' in event) || !event.threadId) return
-        patchSession(event.threadId, patch)
-      })
-      void getRunnerApi(id)
-        .sessions({ provider: 'all', limit: 80 })
-        .then(({ data }) => {
+      async function refreshSessions() {
+        fetching = true
+        try {
+          const { data } = await getRunnerApi(id).sessions({ provider: 'all', limit: 80 })
           if (cancelled) return
           for (const session of data) created.delete(session.id)
           const next = [...created.values(), ...data].map((session) => ({
             ...session,
             ...patches.get(session.id),
+            updatedAt: Math.max(session.updatedAt, patches.get(session.id)?.updatedAt ?? 0),
             runnerId: unified ? id : undefined,
           }))
+          knownStatuses.clear()
+          for (const session of next) knownStatuses.set(session.id, session.status)
           setSessions((current) => [...current.filter((session) => scopeOf(session) !== scope), ...next])
-        })
-        .catch(() => {
-          failures++
-        })
-        .finally(() => {
-          if (!cancelled && --pending === 0) {
+        } catch {
+          if (initial) failures++
+        } finally {
+          fetching = false
+          if (!cancelled && initial && --pending === 0) {
             setLoading(false)
             setError(failures === ids.length)
           }
-        })
+          initial = false
+          // Activity during a request may be newer than the returned list.
+          const stillMissing = [...missingDuringRequest].some((id) => !knownStatuses.has(id) && !created.has(id))
+          missingDuringRequest.clear()
+          if (!cancelled && stillMissing) void refreshSessions()
+        }
+      }
+
+      const unsubscribe = getRunnerSocket(id).onEvent((event) => {
+        if (event.kind === 'session.status' && event.threadId) {
+          const { threadId, status } = event
+          const previous = patches.get(threadId)?.status ?? knownStatuses.get(threadId) ?? created.get(threadId)?.status
+          const active = isActiveSessionStatus(status)
+          const changedActivity = active !== isActiveSessionStatus(previous)
+          // Status events also reach clients that aren't subscribed to this conversation's turns.
+          patchSession(threadId, { status, ...(changedActivity ? { updatedAt: Date.now() } : {}) })
+          if (active && !knownStatuses.has(threadId) && !created.has(threadId)) {
+            if (fetching) missingDuringRequest.add(threadId)
+            else void refreshSessions()
+          }
+        } else if (event.kind === 'turn.completed' && event.threadId && event.status !== 'inProgress') {
+          patchSession(event.threadId, { updatedAt: event.at ?? Date.now() })
+        }
+      })
+      void refreshSessions()
       return () => {
         stopRenames()
         stopCreations()

@@ -23,7 +23,7 @@ function formatLatency(latency: number | undefined) {
 export function RunnerConnectionDetails({ scope }: { scope: string }) {
   const connection = useRunnerConnectionLabel()(scope)
   const method = connection?.split(' · ', 1)[0]
-  const mode = method === 'P2P' ? 'P2P' : method === '转发' || method === '中继' ? '转发' : undefined
+  const mode = method === 'P2P' ? 'P2P' : method === '转发' || method === '中继' ? '中继' : undefined
   const reportedLatency = connection?.match(/(?:^| · )((?:<1|\d+(?:\.\d+)?) ms)$/)?.[1]
   const sampleNeeded = !reportedLatency
   const [sample, setSample] = useState<number>()

@@ -1,5 +1,11 @@
 import type { AgentProfilesResponse, ProviderId } from '@aiveos/protocol'
 
+export const DEFAULT_NATIVE_PROFILE_LABEL = '沿用执行机配置'
+
+export function nativeProfileLabel(name: string): string {
+  return name === '执行机现有配置' ? DEFAULT_NATIVE_PROFILE_LABEL : name
+}
+
 /** Resolve the runner's active configuration, rather than a saved turn's provider. */
 export function currentProvider(
   agent: ProviderId | undefined,
@@ -28,5 +34,5 @@ export function currentProvider(
       return null
     }
   }
-  return { name: native.name }
+  return { name: nativeProfileLabel(native.name) }
 }

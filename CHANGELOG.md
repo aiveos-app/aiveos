@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.73` / `web 0.1.145`。
+当前 workspace 版本：`server 0.1.73` / `web 0.1.146`。
 
 ### Added
 
@@ -49,6 +49,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
   验证，未启动 3000 服务。
 
 ### Changed
+
+- 默认供应商配置改称「沿用执行机配置」，Antigravity 设置说明可复用执行机上的 agy Google 登录。
 
 - 代理详情弹窗的标题显示当前 Runner 名称。
 

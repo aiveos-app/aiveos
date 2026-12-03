@@ -23,6 +23,7 @@ import { useRunnerApi } from '../lib/api'
 import { useRunnerId } from '../lib/runnerScope'
 import { clearProviderSnapshot } from '../lib/providerSnapshot'
 import { agentProfileErrorLabel } from '../lib/agentProfileErrors'
+import { DEFAULT_NATIVE_PROFILE_LABEL, nativeProfileLabel } from '../lib/currentProvider'
 import SelectField from './SelectField'
 import Sheet from './Sheet'
 import { Button } from './ui/button'
@@ -132,6 +133,7 @@ export default function AgentProfilesSection({
   const profiles = data.data[selected] ?? []
   const limitation = data.limitations?.[selected]
   const native = data.native?.[selected]
+  const nativeLabel = native ? nativeProfileLabel(native.name) : DEFAULT_NATIVE_PROFILE_LABEL
   const nativeEditor = panel?.kind === 'edit' && isNative(panel.profile) ? panel.profile : undefined
   const selectedProvider = nativeEditor?.providers.find((provider) => provider.id === providerId)
   const savedKey =
@@ -155,6 +157,7 @@ export default function AgentProfilesSection({
   function edit(profile?: AgentProfile) {
     modelFetchId.current++
     setFetchingModels(false)
+    const profileName = isNative(profile) ? nativeProfileLabel(profile.name) : (profile?.name ?? '')
     const aliases = isNative(profile) ? { ...profile.modelAliases } : {}
     const models = isNative(profile)
       ? profile.providerId
@@ -163,7 +166,7 @@ export default function AgentProfilesSection({
       : [...new Set([...(profile?.models ?? []), ...(profile?.model ? [profile.model] : [])])]
     setInitialValues(
       editorSnapshot(
-        profile?.name ?? '',
+        profileName,
         profile?.baseUrl ?? '',
         profile?.model ?? '',
         isNative(profile) ? (profile.providerId ?? '') : '',
@@ -174,7 +177,7 @@ export default function AgentProfilesSection({
     )
     setEditingKey(false)
     setConfirmClearKey(false)
-    setName(profile?.name ?? '')
+    setName(profileName)
     setBaseUrl(profile?.baseUrl ?? '')
     setApiKey('')
     setModel(profile?.model ?? '')
@@ -240,8 +243,9 @@ export default function AgentProfilesSection({
   function save() {
     if (busy || fetchingModels || !changed || panel?.kind !== 'edit' || (!nativeEditor && !name.trim())) return
     const models = [...new Set([...providerModels, ...(model.trim() ? [model.trim()] : [])])]
+    const nextName = name.trim()
     const body = {
-      name: name.trim(),
+      name: nativeEditor && nextName === nativeProfileLabel(nativeEditor.name) ? nativeEditor.name : nextName,
       baseUrl: baseUrl.trim(),
       model: model.trim(),
       ...(clearKey ? { apiKey: '' } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
@@ -284,16 +288,25 @@ export default function AgentProfilesSection({
                   onClick={() => (selected === 'antigravity' ? setPanel({ kind: 'native-login' }) : edit(native))}
                   disabled={busy || Boolean(native.error)}
                   className="min-h-11 min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
-                  aria-label={`编辑 ${native.name}`}
+                  aria-label={`${selected === 'antigravity' ? '查看' : '编辑'} ${nativeLabel}`}
+                  aria-describedby={selected === 'antigravity' ? 'antigravity-native-login-description' : undefined}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{native.name}</span>
+                    <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{nativeLabel}</span>
                     {native.active && !limitation && (
                       <span className="shrink-0 rounded-full bg-success/10 px-2 py-0.5 text-[10px] text-success">
                         当前使用
                       </span>
                     )}
                   </span>
+                  {selected === 'antigravity' && (
+                    <span
+                      id="antigravity-native-login-description"
+                      className="mt-1 block text-xs text-muted-foreground"
+                    >
+                      可复用 agy 的 Google 登录
+                    </span>
+                  )}
                 </button>
                 {!native.active && (
                   <Button
@@ -383,9 +396,9 @@ export default function AgentProfilesSection({
       </div>
 
       {panel?.kind === 'native-login' && (
-        <Sheet title="Antigravity 配置" onClose={() => setPanel(null)}>
+        <Sheet title={nativeLabel} onClose={() => setPanel(null)}>
           <div className="space-y-3 px-4 pt-3 pb-5 text-sm text-muted-foreground">
-            <p>使用执行机原有的 Antigravity CLI 登录及连接设置。</p>
+            <p>沿用当前执行机上 agy 的认证设置，可复用终端已保存的 Google 登录。</p>
             <p>
               Google 账号登录请在执行机运行 <code>agy acp --login</code>。
             </p>
@@ -833,7 +846,7 @@ export default function AgentProfilesSection({
               <Trash2 className="size-4" /> 删除配置
             </button>
             {panel.profile.active && (
-              <p className="px-3 text-xs text-muted-foreground">先切换到其他配置或恢复执行机原有配置，再删除此项。</p>
+              <p className="px-3 text-xs text-muted-foreground">先切换到另一项配置，再删除此项。</p>
             )}
           </div>
         </Sheet>
@@ -867,16 +880,14 @@ export default function AgentProfilesSection({
 
       {panel?.kind === 'activate' && (
         <Sheet
-          title={panel.profile ? '启用供应商配置' : '恢复执行机原有配置'}
+          title={panel.profile && !isNative(panel.profile) ? '启用供应商配置' : DEFAULT_NATIVE_PROFILE_LABEL}
           onClose={() => setPanel(null)}
           dismissable={!busy}
           className="sm:inset-x-6 sm:bottom-6 sm:rounded-2xl"
         >
           <div className="space-y-4 px-4 pt-2 pb-5">
             <p className="text-sm text-foreground/85">
-              {panel.profile
-                ? `将 ${agentName} 切换到「${panel.profile.name}」。`
-                : `将 ${agentName} 恢复为执行机原有的登录与连接设置。`}
+              将 {agentName} 切换到「{panel.profile && !isNative(panel.profile) ? panel.profile.name : nativeLabel}」。
             </p>
             <p className="text-xs text-warning">
               {selected === 'claude'

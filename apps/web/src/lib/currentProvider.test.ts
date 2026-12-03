@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { assert, describe, expect, it } from 'vitest'
 import type { AgentProfilesResponse, NativeAgentProfile } from '@aiveos/protocol'
 import { currentProvider } from './currentProvider'
 
@@ -52,6 +52,15 @@ describe('current provider', () => {
     expect(currentProvider('claude', profiles)).toEqual({ name: 'api.example.com' })
     profiles.native!.claude!.baseUrl = 'invalid'
     expect(currentProvider('claude', profiles)).toBeNull()
+  })
+
+  it('updates the runner default label and preserves a custom native name', () => {
+    const profiles = fixture()
+    expect(currentProvider('claude', profiles)).toEqual({ name: '沿用执行机配置' })
+    const native = profiles.native?.claude
+    assert(native)
+    native.name = '本机 Claude'
+    expect(currentProvider('claude', profiles)).toEqual({ name: '本机 Claude' })
   })
 
   it('does not guess when a provider is unknown, unreadable or externally managed', () => {

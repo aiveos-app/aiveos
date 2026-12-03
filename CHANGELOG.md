@@ -6,9 +6,11 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.70` / `web 0.1.141`。
+当前 workspace 版本：`server 0.1.71` / `web 0.1.142`。
 
 ### Added
+
+- Codex 和 Antigravity 支持按执行机保存 HTTP、HTTPS 和 SOCKS5 网络代理及直连地址，并可单独重启 Agent。
 
 - 设置支持批量更新 Runner，默认勾选空闲且有可用版本的执行机。选中繁忙节点或全部更新时，可在确认重启影响后统一启动，并查看各台进度。
 - Codex 和 Claude 支持从已结束的对话轮次创建会话分支。确认后打开新会话，自动命名并更新侧栏与检查器。

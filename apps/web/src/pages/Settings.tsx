@@ -3,6 +3,7 @@ import RunnerSelector from '../components/RunnerSelector'
 import RunnerConnectionStatus from '../components/RunnerConnectionStatus'
 import RunnerUpdateSheet from '../components/RunnerUpdateSheet'
 import AgentProfilesSection from '../components/AgentProfilesSection'
+import AgentNetworkProxySection from '../components/AgentNetworkProxySection'
 import CodexGlobalSection from '../components/CodexGlobalSection'
 import DesktopSettingsLayout, {
   DesktopSettingsSection,
@@ -1293,6 +1294,9 @@ function AgentsSection() {
               <AgentProfilesSection agent={id} onChanged={loadProviders} />
             )}
             {id === 'codex' && <CodexGlobalSection />}
+            {(id === 'codex' || id === 'antigravity') && (
+              <AgentNetworkProxySection key={`${runnerId}:${id}`} agent={id} onRestart={loadProviders} />
+            )}
             {agent?.error && <p className="text-destructive">{agent.error}</p>}
             {id !== 'antigravity' && provider?.available && provider.authenticated === false && (
               <p className="text-warning">

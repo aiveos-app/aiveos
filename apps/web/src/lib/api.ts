@@ -1,5 +1,8 @@
 import type {
   AgentsResponse,
+  AgentNetworkProxyId,
+  AgentNetworkProxyRequest,
+  AgentNetworkProxyStatus,
   AgentProfileRequest,
   AgentProfileId,
   AgentProfilesResponse,
@@ -153,6 +156,14 @@ function createRunnerApi(scope: string) {
       request<{ data: AgentRuntimeStatus[] }>(`/api/agents/${id}/update`, { method: 'POST' }),
 
     // ---- runner-local agent profiles ----
+    agentNetworkProxy: (id: AgentNetworkProxyId) => request<AgentNetworkProxyStatus>(`/api/agents/${id}/network-proxy`),
+    saveAgentNetworkProxy: (id: AgentNetworkProxyId, body: AgentNetworkProxyRequest) =>
+      request<AgentNetworkProxyStatus>(`/api/agents/${id}/network-proxy`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    restartAgent: (id: AgentNetworkProxyId) =>
+      request<AgentNetworkProxyStatus>(`/api/agents/${id}/restart`, { method: 'POST' }),
     agentProfiles: () => request<AgentProfilesResponse>('/api/agent-profiles'),
     codexGlobal: () => request<CodexGlobalCatalog>('/api/codex/global'),
     codexGlobalDocument: (id: string) => request<CodexGlobalDocument>(`/api/codex/global/document${qs({ id })}`),

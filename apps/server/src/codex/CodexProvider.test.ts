@@ -10,6 +10,28 @@ describe('CodexProvider session listing', () => {
   })
   afterEach(() => vi.restoreAllMocks())
 
+  it('leaves sessions unloaded after a manual restart while retaining automatic recovery', async () => {
+    let client: AppServerClient | undefined
+    vi.spyOn(AppServerClient.prototype, 'start').mockImplementation(async function (this: AppServerClient) {
+      client = this
+    })
+    vi.spyOn(AppServerSupervisor.prototype, 'start').mockResolvedValue()
+    const restart = vi.spyOn(AppServerSupervisor.prototype, 'restart').mockResolvedValue()
+    const provider = new CodexProvider({ workspaceRoots: [] })
+    const reconnected = vi.fn()
+    provider.on('reconnected', reconnected)
+    await provider.start()
+    await provider.restartAppServer(true)
+    expect(restart).toHaveBeenCalledOnce()
+
+    client?.emit('reconnected')
+    expect(reconnected).not.toHaveBeenCalled()
+
+    client?.emit('reconnected')
+    expect(reconnected).toHaveBeenCalledOnce()
+    await provider.stop()
+  })
+
   it('lists sessions from every model provider after a profile switch', async () => {
     const request = vi.spyOn(AppServerClient.prototype, 'request').mockResolvedValue({ data: [] })
     const provider = new CodexProvider({ workspaceRoots: [] })

@@ -29,16 +29,11 @@ export interface SupervisorOptions {
   agentsDir?: string
   onLog?: (line: string) => void
   connection?: AgentConnection
+  proxyEnv?: () => NodeJS.ProcessEnv | undefined
 }
 
 export class AppServerSupervisor extends EventEmitter {
-  #opts: Required<Omit<SupervisorOptions, 'attachUrl' | 'bin' | 'agentsDir' | 'onLog' | 'connection'>> & {
-    bin?: string
-    agentsDir?: string
-    attachUrl?: string
-    onLog?: (line: string) => void
-    connection?: AgentConnection
-  }
+  #opts: SupervisorOptions & Required<Pick<SupervisorOptions, 'host' | 'port' | 'extraArgs' | 'cwd'>>
   #child?: ChildProcess
   #stopping = false
   #restarts = 0
@@ -93,9 +88,11 @@ export class AppServerSupervisor extends EventEmitter {
     const { cmd, args } = resolveCodexBin({ bin: this.#opts.bin, agentsDir: this.#opts.agentsDir })
     this.#modelProvider = codexNativeModelProvider()
     const profile = codexProfileLaunch(this.#opts.connection?.(), this.#modelProvider)
+    const proxyEnv = this.#opts.proxyEnv?.()
     const fullArgs = [
       ...args,
       ...profile.args,
+      ...(proxyEnv?.HTTP_PROXY ? ['-c', 'features.respect_system_proxy=false'] : []),
       'app-server',
       '--listen',
       `ws://${this.#opts.host}:${this.#opts.port}`,
@@ -105,7 +102,7 @@ export class AppServerSupervisor extends EventEmitter {
     const child = spawn(cmd, fullArgs, {
       cwd: this.#opts.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ...profile.env },
+      env: { ...process.env, ...profile.env, ...proxyEnv },
       // Behind PM2 / a service there is no console to inherit, so the Codex
       // launcher (node.exe) otherwise gets a new visible console window.
       windowsHide: true,

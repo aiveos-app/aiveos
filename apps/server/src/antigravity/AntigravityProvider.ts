@@ -79,6 +79,7 @@ interface ProviderOptions {
   stateDir?: string
   profile?: AgentConnection
   nativeConnection?: typeof nativeApiKeyConnection
+  proxyEnv?: () => NodeJS.ProcessEnv | undefined
   historyRevision?: (nativeId: string) => string | undefined
   connect?: typeof connectCli
 }
@@ -240,6 +241,7 @@ export class AntigravityProvider implements AgentProvider {
       useGateway,
       unattended,
       !recovery,
+      this.opts.proxyEnv?.(),
     )
     let gateway: AcpClient['gateway']
     try {

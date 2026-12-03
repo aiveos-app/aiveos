@@ -64,6 +64,7 @@ import { capImages, MAX_PER_MESSAGE, ImageStore } from '../images/store.js'
 
 export interface CodexProviderOptions {
   connection?: AgentConnection
+  proxyEnv?: () => NodeJS.ProcessEnv | undefined
   attachUrl?: string
   port?: number
   /** Explicit Codex entry point (CODEX_BIN), overriding runtime packs. */
@@ -207,6 +208,8 @@ export class CodexProvider extends EventEmitter {
   #noticed = new Set<string>()
   #userAgent?: string
   #started = false
+  #restartQueue = Promise.resolve()
+  #releaseOnReconnect = false
   #connection?: AgentConnection
 
   constructor(opts: CodexProviderOptions) {
@@ -230,6 +233,7 @@ export class CodexProvider extends EventEmitter {
       agentsDir: opts.agentsDir,
       onLog: opts.onLog,
       connection: opts.connection,
+      proxyEnv: opts.proxyEnv,
     })
     this.#client = new AppServerClient({ url: this.#supervisor.url })
     this.#wire()
@@ -409,6 +413,10 @@ export class CodexProvider extends EventEmitter {
     this.#client.on('reconnected', () => {
       // Subscriptions live in app-server memory and are gone after a restart.
       this.#attached.clear()
+      if (this.#releaseOnReconnect) {
+        this.#releaseOnReconnect = false
+        return
+      }
       this.emit('reconnected')
     })
 
@@ -436,9 +444,20 @@ export class CodexProvider extends EventEmitter {
    * its own and `reconnected` makes the caller re-subscribe; any turn that was
    * in flight is lost.
    */
-  async restartAppServer(): Promise<void> {
-    if (!this.#started) return
-    await this.#supervisor.restart()
+  restartAppServer(releaseSessions = false): Promise<void> {
+    const restart = this.#restartQueue.then(async () => {
+      if (!this.#started && !releaseSessions) return
+      if (releaseSessions) {
+        this.#releaseOnReconnect = this.#started
+        this.#attached.clear()
+        this.#status.clear()
+        this.#pendingApprovals.clear()
+      }
+      await this.#supervisor.restart()
+      if (!this.#started) await this.start()
+    })
+    this.#restartQueue = restart.catch(() => undefined)
+    return restart
   }
 
   /** Subscribe to normalized events. Returns an unsubscribe function. */

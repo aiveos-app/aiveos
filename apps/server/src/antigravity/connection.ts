@@ -78,6 +78,7 @@ export async function connectCli(
   gateway = false,
   unattended = false,
   workerMode = true,
+  proxyEnv?: NodeJS.ProcessEnv,
 ): Promise<ClientConnection> {
   const env = gateway
     ? { ...process.env, AGY_ACP_ENABLE_GATEWAY_AUTH: 'true' }
@@ -89,7 +90,7 @@ export async function connectCli(
   const args = ['acp']
   if (workerMode) args.push('--process-per-session')
   if (unattended) args.push('--dangerously-skip-permissions')
-  const child = spawn(bin, args, { cwd, env, windowsHide: true })
+  const child = spawn(bin, args, { cwd, env: { ...env, ...proxyEnv }, windowsHide: true })
   const exited = new Promise<void>((resolve) => child.once('close', () => resolve()))
   child.stderr.resume()
   try {

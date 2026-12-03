@@ -15,6 +15,8 @@ import { connectRunner, parseHubUrl } from './bridge.js'
 import { allowedPath, MAX_BODY, PROTOCOL, TIMEOUT, requestTimeout } from './wire.js'
 import { assertFree, port } from './runtime.js'
 import { AgentProfileStore } from '../agents/profiles.js'
+import { AgentNetworkProxyStore } from '../agents/networkProxy.js'
+import { registerAgentNetworkProxyRoutes } from '../routes/agentNetworkProxy.js'
 import { registerAgentProfileRoutes } from '../routes/agentProfiles.js'
 import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { CodexGlobalStore } from '../agents/codexGlobal.js'
@@ -49,6 +51,7 @@ const cookie = `${COOKIE_NAME}=${signSession(config).token}`
 let hub: Awaited<ReturnType<typeof createHub>>
 let hubUrl: string
 const backends: ReturnType<typeof Fastify>[] = []
+const agentRestarts: string[] = []
 const stops: (() => void)[] = []
 const clients: WebSocket[] = []
 const turns = [0, 0]
@@ -117,6 +120,17 @@ beforeAll(async () => {
       undefined,
       new NativeAgentConfigStore(profileDir, { home: profileDir, env: {} }),
     )
+    const networkProxy = new AgentNetworkProxyStore(profileDir)
+    registerAgentNetworkProxyRoutes(
+      app,
+      { ...config, authDisabled: true },
+      networkProxy,
+      () => ({ managed: true, available: true }),
+      async (id) => {
+        agentRestarts.push(`${index}:${id}`)
+      },
+    )
+    app.addHook('onClose', () => networkProxy.close())
     app.get('/api/sessions', () => ({
       data: [{ id: 'same-id', provider: 'codex', title: `runner-${index}`, cwd: `/workspace/${index}` }],
     }))
@@ -196,6 +210,31 @@ afterAll(async () => {
 })
 
 describe('distributed Hub and two reverse runners', () => {
+  it('stores proxy settings on the selected runner and only restarts on the separate request', async () => {
+    const url = '/r/r1/api/agents/antigravity/network-proxy'
+    const headers = { cookie }
+    const saved = await hub.inject({
+      method: 'PUT',
+      url,
+      headers,
+      payload: { url: 'socks5h://user:secret@127.0.0.1:1080', noProxy: 'internal.test' },
+    })
+    expect(saved.statusCode).toBe(200)
+    expect(saved.json()).toMatchObject({ url: 'socks5h://127.0.0.1:1080', hasCredentials: true, restartRequired: true })
+    expect(saved.body).not.toContain('secret')
+    expect(agentRestarts).toEqual([])
+    const other = await hub.inject({ url: '/r/r0/api/agents/antigravity/network-proxy', headers })
+    expect(other.json()).toMatchObject({ url: '', restartRequired: false })
+    const restartUrl = '/r/r1/api/agents/antigravity/restart'
+    expect((await hub.inject({ method: 'POST', url: restartUrl })).statusCode).toBe(401)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await hub.inject({ method: 'POST', url: restartUrl, headers })
+      expect(response.statusCode).toBe(200)
+      expect(response.json()).toMatchObject({ restartRequired: false, noProxy: 'internal.test' })
+    }
+    expect(agentRestarts).toEqual(['1:antigravity', '1:antigravity'])
+  })
+
   it('manages named Antigravity suppliers through the same runner profile routes', async () => {
     const url = '/r/r1/api/agent-profiles/antigravity'
     const headers = { cookie }

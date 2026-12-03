@@ -37,6 +37,22 @@ export interface ProviderStatus {
  */
 export type AgentRuntimeId = 'codex' | 'claude' | 'opencode'
 export type AgentProfileId = AgentRuntimeId | 'antigravity'
+export type AgentNetworkProxyId = 'codex' | 'antigravity'
+
+export interface AgentNetworkProxyStatus {
+  url: string
+  hasCredentials: boolean
+  noProxy: string
+  restartRequired: boolean
+  managed: boolean
+  available: boolean
+}
+
+export interface AgentNetworkProxyRequest {
+  /** Omit to keep the saved address and credentials. An empty string clears the address. */
+  url?: string
+  noProxy: string
+}
 
 export interface AgentRuntimeStatus {
   id: AgentRuntimeId

@@ -19,6 +19,9 @@ import { registerFileRoutes } from './routes/files.js'
 import { registerImageRoutes } from './routes/images.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerAgentRoutes } from './routes/agents.js'
+import { registerAgentNetworkProxyRoutes } from './routes/agentNetworkProxy.js'
+import { AgentNetworkProxyStore } from './agents/networkProxy.js'
+import type { AgentNetworkProxyId } from '@aiveos/protocol'
 import { AgentProfileStore, AgentProfileError } from './agents/profiles.js'
 import { opencodeProfileEnv } from './agents/profileRuntime.js'
 import { NativeAgentConfigStore } from './agents/nativeConfig.js'
@@ -30,6 +33,7 @@ import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
 
 const config = loadConfig()
+const agentNetworkProxies = new AgentNetworkProxyStore(config.stateDir)
 // Runner-local provider profiles are loaded before any agent child process is
 // created, so each agent uses its configured credentials on the first probe.
 const agentProfiles = new AgentProfileStore(config.stateDir, {
@@ -95,6 +99,7 @@ registry.log = (message, detail) => app.log.warn({ detail }, message)
 
 const codex = new CodexProvider({
   connection: () => agentProfiles.current('codex'),
+  proxyEnv: () => agentNetworkProxies.env('codex'),
   port: config.codex.port,
   attachUrl: config.codex.attachUrl,
   bin: config.codex.bin,
@@ -151,11 +156,18 @@ const antigravity = agyBin
       bin: agyBin,
       profile: () => agentProfiles.current('antigravity'),
       nativeConnection: nativeApiKeyConnection,
+      proxyEnv: () => agentNetworkProxies.env('antigravity'),
       workspaceRoots: config.workspaceRoots,
       stateDir: config.stateDir,
     })
   : undefined
 if (antigravity) registry.register(antigravity)
+
+const networkProxyAvailability = (id: AgentNetworkProxyId) =>
+  id === 'codex'
+    ? { managed: !config.codex.attachUrl, available: true }
+    : { managed: true, available: Boolean(antigravity) }
+await agentNetworkProxies.start(networkProxyAvailability)
 
 codex.on('reconnected', async () => {
   app.log.warn('app-server reconnected; re-subscribing known threads')
@@ -167,6 +179,7 @@ opencode.on('error', (err: Error) => app.log.error({ err }, 'opencode provider e
 
 app.addHook('onClose', async () => {
   await Promise.allSettled(registry.list().map((provider) => provider.stop()))
+  await agentNetworkProxies.close()
 })
 
 // ------------------------------------------------------------------ routes
@@ -176,6 +189,18 @@ registerAuthRoutes(app, config)
 registerAgentRoutes(app, config, {
   codex: () => codex.restartAppServer(),
   opencode: () => opencode.restartServer(),
+})
+registerAgentNetworkProxyRoutes(app, config, agentNetworkProxies, networkProxyAvailability, async (id) => {
+  try {
+    if (id === 'codex') {
+      await codex.restartAppServer(true)
+    } else if (antigravity) {
+      await antigravity.stop()
+      await antigravity.start()
+    }
+  } finally {
+    probeCache.clear(id)
+  }
 })
 registerAgentProfileRoutes(
   app,

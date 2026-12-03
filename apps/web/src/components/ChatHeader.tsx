@@ -1,19 +1,23 @@
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
+import { Ellipsis, Folder, GitFork, Info } from 'lucide-react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'
 import DisplaySettings from './DisplaySettings'
-import SessionInfo from './SessionInfo'
+import SessionInfo, { SessionInfoDetails } from './SessionInfo'
+import Sheet from './Sheet'
 import UsageChip from './UsageChip'
 import { Button } from './ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import PlanCard from './PlanCard'
 
-const STATUS_LABEL: Record<string, string> = {
-  idle: '空闲',
-  working: '执行中',
-  waitingApproval: '等待授权',
-  waitingInput: '等待输入',
-  error: '出错',
+const STATUS_PRESENTATION: Record<SessionStatus, { label: string; tone: string }> = {
+  idle: { label: '空闲', tone: 'text-muted-foreground' },
+  working: { label: '执行中', tone: 'text-success' },
+  waitingApproval: { label: '等待授权', tone: 'text-warning' },
+  waitingInput: { label: '等待输入', tone: 'text-warning' },
+  error: { label: '出错', tone: 'text-destructive' },
 }
 
 export default function ChatHeader({
@@ -51,23 +55,32 @@ export default function ChatHeader({
 }) {
   // The live plan block behaves like a `plan` item for this preference.
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
+  const [showSessionInfo, setShowSessionInfo] = useState(false)
   const title = session?.title || '会话'
   const compact = embedded && !touchLayout
   const merged = embedded && toolbarHost !== undefined
   const failedTurn = status === 'idle' && turnStatus === 'failed'
-  const statusText = readOnly ? '只读' : failedTurn ? '本轮失败' : (STATUS_LABEL[status] ?? status)
+  const { label: statusText, tone: statusTone } = readOnly
+    ? { label: '只读', tone: 'text-warning' }
+    : failedTurn
+      ? { label: '本轮失败', tone: 'text-destructive' }
+      : STATUS_PRESENTATION[status]
+  const sessionInfo = { provider: session?.provider, onDownload, downloading }
   const statusLine = (
     <div
       className={`flex min-w-0 items-center text-[11px] text-muted-foreground ${embedded ? 'flex-1 gap-1.5' : 'gap-2 px-4'}`}
     >
-      <span
-        className={`shrink-0 ${readOnly || status === 'waitingApproval' || status === 'waitingInput' ? 'text-warning font-medium' : status === 'working' ? 'text-success font-medium' : status === 'error' || (status === 'idle' && turnStatus === 'failed') ? 'text-destructive font-medium' : ''}`}
-      >
+      <span className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap ${statusTone}`}>
+        <span
+          aria-hidden="true"
+          className={`size-1.5 shrink-0 rounded-full bg-current ${!readOnly && status === 'working' ? 'motion-safe:animate-pulse' : ''}`}
+        />
         {statusText}
       </span>
       {session?.cwd && (
-        <span className="min-w-0 flex-1 truncate font-mono" title={session.cwd}>
-          {shortPath(session.cwd, 2)}
+        <span className="flex min-w-0 flex-1 items-center gap-1 font-mono" title={session.cwd}>
+          <Folder aria-hidden="true" className="size-3 shrink-0" strokeWidth={1.7} />
+          <span className="truncate">{shortPath(session.cwd, 2, '')}</span>
         </span>
       )}
       {!embedded && <UsageChip usage={usage} contextWindow={session?.contextWindow} provider={session?.provider} />}
@@ -85,30 +98,44 @@ export default function ChatHeader({
         <UsageChip compact usage={usage} contextWindow={session?.contextWindow} provider={session?.provider} />
       )}
       <DisplaySettings compact={compact} />
-      <SessionInfo compact={compact} provider={session?.provider} onDownload={onDownload} downloading={downloading} />
-      {hasDiff && (
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={onShowDiff}
-          className={`shrink-0 text-muted-foreground ${compact ? 'size-6 rounded-md [&_svg]:size-3.5' : 'tap rounded-lg'}`}
-          aria-label="查看改动"
-        >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            className="size-5"
-          >
-            <path
-              d="M6 3v12M6 21a3 3 0 100-6 3 3 0 000 6zM18 9a3 3 0 100-6 3 3 0 000 6zM18 9v3a6 6 0 01-6 6H9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </Button>
+      {compact ? (
+        <>
+          <SessionInfo {...sessionInfo} />
+          {hasDiff && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onShowDiff}
+              className="size-6 shrink-0 rounded-md text-muted-foreground [&_svg]:size-3.5"
+              aria-label="查看改动"
+            >
+              <GitFork aria-hidden="true" strokeWidth={1.8} />
+            </Button>
+          )}
+        </>
+      ) : (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="tap shrink-0 rounded-xl text-muted-foreground"
+              aria-label="更多会话操作"
+            >
+              <Ellipsis aria-hidden="true" className="size-5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" collisionPadding={8}>
+            <DropdownMenuItem onSelect={() => setShowSessionInfo(true)} className="min-h-11">
+              <Info aria-hidden="true" /> 会话运行信息
+            </DropdownMenuItem>
+            {hasDiff && (
+              <DropdownMenuItem onSelect={onShowDiff} className="min-h-11">
+                <GitFork aria-hidden="true" /> 查看改动
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </div>
   )
@@ -116,6 +143,13 @@ export default function ChatHeader({
   return (
     <>
       {merged && toolbarHost && createPortal(actions, toolbarHost)}
+      {showSessionInfo && (
+        <Sheet title="会话运行信息" closeLabel="关闭" onClose={() => setShowSessionInfo(false)}>
+          <div className="px-4 pb-4">
+            <SessionInfoDetails {...sessionInfo} />
+          </div>
+        </Sheet>
+      )}
       {(!merged || (plan.length > 0 && !hidePlan)) && (
         <header
           className={`shrink-0 border-b border-border ${embedded ? 'bg-card/40' : 'safe-top bg-card/90 backdrop-blur-md'}`}

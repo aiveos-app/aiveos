@@ -44,6 +44,7 @@ const ERROR_LABELS: Record<string, string> = {
   update_start_failed: '启动升级失败',
   origin_not_allowed: '请求来源不被允许',
   runner_offline: 'Runner 已离线',
+  runner_busy: 'Runner 正在处理任务，未开始更新',
   unknown_runner: 'Runner 已移除',
   update_not_started: '升级没有启动成功',
   update_lost: '升级进程中断',

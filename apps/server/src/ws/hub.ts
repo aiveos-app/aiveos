@@ -33,8 +33,10 @@ function isGlobal(event: AgentEvent): boolean {
   return event.kind === 'session.status' || event.kind === 'approval.requested' || event.kind === 'approval.resolved'
 }
 
-export function registerHub(app: FastifyInstance, config: Config): void {
+export function registerHub(app: FastifyInstance, config: Config): () => boolean {
   const clients = new Set<Client>()
+  const activeSessions = new Set<string>()
+  let startingTurns = 0
 
   /**
    * Approvals awaiting an answer, and who to ask for each.
@@ -105,6 +107,14 @@ export function registerHub(app: FastifyInstance, config: Config): void {
         // learns about sessions nobody has listed — a turn started from
         // another device, say.
         registry.bind(provider.id, threadIdOf(event))
+        if (event.kind === 'session.status') {
+          const key = `${provider.id}:${event.threadId}`
+          if (event.status === 'working' || event.status === 'waitingApproval' || event.status === 'waitingInput') {
+            activeSessions.add(key)
+          } else {
+            activeSessions.delete(key)
+          }
+        }
         if (event.kind === 'approval.requested') {
           approvals.owner.set(event.approval.requestId, provider.id)
         }
@@ -182,16 +192,23 @@ export function registerHub(app: FastifyInstance, config: Config): void {
         send(client, { type: 'nack', requestId: '', ok: false, error: 'malformed JSON' })
         return
       }
-      handleClientMessage(app, client, msg, send, approvals, discardApproval).catch((err) => {
-        send(client, {
-          type: 'nack',
-          requestId: msg.clientRequestId ?? '',
-          ok: false,
-          error: (err as Error).message,
+      const starting = msg?.type === 'startTurn'
+      if (starting) startingTurns++
+      handleClientMessage(app, client, msg, send, approvals, discardApproval)
+        .catch((err) => {
+          send(client, {
+            type: 'nack',
+            requestId: msg?.clientRequestId ?? '',
+            ok: false,
+            error: (err as Error).message,
+          })
         })
-      })
+        .finally(() => {
+          if (starting) startingTurns--
+        })
     })
   })
+  return () => startingTurns > 0 || activeSessions.size > 0 || approvals.pending.size > 0
 }
 
 function threadIdOf(event: AgentEvent): string {

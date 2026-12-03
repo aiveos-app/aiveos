@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { UpdateSelection } from '@aiveos/protocol'
+import { getRunnerSnapshot } from '../lib/runnerSnapshot'
+import { useRunnerId } from '../lib/runnerScope'
 import {
   channelLabel,
   errorLabel,
@@ -11,11 +13,12 @@ import {
   useSystemStore,
 } from '../lib/system'
 
+const RunnerUpdateSheet = lazy(() => import('./RunnerUpdateSheet'))
+
 /**
  * A one-line strip in the app shell. Deliberately plain: it is imported by
  * `App.tsx` (eager), so it must not pull in Settings, Radix or the Sheet chunk.
- * The confirmation is inline for the same reason and because one extra screen
- * between a non-technical user and "upgrade" is one too many.
+ * Single updates confirm inline. The batch sheet loads when opened.
  */
 export default function UpdateBanner({
   hubOnly = false,
@@ -24,8 +27,11 @@ export default function UpdateBanner({
   hubOnly?: boolean
   onViewDetails?: () => void
 } = {}) {
-  const { current, hub, load, start, currentError, hubError } = useSystemStore()
+  const runnerId = useRunnerId()
+  const canUpdateBatch = !hubOnly && Boolean(runnerId) && (getRunnerSnapshot()?.data.length ?? 0) > 1
+  const { current, hub, load, start, currentError, hubError } = useSystemStore({ reloadRunner: !canUpdateBatch })
   const [confirming, setConfirming] = useState<UpdateSelection | null>(null)
+  const [batch, setBatch] = useState<UpdateSelection>()
   const [starting, setStarting] = useState(false)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const navigate = useNavigate()
@@ -77,9 +83,20 @@ export default function UpdateBanner({
     setDismissed(sessionStorage.getItem(dismissKey))
   }, [dismissKey])
 
-  if (!status?.supported) return null
-  if (!running && !failed && !status.updateAvailable) return null
-  if (!running && dismissed === identity) return null
+  const batchDialog = batch && (
+    <Suspense>
+      <RunnerUpdateSheet
+        preferred={{ id: runnerId, channel: batch.channel }}
+        onClose={() => {
+          setBatch(undefined)
+          void load()
+        }}
+      />
+    </Suspense>
+  )
+
+  const visible =
+    status?.supported && (running || failed || status.updateAvailable) && (running || dismissed !== identity)
 
   const error = (shared ? hubError : currentError) ?? (failed ? errorLabel(job?.error) : null)
 
@@ -108,74 +125,80 @@ export default function UpdateBanner({
   }
 
   return (
-    <div role="status" className="shrink-0 border-b border-primary/20 bg-primary/10 px-3 py-1.5 text-[12px]">
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-          {running
-            ? `正在升级：${phaseLabel(job?.phase)}`
-            : failed
-              ? job?.status === 'rolled_back'
-                ? '上次升级已回滚'
-                : '上次升级失败'
-              : `有新版本 ${version}`}
-        </span>
-        {running ? (
-          <button type="button" onClick={viewDetails} className="tap shrink-0 rounded-lg px-2 py-1 text-primary">
-            查看
-          </button>
-        ) : confirming ? null : (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                const selection = releaseSelection(latest)
-                if (status.updateAvailable && selection) setConfirming(selection)
-                else viewDetails()
-              }}
-              className="tap shrink-0 rounded-lg bg-primary px-3 py-1 font-medium text-primary-foreground"
-            >
-              {status.updateAvailable ? (failed ? '重试' : '升级') : '查看'}
-            </button>
-            <button
-              type="button"
-              onClick={dismiss}
-              aria-label="稍后升级"
-              className="tap shrink-0 px-1 text-muted-foreground"
-            >
-              ×
-            </button>
-          </>
-        )}
-      </div>
-
-      {confirming && !running && (
-        <div className="mt-1.5 space-y-1.5">
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            将安装{channelLabel(confirming.channel)} {confirming.commit.slice(0, 12)}
-            。升级会重启服务，正在执行的任务会中断；失败会自动回到原版本。
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={starting}
-              onClick={() => void confirm()}
-              className="tap flex-1 rounded-lg bg-primary py-1.5 font-medium text-primary-foreground disabled:opacity-50"
-            >
-              {starting ? '正在启动…' : '确认升级'}
-            </button>
-            <button
-              type="button"
-              disabled={starting}
-              onClick={() => setConfirming(null)}
-              className="tap flex-1 rounded-lg border border-border py-1.5 text-muted-foreground disabled:opacity-50"
-            >
-              取消
-            </button>
+    <>
+      {visible && (
+        <div role="status" className="shrink-0 border-b border-primary/20 bg-primary/10 px-3 py-1.5 text-[12px]">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+              {running
+                ? `正在升级：${phaseLabel(job?.phase)}`
+                : failed
+                  ? job?.status === 'rolled_back'
+                    ? '上次升级已回滚'
+                    : '上次升级失败'
+                  : `有新版本 ${version}`}
+            </span>
+            {running ? (
+              <button type="button" onClick={viewDetails} className="tap shrink-0 rounded-lg px-2 py-1 text-primary">
+                查看
+              </button>
+            ) : confirming ? null : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const selection = releaseSelection(latest)
+                    if (!status.updateAvailable || !selection) viewDetails()
+                    else if (!shared && canUpdateBatch) setBatch(selection)
+                    else setConfirming(selection)
+                  }}
+                  className="tap shrink-0 rounded-lg bg-primary px-3 py-1 font-medium text-primary-foreground"
+                >
+                  {status.updateAvailable ? (failed ? '重试' : '升级') : '查看'}
+                </button>
+                <button
+                  type="button"
+                  onClick={dismiss}
+                  aria-label="稍后升级"
+                  className="tap shrink-0 px-1 text-muted-foreground"
+                >
+                  ×
+                </button>
+              </>
+            )}
           </div>
+
+          {confirming && !running && (
+            <div className="mt-1.5 space-y-1.5">
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                将安装{channelLabel(confirming.channel)} {confirming.commit.slice(0, 12)}
+                。升级会重启服务，正在执行的任务会中断；失败会自动回到原版本。
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={starting}
+                  onClick={() => void confirm()}
+                  className="tap flex-1 rounded-lg bg-primary py-1.5 font-medium text-primary-foreground disabled:opacity-50"
+                >
+                  {starting ? '正在启动…' : '确认升级'}
+                </button>
+                <button
+                  type="button"
+                  disabled={starting}
+                  onClick={() => setConfirming(null)}
+                  className="tap flex-1 rounded-lg border border-border py-1.5 text-muted-foreground disabled:opacity-50"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && <p className="mt-1 truncate text-[11px] text-destructive">{error}</p>}
         </div>
       )}
-
-      {error && <p className="mt-1 truncate text-[11px] text-destructive">{error}</p>}
-    </div>
+      {batchDialog}
+    </>
   )
 }

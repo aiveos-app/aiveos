@@ -187,12 +187,12 @@ registerAgentProfileRoutes(
   }),
   new NativeAgentConfigStore(config.stateDir),
 )
-registerSystemRoutes(app, config)
+const hasActiveTasks = registerHub(app, config)
+registerSystemRoutes(app, config, hasActiveTasks)
 registerCodexGlobalRoutes(app, config, new CodexGlobalStore({ skills: () => codex.listGlobalSkills() }))
 registerSessionRoutes(app, config, agentProfiles)
 registerFileRoutes(app, config)
 registerImageRoutes(app, config)
-registerHub(app, config)
 registerTerminal(app, config)
 
 // ------------------------------------------------------------------ static

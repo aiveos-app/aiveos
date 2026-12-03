@@ -1,6 +1,7 @@
 import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
 import RunnerConnectionStatus from '../components/RunnerConnectionStatus'
+import RunnerUpdateSheet from '../components/RunnerUpdateSheet'
 import AgentProfilesSection from '../components/AgentProfilesSection'
 import CodexGlobalSection from '../components/CodexGlobalSection'
 import DesktopSettingsLayout, {
@@ -451,7 +452,12 @@ function RunnerSettings({
           <AgentsSection />
           {embedded && <WorkbenchSection />}
 
-          <SystemUpdateSection active={showingUpdates} runnerName={selectedRunner?.name} unified={unified} />
+          <SystemUpdateSection
+            active={showingUpdates}
+            runnerName={selectedRunner?.name}
+            runnerCount={(target?.runners ?? runners).length}
+            unified={unified}
+          />
 
           <Section section="workspace">
             <div className={`flex min-w-0 items-center ${embedded ? 'px-3' : 'pl-4 pr-1'}`}>
@@ -822,17 +828,21 @@ const UPDATE_REASONS: Record<string, string> = {
 function SystemUpdateSection({
   active,
   runnerName,
+  runnerCount,
   unified = false,
 }: {
   active: boolean
   runnerName?: string
+  runnerCount: number
   unified?: boolean
 }) {
   const runnerId = useRunnerId()
+  const canUpdateBatch = runnerCount > 1 && Boolean(runnerId)
   const { current, hub, currentLoading, hubLoading, currentError, hubError, load, start } = useSystemStore({
-    reloadRunner: !unified,
+    reloadRunner: !unified && !canUpdateBatch,
   })
   const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
+  const [batch, setBatch] = useState<{ channel?: UpdateChannel }>()
   const [starting, setStarting] = useState(false)
   const inRunner = Boolean(runnerId)
   const showHubUpdate = inRunner && workbenchRuntime().hubUpdates !== false
@@ -871,6 +881,13 @@ function SystemUpdateSection({
   return (
     <>
       <Section section="updates">
+        {canUpdateBatch && (
+          <div className="flex justify-end px-3 py-2">
+            <Button type="button" className="tap" onClick={() => setBatch({ channel: current?.channel })}>
+              更新执行机
+            </Button>
+          </div>
+        )}
         <UpdateRow
           status={current}
           label={currentLabel}
@@ -879,7 +896,10 @@ function SystemUpdateSection({
           onRetry={() => void load()}
           onCheck={() => void load({ force: true })}
           onChannel={(channel) => void load({ force: true, channel })}
-          onUpgrade={(selection) => setConfirming({ which: 'current', selection })}
+          onUpgrade={(selection) => {
+            if (canUpdateBatch) setBatch({ channel: selection.channel })
+            else setConfirming({ which: 'current', selection })
+          }}
         />
         {showHubUpdate && (
           <UpdateRow
@@ -895,6 +915,15 @@ function SystemUpdateSection({
         )}
       </Section>
 
+      {batch && (
+        <RunnerUpdateSheet
+          preferred={batch.channel ? { id: runnerId, channel: batch.channel } : undefined}
+          onClose={() => {
+            setBatch(undefined)
+            void load()
+          }}
+        />
+      )}
       {confirming && (
         <Sheet
           title={`升级 ${confirming.which === 'hub' ? 'Hub' : currentLabel}`}

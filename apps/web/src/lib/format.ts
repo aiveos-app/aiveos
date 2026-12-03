@@ -84,8 +84,8 @@ export function formatTokens(tokens: number | undefined): string {
 }
 
 /** Keep the tail of a path — on a phone the filename matters, the root does not. */
-export function shortPath(path: string, segments = 2): string {
+export function shortPath(path: string, segments = 2, truncatedPrefix = '…/'): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   if (parts.length <= segments) return path
-  return `…/${parts.slice(-segments).join('/')}`
+  return truncatedPrefix + parts.slice(-segments).join('/')
 }

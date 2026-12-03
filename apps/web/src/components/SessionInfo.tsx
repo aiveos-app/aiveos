@@ -7,24 +7,48 @@ import { currentProvider } from '../lib/currentProvider'
 import { useRunnerId } from '../lib/runnerScope'
 import { getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
 
-export default function SessionInfo({
-  provider,
-  onDownload,
-  downloading,
-  compact = false,
-}: {
+interface SessionInfoProps {
   provider?: ProviderId
   onDownload: () => void
   downloading: boolean
-  compact?: boolean
-}) {
+}
+
+export default function SessionInfo(props: SessionInfoProps) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label="会话运行信息"
+          className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground/60 hover:bg-secondary active:bg-secondary data-[state=open]:text-primary"
+        >
+          <Info aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          aria-label="会话运行信息"
+          side="bottom"
+          align="end"
+          sideOffset={6}
+          collisionPadding={12}
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          className="z-50 w-60 max-w-[calc(100vw-24px)] rounded-xl border border-border bg-popover px-3.5 py-3 shadow-xl outline-none"
+        >
+          <SessionInfoDetails {...props} />
+          <Popover.Arrow className="fill-popover" width={10} height={5} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+export function SessionInfoDetails({ provider, onDownload, downloading }: SessionInfoProps) {
   const api = useRunnerApi()
   const runnerId = useRunnerId()
-  const [open, setOpen] = useState(false)
   const [supplier, setSupplier] = useState<ReturnType<typeof currentProvider>>(null)
   const [loadingProvider, setLoadingProvider] = useState(false)
   useEffect(() => {
-    if (!open) return
     if (provider === 'antigravity') {
       setSupplier({ name: 'Antigravity CLI' })
       setLoadingProvider(false)
@@ -45,7 +69,7 @@ export default function SessionInfo({
     return () => {
       active = false
     }
-  }, [api, open, provider])
+  }, [api, provider])
   const [runnerName, setRunnerName] = useState(
     () => getRunnerSnapshot()?.data.find((item) => item.id === runnerId)?.name ?? (runnerId || '本机'),
   )
@@ -73,68 +97,46 @@ export default function SessionInfo({
             ? 'Antigravity'
             : (provider ?? '未知')
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
+    <div className="text-xs leading-relaxed wrap-anywhere">
+      <dl className="space-y-2">
+        <div className="flex items-start gap-3">
+          <dt className="w-12 shrink-0 text-muted-foreground">Runner</dt>
+          <dd className="min-w-0 flex-1 text-foreground">
+            {runnerName}
+            {runnerId && <span className="block font-mono text-[11px] text-muted-foreground">{runnerId}</span>}
+          </dd>
+        </div>
+        <div className="flex items-start gap-3">
+          <dt className="w-12 shrink-0 text-muted-foreground">Agent</dt>
+          <dd className="min-w-0 flex-1 text-foreground">{agent}</dd>
+        </div>
+        <div className="flex items-start gap-3">
+          <dt className="w-12 shrink-0 text-muted-foreground">Provider</dt>
+          <dd className="min-w-0 flex-1 text-foreground" aria-live="polite">
+            {loadingProvider ? '读取中…' : (supplier?.name ?? '暂无法获取')}
+            {!loadingProvider && supplier?.id && (
+              <span className="block font-mono text-[11px] text-muted-foreground">{supplier.id}</span>
+            )}
+          </dd>
+        </div>
+      </dl>
+      <div className="mt-3 border-t border-border pt-2">
         <button
           type="button"
-          aria-label="会话运行信息"
-          className={`shrink-0 text-muted-foreground/60 active:bg-secondary data-[state=open]:text-primary ${compact ? 'grid size-6 place-items-center rounded-md hover:bg-secondary [&_svg]:size-3.5' : 'tap rounded-xl'}`}
+          onClick={onDownload}
+          disabled={downloading}
+          title="下载会话 Markdown"
+          aria-label="下载会话 Markdown"
+          className="tap flex w-full items-center gap-1.5 rounded-lg text-left text-[11px] text-muted-foreground active:bg-secondary disabled:opacity-50"
         >
-          <Info aria-hidden="true" className="size-[18px]" strokeWidth={1.7} />
+          {downloading ? (
+            <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+          ) : (
+            <Download aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
+          )}
+          <span>{downloading ? '正在导出…' : '下载会话 Markdown'}</span>
         </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          aria-label="会话运行信息"
-          side="bottom"
-          align="end"
-          sideOffset={6}
-          collisionPadding={12}
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          className="z-50 w-60 max-w-[calc(100vw-24px)] rounded-xl border border-border bg-popover px-3.5 py-3 text-xs leading-relaxed shadow-xl outline-none [overflow-wrap:anywhere]"
-        >
-          <dl className="space-y-2">
-            <div className="flex items-start gap-3">
-              <dt className="w-12 shrink-0 text-muted-foreground">Runner</dt>
-              <dd className="min-w-0 flex-1 text-foreground">
-                {runnerName}
-                {runnerId && <span className="block font-mono text-[11px] text-muted-foreground">{runnerId}</span>}
-              </dd>
-            </div>
-            <div className="flex items-start gap-3">
-              <dt className="w-12 shrink-0 text-muted-foreground">Agent</dt>
-              <dd className="min-w-0 flex-1 text-foreground">{agent}</dd>
-            </div>
-            <div className="flex items-start gap-3">
-              <dt className="w-12 shrink-0 text-muted-foreground">Provider</dt>
-              <dd className="min-w-0 flex-1 text-foreground" aria-live="polite">
-                {loadingProvider ? '读取中…' : (supplier?.name ?? '暂无法获取')}
-                {!loadingProvider && supplier?.id && (
-                  <span className="block font-mono text-[11px] text-muted-foreground">{supplier.id}</span>
-                )}
-              </dd>
-            </div>
-          </dl>
-          <div className="mt-3 border-t border-border pt-2">
-            <button
-              type="button"
-              onClick={onDownload}
-              disabled={downloading}
-              title="下载会话 Markdown"
-              aria-label="下载会话 Markdown"
-              className="tap flex w-full items-center gap-1.5 rounded-lg text-left text-[11px] text-muted-foreground active:bg-secondary disabled:opacity-50"
-            >
-              {downloading ? (
-                <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-              ) : (
-                <Download aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
-              )}
-              <span>{downloading ? '正在导出…' : '下载会话 Markdown'}</span>
-            </button>
-          </div>
-          <Popover.Arrow className="fill-popover" width={10} height={5} />
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+      </div>
+    </div>
   )
 }

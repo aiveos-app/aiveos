@@ -43,6 +43,7 @@ export function Collapsible({
   desktop = false,
   monospace = false,
   autoCollapse = false,
+  wrapTitle = false,
   children,
 }: {
   title: string
@@ -53,6 +54,7 @@ export function Collapsible({
   desktop?: boolean
   monospace?: boolean
   autoCollapse?: boolean
+  wrapTitle?: boolean
   children?: React.ReactNode
 }) {
   const [open, setOpen] = useState(defaultOpen)
@@ -78,7 +80,7 @@ export function Collapsible({
           {status && <StatusDot status={status} />}
           <span
             title={title}
-            className={`min-w-0 truncate text-xs font-medium ${subtitle ? 'shrink-0 max-w-[45%]' : 'flex-1'} ${failed ? 'text-destructive' : 'text-foreground/85'}`}
+            className={`min-w-0 text-xs font-medium ${wrapTitle ? 'wrap-anywhere leading-4 tabular-nums' : 'truncate'} ${subtitle ? 'shrink-0 max-w-[45%]' : 'flex-1'} ${failed ? 'text-destructive' : 'text-foreground/85'}`}
           >
             {title}
           </span>

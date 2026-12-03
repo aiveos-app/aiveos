@@ -76,7 +76,7 @@ export function groupProcessSteps(
   return groups
 }
 
-export function readGroupSummary(items: AgentItem[]) {
+export function readGroupSummary(items: AgentItem[], compact = false) {
   const paths = new Set<string>()
   let unknown = 0
   for (const item of items) {
@@ -92,10 +92,11 @@ export function readGroupSummary(items: AgentItem[]) {
     if (!files.length || files.some((file) => !file)) unknown++
     for (const file of files) if (file) paths.add(filePathKey(file.path))
   }
+  if (compact) return unknown ? `${items.length}\u00a0次读取` : `${paths.size}\u00a0个文件读取`
   return unknown ? `已完成 ${items.length} 次读取` : `已读取 ${paths.size} 个文件`
 }
 
-export function processGroupSummary(items: AgentItem[]) {
+export function processGroupSummary(items: AgentItem[], compact = false) {
   const reads: AgentItem[] = []
   let thoughts = 0
   let commands = 0
@@ -123,13 +124,13 @@ export function processGroupSummary(items: AgentItem[]) {
     else tools++
   }
   return [
-    thoughts && `思考 ${thoughts} 次`,
-    reads.length && readGroupSummary(reads),
-    commands && `已运行 ${commands} 条命令`,
-    searches && `已检索 ${searches} 次`,
-    skills && `调用 ${skills} 次技能`,
-    changes && `${changes} 次文件修改`,
-    tools && `调用 ${tools} 次工具`,
+    thoughts && (compact ? `${thoughts}\u00a0思考` : `思考 ${thoughts} 次`),
+    reads.length && readGroupSummary(reads, compact),
+    commands && (compact ? `${commands}\u00a0命令` : `已运行 ${commands} 条命令`),
+    searches && (compact ? `${searches}\u00a0检索` : `已检索 ${searches} 次`),
+    skills && (compact ? `${skills}\u00a0技能` : `调用 ${skills} 次技能`),
+    changes && (compact ? `${changes}\u00a0次改动` : `${changes} 次文件修改`),
+    tools && (compact ? `${tools}\u00a0工具` : `调用 ${tools} 次工具`),
   ]
     .filter(Boolean)
     .join(' · ')

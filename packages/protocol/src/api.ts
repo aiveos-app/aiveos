@@ -222,12 +222,16 @@ export interface UpdateStatus {
   feedError: string | null
   job: UpdateJob | null
   logTail: string | null
+  /** Active AiveOS turns or approvals on the execution service. Absent on older servers. */
+  activeTasks?: boolean
 }
 
 export interface UpdateSelection {
   channel: UpdateChannel
   commit: string
   tag: string
+  /** Start only if the execution service still reports no active tasks. */
+  requireIdle?: boolean
 }
 
 export interface ModelInfo {

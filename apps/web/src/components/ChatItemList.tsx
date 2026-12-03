@@ -108,10 +108,11 @@ const ChatItemList = memo(function ChatItemList({
               return (
                 <Collapsible
                   key={steps[0].id}
-                  title={processGroupSummary(steps)}
+                  title={processGroupSummary(steps, !desktop)}
                   status="done"
-                  meta={failedCommands ? `${failedCommands} 条命令失败` : undefined}
+                  meta={failedCommands ? `${failedCommands}失败` : undefined}
                   desktop={desktop}
+                  wrapTitle={!desktop}
                   autoCollapse
                 >
                   <div className="space-y-1 p-2">{cards}</div>

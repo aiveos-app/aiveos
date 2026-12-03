@@ -478,6 +478,244 @@ async function checkTurnFork(browser, origin, width) {
   }
 }
 
+async function checkMobileChatPresentation(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 320, height: 720 }, serviceWorkers: 'block' })
+  const session = {
+    ...summary(runners[1]),
+    title: '检查已经上线的工作台功能和移动端长标题布局',
+    cwd: 'D:\\code\\dyb\\vibemobile',
+    contextWindow: 475_000,
+  }
+  const items = [
+    item('mobile-prompt', 'user', '检查移动端布局'),
+    ...Array.from({ length: 10 }, (_, index) => ({
+      kind: 'reasoning',
+      id: `thought-${index}`,
+      summary: ['Reviewing the transcript'],
+      content: [],
+    })),
+    ...Array.from({ length: 15 }, (_, index) => ({
+      kind: 'command',
+      id: `command-${index}`,
+      status: 'done',
+      command: `npm run check-${index}`,
+      output: 'fixture output',
+      exitCode: index < 2 ? 1 : 0,
+    })),
+    ...Array.from({ length: 2 }, (_, index) => ({
+      kind: 'fileChange',
+      id: `edit-${index}`,
+      status: 'done',
+      changes: [],
+    })),
+    { kind: 'webSearch', id: 'search', status: 'done', query: 'layout' },
+    { kind: 'tool', id: 'skill', status: 'done', name: 'Skill', title: 'layout' },
+    { kind: 'tool', id: 'tool', status: 'done', name: 'Other', title: 'layout' },
+    { kind: 'tool', id: 'read', status: 'done', name: 'Read', title: 'file', input: { file_path: '/src/app.ts' } },
+    item('mobile-answer', 'assistant', '布局检查完成'),
+  ]
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const { pathname } = new URL(route.request().url())
+      const base = `/r/build/api/sessions/${threadId}`
+      if (pathname === `${base}/open`) return route.fulfill({ json: session })
+      if (pathname === base)
+        return route.fulfill({ json: { session, turns: [{ id: 'mobile', status: 'completed', items }] } })
+      if (pathname === '/r/build/api/agent-profiles') {
+        return route.fulfill({
+          json: { data: { codex: [{ id: 'fixture', name: '测试供应商' }] }, active: { codex: 'fixture' } },
+        })
+      }
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(12_000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}/r/build/chat/${threadId}`)
+
+    const counters = page.getByRole('button', { name: /10 思考.*15 命令.*2 次改动.*2失败/ })
+    await counters.waitFor()
+    assert.equal(await counters.getByText('2失败', { exact: true }).isVisible(), true)
+    const countersTitle = counters.getByTitle(/10.*思考/)
+    assert.ok(await countersTitle.evaluate((element) => element.scrollWidth <= element.clientWidth))
+    assert.equal(await page.getByTitle(session.title, { exact: true }).isVisible(), true)
+    assert.equal(
+      await page.getByTitle(session.cwd, { exact: true }).getByText('dyb/vibemobile', { exact: true }).isVisible(),
+      true,
+    )
+    assert.equal(await page.getByText('空闲', { exact: true }).isVisible(), true)
+    assert.equal(await page.getByRole('button', { name: '显示设置', exact: true }).isVisible(), true)
+    await counters.click()
+    assert.equal(await page.getByText('Exit 1', { exact: true }).count(), 2)
+    await counters.click()
+
+    const socket = sockets.get('build')
+    sendEvent(socket, {
+      kind: 'usage.updated',
+      threadId,
+      turnId: 'mobile',
+      usage: {
+        promptTokens: 138_000,
+        cachedTokens: 0,
+        outputTokens: 400,
+        reasoningOutputTokens: 0,
+        contextWindow: 475_000,
+      },
+    })
+    sendEvent(socket, {
+      kind: 'diff.updated',
+      threadId,
+      turnId: 'mobile',
+      diff: '--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new',
+    })
+    const usage = page.getByRole('button', { name: '查看上下文用量', exact: true })
+    await usage.getByText('29% · 138k', { exact: true }).waitFor()
+    assert.match(
+      await usage.locator('[aria-hidden]').evaluate((element) => getComputedStyle(element).backgroundImage),
+      /29%/,
+    )
+    assert.equal(await page.getByRole('button', { name: '查看改动', exact: true }).count(), 0)
+    const more = page.getByRole('button', { name: '更多会话操作', exact: true })
+    await more.click()
+    await page.getByRole('menuitem', { name: '会话运行信息', exact: true }).click()
+    const info = page.getByRole('dialog', { name: '会话运行信息', exact: true })
+    await info.getByText('测试供应商', { exact: true }).waitFor()
+    assert.equal(await info.getByRole('button', { name: '下载会话 Markdown', exact: true }).isVisible(), true)
+    await info.getByRole('button', { name: '关闭', exact: true }).click()
+    await more.click()
+    await page.getByRole('menuitem', { name: '查看改动', exact: true }).click()
+    await page.getByText('本轮文件改动', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
+  } finally {
+    await context.close()
+  }
+}
+
+async function checkRunnerUpdates(browser, origin, width) {
+  const context = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' })
+  const fleet = [
+    { ...runners[0], sharedInstall: true },
+    { ...runners[1], activeTasks: false },
+    ...[
+      { id: 'idle', name: '空闲执行机', activeTasks: false },
+      { id: 'busy', name: '繁忙执行机', activeTasks: true },
+      { id: 'legacy', name: '旧版执行机' },
+      { id: 'offline', name: '离线执行机', online: false },
+      ...Array.from({ length: 4 }, (_, index) => ({ id: `current-${index}`, name: `已更新执行机 ${index}` })),
+    ].map((entry) => ({ online: true, lastSeen: null, ...entry })),
+  ]
+  const attempts = new Map()
+  const jobs = new Map()
+  const release = (channel) => ({
+    serverVersion: '0.2.0',
+    webVersion: '0.3.0',
+    channel,
+    tag: channel === 'latest' ? 'latest' : 'v0.2.0',
+    commit: (channel === 'latest' ? 'a' : 'b').repeat(40),
+  })
+  const fixture = { requests: [], buildHealth: 200 }
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname === '/api/runners') return route.fulfill({ json: { default: 'local', data: fleet } })
+      const [, id, endpoint] = /^\/r\/([^/]+)(\/api\/.*)$/.exec(pathname) ?? []
+      const runner = fleet.find((runner) => runner.id === id)
+      if (runner && endpoint === '/api/system/update') {
+        const channel = id === 'idle' ? 'latest' : 'stable'
+        const latest = release(channel)
+        if (route.request().method() === 'POST') {
+          const body = route.request().postDataJSON()
+          attempts.set(id, body)
+          assert.deepEqual(
+            { channel: body.channel, tag: body.tag, commit: body.commit },
+            {
+              channel,
+              tag: latest.tag,
+              commit: latest.commit,
+            },
+          )
+          if (id === 'build' && body.requireIdle) return route.fulfill({ status: 409, json: { error: 'runner_busy' } })
+          const job = { id: `job-${id}`, status: 'running', phase: 'restarting', target: { channel } }
+          jobs.set(id, job)
+          return route.fulfill({ status: 202, json: { job } })
+        }
+        const job = jobs.get(id)
+        return route.fulfill({
+          json: {
+            scope: 'runner',
+            supported: !runner.sharedInstall,
+            sharedInstall: !!runner.sharedInstall,
+            current: { serverVersion: '0.1.0', channel },
+            channel,
+            activeTasks: runner.activeTasks,
+            latest,
+            updateAvailable: !runner.sharedInstall && !id.startsWith('current-') && !job,
+            job: job ? { ...job, status: 'succeeded', phase: 'done' } : null,
+          },
+        })
+      }
+      if (endpoint === '/api/providers') return route.fulfill({ json: { default: null, data: [] } })
+      if (runner && ['/api/sessions', '/api/projects'].includes(endpoint)) return route.fulfill({ json: { data: [] } })
+      return routeHttp(route, 'multi', fixture)
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, (route) => {
+      route.send(JSON.stringify({ type: 'hello', subscribed: [], pendingApprovalIds: [] }))
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(12_000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}${width < 600 ? '/r/build/' : '/settings?runner=build'}`)
+    if (width >= 600) {
+      await page.getByRole('tab', { name: '更新', exact: true }).click()
+      await page.getByRole('button', { name: '更新执行机', exact: true }).click()
+    } else {
+      await page.getByRole('button', { name: '升级', exact: true }).click()
+    }
+    const updates = page.getByRole('dialog', { name: '更新执行机', exact: true })
+    const runnerBox = (name) => updates.getByRole('checkbox', { name, exact: true })
+    await runnerBox('空闲执行机').waitFor()
+    assert.equal(await runnerBox('构建机').isChecked(), true)
+    assert.equal(await runnerBox('空闲执行机').isChecked(), true)
+    assert.equal(await runnerBox('繁忙执行机').isChecked(), false)
+    assert.equal(await runnerBox('旧版执行机').isChecked(), false)
+    assert.equal(await runnerBox('离线执行机').isDisabled(), true)
+    assert.equal(await runnerBox('本机').isDisabled(), true)
+    assert.equal(await runnerBox('已更新执行机 0').isDisabled(), true)
+
+    if (width >= 600) {
+      await runnerBox('繁忙执行机').check()
+      await updates.getByRole('button', { name: '更新所选 (3)', exact: true }).click()
+      const confirm = page.getByRole('dialog', { name: '确认更新所选 Runner', exact: true })
+      await confirm.getByText(/重启.*打断正在执行的任务/).waitFor()
+      assert.equal(attempts.size, 0)
+      await confirm.getByRole('button', { name: '确认更新', exact: true }).click()
+      await updates.getByText('Runner 正在处理任务，未开始更新', { exact: true }).waitFor()
+      await updates.getByText('更新成功', { exact: true }).nth(1).waitFor()
+      assert.equal(attempts.get('idle').requireIdle, true)
+      assert.equal(attempts.get('idle').channel, 'latest')
+      assert.equal(attempts.get('build').requireIdle, true)
+      assert.equal(attempts.get('busy').requireIdle, undefined)
+      assert.equal(attempts.has('legacy'), false)
+    } else {
+      await updates.getByRole('button', { name: '全部更新', exact: true }).click()
+      const confirm = page.getByRole('dialog', { name: '确认全部更新', exact: true })
+      await confirm.getByText(/重启.*打断正在执行的任务/).waitFor()
+      await confirm.getByText('即将更新 4 台 Runner').waitFor()
+      assert.equal(attempts.size, 0)
+      await confirm.getByRole('button', { name: '返回', exact: true }).click()
+      assert.equal(await runnerBox('旧版执行机').isChecked(), false)
+      await updates.getByRole('button', { name: '全部更新', exact: true }).click()
+      await confirm.getByRole('button', { name: '确认更新', exact: true }).click()
+      await updates.getByText('更新成功', { exact: true }).first().waitFor()
+      assert.deepEqual([...attempts.keys()].sort(), ['build', 'busy', 'idle', 'legacy'])
+      assert.ok([...attempts.values()].every(({ requireIdle }) => requireIdle === undefined))
+    }
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkSettings(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
@@ -1002,10 +1240,13 @@ try {
 
   await context.close()
   await checkSettings(browser, origin)
+  await checkRunnerUpdates(browser, origin, 1440)
+  await checkRunnerUpdates(browser, origin, 390)
   await checkLegacyBoot(browser, origin, 'standalone', '')
   await checkLegacyBoot(browser, origin, 'single', '/r/local')
   await checkTurnFork(browser, origin, 1440)
   await checkTurnFork(browser, origin, 390)
+  await checkMobileChatPresentation(browser, origin)
   assert.deepEqual(faults, [])
   console.log('Multi-runner workbench smoke passed.')
 } finally {

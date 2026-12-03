@@ -34,8 +34,18 @@ export default function UsageChip({
         type="button"
         onClick={() => setOpen(true)}
         aria-label="查看上下文用量"
-        className={`shrink-0 rounded-md border-0 px-1.5 py-0.5 font-mono text-[10px] leading-tight text-muted-foreground ${compact ? 'min-h-6 hover:bg-secondary' : 'tap bg-transparent'}`}
+        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border-0 px-1.5 py-0.5 font-mono text-[10px] leading-tight whitespace-nowrap text-muted-foreground tabular-nums ${compact ? 'min-h-6 hover:bg-secondary' : 'tap bg-transparent'}`}
       >
+        {!!window && (
+          <span
+            aria-hidden="true"
+            className={`size-3 shrink-0 rounded-full ${percent !== null && percent >= 80 ? 'text-warning' : 'text-primary'}`}
+            style={{
+              background: `conic-gradient(currentColor ${percent ?? 0}%, var(--color-border) 0)`,
+              maskImage: 'radial-gradient(closest-side, transparent calc(100% - 1.5px), black calc(100% - 1px))',
+            }}
+          />
+        )}
         {usage
           ? percent === null
             ? formatTokens(promptTokens)

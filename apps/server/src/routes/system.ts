@@ -11,8 +11,8 @@ import { createUpdateService, UpdateError } from '../system/updateService.js'
  * the path without a runner prefix on the Hub root and through `/r/<id>/` on a
  * runner, so the URL scope decides which process is updated.
  */
-export function registerSystemRoutes(app: FastifyInstance, config: Config): void {
-  const service = createUpdateService(config)
+export function registerSystemRoutes(app: FastifyInstance, config: Config, hasActiveTasks?: () => boolean): void {
+  const service = createUpdateService(config, { hasActiveTasks })
   const auth = { preHandler: requireAuth(config) }
 
   app.get('/api/system/update', auth, async (req, reply) => {
@@ -55,16 +55,17 @@ function queryChannel(req: FastifyRequest): UpdateChannel | undefined | false {
 function updateSelection(body: unknown): UpdateSelection | undefined | false {
   if (body === undefined || body === null) return undefined
   if (typeof body !== 'object') return false
-  const { channel, commit, tag } = body as Partial<UpdateSelection>
+  const { channel, commit, tag, requireIdle } = body as Partial<UpdateSelection>
   if (
     (channel !== 'stable' && channel !== 'latest') ||
     typeof commit !== 'string' ||
     !/^[a-f0-9]{12,40}$/.test(commit) ||
     typeof tag !== 'string' ||
-    !/^[a-zA-Z0-9._-]+$/.test(tag)
+    !/^[a-zA-Z0-9._-]+$/.test(tag) ||
+    (requireIdle !== undefined && typeof requireIdle !== 'boolean')
   )
     return false
-  return { channel, commit, tag }
+  return { channel, commit, tag, requireIdle }
 }
 
 /**

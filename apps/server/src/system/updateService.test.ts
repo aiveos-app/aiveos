@@ -11,7 +11,7 @@ const dirs: string[] = []
 const commit = 'ab'.repeat(6)
 const target = { channel: 'latest' as const, commit, tag: 'latest' }
 
-function fixture() {
+function fixture(hasActiveTasks?: () => boolean) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-update-service-'))
   dirs.push(dir)
   const managerPath = path.join(dir, 'manager', 'manager.mjs')
@@ -54,6 +54,7 @@ function fixture() {
     },
     feed,
     runPm2: pm2,
+    hasActiveTasks,
   })
   return { service, pm2, dir, managerPath }
 }
@@ -100,6 +101,18 @@ describe('web upgrade manager integration', () => {
     })
     expect(pm2).not.toHaveBeenCalled()
     expect(readJob(dir)).toBeNull()
+  })
+
+  it('rechecks Runner activity when starting an idle-only update and accepts an explicit update of a busy Runner', async () => {
+    let busy = false
+    const { service, pm2, dir } = fixture(() => busy)
+    await expect(service.status()).resolves.toMatchObject({ activeTasks: false })
+    busy = true
+    await expect(service.start({ ...target, requireIdle: true })).rejects.toMatchObject({ code: 'runner_busy' })
+    expect(pm2).not.toHaveBeenCalled()
+    expect(readJob(dir)).toBeNull()
+    await expect(service.status()).resolves.toMatchObject({ activeTasks: true })
+    await expect(service.start(target)).resolves.toMatchObject({ status: 'queued' })
   })
 
   it('does not corrupt an existing queued job when the upgrade button is clicked twice', async () => {

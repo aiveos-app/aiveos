@@ -50,6 +50,7 @@ export interface UpdateServiceOptions {
   deployment?: DeploymentInfo
   feed?: UpdateFeed
   runPm2?: typeof runPm2
+  hasActiveTasks?: () => boolean
 }
 
 export function createUpdateService(config: Config, options: UpdateServiceOptions = {}): UpdateService {
@@ -116,6 +117,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       feedError,
       job,
       logTail: readLogTail(config.stateDir),
+      activeTasks: options.hasActiveTasks?.(),
     }
   }
 
@@ -154,6 +156,9 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       const active = getJob()
       if (installLocked(config.installDir) || (active && !isTerminal(active.status))) {
         throw new UpdateError('update_running', 409)
+      }
+      if (selection?.requireIdle && options.hasActiveTasks?.() !== false) {
+        throw new UpdateError('runner_busy', 409)
       }
 
       const id = crypto.randomUUID()

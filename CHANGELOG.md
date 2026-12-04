@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.77` / `web 0.1.149`。
+当前 workspace 版本：`server 0.1.77` / `web 0.1.150`。
 
 ### Added
 
@@ -80,6 +80,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 - 清理文档中的主机名、内网地址、进程号和内部路径。
 
 ### Fixed
+
+- 桌面端「本轮文件改动」扩大查看区域，突出文件名称及路径，按文件默认折叠并支持独立展开。
 
 - 修复新 Runner 使用默认 Codex Provider 创建会话及启用托管 Provider 失败的问题。启动时备份并迁移旧版保留 Provider ID 配置，支持 Agent 首次启动失败后重新启用配置。托管配置沿用 `openai` 会话标识，使用进程内认证，兼容 CLI 和 VS Code 的会话共享与续聊。
 

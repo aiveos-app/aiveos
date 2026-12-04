@@ -35,6 +35,7 @@ interface SheetProps {
   footer?: ReactNode
   dismissable?: boolean
   className?: string
+  wide?: boolean
 }
 
 function CenteredSheet({
@@ -46,6 +47,7 @@ function CenteredSheet({
   children,
   footer,
   dismissable = true,
+  wide = false,
 }: SheetProps) {
   const { container } = useContext(SheetPresentationContext)
   const previousFocus = useRef(typeof document === 'undefined' ? null : document.activeElement)
@@ -61,7 +63,7 @@ function CenteredSheet({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[min(80dvh,48rem)] w-[calc(100%-3rem)] max-w-xl -translate-1/2 flex-col overflow-hidden rounded-xl border border-input bg-popover text-popover-foreground shadow-2xl"
+          className={`fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-3rem)] -translate-1/2 flex-col overflow-hidden rounded-xl border border-input bg-popover text-popover-foreground shadow-2xl ${wide ? 'max-h-[90dvh] max-w-7xl' : 'max-h-[min(80dvh,48rem)] max-w-xl'}`}
           onCloseAutoFocus={(event) => {
             const trigger = previousFocus.current
             if (trigger instanceof HTMLElement && trigger.isConnected) {

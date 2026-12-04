@@ -37,8 +37,8 @@ export default function ChatOverlays({
       {!readOnly && approvals.map((approval) => <ApprovalSheet key={approval.requestId} approval={approval} />)}
 
       {showDiff && desktop && (
-        <Sheet title="本轮文件改动" onClose={onCloseDiff}>
-          <UnifiedDiff diff={diff} />
+        <Sheet title="本轮文件改动" onClose={onCloseDiff} closeLabel="关闭" wide>
+          <UnifiedDiff diff={diff} desktop collapsible />
         </Sheet>
       )}
 

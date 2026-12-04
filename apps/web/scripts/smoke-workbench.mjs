@@ -1209,6 +1209,46 @@ try {
   assert.equal(await page.getByRole('region', { name: /^空白分屏 / }).count(), 2)
   await selectLayout(page, '左右分屏')
 
+  sendEvent(sockets.get('local'), {
+    kind: 'diff.updated',
+    threadId,
+    turnId: 'desktop-diff',
+    diff: [
+      'diff --git a/src/one.ts b/src/one.ts',
+      '--- a/src/one.ts',
+      '+++ b/src/one.ts',
+      '@@ -1 +1 @@',
+      '-old one',
+      '+new one',
+      'diff --git a/docs/two.md b/docs/two.md',
+      '--- a/docs/two.md',
+      '+++ b/docs/two.md',
+      '@@ -1 +1 @@',
+      '-old two',
+      '+new two',
+    ].join('\n'),
+  })
+  await local.getByRole('button', { name: '查看改动', exact: true }).click()
+  const turnDiff = page.getByRole('dialog', { name: '本轮文件改动', exact: true })
+  await turnDiff.getByText('one.ts', { exact: true }).waitFor()
+  await turnDiff.getByText('two.md', { exact: true }).waitFor()
+  assert.ok((await turnDiff.boundingBox()).width >= 1000)
+  assert.equal(await turnDiff.locator('details[open]').count(), 0)
+  assert.equal(await turnDiff.getByText('+new one', { exact: true }).count(), 0)
+  await turnDiff.getByText('one.ts', { exact: true }).click()
+  await turnDiff.getByText('+new one', { exact: true }).waitFor()
+  assert.equal(await turnDiff.getByText('+new two', { exact: true }).count(), 0)
+  await turnDiff.getByText('two.md', { exact: true }).click()
+  await turnDiff.getByText('+new two', { exact: true }).waitFor()
+  await turnDiff.getByText('one.ts', { exact: true }).click()
+  await turnDiff.getByText('+new one', { exact: true }).waitFor({ state: 'hidden' })
+  assert.ok(await turnDiff.getByText('+new two', { exact: true }).isVisible())
+  await turnDiff.getByRole('button', { name: '关闭', exact: true }).click()
+  await local.getByRole('button', { name: '查看改动', exact: true }).click()
+  await turnDiff.getByText('one.ts', { exact: true }).waitFor()
+  assert.equal(await turnDiff.locator('details[open]').count(), 0)
+  await turnDiff.getByRole('button', { name: '关闭', exact: true }).click()
+
   await submit(local, '本机输入', '本机 回复 本机输入')
   await submit(build, '构建机输入', '构建机 回复 构建机输入')
   assert.deepEqual(

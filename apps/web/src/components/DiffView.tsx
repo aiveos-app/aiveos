@@ -1,5 +1,6 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useState } from 'react'
 import type { FileChange } from '@aiveos/protocol'
+import { ChevronRight, FileDiff } from 'lucide-react'
 
 interface DiffLine {
   kind: 'add' | 'del' | 'hunk' | 'meta' | 'context'
@@ -85,25 +86,97 @@ const DiffView = memo(function DiffView({ changes }: { changes: FileChange[] }) 
 
 export default DiffView
 
+interface DiffSection {
+  header: string
+  body: string
+}
+
+/** Prefer the target path in the diff metadata, using the source for deletions. */
+function fileLabel(file: DiffSection): string {
+  const metadata = `${file.header}\n${file.body}`.split(/^@@/m, 1)[0]
+  const renamed = /^(?:rename to |copy to )(.+)$/m.exec(metadata)?.[1].trim()
+  if (renamed) return renamed.replace(/^"|"$/g, '')
+  const from = /^--- (.+)$/m.exec(metadata)?.[1].split('\t')[0].trim()
+  const to = /^\+\+\+ (.+)$/m.exec(metadata)?.[1].split('\t')[0].trim()
+  const path = to && to !== '/dev/null' ? to : from
+  if (path && path !== '/dev/null') {
+    return path.replace(/^"|"$/g, '').replace(/^[ab]\//, '')
+  }
+  const header = file.header.replace(/^diff --git /, '')
+  return header.replace(/^a\/(.+) b\/\1$/, '$1').replace(/^"a\/(.+)" "b\/\1"$/, '$1')
+}
+
+function CollapsibleFileDiff({ file }: { file: DiffSection }) {
+  const [expanded, setExpanded] = useState(false)
+  const label = fileLabel(file)
+  const name = label.slice(label.lastIndexOf('/') + 1)
+  return (
+    <details
+      className="group min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary
+        title={label}
+        className="flex min-h-12 min-w-0 cursor-pointer list-none items-center gap-3 bg-secondary/60 px-4 py-2.5 hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+        />
+        <FileDiff aria-hidden="true" className="size-4 shrink-0 text-primary" />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-sm font-semibold text-foreground">{name || label}</span>
+          {name !== label && <span className="truncate font-mono text-xs text-muted-foreground">{label}</span>}
+        </span>
+      </summary>
+      {expanded && (
+        <div className="min-w-0 border-t border-border">
+          <DiffBody text={file.body} desktop />
+        </div>
+      )}
+    </details>
+  )
+}
+
 /** Render a whole unified diff, split into per-file sections. */
-export const UnifiedDiff = memo(function UnifiedDiff({ diff, desktop = false }: { diff: string; desktop?: boolean }) {
+export const UnifiedDiff = memo(function UnifiedDiff({
+  diff,
+  desktop = false,
+  collapsible = false,
+}: {
+  diff: string
+  desktop?: boolean
+  collapsible?: boolean
+}) {
   const files = useMemo(() => {
     if (!diff.trim()) return []
-    const sections: { header: string; body: string }[] = []
+    const sections: DiffSection[] = []
     // `diff --git a/x b/x` starts each file section.
-    const parts = diff.split(/^(?=diff --git )/m).filter(Boolean)
+    const separator =
+      collapsible && !/^diff --git /m.test(diff) ? /^(?=--- [^\r\n]+\r?\n\+\+\+ )/m : /^(?=diff --git )/m
+    const parts = diff.split(separator).filter((part) => part.trim())
     for (const part of parts) {
       const newline = part.indexOf('\n')
       sections.push({
         header: newline === -1 ? part : part.slice(0, newline),
-        body: newline === -1 ? '' : part.slice(newline + 1),
+        body: collapsible && part.startsWith('--- ') ? part : newline === -1 ? '' : part.slice(newline + 1),
       })
     }
     return sections
-  }, [diff])
+  }, [diff, collapsible])
 
   if (!files.length) {
     return <div className="px-3 py-4 text-center text-[12px] text-muted-foreground/70">本次没有文件改动</div>
+  }
+
+  if (collapsible) {
+    return (
+      <div className="space-y-2 px-3 pb-3">
+        {files.map((file) => (
+          <CollapsibleFileDiff key={file.header} file={file} />
+        ))}
+      </div>
+    )
   }
 
   return (

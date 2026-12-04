@@ -41,12 +41,12 @@ import {
 import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FileEntry } from '@aiveos/protocol'
+import type { FileEntry, Project } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import { formatBytes, shortPath } from '../lib/format'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 import { useRunnerId } from '../lib/runnerScope'
-import { isPathInside, parentPath, useWorkspaceStore } from '../lib/workspace'
+import { parentPath, useWorkspaceStore, workspaceRootFor } from '../lib/workspace'
 import { UnifiedDiff } from '../components/DiffView'
 import FileBody, { isRenderable } from '../components/FileBody'
 import MediaFilePreview from '../components/MediaFilePreview'
@@ -56,6 +56,7 @@ import { fileReadError } from '../lib/fileErrors'
 import FileEditor, { MAX_EDIT_LINES } from '../components/FileEditor'
 import { useDocumentTitle } from '../lib/title'
 import DesktopFilePane, { type FilePaneView } from '../components/desktop/DesktopFilePane'
+import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
 
 type View = { kind: 'list'; path: string } | FilePaneView
 const EMPTY_ENTRIES: FileEntry[] = []
@@ -90,9 +91,9 @@ function viewKey(view: View): string {
  * remembered view from another project, or the empty path the first render
  * starts on, is dropped for the root rather than fetched into an error.
  */
-function inWorkspace(view: View, root: string): boolean {
-  if (view.kind === 'diff') return view.path === undefined || isPathInside(view.path, root)
-  return Boolean(view.path) && isPathInside(view.path, root)
+function inWorkspace(view: View, projects: Project[]): boolean {
+  if (view.kind === 'diff' && view.path === undefined) return true
+  return Boolean(view.path && workspaceRootFor(projects, view.path))
 }
 
 export interface FilesProps {
@@ -124,15 +125,17 @@ export default function Files({
   const drafts = cache.fileDrafts
   const workspaceCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
+  const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = initialDirectory || workspaceCwd
   const browserKey = JSON.stringify([runnerId, initialDirectory ?? ''])
   const lastView = lastViews.get(browserKey)
   // Picked up from the last visit to this page, if there was one — which is the
   // whole point: the root of the workspace is the fallback, not the default.
   const [browserView, setView] = useState<View>(() =>
-    lastView && (!defaultCwd || inWorkspace(lastView, defaultCwd)) ? lastView : { kind: 'list', path: defaultCwd },
+    lastView && (!workspaceLoaded || inWorkspace(lastView, projects)) ? lastView : { kind: 'list', path: defaultCwd },
   )
   const view = fixedView ?? browserView
+  const browsingRoot = (view.path && workspaceRootFor(projects, view.path)?.path) || defaultCwd
   const nativeMedia = view.kind === 'file' && isNativeMedia(view.path)
   useDocumentTitle(
     embedded || !visible
@@ -159,6 +162,7 @@ export default function Files({
   const [sortByName, setSortByName] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [discardOpen, setDiscardOpen] = useState(false)
+  const [pickingDirectory, setPickingDirectory] = useState(false)
 
   const [loading, setLoading] = useState(() =>
     view.kind === 'list' ? !cache.getDirectorySnapshot(view.path) : !content && !nativeMedia,
@@ -349,20 +353,17 @@ export default function Files({
     }
   }
 
-  // The root arrives asynchronously, and a remembered path only means anything
-  // inside it. Changing the app-wide default in 设置 lands here too, and it is
-  // deliberately still a reset to the root: that is a different workspace, not
-  // a return to this one.
+  // Keep remembered directories anywhere within the runner's configured roots.
   useEffect(() => {
     if (fixedView) return
     if (!defaultCwd) {
       if (workspaceLoaded) setLoading(false)
       return
     }
-    if (inWorkspace(view, defaultCwd)) return
+    if (!workspaceLoaded || inWorkspace(view, projects)) return
     setContent(null)
     go({ kind: 'list', path: defaultCwd })
-  }, [defaultCwd, fixedView, go, workspaceLoaded, view])
+  }, [defaultCwd, fixedView, go, projects, workspaceLoaded, view])
 
   // One fetcher, keyed on the view itself, so entering a directory, opening a
   // file and landing back on a remembered one are all the same path through
@@ -470,7 +471,7 @@ export default function Files({
           visible={visible}
           toolbarHost={toolbarHost}
           view={fixedView}
-          root={defaultCwd}
+          root={browsingRoot}
           line={line}
           content={editing ? (content ?? editBase ?? null) : content}
           diff={diff}
@@ -511,7 +512,8 @@ export default function Files({
   const backDirectory =
     view.kind === 'diff' && view.directory ? (view.path ?? defaultCwd) : view.path ? parentPath(view.path) : defaultCwd
   const canGoBack =
-    !fixedView && (view.kind !== 'list' || (view.path !== defaultCwd && isPathInside(backDirectory, defaultCwd)))
+    !fixedView &&
+    (view.kind !== 'list' || (view.path !== backDirectory && Boolean(workspaceRootFor(projects, backDirectory))))
   const fileTool = 'tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary'
   const viewTitle =
     view.kind === 'file'
@@ -646,6 +648,11 @@ export default function Files({
                     </DropdownMenuItem>
                   )}
                   {view.kind === 'list' && (
+                    <DropdownMenuItem onSelect={() => setPickingDirectory(true)} className="min-h-11 rounded-lg">
+                      <FolderOpen /> 选择浏览目录
+                    </DropdownMenuItem>
+                  )}
+                  {view.kind === 'list' && (
                     <DropdownMenuCheckboxItem
                       checked={sortByName}
                       onCheckedChange={setSortByName}
@@ -761,7 +768,7 @@ export default function Files({
             entries={visibleEntries}
             filtered={Boolean(searchQuery)}
             onOpen={openEntry}
-            root={defaultCwd}
+            root={browsingRoot}
             onChanged={refresh}
             onFileChanged={onFileChanged}
           />
@@ -785,6 +792,18 @@ export default function Files({
         )}
       </div>
       {discardDialog}
+      {pickingDirectory && (
+        <DirectoryPickerSheet
+          projects={projects}
+          initialPath={view.path ?? defaultCwd}
+          title="选择浏览目录"
+          onClose={() => setPickingDirectory(false)}
+          onSelect={(path) => {
+            setPickingDirectory(false)
+            go({ kind: 'list', path })
+          }}
+        />
+      )}
     </div>
   )
 }

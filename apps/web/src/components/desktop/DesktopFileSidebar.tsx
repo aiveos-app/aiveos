@@ -16,7 +16,8 @@ import { useRunnerApi } from '../../lib/api'
 import { filePathKey as pathKey } from '../../lib/fileLink'
 import { useRunnerId } from '../../lib/runnerScope'
 import FileActions from '../FileActions'
-import { useWorkspaceStore } from '../../lib/workspace'
+import { useWorkspaceStore, workspaceRootFor } from '../../lib/workspace'
+import DirectoryPickerSheet from '../DirectoryPickerSheet'
 
 interface SidebarProps {
   activeFilePath: string | null
@@ -93,7 +94,8 @@ function WorkspaceFileTree({
   onOpenFile,
   onSplitFile,
   onOpenDiff,
-}: SidebarProps & { rootPath: string }) {
+  onChooseDirectory,
+}: SidebarProps & { rootPath: string; onChooseDirectory: () => void }) {
   const api = useRunnerApi()
   const [directories, setDirectories] = useState<Record<string, Directory>>({})
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
@@ -262,6 +264,15 @@ function WorkspaceFileTree({
         </span>
         <button
           type="button"
+          onClick={onChooseDirectory}
+          title="选择浏览目录"
+          aria-label="选择浏览目录"
+          className={toolbarButton}
+        >
+          <FolderOpen className="size-3.5" strokeWidth={1.5} />
+        </button>
+        <button
+          type="button"
           onClick={() => onOpenDiff(diffDirectory, true)}
           title={`查看目录改动 · ${diffDirectory}`}
           aria-label="查看当前目录改动"
@@ -410,12 +421,41 @@ function WorkspaceFileTree({
 export default function DesktopFileSidebar(props: SidebarProps) {
   const runnerId = useRunnerId()
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
+  const projects = useWorkspaceStore((state) => state.projects)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
   const workspaceError = useWorkspaceStore((state) => state.error)
   const loadWorkspace = useWorkspaceStore((state) => state.load)
+  const [browseDirectory, setBrowseDirectory] = useState<{ runnerId: string; path: string } | null>(null)
+  const [pickingDirectory, setPickingDirectory] = useState(false)
 
   if (workspaceLoaded && defaultCwd) {
-    return <WorkspaceFileTree key={JSON.stringify([runnerId, defaultCwd])} rootPath={defaultCwd} {...props} />
+    const rootPath =
+      browseDirectory?.runnerId === runnerId && workspaceRootFor(projects, browseDirectory.path)
+        ? browseDirectory.path
+        : defaultCwd
+    return (
+      <>
+        <WorkspaceFileTree
+          key={JSON.stringify([runnerId, rootPath])}
+          rootPath={rootPath}
+          onChooseDirectory={() => setPickingDirectory(true)}
+          {...props}
+        />
+        {pickingDirectory && (
+          <DirectoryPickerSheet
+            key={runnerId}
+            projects={projects}
+            initialPath={rootPath}
+            title="选择浏览目录"
+            onClose={() => setPickingDirectory(false)}
+            onSelect={(path) => {
+              setBrowseDirectory({ runnerId, path })
+              setPickingDirectory(false)
+            }}
+          />
+        )}
+      </>
+    )
   }
 
   return (

@@ -178,6 +178,9 @@ async function routeHttp(route, mode = 'multi', settings) {
   if (endpoint === '/api/providers')
     return route.fulfill({ json: { default: 'codex', data: [{ id: 'codex', name: 'Codex', available: true }] } })
   if (endpoint === '/api/files') {
+    if (id === 'build' && searchParams.get('path') === emptyProjectCwd) {
+      return route.fulfill({ json: { data: [] } })
+    }
     assert.equal(searchParams.get('path'), cwd)
     return route.fulfill({
       json: {
@@ -1434,6 +1437,19 @@ try {
     await buildMedia.getByRole('img', { name: 'same.png' }).getAttribute('src'),
     `/r/build/api/files/image?${new URLSearchParams({ path: imagePath })}`,
   )
+
+  await sidebar.getByRole('button', { name: '选择浏览目录' }).click()
+  const directoryPicker = page.getByRole('dialog', { name: '选择浏览目录', exact: true })
+  await directoryPicker.getByRole('textbox', { name: '目录路径' }).fill(emptyProjectCwd)
+  await directoryPicker.getByRole('button', { name: '前往', exact: true }).click()
+  await directoryPicker.getByRole('button', { name: '选择此文件夹' }).click()
+  await sidebar.getByTitle(emptyProjectCwd, { exact: true }).waitFor()
+  await sidebar.getByText('工作区为空', { exact: true }).waitFor()
+  await sidebar.getByRole('button', { name: '选择浏览目录' }).click()
+  await directoryPicker.getByRole('textbox', { name: '目录路径' }).fill(cwd)
+  await directoryPicker.getByRole('button', { name: '前往', exact: true }).click()
+  await directoryPicker.getByRole('button', { name: '选择此文件夹' }).click()
+  await sidebar.getByRole('treeitem', { name: 'same.txt', exact: true }).waitFor()
 
   await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: '会话', exact: true }).click()
   await sidebar.getByRole('button', { name: '在 构建机 新建会话', exact: true }).click()

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { gitDiff, readFileText, resolveDirectory, writeFileText, WorkspaceError } from './workspace.js'
+import { gitDiff, listDirectory, readFileText, resolveDirectory, writeFileText, WorkspaceError } from './workspace.js'
 
 const temporaryDirectories: string[] = []
 
@@ -25,6 +25,17 @@ describe('resolveDirectory', () => {
   it('accepts an existing subdirectory in an allowed root', async () => {
     const root = await fixture()
     await expect(resolveDirectory([root], path.join(root, 'src'))).resolves.toBe(path.join(root, 'src'))
+  })
+
+  it('uses any configured root for a working directory and file browser independent of the first root', async () => {
+    const first = await fixture()
+    const second = await fixture()
+    const roots = [first, second]
+    await expect(resolveDirectory(roots, path.join(second, 'src'))).resolves.toBe(path.join(second, 'src'))
+    await expect(listDirectory(roots, second)).resolves.toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'file.txt' })]),
+    )
+    await expect(readFileText(roots, path.join(second, 'file.txt'))).resolves.toMatchObject({ text: 'content' })
   })
 
   it('rejects files and paths outside the allowed roots', async () => {

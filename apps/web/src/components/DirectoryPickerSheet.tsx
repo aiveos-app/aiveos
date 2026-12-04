@@ -4,6 +4,7 @@ import type { FileEntry, Project } from '@aiveos/protocol'
 import { useRunnerApi } from '../lib/api'
 import { parentPath, workspaceRootFor } from '../lib/workspace'
 import { Button } from './ui/button'
+import { Input } from './ui/input'
 import Sheet from './Sheet'
 
 export default function DirectoryPickerSheet({
@@ -22,12 +23,25 @@ export default function DirectoryPickerSheet({
   const api = useRunnerApi()
   const initial = initialPath || projects[0]?.path || ''
   const [current, setCurrent] = useState(initial)
+  const [directoryInput, setDirectoryInput] = useState(initial)
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [navigationError, setNavigationError] = useState<string | null>(null)
 
   const root = useMemo(() => workspaceRootFor(projects, current), [projects, current])
-  const canGoUp = Boolean(root && current !== root.path)
+  const parent = parentPath(current)
+  const canGoUp = parent !== current && Boolean(workspaceRootFor(projects, parent))
+
+  function navigate(path: string) {
+    if (!workspaceRootFor(projects, path)) {
+      setNavigationError('此目录不在执行机配置的访问范围内')
+      return
+    }
+    setCurrent(path)
+    setDirectoryInput(path)
+    setNavigationError(null)
+  }
 
   useEffect(() => {
     if (!current) {
@@ -60,7 +74,7 @@ export default function DirectoryPickerSheet({
               <button
                 key={project.id}
                 type="button"
-                onClick={() => setCurrent(project.path)}
+                onClick={() => navigate(project.path)}
                 className={`shrink-0 rounded-lg border px-3 py-2 text-[12px] whitespace-nowrap ${
                   root?.id === project.id
                     ? 'border-primary bg-primary/10 text-primary'
@@ -79,7 +93,7 @@ export default function DirectoryPickerSheet({
             variant="ghost"
             size="icon"
             disabled={!canGoUp}
-            onClick={() => setCurrent(parentPath(current))}
+            onClick={() => navigate(parent)}
             className="tap shrink-0 rounded-lg text-muted-foreground"
             aria-label="上一级目录"
           >
@@ -90,6 +104,33 @@ export default function DirectoryPickerSheet({
             {current || '未配置工作区'}
           </span>
         </div>
+
+        <form
+          className="mb-2 flex min-w-0 items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            navigate(directoryInput.trim())
+          }}
+        >
+          <Input
+            aria-label="目录路径"
+            className="min-w-0 flex-1 font-mono text-xs"
+            value={directoryInput}
+            onChange={(event) => {
+              setDirectoryInput(event.target.value)
+              setNavigationError(null)
+            }}
+            placeholder="输入目录路径"
+          />
+          <Button type="submit" variant="secondary" disabled={!directoryInput.trim()}>
+            前往
+          </Button>
+        </form>
+        {navigationError && (
+          <p role="alert" className="mb-2 text-xs text-destructive">
+            {navigationError}
+          </p>
+        )}
 
         <div className="scroll-y min-h-40 max-h-[45dvh]">
           {error ? (
@@ -104,7 +145,7 @@ export default function DirectoryPickerSheet({
                 <li key={entry.path}>
                   <button
                     type="button"
-                    onClick={() => setCurrent(entry.path)}
+                    onClick={() => navigate(entry.path)}
                     className="flex min-h-12 w-full items-center gap-3 px-2 text-left active:bg-secondary"
                   >
                     <Folder className="size-5 shrink-0 text-primary" fill="currentColor" />
@@ -119,7 +160,9 @@ export default function DirectoryPickerSheet({
         <Button
           type="button"
           onClick={() => onSelect(current)}
-          disabled={!current || loading || Boolean(error)}
+          disabled={
+            !current || loading || Boolean(error) || Boolean(navigationError) || directoryInput.trim() !== current
+          }
           className="tap mt-3 h-auto min-h-12 w-full gap-2 text-[15px]"
         >
           <Check className="size-4" />

@@ -1,6 +1,6 @@
 import type { Settings } from '@anthropic-ai/claude-agent-sdk'
 import { AgentProfileError, type StoredAgentProfile } from './profiles.js'
-import { codexNativeModelProvider } from './codexNativeProvider.js'
+import { codexManagedModelProvider, codexNativeModelProvider } from './codexNativeProvider.js'
 
 export type AgentConnection = () => StoredAgentProfile | undefined
 
@@ -23,36 +23,45 @@ export function opencodeProfileModelRef(value?: string): string | undefined {
 export function codexProfileLaunch(
   profile?: StoredAgentProfile,
   modelProvider?: string,
-): { args: string[]; env: NodeJS.ProcessEnv } {
+): { args: string[]; env: NodeJS.ProcessEnv; loginApiKey?: string } {
   if (!profile) return { args: [], env: {} }
   const values: Record<string, string | boolean> = {}
   const args: string[] = []
   const env: NodeJS.ProcessEnv = {}
+  let loginApiKey: string | undefined
   if (profile.baseUrl || profile.apiKey) {
-    // Codex 0.166 rejects cross-provider resumes before applying RPC overrides.
-    // Change the endpoint/credentials without changing the native provider key.
-    const provider = modelProvider ?? codexNativeModelProvider()
+    const provider = modelProvider
+      ? codexManagedModelProvider(modelProvider)
+      : codexNativeModelProvider(undefined, true)
     values.model_provider = provider
-    const definition: Record<string, string | boolean> = {
-      name: profile.name,
-      base_url: profile.baseUrl || 'https://api.openai.com/v1',
-      wire_api: 'responses',
-      requires_openai_auth: false,
+    if (provider === 'openai') {
+      // The built-in id owns CLI/IDE threads. Override its endpoint and use
+      // isolated in-memory auth initialized over the app-server connection.
+      values.openai_base_url = profile.baseUrl || 'https://api.openai.com/v1'
+      values.cli_auth_credentials_store = 'ephemeral'
+      loginApiKey = profile.apiKey
+    } else {
+      const definition: Record<string, string | boolean> = {
+        name: profile.name,
+        base_url: profile.baseUrl || 'https://api.openai.com/v1',
+        wire_api: 'responses',
+        requires_openai_auth: false,
+      }
+      if (profile.apiKey) {
+        definition.env_key = 'AIVEOS_CODEX_API_KEY'
+        env.AIVEOS_CODEX_API_KEY = profile.apiKey
+      }
+      // Codex splits dotted -c paths literally, including quotes. An inline
+      // TOML table preserves the exact provider key, including dots and casing.
+      const fields = Object.entries(definition)
+        .map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
+        .join(', ')
+      args.push('-c', `model_providers={ ${JSON.stringify(provider)} = { ${fields} } }`)
     }
-    if (profile.apiKey) {
-      definition.env_key = 'AIVEOS_CODEX_API_KEY'
-      env.AIVEOS_CODEX_API_KEY = profile.apiKey
-    }
-    // Codex splits dotted -c paths literally, including quotes. An inline
-    // TOML table preserves the exact provider key, including dots and casing.
-    const fields = Object.entries(definition)
-      .map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
-      .join(', ')
-    args.push('-c', `model_providers={ ${JSON.stringify(provider)} = { ${fields} } }`)
   }
   if (profile.model) values.model = profile.model
   args.push(...Object.entries(values).flatMap(([key, value]) => ['-c', `${key}=${JSON.stringify(value)}`]))
-  return { args, env }
+  return { args, env, ...(loginApiKey !== undefined ? { loginApiKey } : {}) }
 }
 
 /** --settings has priority over user settings without replacing the SDK environment. */

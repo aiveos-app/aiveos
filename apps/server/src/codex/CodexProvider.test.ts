@@ -32,6 +32,20 @@ describe('CodexProvider session listing', () => {
     await provider.stop()
   })
 
+  it('starts Codex when applying a profile after the initial startup failed', async () => {
+    const start = vi.spyOn(AppServerSupervisor.prototype, 'start').mockRejectedValueOnce(new Error('invalid config'))
+    start.mockResolvedValueOnce(undefined)
+    const restart = vi.spyOn(AppServerSupervisor.prototype, 'restart').mockResolvedValue()
+    const clientStart = vi.spyOn(AppServerClient.prototype, 'start').mockResolvedValue()
+    const provider = new CodexProvider({ workspaceRoots: [] })
+
+    await expect(provider.start()).rejects.toThrow('invalid config')
+    await provider.restartAppServer()
+    expect(restart).toHaveBeenCalledOnce()
+    expect(clientStart).toHaveBeenCalledOnce()
+    await provider.stop()
+  })
+
   it('lists sessions from every model provider after a profile switch', async () => {
     const request = vi.spyOn(AppServerClient.prototype, 'request').mockResolvedValue({ data: [] })
     const provider = new CodexProvider({ workspaceRoots: [] })

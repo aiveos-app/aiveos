@@ -7,12 +7,14 @@ import { parseTOML, getStaticTOMLValue } from 'toml-eslint-parser'
 import type { AgentProfileRequest, AgentRuntimeId, NativeAgentProfile, NativeAgentProvider } from '@aiveos/protocol'
 import { AgentProfileError, cleanProfile } from './profiles.js'
 import { editTomlValue } from './nativeToml.js'
+import { migrateCodexConfig } from './codexNativeProvider.js'
 
 type ObjectValue = Record<string, unknown>
 interface Document {
   file: string
   raw: string | null
   data: ObjectValue
+  migrated?: string
 }
 interface Snapshot {
   config: Document
@@ -70,21 +72,23 @@ export class NativeAgentConfigStore {
     }
     try {
       const source = raw.replace(/^\uFEFF/, '')
+      const migrated = toml ? migrateCodexConfig(source) : source
       const errors: ParseError[] = []
       const value: unknown = toml
-        ? getStaticTOMLValue(parseTOML(source))
+        ? getStaticTOMLValue(parseTOML(migrated))
         : parseJson(source, errors, { allowTrailingComma: true })
       if (errors.length || !value || typeof value !== 'object' || Array.isArray(value))
         throw new Error('object required')
-      return { file, raw, data: object(value) }
+      return { file, raw, data: object(value), migrated: migrated !== source ? migrated : undefined }
     } catch {
       throw new AgentProfileError('agent_native_invalid', 400)
     }
   }
 
-  #snapshot(agent: AgentRuntimeId): Snapshot {
+  #snapshot(agent: AgentRuntimeId, includeAuth = true): Snapshot {
     const config = this.#document(this.#configPath(agent), agent === 'codex')
-    const auth = agent === 'codex' ? this.#document(path.join(path.dirname(config.file), 'auth.json')) : undefined
+    const auth =
+      agent === 'codex' && includeAuth ? this.#document(path.join(path.dirname(config.file), 'auth.json')) : undefined
     let sources = [config, ...(auth ? [auth] : [])]
     if (agent === 'opencode') {
       const dir = path.join(this.#env.XDG_CONFIG_HOME || path.join(this.#home, '.config'), 'opencode')
@@ -165,7 +169,10 @@ export class NativeAgentConfigStore {
           return {
             id,
             name: string(provider.name) || id,
-            baseUrl: string(agent === 'codex' ? options.base_url : options.baseURL) || null,
+            baseUrl:
+              string(agent === 'codex' ? options.base_url : options.baseURL) ||
+              (agent === 'codex' && id === 'openai' ? string(data.openai_base_url) : '') ||
+              null,
             hasApiKey:
               agent === 'codex'
                 ? Boolean(this.#env[string(provider.env_key)] || object(auth?.data).OPENAI_API_KEY)
@@ -173,6 +180,15 @@ export class NativeAgentConfigStore {
             models: Object.keys(object(provider.models)),
           }
         })
+        if (agent === 'codex' && !Object.hasOwn(providers, 'openai')) {
+          result.providers.unshift({
+            id: 'openai',
+            name: 'OpenAI',
+            baseUrl: string(data.openai_base_url) || null,
+            hasApiKey: Boolean(auth?.data.OPENAI_API_KEY),
+            models: [],
+          })
+        }
         const selected = result.providers.find((provider) => provider.id === result.providerId)
         result.baseUrl = selected?.baseUrl ?? null
         result.model = agent === 'opencode' && model.includes('/') ? model.slice(model.indexOf('/') + 1) : model || null
@@ -198,9 +214,8 @@ export class NativeAgentConfigStore {
     const view = this.read(agent, true)
     const values = cleanProfile({ ...input, name: 'native' })
     const config = snapshot.config
-    let text = config.raw ?? (agent === 'codex' ? '' : '{}\n')
+    let text = config.migrated ?? config.raw ?? (agent === 'codex' ? '' : '{}\n')
     const eol = text.includes('\r\n') ? '\r\n' : '\n'
-    const documents = snapshot.sources
     const next = new Map<string, string>()
     const set = (keys: string[], value: unknown) => {
       text = applyEdits(text, modify(text, keys, value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol } }))
@@ -243,7 +258,9 @@ export class NativeAgentConfigStore {
         if (input.apiKey !== undefined && provider.env_key) throw new AgentProfileError('agent_native_env_key')
         if (input.model !== undefined) text = editTomlValue(text, ['model'], values.model || undefined)
         if (input.providerId !== undefined) text = editTomlValue(text, ['model_provider'], providerId)
-        if (input.baseUrl !== undefined && (values.baseUrl || Object.hasOwn(providers, providerId))) {
+        if (input.baseUrl !== undefined && providerId === 'openai') {
+          text = editTomlValue(text, ['openai_base_url'], values.baseUrl || undefined)
+        } else if (input.baseUrl !== undefined && (values.baseUrl || Object.hasOwn(providers, providerId))) {
           text = editTomlValue(text, ['model_providers', providerId, 'base_url'], values.baseUrl || undefined)
           if (!Object.hasOwn(providers, providerId)) {
             text = editTomlValue(text, ['model_providers', providerId, 'name'], providerId)
@@ -284,6 +301,19 @@ export class NativeAgentConfigStore {
       }
     }
     next.set(config.file, text)
+    return this.#writeChanges(agent, snapshot, next)
+  }
+
+  /** Repair a legacy provider before starting a managed Codex process. */
+  repairCodex(): void {
+    const snapshot = this.#snapshot('codex', false)
+    const { config } = snapshot
+    if (config.migrated === undefined) return
+    this.#writeChanges('codex', snapshot, new Map([[config.file, config.migrated]]))
+  }
+
+  #writeChanges(agent: AgentRuntimeId, snapshot: Snapshot, next: Map<string, string>): () => void {
+    const documents = snapshot.sources
     const changes = documents.filter((document) => next.has(document.file) && next.get(document.file) !== document.raw)
     if (!changes.length) return () => {}
     const backupDir = path.join(
@@ -305,7 +335,8 @@ export class NativeAgentConfigStore {
     const written: Document[] = []
     try {
       // Re-read after backup to detect another editor changing the files before replacement.
-      if (this.#snapshot(agent).revision !== snapshot.revision) throw new AgentProfileError('agent_native_changed', 409)
+      if (this.#snapshot(agent, Boolean(snapshot.auth)).revision !== snapshot.revision)
+        throw new AgentProfileError('agent_native_changed', 409)
       for (const document of changes) {
         this.#write(document.file, next.get(document.file) ?? '')
         written.push(document)

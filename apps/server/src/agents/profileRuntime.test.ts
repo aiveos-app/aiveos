@@ -33,7 +33,7 @@ describe('agent profile launch overrides', () => {
   })
 
   it('keeps the same native provider identity across gateway profile switches', () => {
-    for (const providerId of ['OpenAI', 'openai', 'custom', 'gateway.with.dots']) {
+    for (const providerId of ['OpenAI', 'custom', 'gateway.with.dots']) {
       const first = codexProfileLaunch(profile, providerId)
       const second = codexProfileLaunch({ ...profile, baseUrl: 'https://second.example.test/v1' }, providerId)
       expect(first.args).toContain(`model_provider=${JSON.stringify(providerId)}`)
@@ -42,6 +42,25 @@ describe('agent profile launch overrides', () => {
         model_providers: { [providerId]: { base_url: 'https://second.example.test/v1' } },
       })
     }
+  })
+
+  it('keeps the built-in OpenAI ID and uses isolated auth for managed profiles', () => {
+    const first = codexProfileLaunch(profile, 'openai')
+    const second = codexProfileLaunch({ ...profile, name: 'Other gateway' }, 'openai')
+    for (const launch of [first, second]) {
+      expect(launch.args).toContain('model_provider="openai"')
+      expect(launch.args).toContain('cli_auth_credentials_store="ephemeral"')
+      expect(launch.args).toContain('openai_base_url="https://gateway.example.test/v1"')
+      expect(launch.args.some((arg) => arg.startsWith('model_providers='))).toBe(false)
+      expect(launch.args.join(' ')).not.toContain(profile.apiKey)
+      expect(launch.env).toEqual({})
+      expect(launch.loginApiKey).toBe(profile.apiKey)
+    }
+    expect(codexProfileLaunch({ ...profile, apiKey: '' }, 'openai').loginApiKey).toBe('')
+    expect(codexProfileLaunch({ ...profile, baseUrl: '', apiKey: '' }, 'openai')).toEqual({
+      args: ['-c', 'model="custom-model"'],
+      env: {},
+    })
   })
 
   it('uses Claude settings without replacing the SDK process environment', () => {

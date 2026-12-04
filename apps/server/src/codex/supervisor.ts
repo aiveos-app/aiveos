@@ -13,6 +13,8 @@ import { EventEmitter } from 'node:events'
 import { resolveCodexBin } from '../agents/runtime.js'
 import { codexProfileLaunch, type AgentConnection } from '../agents/profileRuntime.js'
 import { codexNativeModelProvider } from '../agents/codexNativeProvider.js'
+import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
+import type { AppServerRequest } from './AppServerClient.js'
 
 export interface SupervisorOptions {
   /** When set, we attach to this URL instead of spawning. */
@@ -27,6 +29,7 @@ export interface SupervisorOptions {
   bin?: string
   /** Runtime packs directory; `current` is re-read on every spawn. */
   agentsDir?: string
+  stateDir?: string
   onLog?: (line: string) => void
   connection?: AgentConnection
   proxyEnv?: () => NodeJS.ProcessEnv | undefined
@@ -40,6 +43,8 @@ export class AppServerSupervisor extends EventEmitter {
   /** Pending crash-backoff spawn, so restart() can cancel it. */
   #restartTimer?: NodeJS.Timeout
   #modelProvider?: string
+  #loginApiKey?: string
+  #loginConfigured = false
 
   constructor(opts: SupervisorOptions = {}) {
     super()
@@ -65,6 +70,29 @@ export class AppServerSupervisor extends EventEmitter {
     return this.#modelProvider
   }
 
+  /** Load a managed profile into Codex's process-local credential store. */
+  async configureClient(request: AppServerRequest): Promise<void> {
+    if (this.#loginApiKey === undefined || this.#loginConfigured) return
+    const child = this.#child
+    const apiKey = this.#loginApiKey
+    // Codex may fall back to defaults on a configuration error. Never send a
+    // managed key unless the effective credential store is explicitly ephemeral.
+    const result = await request<{ config?: { cli_auth_credentials_store?: string } }>('config/read', {})
+    if (result.config?.cli_auth_credentials_store !== 'ephemeral') {
+      throw new Error('Codex profile requires ephemeral authentication storage')
+    }
+    if (child !== this.#child) throw new Error('Codex app-server restarted during authentication')
+    if (apiKey) {
+      try {
+        await request('account/login/start', { type: 'apiKey', apiKey })
+      } catch {
+        throw new Error('Codex profile authentication failed')
+      }
+    }
+    if (child !== this.#child) throw new Error('Codex app-server restarted during authentication')
+    this.#loginConfigured = true
+  }
+
   async start(): Promise<void> {
     if (this.#opts.attachUrl) {
       this.#log(`attaching to external app-server at ${this.#opts.attachUrl}`)
@@ -86,9 +114,17 @@ export class AppServerSupervisor extends EventEmitter {
     // Resolved on every spawn, never cached: switching a runtime pack's
     // `current` must take effect on the respawn that follows the update.
     const { cmd, args } = resolveCodexBin({ bin: this.#opts.bin, agentsDir: this.#opts.agentsDir })
-    this.#modelProvider = codexNativeModelProvider()
-    const profile = codexProfileLaunch(this.#opts.connection?.(), this.#modelProvider)
+    if (this.#opts.stateDir) new NativeAgentConfigStore(this.#opts.stateDir).repairCodex()
+    const connection = this.#opts.connection?.()
+    this.#modelProvider = codexNativeModelProvider(undefined, Boolean(connection?.baseUrl || connection?.apiKey))
+    const profile = codexProfileLaunch(connection, this.#modelProvider)
+    this.#loginApiKey = profile.loginApiKey
+    this.#loginConfigured = false
     const proxyEnv = this.#opts.proxyEnv?.()
+    const env = { ...process.env, ...profile.env, ...proxyEnv }
+    // An inherited Codex access token would take precedence over the isolated
+    // profile login and could be sent to the selected gateway.
+    if (profile.loginApiKey !== undefined) delete env.CODEX_ACCESS_TOKEN
     const fullArgs = [
       ...args,
       ...profile.args,
@@ -102,7 +138,7 @@ export class AppServerSupervisor extends EventEmitter {
     const child = spawn(cmd, fullArgs, {
       cwd: this.#opts.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ...profile.env, ...proxyEnv },
+      env,
       // Behind PM2 / a service there is no console to inherit, so the Codex
       // launcher (node.exe) otherwise gets a new visible console window.
       windowsHide: true,

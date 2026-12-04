@@ -125,6 +125,59 @@ describe('native agent configuration', () => {
     expect(JSON.parse(fs.readFileSync(authFile, 'utf8')).OPENAI_API_KEY).toBe('old-key')
   })
 
+  it('writes the built-in Codex provider URL on a fresh home and supports clearing it', () => {
+    const { store } = setup()
+    const native = store.read('codex', true)
+    expect(native.providerId).toBe('openai')
+    store.update('codex', {
+      revision: native.revision,
+      providerId: 'openai',
+      baseUrl: 'https://gateway.example.test/v1',
+      model: 'custom-model',
+      apiKey: 'test-key',
+    })
+    const config = getStaticTOMLValue(parseTOML(fs.readFileSync(native.sourcePath, 'utf8')))
+    expect(config).toEqual({
+      model_provider: 'openai',
+      model: 'custom-model',
+      openai_base_url: 'https://gateway.example.test/v1',
+    })
+    const updated = store.read('codex', true)
+    expect(updated).toMatchObject({ baseUrl: 'https://gateway.example.test/v1', providerId: 'openai', hasApiKey: true })
+    expect(updated.providers).toContainEqual(expect.objectContaining({ id: 'openai', baseUrl: updated.baseUrl }))
+    store.update('codex', { revision: updated.revision, baseUrl: '' })
+    expect(store.read('codex', true).baseUrl).toBeNull()
+  })
+
+  it('repairs and backs up a legacy Codex native config before launch', () => {
+    const { dir, write, store } = setup()
+    const original =
+      '[model_providers.openai]\nname = "openai"\nbase_url = "https://old.test/v1"\nwire_api = "responses"\n'
+    const file = write('.codex/config.toml', original)
+    store.repairCodex()
+    expect(store.read('codex', true)).toMatchObject({ providerId: 'openai', baseUrl: 'https://old.test/v1' })
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('model_providers.openai')
+    const backups = path.join(dir, 'state/agent-config-backups')
+    expect(fs.readFileSync(path.join(backups, fs.readdirSync(backups)[0], 'config.toml'), 'utf8')).toBe(original)
+    store.repairCodex()
+    expect(fs.readdirSync(backups)).toHaveLength(1)
+  })
+
+  it('migrates a legacy provider in the same transaction as editing its URL', () => {
+    const { write, store } = setup()
+    const original =
+      '[model_providers.openai]\nname = "openai"\nbase_url = "https://old.test/v1"\nwire_api = "responses"\n'
+    const file = write('.codex/config.toml', original)
+    const native = store.read('codex', true)
+    expect(native.baseUrl).toBe('https://old.test/v1')
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+    const undo = store.update('codex', { revision: native.revision, baseUrl: 'https://new.test/v1' })
+    store.repairCodex()
+    expect(store.read('codex', true).baseUrl).toBe('https://new.test/v1')
+    undo()
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+  })
+
   it('edits one OpenCode provider and default model while keeping other providers and comments', () => {
     const { write, store } = setup()
     const file = write(

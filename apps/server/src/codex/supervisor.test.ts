@@ -2,10 +2,14 @@ import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { spawn, spawnSync } from 'node:child_process'
 import { AppServerSupervisor } from './supervisor.js'
+import type { AppServerRequest } from './AppServerClient.js'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn(), spawnSync: vi.fn() }))
 vi.mock('../agents/runtime.js', () => ({ resolveCodexBin: () => ({ cmd: 'test-codex', args: [] }) }))
-vi.mock('../agents/codexNativeProvider.js', () => ({ codexNativeModelProvider: () => 'openai' }))
+vi.mock('../agents/codexNativeProvider.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../agents/codexNativeProvider.js')>()),
+  codexNativeModelProvider: () => 'openai',
+}))
 
 class FakeChild extends EventEmitter {
   pid = 12345
@@ -69,5 +73,38 @@ describe('Codex supervisor shutdown', () => {
     await supervisor.stop()
     expect(spawn).not.toHaveBeenCalled()
     expect(spawnSync).not.toHaveBeenCalled()
+  })
+
+  it('initializes only an ephemeral credential store and reauthenticates after respawning', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
+    vi.mocked(spawn)
+      .mockReturnValueOnce(new FakeChild() as unknown as ReturnType<typeof spawn>)
+      .mockReturnValueOnce(new FakeChild() as unknown as ReturnType<typeof spawn>)
+    const supervisor = new AppServerSupervisor({
+      connection: () => ({
+        id: 'profile-test',
+        name: 'Gateway',
+        baseUrl: 'https://example.test/v1',
+        apiKey: 'test-token',
+        model: 'model',
+        models: [],
+        updatedAt: 1,
+      }),
+    })
+    const request = vi.fn().mockResolvedValue({ config: { cli_auth_credentials_store: 'file' } })
+    await supervisor.start()
+    expect(supervisor.modelProvider).toBe('openai')
+    await expect(supervisor.configureClient(request as AppServerRequest)).rejects.toThrow('ephemeral')
+    expect(request).toHaveBeenCalledTimes(1)
+    request.mockResolvedValue({ config: { cli_auth_credentials_store: 'ephemeral' } })
+    await supervisor.configureClient(request as AppServerRequest)
+    expect(request).toHaveBeenCalledWith('account/login/start', { type: 'apiKey', apiKey: 'test-token' })
+    await supervisor.configureClient(request as AppServerRequest)
+    expect(request).toHaveBeenCalledTimes(3)
+    await supervisor.restart()
+    await supervisor.configureClient(request as AppServerRequest)
+    expect(request).toHaveBeenCalledTimes(5)
+    await supervisor.stop()
   })
 })

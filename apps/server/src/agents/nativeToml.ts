@@ -38,7 +38,13 @@ export function editTomlValue(text: string, keys: string[], value: string | unde
       result = text.slice(0, start) + text.slice(end)
     }
   } else {
-    if (value === undefined) return text
+    if (value === undefined) {
+      const table = root.body.find((node) => node.type === 'TOMLTable' && equal(node.resolvedKey.map(String), keys))
+      if (!table) return text
+      result = text.slice(0, table.range[0]) + text.slice(table.range[1])
+      parseTOML(result)
+      return result
+    }
     const prefixOf = (prefix: string[]) =>
       prefix.length < keys.length && prefix.every((key, index) => key === keys[index])
     const inline = entries
@@ -71,4 +77,26 @@ export function editTomlValue(text: string, keys: string[], value: string | unde
   // Reject unsupported layouts before any disk write.
   parseTOML(result)
   return result
+}
+
+/** Rename a provider key in table headers, dotted assignments and inline tables. */
+export function renameTomlKey(text: string, keys: string[], replacement: string): string {
+  const edits: [number, number][] = []
+  const visit = (node: AST.TOMLKeyValue | AST.TOMLTable, prefix: string[]) => {
+    const full = [...prefix, ...getStaticTOMLValue(node.key)]
+    if (prefix.length < keys.length && keys.every((key, index) => full[index] === key)) {
+      edits.push(node.key.keys[keys.length - prefix.length - 1].range)
+    }
+    if (node.type === 'TOMLTable') {
+      for (const child of node.body) visit(child, full)
+    } else if (node.value.type === 'TOMLInlineTable') {
+      for (const child of node.value.body) visit(child, full)
+    }
+  }
+  for (const node of parseTOML(text).body[0].body) visit(node, [])
+  for (const [start, end] of edits.sort((a, b) => b[0] - a[0])) {
+    text = text.slice(0, start) + JSON.stringify(replacement) + text.slice(end)
+  }
+  parseTOML(text)
+  return text
 }

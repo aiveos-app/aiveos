@@ -27,7 +27,11 @@ export interface AppServerClientOptions {
   requestTimeoutMs?: number
   /** Backoff schedule for reconnects, in ms. Last value repeats. */
   reconnectDelays?: number[]
+  /** Configure process-local authentication before exposing a ready connection. */
+  beforeReady?: (request: AppServerRequest) => Promise<void>
 }
+
+export type AppServerRequest = <T = unknown>(method: string, params?: unknown) => Promise<T>
 
 export interface ServerRequestContext {
   id: number | string
@@ -65,8 +69,9 @@ export declare interface AppServerClient {
 
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: event overloads need declaration merging
 export class AppServerClient extends EventEmitter {
-  readonly #opts: Required<Omit<AppServerClientOptions, 'optOutNotificationMethods'>> & {
+  readonly #opts: Required<Omit<AppServerClientOptions, 'optOutNotificationMethods' | 'beforeReady'>> & {
     optOutNotificationMethods: string[]
+    beforeReady?: AppServerClientOptions['beforeReady']
   }
 
   #ws?: WebSocket
@@ -126,8 +131,9 @@ export class AppServerClient extends EventEmitter {
 
       const onOpen = () => {
         ws.off('error', onInitialError)
-        this.#handshake()
+        this.#handshake(ws)
           .then((info) => {
+            if (this.#ws !== ws || this.#state !== 'connecting') throw new Error('app-server connection replaced')
             this.#state = 'ready'
             this.#reconnectAttempt = 0
             this.emit('ready', info)
@@ -136,8 +142,10 @@ export class AppServerClient extends EventEmitter {
             resolve()
           })
           .catch((err: Error) => {
-            this.#state = 'closed'
-            ws.close()
+            if (this.#ws === ws && this.#state !== 'closing') {
+              this.#state = 'closed'
+              ws.close()
+            }
             reject(err)
           })
       }
@@ -145,13 +153,20 @@ export class AppServerClient extends EventEmitter {
       ws.once('open', onOpen)
       ws.once('error', onInitialError)
       ws.on('message', (raw: WebSocket.RawData) => this.#onMessage(raw.toString()))
-      ws.on('close', () => this.#onClose())
+      ws.on('close', () => {
+        if (this.#ws === ws) this.#onClose()
+      })
       ws.on('error', (err: Error) => this.emit('error', err))
     })
   }
 
-  async #handshake(): Promise<{ userAgent: string; platformOs: string }> {
-    const res = (await this.request('initialize', {
+  async #handshake(ws: WebSocket): Promise<{ userAgent: string; platformOs: string }> {
+    const request: AppServerRequest = (method, params) => {
+      if (this.#ws !== ws || this.#state !== 'connecting')
+        return Promise.reject(new Error('app-server connection replaced'))
+      return this.#request(method, params)
+    }
+    const res = (await request('initialize', {
       clientInfo: {
         name: this.#opts.clientName,
         title: 'AiveOS',
@@ -166,7 +181,9 @@ export class AppServerClient extends EventEmitter {
     })) as { userAgent: string; platformOs: string }
 
     // Optional per the server (it only logs client notifications), but cheap.
+    if (this.#ws !== ws || this.#state !== 'connecting') throw new Error('app-server connection replaced')
     this.notify('initialized', {})
+    await this.#opts.beforeReady?.(request)
     return res
   }
 
@@ -274,6 +291,11 @@ export class AppServerClient extends EventEmitter {
   }
 
   request<T = unknown>(method: string, params?: unknown): Promise<T> {
+    if (!this.isReady) return Promise.reject(new Error(`cannot send ${method}: app-server is not ready`))
+    return this.#request<T>(method, params)
+  }
+
+  #request<T = unknown>(method: string, params?: unknown): Promise<T> {
     if (this.#ws?.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error(`cannot send ${method}: socket not open`))
     }

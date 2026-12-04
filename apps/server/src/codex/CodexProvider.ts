@@ -231,11 +231,15 @@ export class CodexProvider extends EventEmitter {
       port: opts.port,
       bin: opts.bin,
       agentsDir: opts.agentsDir,
+      stateDir: opts.stateDir,
       onLog: opts.onLog,
       connection: opts.connection,
       proxyEnv: opts.proxyEnv,
     })
-    this.#client = new AppServerClient({ url: this.#supervisor.url })
+    this.#client = new AppServerClient({
+      url: this.#supervisor.url,
+      beforeReady: (request) => this.#supervisor.configureClient(request),
+    })
     this.#wire()
   }
 
@@ -439,22 +443,20 @@ export class CodexProvider extends EventEmitter {
     this.#started = false
   }
 
-  /**
-   * Respawning picks up a newly switched runtime pack. The client reconnects on
-   * its own and `reconnected` makes the caller re-subscribe; any turn that was
-   * in flight is lost.
-   */
+  /** Respawn with the current runtime/profile and wait for an authenticated connection. */
   restartAppServer(releaseSessions = false): Promise<void> {
     const restart = this.#restartQueue.then(async () => {
-      if (!this.#started && !releaseSessions) return
       if (releaseSessions) {
         this.#releaseOnReconnect = this.#started
         this.#attached.clear()
         this.#status.clear()
         this.#pendingApprovals.clear()
       }
+      await this.#client.close()
+      this.#started = false
       await this.#supervisor.restart()
-      if (!this.#started) await this.start()
+      await this.#client.start()
+      this.#started = true
     })
     this.#restartQueue = restart.catch(() => undefined)
     return restart

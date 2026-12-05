@@ -273,7 +273,17 @@ function taskStatusLabel(status: string) {
   }
 }
 
-function TaskManagementCard({ item, calls, desktop }: { item: ToolItem; calls?: ToolItem[]; desktop: boolean }) {
+function TaskManagementCard({
+  item,
+  calls,
+  desktop,
+  autoCollapse,
+}: {
+  item: ToolItem
+  calls?: ToolItem[]
+  desktop: boolean
+  autoCollapse: boolean
+}) {
   const { action, taskId } = taskRequest(item)
   const results = taskResults(item.output)
   const actionLabel = action ? (taskActionLabels[action] ?? action) : '任务操作'
@@ -290,7 +300,14 @@ function TaskManagementCard({ item, calls, desktop }: { item: ToolItem; calls?: 
     .filter(Boolean)
     .join(' · ')
   return (
-    <Collapsible title="任务管理" subtitle={shortId || undefined} meta={summary} desktop={desktop}>
+    <Collapsible
+      title="任务管理"
+      subtitle={shortId || undefined}
+      meta={summary}
+      status={autoCollapse ? stepStatus(item) : undefined}
+      desktop={desktop}
+      autoCollapse={autoCollapse}
+    >
       {id && (
         <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-muted-foreground">
           <span className="shrink-0">任务 ID</span>
@@ -653,7 +670,8 @@ const ItemCard = memo(function ItemCard({
     // item falls to `default: return null` and the card silently vanishes —
     // the turn looks stalled with nothing to explain why.
     case 'tool': {
-      if (item.name === 'manage_task') return <TaskManagementCard item={item} calls={taskCalls} desktop={desktop} />
+      if (item.name === 'manage_task')
+        return <TaskManagementCard item={item} calls={taskCalls} desktop={desktop} autoCollapse={autoCollapse} />
       if (item.name === 'update_steps')
         return <PlanUpdateCard item={item} desktop={desktop} cwd={cwd} onOpenFile={onOpenFile} />
       const isRead = isReadTool(item)

@@ -44,7 +44,7 @@ function hasReasoningText(item: Extract<AgentItem, { kind: 'reasoning' }>) {
 }
 
 function completedStep(item: AgentItem, streamingItems: ReadonlySet<string>, foldFailedCommands: boolean) {
-  if (item.kind === 'tool' && (item.name === 'manage_task' || item.name === 'update_steps')) return false
+  if (item.kind === 'tool' && item.name === 'update_steps') return false
   if (item.kind === 'reasoning') return !streamingItems.has(item.id) && hasReasoningText(item)
   if (item.kind === 'command' && foldFailedCommands && stepStatus(item) === 'failed') return true
   return ['command', 'tool', 'mcpTool', 'webSearch', 'fileChange'].includes(item.kind) && stepStatus(item) === 'done'

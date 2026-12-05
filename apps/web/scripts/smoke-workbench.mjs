@@ -1062,6 +1062,7 @@ async function checkAdaptedFeatures(browser, origin) {
         ],
       },
     },
+    { id: 'task-command', kind: 'command', command: 'npm test', status: 'done', exitCode: 0, output: '' },
     task('status-2'),
     {
       ...task('status-3', 'Task: synthetic/task-80\nStatus: DONE\nLog: /fixture/log.txt'),
@@ -1194,10 +1195,15 @@ async function checkAdaptedFeatures(browser, origin) {
     await nav.getByRole('button', { name: '文件', exact: true }).click()
     await root(sessionRoots.local).waitFor()
     assert.equal(await follow.getAttribute('aria-pressed'), 'true')
-    const task79 = page.getByRole('button', { name: /任务管理.*2 次.*任务状态未知.*task-79/ })
-    await task79.waitFor()
     await page.getByRole('region', { name: '更新计划', exact: true }).getByText('1/2', { exact: true }).waitFor()
-    await page.getByRole('button', { name: /任务管理.*已完成.*task-80/ }).click()
+    const taskGroup = page.getByRole('button', { name: '已运行 1 条命令 · 调用 2 次工具', exact: true })
+    await taskGroup.waitFor()
+    assert.equal(await taskGroup.getAttribute('aria-expanded'), 'false')
+    const task79 = page.getByRole('button', { name: /任务管理.*task-79.*2 次.*任务状态未知/ })
+    assert.equal(await task79.count(), 0)
+    await taskGroup.click()
+    await task79.waitFor()
+    await page.getByRole('button', { name: /任务管理.*task-80.*已完成/ }).click()
     await page.getByRole('button', { name: '复制日志路径' }).waitFor()
     await follow.click()
     await page.getByRole('tab').filter({ hasText: '会话 · 构建机' }).click()

@@ -140,6 +140,21 @@ describe('automatically folded process steps', () => {
     expect(stepStatus(items[6])).toBe('failed')
   })
 
+  it('folds completed AGY task calls with commands while keeping plan updates and active calls visible', () => {
+    const task: AgentItem = { kind: 'tool', id: 'task', name: 'manage_task', title: 'status', status: 'done' }
+    const plan: AgentItem = { ...task, id: 'plan', name: 'update_steps' }
+    const running: AgentItem = { ...task, id: 'running', status: 'running' }
+    const failed: AgentItem = { ...task, id: 'failed', status: 'failed' }
+    const groups = groupProcessSteps([command('first'), task, command('second'), plan, running, failed])
+    expect(groups.map((group) => group.map((item) => item.id))).toEqual([
+      ['first', 'task', 'second'],
+      ['plan'],
+      ['running'],
+      ['failed'],
+    ])
+    expect(processGroupSummary(groups[0])).toBe('已运行 2 条命令 · 调用 1 次工具')
+  })
+
   it('counts distinct read files from both parsed Codex commands and other providers', () => {
     const parsed = {
       ...command('1'),

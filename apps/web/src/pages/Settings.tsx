@@ -181,6 +181,7 @@ function RunnerSettings({
   const unified = Boolean(target)
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
+  const mountedAccess = useWorkspaceStore((state) => state.mountedAccess)
   const workspaceLoading = useWorkspaceStore((state) => state.loading)
   const workspaceError = useWorkspaceStore((state) => state.error)
   const loadWorkspace = useWorkspaceStore((state) => state.load)
@@ -479,13 +480,16 @@ function RunnerSettings({
                         : '未配置目录'}
                   </span>
                   <span className="mt-0.5 block text-xs text-muted-foreground">
-                    {projects.length ? '工作目录' : '点击重试'}
+                    {projects.length ? '默认工作目录' : '点击重试'}
                   </span>
                 </span>
                 <ChevronRight className="mr-2 size-4 shrink-0 text-muted-foreground" />
               </button>
             </div>
-            <InfoRow label="访问范围" value={<span className="tabular-nums">{projects.length} 个根目录</span>}>
+            <InfoRow
+              label={mountedAccess ? '常用目录' : '访问范围'}
+              value={<span className="tabular-nums">{projects.length} 个目录</span>}
+            >
               {defaultCwd && (
                 <Detail label="当前目录">
                   <code>{defaultCwd}</code>
@@ -501,9 +505,7 @@ function RunnerSettings({
                 </Detail>
               ))}
               <p>
-                {projects.length
-                  ? '代理可在这些根目录及其子目录内读写文件。'
-                  : '在执行机器的 AIVEOS_ROOTS 环境变量中配置根目录。'}
+                {mountedAccess ? '选择默认工作目录时可浏览执行机的已挂载磁盘。' : '当前执行机仅提供工作区目录访问。'}
               </p>
             </InfoRow>
           </Section>

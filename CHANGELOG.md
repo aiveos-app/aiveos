@@ -6,9 +6,15 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.77` / `web 0.1.151`。
+当前 workspace 版本：`server 0.1.82` / `web 0.1.156`。
 
 ### Added
+
+- Runner 支持用 `AIVEOS_WORKDIR` 单独指定初始工作目录，界面保存的有效用户选择优先。
+
+- 已认证的 Runner 自动发现已挂载磁盘，资源管理器、终端和新建会话均可浏览执行机磁盘并选择工作目录。
+
+- 目录选择器与资源管理器默认隐藏隐藏文件和目录，可按需显示，支持 Windows 隐藏属性及目录链接浏览。
 
 - Codex 和 Antigravity 支持按执行机保存 HTTP、HTTPS 和 SOCKS5 网络代理及直连地址，并可单独重启 Agent。
 

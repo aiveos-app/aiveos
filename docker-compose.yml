@@ -14,7 +14,7 @@ services:
       - AIVEOS_HOST=0.0.0.0
       - AIVEOS_PIN=${AIVEOS_PIN:-}
       - AIVEOS_NO_AUTH=${AIVEOS_NO_AUTH:-}
-      - AIVEOS_ROOTS=${AIVEOS_ROOTS:-/app/workspace}
+      - AIVEOS_WORKDIR=${AIVEOS_WORKDIR:-/app/workspace}
       - AIVEOS_LOG=${AIVEOS_LOG:-info}
       - AIVEOS_TERMINAL=${AIVEOS_TERMINAL:-on}
       - AIVEOS_SHELL=/bin/bash

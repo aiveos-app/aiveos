@@ -137,6 +137,22 @@ describe('directory snapshots', () => {
     expect(getDirectorySnapshot(root)).toBeNull()
   })
 
+  it('keeps visible-only and hidden-inclusive listings separate and invalidates both', async () => {
+    const hidden: FileEntry = { path: '/workspace/.hidden', name: '.hidden', type: 'directory' }
+    const request = vi.spyOn(api, 'files').mockImplementation(async (_, showHidden) => ({
+      data: showHidden ? [...entries, hidden] : entries,
+    }))
+    const [visible, full] = await Promise.all([readDirectorySnapshot(root), readDirectorySnapshot(root, false, true)])
+    expect(visible).toEqual(entries)
+    expect(full).toContainEqual(hidden)
+    expect(getDirectorySnapshot(root)).toBe(visible)
+    expect(getDirectorySnapshot(root, true)).toBe(full)
+    expect(request).toHaveBeenCalledTimes(2)
+    invalidateDirectorySnapshot(root)
+    expect(getDirectorySnapshot(root)).toBeNull()
+    expect(getDirectorySnapshot(root, true)).toBeNull()
+  })
+
   it('does not let a cleared or invalidated request repopulate the cache', async () => {
     let finish!: (response: { data: FileEntry[] }) => void
     const request = vi.spyOn(api, 'files').mockImplementation(

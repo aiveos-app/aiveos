@@ -14,7 +14,7 @@ export function paneWorkingDirectory(tab: WorkbenchTab | undefined, workspace: s
       if (!tab.path) return workspace || undefined
       if (tab.directory === true) return tab.path
       if (tab.directory === false) return parentPath(tab.path)
-      return workspaceRootFor(projects, tab.path)?.path
+      return workspaceRootFor(projects, tab.path)?.path ?? parentPath(tab.path)
     case 'settings':
       return undefined
   }

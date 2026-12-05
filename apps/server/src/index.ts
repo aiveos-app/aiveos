@@ -89,6 +89,7 @@ if (serviceToken) {
       return
     if (req.headers.authorization !== `Bearer ${serviceToken}`) return reply.code(401).send({ error: 'unauthorized' })
   })
+  config.workspaceMountedAccess = true
 }
 
 // ---------------------------------------------------------------- provider
@@ -158,6 +159,7 @@ const antigravity = agyBin
       nativeConnection: nativeApiKeyConnection,
       proxyEnv: () => agentNetworkProxies.env('antigravity'),
       workspaceRoots: config.workspaceRoots,
+      workspaceMountedAccess: config.workspaceMountedAccess,
       stateDir: config.stateDir,
     })
   : undefined

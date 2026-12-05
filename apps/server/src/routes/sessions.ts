@@ -6,7 +6,7 @@ import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
 import { probeCache } from '../providers/probeCache.js'
 import { SessionInUseError, SessionNotFoundError, SessionProviderMismatchError } from '../providers/types.js'
 import { requireAuth } from './guards.js'
-import { resolveDirectory, WorkspaceError } from '../files/workspace.js'
+import { resolveDirectory, workspaceAccessRoots, WorkspaceError } from '../files/workspace.js'
 import type { AgentProfileStore } from '../agents/profiles.js'
 import { isAgentRuntimeId } from '../agents/manifest.js'
 import { OPENCODE_PROFILE_PROVIDER, opencodeProfileModelId } from '../agents/profileRuntime.js'
@@ -124,7 +124,11 @@ export function registerSessionRoutes(app: FastifyInstance, config: Config, prof
     if (!provider) return { data: [] }
     const projects = await provider.listProjects()
     req.log.debug({ count: projects.length }, 'listed projects')
-    return { data: projects }
+    return {
+      data: projects,
+      defaultCwd: config.workspaceDefaultCwd ?? config.workspaceRoots[0],
+      mountedAccess: Boolean(config.workspaceMountedAccess),
+    }
   })
 
   // ------------------------------------------------------------- sessions
@@ -208,7 +212,10 @@ export function registerSessionRoutes(app: FastifyInstance, config: Config, prof
 
     let cwd: string
     try {
-      cwd = await resolveDirectory(config.workspaceRoots, req.body.cwd)
+      cwd = await resolveDirectory(
+        workspaceAccessRoots(config.workspaceRoots, config.workspaceMountedAccess),
+        req.body.cwd,
+      )
     } catch (err) {
       if (err instanceof WorkspaceError) {
         return reply.code(err.status).send({ error: err.message })

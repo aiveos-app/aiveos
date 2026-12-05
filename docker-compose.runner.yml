@@ -14,7 +14,7 @@ services:
       AIVEOS_HUB_CA_FILE: ${RUNNER_HUB_CA_FILE:-}
       AIVEOS_STATE_DIR: /app/.multi-runner/state
       AIVEOS_RUNNER_MAX_BODY_MB: ${AIVEOS_RUNNER_MAX_BODY_MB:-15}
-      AIVEOS_ROOTS: /app/workspace
+      AIVEOS_WORKDIR: /app/workspace
       AIVEOS_SHELL: /bin/bash
       ANTIGRAVITY_BIN: ${ANTIGRAVITY_BIN:-}
     volumes:

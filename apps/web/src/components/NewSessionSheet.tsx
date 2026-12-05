@@ -60,7 +60,7 @@ export default function NewSessionSheet({
   onProviderChange,
   projects,
   initialCwd,
-  cwdHint = '默认填入上次选择的目录，可选择允许工作区内的任意文件夹',
+  cwdHint = '默认填入上次选择的目录，可浏览执行机上的文件夹',
   onCwdChange,
   onClose,
   onCreated,
@@ -207,7 +207,7 @@ export default function NewSessionSheet({
           <button
             type="button"
             onClick={() => setPickingDirectory(true)}
-            disabled={projects.length === 0}
+            disabled={!initialCwd && !projects.length}
             className="tap flex min-h-12 w-full items-center justify-start gap-3 rounded-xl bg-secondary px-3.5 py-3 text-left disabled:opacity-50"
           >
             <FolderOpen className="size-5 shrink-0 text-primary" />

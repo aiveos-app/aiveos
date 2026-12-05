@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Check, Folder, HardDrive } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowLeft, Check, Eye, EyeOff, Folder, HardDrive } from 'lucide-react'
 import type { FileEntry, Project } from '@aiveos/protocol'
 import { useRunnerApi } from '../lib/api'
 import { parentPath, workspaceRootFor } from '../lib/workspace'
@@ -27,21 +27,41 @@ export default function DirectoryPickerSheet({
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [navigationError, setNavigationError] = useState<string | null>(null)
+  const [locations, setLocations] = useState<string[]>([])
+  const [resolvedPath, setResolvedPath] = useState('')
+  const [showHidden, setShowHidden] = useState(false)
 
-  const root = useMemo(() => workspaceRootFor(projects, current), [projects, current])
-  const parent = parentPath(current)
-  const canGoUp = parent !== current && Boolean(workspaceRootFor(projects, parent))
+  const parent = parentPath(resolvedPath || current)
+  const canGoUp =
+    parent !== (resolvedPath || current) && (locations.length > 0 || Boolean(workspaceRootFor(projects, parent)))
+  const shortcuts = [
+    ...new Map([
+      ...projects.map(({ path, name }) => [path, name] as const),
+      ...locations.map((path) => [path, path] as const),
+    ]),
+  ]
 
   function navigate(path: string) {
-    if (!workspaceRootFor(projects, path)) {
-      setNavigationError('此目录不在执行机配置的访问范围内')
-      return
+    if (path !== current) {
+      setLoading(true)
+      setResolvedPath('')
     }
     setCurrent(path)
     setDirectoryInput(path)
-    setNavigationError(null)
   }
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .fileLocations()
+      .then(({ data }) => {
+        if (!cancelled) setLocations(data)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [api])
 
   useEffect(() => {
     if (!current) {
@@ -54,34 +74,37 @@ export default function DirectoryPickerSheet({
     setLoading(true)
     setError(null)
     api
-      .files(current, true)
-      .then(({ data }) => {
-        if (!cancelled) setEntries(data.filter((entry) => entry.type === 'directory'))
+      .files(current, showHidden)
+      .then(({ data, path }) => {
+        if (!cancelled) {
+          setEntries(data.filter((entry) => entry.type === 'directory'))
+          setResolvedPath(path ?? current)
+        }
       })
       .catch((err) => !cancelled && setError((err as Error).message))
       .finally(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
     }
-  }, [api, current])
+  }, [api, current, showHidden])
 
   return (
     <Sheet title={title} onClose={onClose}>
       <div className="px-4 pt-2 pb-4">
-        {projects.length > 1 && (
+        {shortcuts.length > 0 && (
           <div className="scroll-x -mx-1 mb-3 flex gap-1.5 px-1 pb-1">
-            {projects.map((project) => (
+            {shortcuts.map(([path, name]) => (
               <button
-                key={project.id}
+                key={path}
                 type="button"
-                onClick={() => navigate(project.path)}
+                onClick={() => navigate(path)}
                 className={`shrink-0 rounded-lg border px-3 py-2 text-[12px] whitespace-nowrap ${
-                  root?.id === project.id
+                  (resolvedPath || current) === path
                     ? 'border-primary bg-primary/10 text-primary'
                     : 'border-border bg-secondary text-muted-foreground'
                 }`}
               >
-                {project.name}
+                {name}
               </button>
             ))}
           </div>
@@ -101,8 +124,23 @@ export default function DirectoryPickerSheet({
           </Button>
           <HardDrive className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 break-all font-mono text-[12px] leading-relaxed text-foreground">
-            {current || '未配置工作区'}
+            {resolvedPath || current || '选择目录'}
           </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="显示隐藏目录"
+            title={showHidden ? '不显示隐藏目录' : '显示隐藏目录'}
+            aria-pressed={showHidden}
+            onClick={() => {
+              setLoading(true)
+              setShowHidden((previous) => !previous)
+            }}
+            className={`tap shrink-0 rounded-lg ${showHidden ? 'bg-secondary text-foreground' : 'text-muted-foreground'}`}
+          >
+            {showHidden ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+          </Button>
         </div>
 
         <form
@@ -116,21 +154,13 @@ export default function DirectoryPickerSheet({
             aria-label="目录路径"
             className="min-w-0 flex-1 font-mono text-xs"
             value={directoryInput}
-            onChange={(event) => {
-              setDirectoryInput(event.target.value)
-              setNavigationError(null)
-            }}
+            onChange={(event) => setDirectoryInput(event.target.value)}
             placeholder="输入目录路径"
           />
           <Button type="submit" variant="secondary" disabled={!directoryInput.trim()}>
             前往
           </Button>
         </form>
-        {navigationError && (
-          <p role="alert" className="mb-2 text-xs text-destructive">
-            {navigationError}
-          </p>
-        )}
 
         <div className="scroll-y min-h-40 max-h-[45dvh]">
           {error ? (
@@ -159,10 +189,8 @@ export default function DirectoryPickerSheet({
 
         <Button
           type="button"
-          onClick={() => onSelect(current)}
-          disabled={
-            !current || loading || Boolean(error) || Boolean(navigationError) || directoryInput.trim() !== current
-          }
+          onClick={() => onSelect(resolvedPath)}
+          disabled={!resolvedPath || loading || Boolean(error) || directoryInput.trim() !== current}
           className="tap mt-3 h-auto min-h-12 w-full gap-2 text-[15px]"
         >
           <Check className="size-4" />

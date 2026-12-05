@@ -18,7 +18,7 @@ describe('terminal environment', () => {
       npm_package_name: 'aiveos',
       npm_config_registry: 'https://registry.npmjs.org/',
       AIVEOS_RUNNER_TOKEN: 'test-token',
-      AIVEOS_ROOTS: '/workspace',
+      AIVEOS_WORKDIR: '/workspace',
       PM2_HOME: managerTools,
       pm_id: '1',
       pm_exec_path: 'runner.js',

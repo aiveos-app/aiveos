@@ -665,10 +665,8 @@ async function question(prompt, secret = false) {
 async function initialEnv(target, role, source, channel) {
   if (role === 'hub' && process.getuid?.() === 0 && !flag('allowRoot'))
     fail('Install as a normal user, or pass --allow-root')
-  const workspaces = String(option('workspace') ?? process.cwd())
-    .split(isWindows ? ';' : ':')
-    .map((p) => path.resolve(p))
-  for (const workspace of workspaces) if (!fs.statSync(workspace).isDirectory()) fail('Invalid workspace')
+  const workdir = path.resolve(String(option('workspace') ?? process.cwd()))
+  if (!fs.statSync(workdir).isDirectory()) fail('Invalid workspace')
   const data = path.join(target, 'data')
   const stateDir = path.join(data, role === 'hub' ? 'hub' : 'state')
   const env = {
@@ -678,7 +676,7 @@ async function initialEnv(target, role, source, channel) {
       option('pm2Name') ?? (role === 'hub' ? 'aiveos' : option('hostedUrl') ? 'aiveos-hosted-runner' : 'aiveos-runner'),
     ),
     AIVEOS_STATE_DIR: stateDir,
-    AIVEOS_ROOTS: workspaces.join(isWindows ? ';' : ':'),
+    AIVEOS_WORKDIR: workdir,
     AIVEOS_TERMINAL: flag('noTerminal') ? 'off' : 'on',
     AIVEOS_LOG: 'info',
     AIVEOS_MANAGER: path.join(target, 'manager', 'manager.mjs'),

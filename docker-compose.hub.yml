@@ -13,7 +13,7 @@ services:
       AIVEOS_HOST: "0.0.0.0"
       AIVEOS_STATE_DIR: /app/.multi-runner/hub
       AIVEOS_RUNNER_MAX_BODY_MB: ${AIVEOS_RUNNER_MAX_BODY_MB:-15}
-      AIVEOS_ROOTS: /app/workspace
+      AIVEOS_WORKDIR: /app/workspace
       ANTIGRAVITY_BIN: ${ANTIGRAVITY_BIN:-}
       # Empty means "generate one on first start and print it in the log", the
       # same behaviour as the standalone server.

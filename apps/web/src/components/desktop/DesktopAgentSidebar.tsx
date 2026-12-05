@@ -576,7 +576,7 @@ function DesktopSessionCreation({
       onProviderChange={setProvider}
       projects={projects}
       initialCwd={cwd || lastSessionCwd || defaultCwd || projects[0]?.path || ''}
-      cwdHint={cwd ? '可选择允许工作区内的任意文件夹' : undefined}
+      cwdHint={cwd ? '可浏览执行机上的文件夹' : undefined}
       onCwdChange={workspace.getState().setLastSessionCwd}
       onClose={onClose}
       runnerName={runner?.name}

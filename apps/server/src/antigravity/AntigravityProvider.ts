@@ -23,7 +23,7 @@ import type {
   Transcript,
   TurnStatus,
 } from '@aiveos/protocol'
-import { resolveDirectory, resolveInside } from '../files/workspace.js'
+import { resolveDirectory, resolveInside, workspaceAccessRoots } from '../files/workspace.js'
 import { ImageStore } from '../images/store.js'
 import { readGitInfo } from '../providers/git.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
@@ -76,6 +76,7 @@ interface OpenSession {
 interface ProviderOptions {
   bin: string
   workspaceRoots: string[]
+  workspaceMountedAccess?: boolean
   stateDir?: string
   profile?: AgentConnection
   nativeConnection?: typeof nativeApiKeyConnection
@@ -355,7 +356,10 @@ export class AntigravityProvider implements AgentProvider {
         } while (!native && cursor)
         if (native) {
           if (!this.#allowed(native)) throw clientError('中断的 Antigravity 会话位于工作区范围外。', 409)
-          const cwd = await resolveDirectory(this.opts.workspaceRoots, workspacePath(native.cwd))
+          const cwd = await resolveDirectory(
+            workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess),
+            workspacePath(native.cwd),
+          )
           const method = client.info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : 'session/load'
           await client.connection.agent.request(
             method,
@@ -499,7 +503,7 @@ export class AntigravityProvider implements AgentProvider {
       for (const dir of [info.cwd, ...(info.additionalDirectories ?? [])]) {
         const cwd = workspacePath(dir)
         if (!path.isAbsolute(cwd)) return false
-        resolveInside(this.opts.workspaceRoots, cwd)
+        resolveInside(workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess), cwd)
       }
       return true
     } catch {
@@ -672,7 +676,10 @@ export class AntigravityProvider implements AgentProvider {
 
   async createSession(opts: CreateSessionOptions) {
     const policy = permissionFor(opts)
-    const cwd = await resolveDirectory(this.opts.workspaceRoots, opts.cwd)
+    const cwd = await resolveDirectory(
+      workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess),
+      opts.cwd,
+    )
     const model = opts.model || supplierModels(this.opts.profile?.())[0]
     const client = await this.#client(model, policy === 'never')
     let session: OpenSession | undefined
@@ -734,7 +741,10 @@ export class AntigravityProvider implements AgentProvider {
 
   async #attach(session: OpenSession, replay: boolean) {
     const { connection, info } = session.client
-    const cwd = await resolveDirectory(this.opts.workspaceRoots, session.summary.cwd)
+    const cwd = await resolveDirectory(
+      workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess),
+      session.summary.cwd,
+    )
     const method = !replay && info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : 'session/load'
     const result = await connection.agent.request(
       method,

@@ -25,7 +25,7 @@ CLI version is pinned deliberately; do not upgrade it in a drive-by change.
   ```bash
   PORT=5900 \
   AIVEOS_STATE_DIR=/tmp/aiveos-dev-state \
-  AIVEOS_ROOTS=/path/to/workspace \
+  AIVEOS_WORKDIR=/path/to/workspace \
   CODEX_PORT=6900 \
   npx tsx apps/server/src/index.ts
   ```

@@ -1,7 +1,8 @@
-import { Keyboard, Terminal as TerminalIcon, RotateCcw } from 'lucide-react'
+import { FolderOpen, Keyboard, Terminal as TerminalIcon, RotateCcw } from 'lucide-react'
 import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
 import Sheet from '../components/Sheet'
+import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
 import { Button } from '../components/ui/button'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
@@ -68,11 +69,18 @@ export default function TerminalPage({
   const runnerId = useRunnerId()
   const storageKey = terminalSessionKey(runnerId, terminalKey)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
+  const projects = useWorkspaceStore((state) => state.projects)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
+  const [selectedDirectory, setSelectedDirectory] = useState<{ runnerId: string; path: string }>()
+  const [pickingDirectory, setPickingDirectory] = useState(false)
   const launchCwd = useRef(initialCwd)
   if (embedded && !launchCwd.current) launchCwd.current = initialCwd || defaultCwd
   const reportedCwd = useRef('')
-  const requestedCwd = embedded ? launchCwd.current || defaultCwd : defaultCwd
+  const requestedCwd = embedded
+    ? launchCwd.current || defaultCwd
+    : selectedDirectory?.runnerId === runnerId
+      ? selectedDirectory.path
+      : defaultCwd
   const canConnect = Boolean(requestedCwd) && Boolean(workspaceLoaded || initialCwd)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
@@ -458,6 +466,16 @@ export default function TerminalPage({
             </span>
             <button
               type="button"
+              onClick={() => setPickingDirectory(true)}
+              disabled={!workspaceLoaded}
+              title="选择终端目录"
+              aria-label="选择终端目录"
+              className="tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary"
+            >
+              <FolderOpen className="size-5" strokeWidth={1.8} />
+            </button>
+            <button
+              type="button"
               onClick={() => setMoreKeys((previous) => !previous)}
               aria-label="更多终端按键"
               aria-expanded={moreKeys}
@@ -575,6 +593,28 @@ export default function TerminalPage({
             </Button>
           </div>
         </Sheet>
+      )}
+      {!embedded && pickingDirectory && (
+        <DirectoryPickerSheet
+          key={runnerId}
+          projects={projects}
+          initialPath={cwd || requestedCwd}
+          title="选择新终端目录"
+          onClose={() => setPickingDirectory(false)}
+          onSelect={(path) => {
+            setPickingDirectory(false)
+            if (path === cwd) return
+            idRef.current = null
+            reportedCwd.current = ''
+            try {
+              sessionStorage.removeItem(storageKey)
+            } catch {
+              /* Storage may be unavailable. */
+            }
+            setSelectedDirectory({ runnerId, path })
+            retryNow()
+          }}
+        />
       )}
     </div>
   )

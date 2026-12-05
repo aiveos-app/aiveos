@@ -3,7 +3,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { gitDiff, listDirectory, readFileText, resolveDirectory, writeFileText, WorkspaceError } from './workspace.js'
+import {
+  gitDiff,
+  listDirectory,
+  readFileText,
+  resolveDirectory,
+  writeFileText,
+  WorkspaceError,
+  workspaceAccessRoots,
+} from './workspace.js'
 
 const temporaryDirectories: string[] = []
 
@@ -44,6 +52,36 @@ describe('resolveDirectory', () => {
       status: 404,
     })
     await expect(resolveDirectory([root], path.dirname(root))).rejects.toBeInstanceOf(WorkspaceError)
+  })
+
+  it('includes mounted volumes under the operator-selected access policy', async () => {
+    const first = await fixture()
+    const second = await fixture()
+    const roots = workspaceAccessRoots([first], true)
+    expect(roots[0]).toBe(first)
+    await expect(resolveDirectory(roots, second)).resolves.toBe(second)
+    await expect(readFileText(roots, path.join(second, 'file.txt'))).resolves.toMatchObject({ text: 'content' })
+  })
+})
+
+describe('listDirectory', () => {
+  it('hides dot entries and Windows hidden attributes by default, and lists them when requested', async () => {
+    const root = await fixture()
+    await fs.mkdir(path.join(root, '.hidden'))
+    await fs.writeFile(path.join(root, '.hidden.txt'), '')
+    await fs.mkdir(path.join(root, 'node_modules'))
+    const hiddenNames = ['.hidden', '.hidden.txt']
+    if (process.platform === 'win32') {
+      const name = '隐藏目录'
+      await fs.mkdir(path.join(root, name))
+      execFileSync('attrib.exe', ['+h', path.join(root, name)])
+      hiddenNames.push(name)
+    }
+    const ordinary = (await listDirectory([root], root)).map((entry) => entry.name)
+    expect(ordinary).toContain('node_modules')
+    for (const name of hiddenNames) expect(ordinary).not.toContain(name)
+    const all = (await listDirectory([root], root, { showHidden: true })).map((entry) => entry.name)
+    expect(all).toEqual(expect.arrayContaining([...hiddenNames, 'node_modules']))
   })
 })
 

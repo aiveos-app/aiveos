@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -6,6 +6,7 @@ import { bumpSessionVersion, loadConfig } from './config.js'
 
 const KEYS = [
   'AIVEOS_STATE_DIR',
+  'AIVEOS_WORKDIR',
   'AIVEOS_PIN',
   'AIVEOS_NO_AUTH',
   'AIVEOS_SESSION_TTL_MS',
@@ -73,6 +74,30 @@ describe('session lifetime', () => {
     process.env.AIVEOS_PIN = 'test-pin'
     process.env.AIVEOS_SESSION_TTL_MS = '3600000'
     expect(loadConfig().sessionTtlMs).toBe(3_600_000)
+  })
+})
+
+describe('default working directory', () => {
+  it('uses the explicit default as the initial project', () => {
+    const workspace = path.join(dir, 'workspace')
+    const initial = path.join(workspace, 'nb')
+    mkdirSync(initial, { recursive: true })
+    process.env.AIVEOS_WORKDIR = initial
+    const config = loadConfig()
+    expect(config.workspaceRoots).toEqual([initial])
+    expect(config.workspaceDefaultCwd).toBe(initial)
+  })
+
+  it('keeps the first configured root as the default for existing installations', () => {
+    expect(loadConfig({ workspaceRoots: [dir] }).workspaceDefaultCwd).toBe(dir)
+  })
+
+  it('supports mounted volume navigation for authenticated services', () => {
+    process.env.AIVEOS_PIN = 'test-pin'
+    expect(loadConfig()).toMatchObject({ workspaceMountedAccess: true })
+    delete process.env.AIVEOS_PIN
+    process.env.AIVEOS_NO_AUTH = 'true'
+    expect(loadConfig()).toMatchObject({ workspaceMountedAccess: false })
   })
 })
 

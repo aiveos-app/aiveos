@@ -12,7 +12,7 @@ flowchart LR
   server -- "Agent SDK query()<br/>每回合一个子进程" --> claude["Claude Code CLI"]
   server -- "HTTP + SSE<br/>attach 或私有 serve" --> opencode["opencode v2 API"]
   server -- "node-pty" --> shell["持久 shell"]
-  server -- "读写" --> workspace["workspaceRoots"]
+  server -- "读写" --> workspace["执行机文件系统"]
   server -- "回放" --> transcripts["~/.codex / ~/.claude / opencode.db<br/>（只读）"]
 ```
 
@@ -140,7 +140,7 @@ OpenCode 侧：`client.ts`（HTTP+SSE）、`server.ts`（attach/spawn）、`tran
 
 - 代理写出的 Markdown 链接是文件路径，不是页面地址。
   `apps/web/src/lib/fileLink.ts` 的 `parseFileRef()` 把它们解析成本机路径。
-- 文件内容走 `/api/files/content`，仍受 `workspaceRoots` 约束。
+- 文件内容走 `/api/files/content`，由执行机进行身份和文件系统路径校验。
 - 查看器只有一份实现：`components/FileBody.tsx`；浮层
   `components/FileViewer.tsx` 只负责抓取和头部。
 - 写入只有一条路：`files/workspace.ts` 的 `writeFileText()`，只能改、不能新建。

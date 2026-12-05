@@ -28,6 +28,8 @@ export function workspaceRootFor(projects: Project[], candidate: string): Projec
 }
 
 export function parentPath(value: string): string {
+  const uncRoot = /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+[\\/]*$/.test(value)
+  if (uncRoot) return value
   const trimmed = value.replace(/[\\/]+$/, '')
   const separator = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
   if (separator < 0) return value
@@ -37,8 +39,15 @@ export function parentPath(value: string): string {
   return trimmed.slice(0, separator)
 }
 
-export function chooseDefaultCwd(projects: Project[], preferred: string): string {
-  return preferred && workspaceRootFor(projects, preferred) ? preferred : (projects[0]?.path ?? '')
+export function chooseDefaultCwd(
+  projects: Project[],
+  preferred: string,
+  configured = '',
+  mountedAccess = false,
+): string {
+  if (preferred && (mountedAccess || workspaceRootFor(projects, preferred))) return preferred
+  if (configured && (mountedAccess || workspaceRootFor(projects, configured))) return configured
+  return projects[0]?.path ?? ''
 }
 
 function readStoredDirectory(key: string): string {
@@ -59,6 +68,7 @@ function persistDirectory(key: string, cwd: string): void {
 
 interface WorkspaceState {
   projects: Project[]
+  mountedAccess: boolean
   defaultCwd: string
   lastSessionCwd: string
   loading: boolean
@@ -76,6 +86,7 @@ function createWorkspaceStore(scope: string) {
 
   return createStore<WorkspaceState>((set, get) => ({
     projects: [],
+    mountedAccess: false,
     defaultCwd: readStoredDirectory(defaultCwdKey),
     lastSessionCwd: readStoredDirectory(lastSessionCwdKey),
     loading: false,
@@ -88,15 +99,20 @@ function createWorkspaceStore(scope: string) {
 
       pendingLoad = getRunnerApi(scope)
         .projects()
-        .then(({ data }) => {
-          const defaultCwd = chooseDefaultCwd(data, get().defaultCwd || readStoredDirectory(defaultCwdKey))
+        .then(({ data, defaultCwd: configuredDefault, mountedAccess = false }) => {
+          const defaultCwd = chooseDefaultCwd(
+            data,
+            get().defaultCwd || readStoredDirectory(defaultCwdKey),
+            configuredDefault,
+            mountedAccess,
+          )
           const lastSessionCwd = chooseDefaultCwd(
             data,
-            get().lastSessionCwd || readStoredDirectory(lastSessionCwdKey) || defaultCwd,
+            get().lastSessionCwd || readStoredDirectory(lastSessionCwdKey),
+            defaultCwd,
+            mountedAccess,
           )
-          persistDirectory(defaultCwdKey, defaultCwd)
-          persistDirectory(lastSessionCwdKey, lastSessionCwd)
-          set({ projects: data, defaultCwd, lastSessionCwd, loaded: true })
+          set({ projects: data, mountedAccess, defaultCwd, lastSessionCwd, loaded: true })
         })
         .catch((err) => {
           set({ error: (err as Error).message })
@@ -110,13 +126,19 @@ function createWorkspaceStore(scope: string) {
     },
 
     setDefaultCwd(cwd) {
-      const next = chooseDefaultCwd(get().projects, cwd)
+      const next = chooseDefaultCwd(get().projects, cwd, get().defaultCwd, get().mountedAccess)
       persistDirectory(defaultCwdKey, next)
-      set({ defaultCwd: next })
+      const lastSessionCwd = chooseDefaultCwd(
+        get().projects,
+        readStoredDirectory(lastSessionCwdKey),
+        next,
+        get().mountedAccess,
+      )
+      set({ defaultCwd: next, lastSessionCwd })
     },
 
     setLastSessionCwd(cwd) {
-      const next = chooseDefaultCwd(get().projects, cwd)
+      const next = chooseDefaultCwd(get().projects, cwd, get().defaultCwd, get().mountedAccess)
       persistDirectory(lastSessionCwdKey, next)
       set({ lastSessionCwd: next })
     },

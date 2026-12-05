@@ -62,31 +62,39 @@ function createFileSnapshots(runnerId: string) {
     }
   }
 
-  function getDirectorySnapshot(path: string): FileEntry[] | null {
-    return directories.get(path)?.entries ?? null
+  function directoryKey(path: string, showHidden: boolean): string {
+    return JSON.stringify([path, showHidden])
+  }
+
+  function getDirectorySnapshot(path: string, showHidden = false): FileEntry[] | null {
+    return directories.get(directoryKey(path, showHidden))?.entries ?? null
   }
 
   function invalidateDirectorySnapshot(path: string) {
-    directories.delete(path)
-    pendingDirectories.delete(path)
+    for (const showHidden of [false, true]) {
+      const key = directoryKey(path, showHidden)
+      directories.delete(key)
+      pendingDirectories.delete(key)
+    }
   }
 
-  function readDirectorySnapshot(path: string, force = false): Promise<FileEntry[]> {
-    const inFlight = pendingDirectories.get(path)
+  function readDirectorySnapshot(path: string, force = false, showHidden = false): Promise<FileEntry[]> {
+    const key = directoryKey(path, showHidden)
+    const inFlight = pendingDirectories.get(key)
     if (inFlight) return inFlight
 
-    const cached = directories.get(path)
+    const cached = directories.get(key)
     if (cached) {
-      directories.delete(path)
-      directories.set(path, cached)
+      directories.delete(key)
+      directories.set(key, cached)
       if (!force && Date.now() - cached.fetchedAt < DIRECTORY_FRESH_MS) return Promise.resolve(cached.entries)
     }
 
-    const request = api.files(path, true).then(
+    const request = api.files(path, showHidden).then(
       ({ data }) => {
-        if (pendingDirectories.get(path) !== request) return getDirectorySnapshot(path) ?? data
-        pendingDirectories.delete(path)
-        const previous = directories.get(path)?.entries
+        if (pendingDirectories.get(key) !== request) return getDirectorySnapshot(path, showHidden) ?? data
+        pendingDirectories.delete(key)
+        const previous = directories.get(key)?.entries
         // Retain row identities so background refresh doesn't redraw identical entries.
         const byPath = new Map(previous?.map((entry) => [entry.path, entry]))
         const next = data.map((entry) => {
@@ -95,8 +103,8 @@ function createFileSnapshots(runnerId: string) {
         })
         const entries =
           previous?.length === next.length && previous.every((entry, index) => entry === next[index]) ? previous : next
-        directories.delete(path)
-        directories.set(path, { entries, fetchedAt: Date.now() })
+        directories.delete(key)
+        directories.set(key, { entries, fetchedAt: Date.now() })
         if (directories.size > MAX_DIRECTORIES) {
           const oldest = directories.keys().next().value
           if (oldest !== undefined) directories.delete(oldest)
@@ -104,14 +112,14 @@ function createFileSnapshots(runnerId: string) {
         return entries
       },
       (error: unknown) => {
-        if (pendingDirectories.get(path) === request) {
-          pendingDirectories.delete(path)
-          if (error instanceof ApiError && error.status >= 400 && error.status < 500) directories.delete(path)
+        if (pendingDirectories.get(key) === request) {
+          pendingDirectories.delete(key)
+          if (error instanceof ApiError && error.status >= 400 && error.status < 500) directories.delete(key)
         }
         throw error
       },
     )
-    pendingDirectories.set(path, request)
+    pendingDirectories.set(key, request)
     return request
   }
 

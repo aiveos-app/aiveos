@@ -28,6 +28,18 @@ describe('workspace paths', () => {
     expect(chooseDefaultCwd(projects, 'D:\\code\\one\\src')).toBe('D:\\code\\one\\src')
   })
 
+  it('remembers a chosen directory on another mounted drive', () => {
+    expect(chooseDefaultCwd(projects, 'E:\\mounted\\project', '', true)).toBe('E:\\mounted\\project')
+    expect(parentPath('E:\\mounted')).toBe('E:\\')
+    expect(parentPath('E:\\')).toBe('E:\\')
+  })
+
+  it('prefers a user-selected directory over the configured starting directory', () => {
+    expect(chooseDefaultCwd(projects, '', '/srv/two/app')).toBe('/srv/two/app')
+    expect(chooseDefaultCwd(projects, 'D:\\code\\one\\src', '/srv/two/app')).toBe('D:\\code\\one\\src')
+    expect(chooseDefaultCwd(projects, 'D:\\removed', '/srv/two/app')).toBe('/srv/two/app')
+  })
+
   it('walks both Windows and POSIX paths upward', () => {
     expect(parentPath('D:\\code\\one')).toBe('D:\\code')
     expect(parentPath('/srv/two/app')).toBe('/srv/two')

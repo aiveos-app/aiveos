@@ -11,8 +11,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '../config.js'
+import { COOKIE_NAME, signSession } from '../auth/jwt.js'
 import { registerFileRoutes } from './files.js'
 
 let dir: string
@@ -27,6 +29,33 @@ beforeEach(async () => {
 })
 
 describe('file transfer and management', () => {
+  it('lists mounted locations for an authenticated user', async () => {
+    const workspace = path.join(dir, 'workspace')
+    const project = path.join(dir, 'another-project')
+    fs.mkdirSync(workspace)
+    fs.mkdirSync(project)
+    fs.writeFileSync(path.join(project, 'example.txt'), 'content')
+    const config = loadConfig({
+      authDisabled: false,
+      stateDir: dir,
+      workspaceRoots: [workspace],
+    })
+    const mountedApp = Fastify()
+    await mountedApp.register(cookie)
+    registerFileRoutes(mountedApp, config)
+    try {
+      expect((await mountedApp.inject('/api/files/locations')).statusCode).toBe(401)
+      const headers = { cookie: `${COOKIE_NAME}=${signSession(config).token}` }
+      const locations = await mountedApp.inject({ url: '/api/files/locations', headers })
+      expect(locations.json().data).toContain(path.parse(project).root)
+      const files = await mountedApp.inject({ url: `/api/files?path=${encodeURIComponent(project)}`, headers })
+      expect(files.statusCode).toBe(200)
+      expect(files.json()).toMatchObject({ path: project, data: [expect.objectContaining({ name: 'example.txt' })] })
+    } finally {
+      await mountedApp.close()
+    }
+  })
+
   it('serves video byte ranges and downloads original bytes with a filename', async () => {
     const file = path.join(dir, '测试.mp4')
     const bytes = Buffer.from([0, 1, 2, 3, 4, 5])

@@ -138,7 +138,7 @@ node apps/web/scripts/smoke-claude-browser.mjs <PIN>
 - 重启：`Stop-Service -Force` → 轮询 `Stopped` → `Start-Service` → `/api/health` 的 `build == buildOnDisk`；`Restart-Service -Force` 会报错；卡住时 `sc queryex` 看 nssm PID，应用已退但 nssm 在 → `Stop-Process -Id <nssm> -Force`；Git Bash 的 `taskkill /F` 会被改写成路径。
 ### 文件引用 · 查看器 · 写入（前端）
 - 代理写的是路径，浏览器当页面地址；`lib/fileLink.ts` 的 `parseFileRef()`：相对路径按会话 `cwd`，`/D:/x`、`D:/x`、`file:///D:/x` 归一 `D:/x`，`:10`/`#L10` 取行；其余（`http(s)`/`mailto`/`app:`/`#`/省略协议）交给浏览器。
-- 认出的交给 `components/FileViewer.tsx` 浮层（不是路由），走 `/api/files/content`，受 `workspaceRoots` 约束；`Chat.tsx` 必须把 `showFile` 作为 `onOpenFile` 传下去，否则链接退化成新标签页。
+- 认出的交给 `components/FileViewer.tsx` 浮层（不是路由），走 `/api/files/content`，执行机校验身份和文件路径；`Chat.tsx` 必须把 `showFile` 作为 `onOpenFile` 传下去，否则链接退化成新标签页。
 - 必须覆写 react-markdown `urlTransform`：默认转换会把 `D:/x.md` 清成 `href=""`（`/D:/x` 靠斜杠躲过）；只放行文件引用，其余仍走默认。
 - 看文件唯一实现 `components/FileBody.tsx`（行号 + 预览）；`FileViewer` 只管抓取/头/状态；预览链接按文档所在目录（`folder`），不是会话 cwd；模式跨文件保留：`preview && isRenderable(path)`，不写重置 effect。
 - 正文逐行一个 div（行号/换行只能元素自知）；`MAX_ROWS = 5000` 是渲染上限（服务端读 512 KB）；行号列 `select-none`，空行输出空格；`smoke:browser` 审批依赖 radix select 的 `pointerTypeRef` 初值 `"touch"`，升 radix 时重验。

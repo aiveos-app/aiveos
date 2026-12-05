@@ -1,13 +1,9 @@
 /**
- * Workspace-scoped filesystem access.
- *
- * Every path that reaches the filesystem goes through `resolveInside()`. The
- * agent can be pointed at arbitrary directories, so the web UI must not become
- * a way to read `C:\Users\...\.ssh` from a phone.
+ * Filesystem operations for the runner and explicitly scoped document stores.
  */
 import fs from 'node:fs/promises'
 import crypto from 'node:crypto'
-import { realpathSync, type Dirent } from 'node:fs'
+import { existsSync, realpathSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import type { FileContent, FileEntry } from '@aiveos/protocol'
@@ -33,6 +29,19 @@ export class WorkspaceError extends Error {
 
 /** Windows and macOS compare paths case-insensitively. */
 const CASE_INSENSITIVE = process.platform === 'win32' || process.platform === 'darwin'
+
+/** Mounted filesystem roots visible to the runner's operating-system account. */
+export function mountedFilesystemRoots(): string[] {
+  if (process.platform !== 'win32') return [path.parse(process.cwd()).root]
+  return Array.from({ length: 26 }, (_, index) => `${String.fromCharCode(65 + index)}:\\`).filter((drive) =>
+    existsSync(drive),
+  )
+}
+
+/** Include mounted volumes for authenticated runner access. */
+export function workspaceAccessRoots(configured: string[], mountedAccess?: boolean): string[] {
+  return mountedAccess ? [...new Set([...configured, ...mountedFilesystemRoots()])] : configured
+}
 
 function normalizeForCompare(p: string): string {
   const resolved = path.resolve(p)
@@ -99,6 +108,36 @@ function realpathOfNearestExisting(target: string): string {
 
 // ------------------------------------------------------------------ reading
 
+/** Windows marks hidden entries with an attribute independent of the file name. */
+function windowsHiddenEntries(directory: string): Promise<Set<string>> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); ConvertTo-Json -InputObject @(Get-ChildItem -LiteralPath $env:AIVEOS_LIST_DIRECTORY -Force -Hidden -ErrorAction Stop | ForEach-Object { $_.Name }) -Compress',
+      ],
+      {
+        env: { ...process.env, AIVEOS_LIST_DIRECTORY: directory },
+        windowsHide: true,
+        encoding: 'utf8',
+        timeout: 10_000,
+        maxBuffer: 8 * 1024 * 1024,
+      },
+      (error, output) => {
+        if (error) return reject(error)
+        try {
+          resolve(new Set<string>(JSON.parse(output)))
+        } catch (err) {
+          reject(err)
+        }
+      },
+    )
+  })
+}
+
 export async function listDirectory(
   roots: string[],
   dirPath: string,
@@ -108,22 +147,26 @@ export async function listDirectory(
   // The encoding has to be explicit: without it @types/node widens the result
   // to Dirent<Buffer> and every `entry.name` becomes a Buffer.
   let entries: Dirent<string>[]
+  let hiddenEntries: Set<string> | undefined
   try {
     entries = await fs.readdir(dir, { withFileTypes: true, encoding: 'utf8' })
+    if (!opts.showHidden && process.platform === 'win32') hiddenEntries = await windowsHiddenEntries(dir)
   } catch (err) {
     throw new WorkspaceError(`cannot read directory: ${(err as Error).message}`, 404)
   }
 
   const out: FileEntry[] = []
   for (const entry of entries) {
-    if (!opts.showHidden && entry.name.startsWith('.')) continue
-    // Skip noise that would dominate a phone screen.
-    if (entry.name === 'node_modules') continue
+    if (!opts.showHidden && (entry.name.startsWith('.') || hiddenEntries?.has(entry.name))) continue
     const full = path.join(dir, entry.name)
+    let isDirectory = entry.isDirectory()
     let size: number | undefined
-    if (entry.isFile()) {
+    if (entry.isFile() || entry.isSymbolicLink()) {
       try {
-        size = (await fs.stat(full)).size
+        if (entry.isSymbolicLink()) resolveInside(roots, full)
+        const stat = await fs.stat(full)
+        isDirectory = stat.isDirectory()
+        if (stat.isFile()) size = stat.size
       } catch {
         /* races are fine */
       }
@@ -131,7 +174,7 @@ export async function listDirectory(
     out.push({
       name: entry.name,
       path: full,
-      type: entry.isDirectory() ? 'directory' : 'file',
+      type: isDirectory ? 'directory' : 'file',
       size,
     })
   }

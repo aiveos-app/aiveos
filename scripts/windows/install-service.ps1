@@ -32,7 +32,7 @@
   否则 Codex 找不到登录态。
 
 .PARAMETER WorkspaceRoot
-  Codex 可操作的目录白名单（对应 AIVEOS_ROOTS），默认仓库根目录。
+  初始工作目录（对应 AIVEOS_WORKDIR），默认仓库根目录。
 
 .PARAMETER Terminal
   是否开启浏览器里的终端直连，on / off，默认 on。
@@ -217,7 +217,7 @@ if (Test-Path (Join-Path $codexHome 'auth.json')) {
 }
 
 if (-not $WorkspaceRoot) { $WorkspaceRoot = $repoRoot }
-Write-Ok "工作区白名单：$WorkspaceRoot"
+Write-Ok "初始工作目录：$WorkspaceRoot"
 
 $logDir = Join-Path $WorkspaceRoot '.aiveos\logs'
 $stateDir = Join-Path $WorkspaceRoot '.aiveos'
@@ -314,7 +314,7 @@ try {
     'AIVEOS_HOST=0.0.0.0',
     'AIVEOS_LOG=info',
     "AIVEOS_TERMINAL=$Terminal",
-    "AIVEOS_ROOTS=$WorkspaceRoot",
+    "AIVEOS_WORKDIR=$WorkspaceRoot",
     "AIVEOS_STATE_DIR=$stateDir"
   )
   if ($Pin) { $envPairs += "AIVEOS_PIN=$Pin" }

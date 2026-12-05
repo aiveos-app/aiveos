@@ -225,7 +225,7 @@ function createRunnerApi(scope: string) {
       request<{ data: ModelInfo[] }>(`/api/providers/${encodeURIComponent(provider)}/models`),
 
     // ---- projects & sessions ----
-    projects: () => request<{ data: Project[] }>('/api/projects'),
+    projects: () => request<{ data: Project[]; defaultCwd?: string; mountedAccess?: boolean }>('/api/projects'),
     sessions: (params: { provider?: string; cwd?: string; limit?: number; archived?: boolean; search?: string } = {}) =>
       request<{ data: SessionSummary[] }>(`/api/sessions${qs(params)}`),
     session: (id: string, opts: { limit?: number; cursor?: string; items?: number } = {}) =>
@@ -254,7 +254,9 @@ function createRunnerApi(scope: string) {
       sessionRequest<SessionSummary>(id, '/fork-turn', { method: 'POST', body: JSON.stringify({ turnId }) }),
 
     // ---- files ----
-    files: (path?: string, hidden = false) => request<{ data: FileEntry[] }>(`/api/files${qs({ path, hidden })}`),
+    files: (path?: string, hidden = false) =>
+      request<{ data: FileEntry[]; path?: string }>(`/api/files${qs({ path, hidden })}`),
+    fileLocations: () => request<{ data: string[] }>('/api/files/locations'),
     fileContent: (path: string) => request<FileContent>(`/api/files/content${qs({ path })}`),
     renameFile: (path: string, name: string) =>
       request<FileEntry>('/api/files', {

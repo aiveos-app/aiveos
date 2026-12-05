@@ -31,7 +31,7 @@ import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
 import type { Config } from '../config.js'
-import { resolveDirectory } from '../files/workspace.js'
+import { resolveDirectory, workspaceAccessRoots } from '../files/workspace.js'
 import { terminalEnvironment } from './terminalEnv.js'
 
 type PtyModule = typeof import('node-pty')
@@ -373,7 +373,10 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
 
       let cwd: string
       try {
-        cwd = await resolveDirectory(config.workspaceRoots, req.query.cwd ?? config.workspaceRoots[0] ?? process.cwd())
+        cwd = await resolveDirectory(
+          workspaceAccessRoots(config.workspaceRoots, config.workspaceMountedAccess),
+          req.query.cwd ?? config.workspaceDefaultCwd ?? config.workspaceRoots[0] ?? process.cwd(),
+        )
       } catch (err) {
         fail((err as Error).message)
         return

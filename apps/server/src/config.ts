@@ -28,6 +28,8 @@ export interface Config {
    */
   sessionVersion: number
   workspaceRoots: string[]
+  workspaceMountedAccess?: boolean
+  workspaceDefaultCwd?: string
   antigravityBin?: string
   codex: {
     /** Attach to an already-running app-server instead of spawning one. */
@@ -246,14 +248,6 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   const stateDir = env('AIVEOS_STATE_DIR') ?? path.join(root, '.aiveos')
   const state = loadState(stateDir)
 
-  const rootsRaw = env('AIVEOS_ROOTS')
-  const workspaceRoots = rootsRaw
-    ? rootsRaw
-        .split(path.delimiter === ';' ? /[;,]/ : /[:,]/)
-        .map((p) => path.resolve(p.trim()))
-        .filter(Boolean)
-    : [root]
-
   // A configured PIN wins; otherwise reuse the generated one so the user does
   // not have to re-pair on every restart.
   const explicitPin = env('AIVEOS_PIN')
@@ -302,7 +296,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     authDisabled: pinHash === null,
     sessionTtlMs: Number(env('AIVEOS_SESSION_TTL_MS') ?? 7 * 24 * 60 * 60 * 1000),
     sessionVersion: state.sessionVersion ?? 0,
-    workspaceRoots,
+    workspaceRoots: [root],
     antigravityBin: env('ANTIGRAVITY_BIN'),
     codex: {
       attachUrl: env('CODEX_WS_URL'),
@@ -337,6 +331,19 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     },
     logLevel: (env('AIVEOS_LOG') as Config['logLevel']) ?? 'info',
     ...overrides,
+  }
+
+  // Mounted-volume navigation is available through authenticated sessions.
+  config.workspaceMountedAccess ??= !config.authDisabled
+  const configuredWorkdir = overrides.workspaceDefaultCwd ?? env('AIVEOS_WORKDIR')
+  config.workspaceDefaultCwd = config.workspaceRoots[0] ?? process.cwd()
+  if (configuredWorkdir) {
+    const directory = path.resolve(config.workspaceDefaultCwd, configuredWorkdir)
+    if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error('AIVEOS_WORKDIR must name an existing directory')
+    }
+    config.workspaceDefaultCwd = directory
+    if (!overrides.workspaceRoots) config.workspaceRoots = [directory]
   }
 
   return config

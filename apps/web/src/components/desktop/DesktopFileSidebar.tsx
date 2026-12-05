@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import {
   ChevronRight,
   Columns2,
+  Eye,
+  EyeOff,
   FileCode2,
   FileImage,
   FileVideo,
@@ -99,13 +101,14 @@ function WorkspaceFileTree({
   const api = useRunnerApi()
   const [directories, setDirectories] = useState<Record<string, Directory>>({})
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const [showHidden, setShowHidden] = useState(false)
   const [focusedPath, setFocusedPath] = useState<string | null>(null)
   const pending = useRef(new Map<string, object>())
   const rowElements = useRef(new Map<string, HTMLDivElement>())
   const reveal = useRef<{ path: string | null; completed: boolean }>({ path: null, completed: false })
 
   const loadDirectory = useCallback(
-    async (path: string) => {
+    async (path: string, hidden = showHidden) => {
       if (pending.current.has(path)) return
       const request = {}
       pending.current.set(path, request)
@@ -114,7 +117,7 @@ function WorkspaceFileTree({
         [path]: { entries: previous[path]?.entries, loading: true },
       }))
       try {
-        const { data } = await api.files(path, true)
+        const { data } = await api.files(path, hidden)
         if (pending.current.get(path) !== request) return
         const entries = data.sort(
           (a, b) =>
@@ -131,7 +134,7 @@ function WorkspaceFileTree({
         if (pending.current.get(path) === request) pending.current.delete(path)
       }
     },
-    [api],
+    [api, showHidden],
   )
 
   useEffect(() => {
@@ -247,6 +250,16 @@ function WorkspaceFileTree({
     }
   }
 
+  function toggleHidden() {
+    const next = !showHidden
+    pending.current.clear()
+    setDirectories({})
+    setShowHidden(next)
+    reveal.current.completed = false
+    void loadDirectory(rootPath, next)
+    for (const path of expanded) void loadDirectory(path, next)
+  }
+
   const root = directories[rootPath]
   const focusedRow = rows.find(({ entry }) => entry.path === focusedPath)
   const diffDirectory =
@@ -270,6 +283,16 @@ function WorkspaceFileTree({
           className={toolbarButton}
         >
           <FolderOpen className="size-3.5" strokeWidth={1.5} />
+        </button>
+        <button
+          type="button"
+          onClick={toggleHidden}
+          title={showHidden ? '不显示隐藏文件和目录' : '显示隐藏文件和目录'}
+          aria-label="显示隐藏文件和目录"
+          aria-pressed={showHidden}
+          className={`${toolbarButton} ${showHidden ? 'bg-secondary text-foreground' : ''}`}
+        >
+          {showHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
         </button>
         <button
           type="button"
@@ -422,6 +445,7 @@ export default function DesktopFileSidebar(props: SidebarProps) {
   const runnerId = useRunnerId()
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const projects = useWorkspaceStore((state) => state.projects)
+  const mountedAccess = useWorkspaceStore((state) => state.mountedAccess)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
   const workspaceError = useWorkspaceStore((state) => state.error)
   const loadWorkspace = useWorkspaceStore((state) => state.load)
@@ -430,7 +454,7 @@ export default function DesktopFileSidebar(props: SidebarProps) {
 
   if (workspaceLoaded && defaultCwd) {
     const rootPath =
-      browseDirectory?.runnerId === runnerId && workspaceRootFor(projects, browseDirectory.path)
+      browseDirectory?.runnerId === runnerId && (mountedAccess || workspaceRootFor(projects, browseDirectory.path))
         ? browseDirectory.path
         : defaultCwd
     return (

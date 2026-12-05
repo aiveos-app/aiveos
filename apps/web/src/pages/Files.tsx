@@ -1,6 +1,7 @@
 import {
   FolderOpen,
   Eye,
+  EyeOff,
   Code,
   Ellipsis,
   Pencil,
@@ -41,7 +42,7 @@ import {
 import ToolbarRow from '../components/ToolbarRow'
 import RunnerSelector from '../components/RunnerSelector'
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FileEntry, Project } from '@aiveos/protocol'
+import type { FileEntry } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import { formatBytes, shortPath } from '../lib/format'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
@@ -85,17 +86,6 @@ function viewKey(view: View): string {
   return `diff:${view.path ?? ''}`
 }
 
-/**
- * Whether a view is somewhere this page can still be — every path it can open
- * lives under the workspace root (the server enforces the same roots). A
- * remembered view from another project, or the empty path the first render
- * starts on, is dropped for the root rather than fetched into an error.
- */
-function inWorkspace(view: View, projects: Project[]): boolean {
-  if (view.kind === 'diff' && view.path === undefined) return true
-  return Boolean(view.path && workspaceRootFor(projects, view.path))
-}
-
 export interface FilesProps {
   embedded?: boolean
   toolbarHost?: HTMLElement | null
@@ -125,17 +115,19 @@ export default function Files({
   const drafts = cache.fileDrafts
   const workspaceCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
+  const mountedAccess = useWorkspaceStore((state) => state.mountedAccess)
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = initialDirectory || workspaceCwd
   const browserKey = JSON.stringify([runnerId, initialDirectory ?? ''])
   const lastView = lastViews.get(browserKey)
   // Picked up from the last visit to this page, if there was one — which is the
   // whole point: the root of the workspace is the fallback, not the default.
-  const [browserView, setView] = useState<View>(() =>
-    lastView && (!workspaceLoaded || inWorkspace(lastView, projects)) ? lastView : { kind: 'list', path: defaultCwd },
-  )
+  const [browserView, setView] = useState<View>(() => lastView ?? { kind: 'list', path: defaultCwd })
   const view = fixedView ?? browserView
-  const browsingRoot = (view.path && workspaceRootFor(projects, view.path)?.path) || defaultCwd
+  const browsingRoot = view.path
+    ? workspaceRootFor(projects, view.path)?.path ||
+      (view.kind === 'list' || (view.kind === 'diff' && view.directory) ? view.path : parentPath(view.path))
+    : defaultCwd
   const nativeMedia = view.kind === 'file' && isNativeMedia(view.path)
   useDocumentTitle(
     embedded || !visible
@@ -147,6 +139,7 @@ export default function Files({
           : '改动',
   )
 
+  const [showHidden, setShowHidden] = useState(false)
   const [entries, setEntries] = useState(() =>
     view.kind === 'list' ? (cache.getDirectorySnapshot(view.path) ?? EMPTY_ENTRIES) : EMPTY_ENTRIES,
   )
@@ -256,7 +249,7 @@ export default function Files({
       // that render would carry the *previous* screen's rows or file body.
       const image = next.kind === 'file' && isNativeMedia(next.path)
       const cached = next.kind === 'file' && !image ? cache.getFileSnapshot(next.path) : null
-      const cachedEntries = next.kind === 'list' ? cache.getDirectorySnapshot(next.path) : null
+      const cachedEntries = next.kind === 'list' ? cache.getDirectorySnapshot(next.path, showHidden) : null
       const restoredDraft = next.kind === 'file' ? drafts.get(next.path) : undefined
       setLoading(!image && !cached && !cachedEntries)
       setEntries(cachedEntries ?? EMPTY_ENTRIES)
@@ -273,7 +266,7 @@ export default function Files({
       }
       setView(next)
     },
-    [cache, drafts],
+    [cache, drafts, showHidden],
   )
 
   const openEntry = useCallback(
@@ -353,17 +346,18 @@ export default function Files({
     }
   }
 
-  // Keep remembered directories anywhere within the runner's configured roots.
+  // Initialize the browser after its runner's default directory arrives.
   useEffect(() => {
     if (fixedView) return
     if (!defaultCwd) {
       if (workspaceLoaded) setLoading(false)
       return
     }
-    if (!workspaceLoaded || inWorkspace(view, projects)) return
+    if (!workspaceLoaded || (view.path ? mountedAccess || workspaceRootFor(projects, view.path) : view.kind === 'diff'))
+      return
     setContent(null)
     go({ kind: 'list', path: defaultCwd })
-  }, [defaultCwd, fixedView, go, projects, workspaceLoaded, view])
+  }, [defaultCwd, fixedView, go, workspaceLoaded, mountedAccess, projects, view])
 
   // One fetcher, keyed on the view itself, so entering a directory, opening a
   // file and landing back on a remembered one are all the same path through
@@ -383,16 +377,16 @@ export default function Files({
     const force = reload !== lastReload.current
     lastReload.current = reload
     const cached = view.kind === 'file' ? cache.getFileSnapshot(view.path) : null
-    const cachedEntries = view.kind === 'list' ? cache.getDirectorySnapshot(view.path) : null
+    const cachedEntries = view.kind === 'list' ? cache.getDirectorySnapshot(view.path, showHidden) : null
     if (cached) setContent(cached)
-    if (cachedEntries) setEntries(cachedEntries)
+    if (view.kind === 'list') setEntries(cachedEntries ?? EMPTY_ENTRIES)
     setLoading(!cached && !cachedEntries)
     setError(null)
 
     void (async () => {
       try {
         if (view.kind === 'list') {
-          const res = await cache.readDirectorySnapshot(view.path, force)
+          const res = await cache.readDirectorySnapshot(view.path, force, showHidden)
           if (!cancelled) setEntries(res)
         } else if (view.kind === 'file') {
           const res = await cache.readFileSnapshot(view.path, force)
@@ -405,7 +399,7 @@ export default function Files({
         if (cancelled) return
         setError(fileReadError(err))
         if (view.kind === 'file' && !cache.getFileSnapshot(view.path)) setContent(null)
-        if (view.kind === 'list' && !cache.getDirectorySnapshot(view.path)) setEntries(EMPTY_ENTRIES)
+        if (view.kind === 'list' && !cache.getDirectorySnapshot(view.path, showHidden)) setEntries(EMPTY_ENTRIES)
       } finally {
         if (!cancelled) {
           setLoading(false)
@@ -416,7 +410,7 @@ export default function Files({
     return () => {
       cancelled = true
     }
-  }, [view, defaultCwd, reload, visible, nativeMedia, editing, api, cache])
+  }, [view, defaultCwd, reload, visible, nativeMedia, editing, api, cache, showHidden])
 
   const onScroll = useCallback(() => {
     const el = scrollRef.current
@@ -513,7 +507,10 @@ export default function Files({
     view.kind === 'diff' && view.directory ? (view.path ?? defaultCwd) : view.path ? parentPath(view.path) : defaultCwd
   const canGoBack =
     !fixedView &&
-    (view.kind !== 'list' || (view.path !== backDirectory && Boolean(workspaceRootFor(projects, backDirectory))))
+    (view.kind !== 'list' ||
+      (view.path !== backDirectory &&
+        Boolean(backDirectory) &&
+        (mountedAccess || Boolean(workspaceRootFor(projects, backDirectory)))))
   const fileTool = 'tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary'
   const viewTitle =
     view.kind === 'file'
@@ -651,6 +648,21 @@ export default function Files({
                     <DropdownMenuItem onSelect={() => setPickingDirectory(true)} className="min-h-11 rounded-lg">
                       <FolderOpen /> 选择浏览目录
                     </DropdownMenuItem>
+                  )}
+                  {view.kind === 'list' && (
+                    <DropdownMenuCheckboxItem
+                      checked={showHidden}
+                      onCheckedChange={(checked) => {
+                        const next = checked === true
+                        const cached = cache.getDirectorySnapshot(view.path, next)
+                        setEntries(cached ?? EMPTY_ENTRIES)
+                        setLoading(!cached)
+                        setShowHidden(next)
+                      }}
+                      className="min-h-11 rounded-lg"
+                    >
+                      {showHidden ? <EyeOff /> : <Eye />} 显示隐藏文件和目录
+                    </DropdownMenuCheckboxItem>
                   )}
                   {view.kind === 'list' && (
                     <DropdownMenuCheckboxItem

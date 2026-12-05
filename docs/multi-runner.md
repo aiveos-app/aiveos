@@ -110,7 +110,7 @@ runner 机器上构建相同版本，设置：
 export AIVEOS_HUB_URL="wss://vibe.example.com"
 export AIVEOS_RUNNER_ID="runner-b"
 export AIVEOS_RUNNER_TOKEN="<生成的独立 token>"
-export AIVEOS_ROOTS="/srv/projects"
+export AIVEOS_WORKDIR="/srv/projects"
 npm run start:runner
 ```
 

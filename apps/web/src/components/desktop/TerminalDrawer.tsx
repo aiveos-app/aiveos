@@ -21,6 +21,7 @@ import { terminalSessionKey } from '../../lib/terminalSession'
 import { getRunnerApi } from '../../lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import type { TerminalPageProps } from '../../pages/Terminal'
+import DirectoryPickerSheet from '../DirectoryPickerSheet'
 
 const TerminalPage = lazy(() => import('../../pages/Terminal'))
 type TerminalStatus = Parameters<NonNullable<TerminalPageProps['onStatusChange']>>[0]
@@ -166,6 +167,7 @@ export default function TerminalDrawer({
   const [availableShells, setAvailableShells] = useState<{ runnerId: string; shells: string[] }>()
   const shells = scopeOnline && availableShells?.runnerId === scopeRunnerId ? availableShells.shells : []
   const [editing, setEditing] = useState<{ id: string; title: string } | null>(null)
+  const [pickingDirectory, setPickingDirectory] = useState(false)
   const [visited, setVisited] = useState<string[]>([])
   const panel = useRef<HTMLElement>(null)
   const drag = useRef<{ y: number; height: number } | null>(null)
@@ -335,6 +337,10 @@ export default function TerminalDrawer({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="max-w-[min(420px,90vw)]">
+            <DropdownMenuItem disabled={!scopeOnline} onSelect={() => setPickingDirectory(true)}>
+              <FolderOpen className="size-4" />
+              选择目录…
+            </DropdownMenuItem>
             {[...scopes].map(([key, scope]) => (
               <DropdownMenuItem key={key} onSelect={() => selectScope(scope)} title={scope.cwd}>
                 <FolderOpen className="size-4" />
@@ -535,6 +541,20 @@ export default function TerminalDrawer({
           <ChevronDown className="size-4" strokeWidth={1.5} />
         </button>
       </div>
+      {pickingDirectory && (
+        <RunnerScopeContext.Provider value={scopeRunnerId}>
+          <DirectoryPickerSheet
+            projects={projects}
+            initialPath={scopeCwd}
+            title="选择终端目录"
+            onClose={() => setPickingDirectory(false)}
+            onSelect={(cwd) => {
+              selectScope({ cwd, runnerId: scopeRunnerId })
+              setPickingDirectory(false)
+            }}
+          />
+        </RunnerScopeContext.Provider>
+      )}
 
       {terminalOpen && fixedMismatch && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/25 bg-warning/10 px-2.5 py-1.5">

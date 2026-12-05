@@ -1,4 +1,4 @@
-import type { Project, SessionStatus, SessionSummary } from '@aiveos/protocol'
+import type { Project, ProjectName, SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { filePathKey, normalizeFilePath } from './fileLink'
 
 export interface WorkspaceSessionGroup {
@@ -30,8 +30,11 @@ function compareSessions(a: SessionSummary, b: SessionSummary) {
 export function groupSessionsByWorkspace(
   sessions: SessionSummary[],
   projects: Project[] = [],
+  projectNames: ProjectName[] = [],
 ): WorkspaceSessionGroup[] {
   const groups = new Map<string, WorkspaceSessionGroup>()
+  const customNames = new Map(projectNames.map((item) => [filePathKey(item.path), item.name]))
+  const names = new Map(projects.map((item) => [filePathKey(item.path), item.name]))
 
   function groupFor(cwd: string, name?: string) {
     const key = filePathKey(cwd)
@@ -43,7 +46,13 @@ export function groupSessionsByWorkspace(
       key,
       path,
       cwd,
-      name: name || path.split('/').filter(Boolean).at(-1) || path || '未指定工作目录',
+      name:
+        customNames.get(key) ||
+        names.get(key) ||
+        name ||
+        path.split('/').filter(Boolean).at(-1) ||
+        path ||
+        '未指定工作目录',
       sessions: [],
       attention: 0,
       working: 0,
@@ -66,7 +75,9 @@ export function groupSessionsByWorkspace(
     nameCounts.set(group.name, (nameCounts.get(group.name) ?? 0) + 1)
   }
   for (const group of result) {
-    if ((nameCounts.get(group.name) ?? 0) > 1) {
+    if (customNames.has(group.key)) {
+      group.parent = group.path
+    } else if ((nameCounts.get(group.name) ?? 0) > 1) {
       group.parent = group.path.slice(0, group.path.lastIndexOf('/')) || '/'
     }
   }

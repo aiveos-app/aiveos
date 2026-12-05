@@ -17,6 +17,7 @@ import type {
   LoginResponse,
   ModelInfo,
   Project,
+  ProjectName,
   ProviderStatus,
   RenameRunnerRequest,
   RunnerTokenResponse,
@@ -225,7 +226,12 @@ function createRunnerApi(scope: string) {
       request<{ data: ModelInfo[] }>(`/api/providers/${encodeURIComponent(provider)}/models`),
 
     // ---- projects & sessions ----
-    projects: () => request<{ data: Project[]; defaultCwd?: string; mountedAccess?: boolean }>('/api/projects'),
+    projects: () =>
+      request<{ data: Project[]; names?: ProjectName[]; defaultCwd?: string; mountedAccess?: boolean }>(
+        '/api/projects',
+      ),
+    renameProject: (path: string, name: string) =>
+      request<ProjectName>('/api/projects', { method: 'PATCH', body: JSON.stringify({ path, name }) }),
     sessions: (params: { provider?: string; cwd?: string; limit?: number; archived?: boolean; search?: string } = {}) =>
       request<{ data: SessionSummary[] }>(`/api/sessions${qs(params)}`),
     session: (id: string, opts: { limit?: number; cursor?: string; items?: number } = {}) =>

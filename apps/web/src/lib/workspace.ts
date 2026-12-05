@@ -1,8 +1,9 @@
 import { createStore, useStore } from 'zustand'
-import type { Project } from '@aiveos/protocol'
+import type { Project, ProjectName } from '@aiveos/protocol'
 import { getRunnerApi } from './api'
 import { runnerStorageKey } from './runner'
 import { useRunnerId } from './runnerScope'
+import { filePathKey } from './fileLink'
 
 function comparablePath(value: string): string {
   const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -68,6 +69,7 @@ function persistDirectory(key: string, cwd: string): void {
 
 interface WorkspaceState {
   projects: Project[]
+  projectNames: ProjectName[]
   mountedAccess: boolean
   defaultCwd: string
   lastSessionCwd: string
@@ -75,6 +77,7 @@ interface WorkspaceState {
   loaded: boolean
   error: string | null
   load: () => Promise<void>
+  renameProject: (path: string, name: string) => Promise<void>
   setDefaultCwd: (cwd: string) => void
   setLastSessionCwd: (cwd: string) => void
 }
@@ -86,6 +89,7 @@ function createWorkspaceStore(scope: string) {
 
   return createStore<WorkspaceState>((set, get) => ({
     projects: [],
+    projectNames: [],
     mountedAccess: false,
     defaultCwd: readStoredDirectory(defaultCwdKey),
     lastSessionCwd: readStoredDirectory(lastSessionCwdKey),
@@ -99,7 +103,7 @@ function createWorkspaceStore(scope: string) {
 
       pendingLoad = getRunnerApi(scope)
         .projects()
-        .then(({ data, defaultCwd: configuredDefault, mountedAccess = false }) => {
+        .then(({ data, names = [], defaultCwd: configuredDefault, mountedAccess = false }) => {
           const defaultCwd = chooseDefaultCwd(
             data,
             get().defaultCwd || readStoredDirectory(defaultCwdKey),
@@ -112,7 +116,7 @@ function createWorkspaceStore(scope: string) {
             defaultCwd,
             mountedAccess,
           )
-          set({ projects: data, mountedAccess, defaultCwd, lastSessionCwd, loaded: true })
+          set({ projects: data, projectNames: names, mountedAccess, defaultCwd, lastSessionCwd, loaded: true })
         })
         .catch((err) => {
           set({ error: (err as Error).message })
@@ -123,6 +127,18 @@ function createWorkspaceStore(scope: string) {
         })
       set({ loading: true, error: null })
       return pendingLoad
+    },
+
+    async renameProject(path, name) {
+      await get().load()
+      const renamed = await getRunnerApi(scope).renameProject(path, name)
+      const key = filePathKey(renamed.path)
+      set((state) => ({
+        projectNames: [...state.projectNames.filter((item) => filePathKey(item.path) !== key), renamed],
+        projects: state.projects.map((item) =>
+          filePathKey(item.path) === key ? { ...item, name: renamed.name } : item,
+        ),
+      }))
     },
 
     setDefaultCwd(cwd) {

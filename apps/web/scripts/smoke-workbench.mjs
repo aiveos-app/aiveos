@@ -1037,6 +1037,7 @@ async function checkAdaptedFeatures(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   const sessionRoots = { local: cwd + '/worktree-a', build: cwd + '/worktree-b' }
   const folders = { local: 'scratch', build: 'scratch' }
+  const projectNames = { local: [], build: [] }
   const task = (id, output) => ({
     id,
     kind: 'tool',
@@ -1074,6 +1075,20 @@ async function checkAdaptedFeatures(browser, origin) {
       if (!match) return routeHttp(route)
       const [, runner, endpoint] = match
       const session = { ...summary(runners.find((value) => value.id === runner)), cwd: sessionRoots[runner] }
+      if (endpoint === '/api/projects') {
+        if (route.request().method() === 'PATCH') {
+          const renamed = route.request().postDataJSON()
+          assert.equal(renamed.path, sessionRoots[runner])
+          projectNames[runner] = [renamed]
+          return route.fulfill({ json: renamed })
+        }
+        return route.fulfill({
+          json: {
+            data: [{ id: 'root', name: '项目', path: cwd, isGitRepo: true }],
+            names: projectNames[runner],
+          },
+        })
+      }
       if (endpoint === '/api/sessions') return route.fulfill({ json: { data: [session] } })
       if (endpoint === '/api/sessions/' + threadId + '/open') return route.fulfill({ json: session })
       if (endpoint === '/api/sessions/' + threadId)
@@ -1120,6 +1135,13 @@ async function checkAdaptedFeatures(browser, origin) {
     page.setDefaultTimeout(12_000)
     await page.addInitScript(
       ({ threadId, roots }) => {
+        Object.defineProperty(navigator, 'clipboard', {
+          value: {
+            writeText: async (text) => {
+              window.fixtureCopied = text
+            },
+          },
+        })
         if (sessionStorage.getItem('adapted-test')) return
         sessionStorage.setItem('adapted-test', 'true')
         localStorage.setItem(
@@ -1139,13 +1161,6 @@ async function checkAdaptedFeatures(browser, origin) {
             sidebarOpen: true,
           }),
         )
-        Object.defineProperty(navigator, 'clipboard', {
-          value: {
-            writeText: async (text) => {
-              window.fixtureCopied = text
-            },
-          },
-        })
       },
       { threadId, roots: sessionRoots },
     )
@@ -1161,6 +1176,23 @@ async function checkAdaptedFeatures(browser, origin) {
     const nav = page.getByRole('navigation', { name: '工作区导航' })
     await root(sessionRoots.local).waitFor()
     await row('scratch').waitFor()
+    await nav.getByRole('button', { name: '会话', exact: true }).click()
+    const localProject = sidebar
+      .getByRole('button')
+      .filter({ has: page.locator('span', { hasText: 'worktree-a' }) })
+      .and(sidebar.getByTitle(sessionRoots.local, { exact: true }))
+    await localProject.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '重命名项目', exact: true }).click()
+    const rename = page.getByRole('dialog', { name: '重命名项目' })
+    await rename.getByRole('textbox', { name: '项目名称' }).fill('AiveOS 正式工程')
+    await rename.getByRole('button', { name: '保存', exact: true }).click()
+    await sidebar.getByText('AiveOS 正式工程', { exact: true }).waitFor()
+    assert.deepEqual(projectNames.local, [{ path: sessionRoots.local, name: 'AiveOS 正式工程' }])
+    assert.equal(projectNames.build.length, 0)
+    await page.reload()
+    await sidebar.getByText('AiveOS 正式工程', { exact: true }).waitFor()
+    await nav.getByRole('button', { name: '文件', exact: true }).click()
+    await root(sessionRoots.local).waitFor()
     assert.equal(await follow.getAttribute('aria-pressed'), 'true')
     const task79 = page.getByRole('button', { name: /任务管理.*2 次.*任务状态未知.*task-79/ })
     await task79.waitFor()

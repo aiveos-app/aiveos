@@ -190,6 +190,34 @@ if (!registry.get('alpha')) {
   )
 }
 
+describe('project display names', () => {
+  it('persists names by full path for configured and session-only projects', async () => {
+    const first = path.join(dir, 'first', 'vibemobile')
+    const second = path.join(dir, 'second', 'vibemobile')
+    const project = { path: first, name: 'vibemobile', id: 'p1', isGitRepo: true }
+    vi.spyOn(registry.require('alpha'), 'listProjects').mockResolvedValue([project])
+    const rename = (target: string, name: string) =>
+      app.inject({
+        method: 'PATCH',
+        url: '/api/projects',
+        payload: { path: target, name },
+      })
+    expect((await rename(first, '  AiveOS  ')).json()).toEqual({ path: first, name: 'AiveOS' })
+    expect((await rename(second, '历史工程')).statusCode).toBe(200)
+    expect((await rename(first, 'AiveOS 新版')).statusCode).toBe(200)
+    const result = (await app.inject('/api/projects')).json()
+    expect(result.data).toEqual([{ ...project, name: 'AiveOS 新版' }])
+    expect(result.names).toEqual([
+      { path: second, name: '历史工程' },
+      { path: first, name: 'AiveOS 新版' },
+    ])
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'project-names.json'), 'utf8'))).toEqual(result.names)
+    expect((await rename(first, '   ')).statusCode).toBe(400)
+    expect((await rename('relative/path', 'Invalid')).statusCode).toBe(400)
+    expect((await app.inject('/api/projects')).json().names).toEqual(result.names)
+  })
+})
+
 describe('GET /api/providers/:provider/models', () => {
   it('merges models saved on the active provider profile', async () => {
     await profiles.create('codex', { name: 'Gateway', models: ['proxy-model'] })

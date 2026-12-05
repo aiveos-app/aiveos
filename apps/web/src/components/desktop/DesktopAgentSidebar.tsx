@@ -7,6 +7,7 @@ import {
   Folder,
   FolderOpen,
   ListFilter,
+  Pencil,
   Pin,
   Plus,
   RefreshCw,
@@ -30,7 +31,7 @@ import {
   withSessionStatus,
 } from '../../lib/sessionLists'
 import { relativeTime } from '../../lib/format'
-import { groupSessionsByWorkspace, sidebarSessionTitle } from '../../lib/desktopSessions'
+import { groupSessionsByWorkspace, sidebarSessionTitle, type WorkspaceSessionGroup } from '../../lib/desktopSessions'
 import { runnerStorageKey } from '../../lib/runner'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
 import { getRunnerSnapshot } from '../../lib/runnerSnapshot'
@@ -623,6 +624,8 @@ function DesktopRunnerSessions({
   const renameSession = useRenameWorkbenchSession()
   const workspace = getRunnerWorkspaceStore(scope)
   const projects = useStore(workspace, (state) => state.projects)
+  const projectNames = useStore(workspace, (state) => state.projectNames)
+  const [renamingProject, setRenamingProject] = useState<WorkspaceSessionGroup>()
   const expansionKey = runnerStorageKey('aiveos.desktopSessionGroups', scope)
   const [result, setResult] = useState<SessionListResult | null>(null)
   const [fetching, setFetching] = useState(true)
@@ -720,8 +723,9 @@ function DesktopRunnerSessions({
       groupSessionsByWorkspace(
         visible?.sessions ?? [],
         !search && !showArchived && filter === 'all' ? projects.filter((project) => !cwd || project.path === cwd) : [],
+        projectNames,
       ),
-    [visible, search, showArchived, filter, projects, cwd],
+    [visible, search, showArchived, filter, projects, projectNames, cwd],
   )
   const selectedGroupKey = groups.find((group) => group.sessions.some((session) => session.id === activeThreadId))?.key
   const searching = Boolean(visible?.search)
@@ -901,6 +905,14 @@ function DesktopRunnerSessions({
                     <Plus aria-hidden="true" className="size-3.5" />
                     {online ? '在此目录新建会话' : 'Runner 离线，暂无法新建会话'}
                   </ContextMenu.Item>
+                  <ContextMenu.Item
+                    className={MENU_ITEM}
+                    disabled={!online || !group.cwd}
+                    onSelect={() => setRenamingProject(group)}
+                  >
+                    <Pencil aria-hidden="true" className="size-3.5" />
+                    重命名项目
+                  </ContextMenu.Item>
                 </WorkbenchContextMenu>
               </h3>
               {expanded && group.sessions.length > 0 && (
@@ -945,6 +957,13 @@ function DesktopRunnerSessions({
         </div>
       )}
 
+      {renamingProject && (
+        <RenameProjectSheet
+          project={renamingProject}
+          onClose={() => setRenamingProject(undefined)}
+          onRename={(name) => workspace.getState().renameProject(renamingProject.cwd, name)}
+        />
+      )}
       {actionsFor && (
         <SessionActions
           session={actionsFor}
@@ -1106,6 +1125,66 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
     </WorkbenchContextMenu>
   )
 })
+
+function RenameProjectSheet({
+  project,
+  onClose,
+  onRename,
+}: {
+  project: WorkspaceSessionGroup
+  onClose: () => void
+  onRename: (name: string) => Promise<void>
+}) {
+  const [name, setName] = useState(project.name)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const trimmed = name.trim()
+  const canSave = Boolean(trimmed && trimmed !== project.name && trimmed.length <= 100 && !busy)
+
+  async function save() {
+    if (!canSave) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      await onRename(trimmed)
+      onClose()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '项目更名失败')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Sheet title="重命名项目" onClose={onClose} dismissable={!busy}>
+      <form
+        className="space-y-3 px-4 pt-2 pb-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void save()
+        }}
+      >
+        <p className="break-all font-mono text-xs text-muted-foreground">{project.cwd}</p>
+        <Input
+          aria-label="项目名称"
+          autoFocus
+          maxLength={100}
+          value={name}
+          disabled={busy}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setName(event.target.value)}
+        />
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <Button type="submit" className="w-full" disabled={!canSave}>
+          {busy ? '保存中…' : '保存'}
+        </Button>
+      </form>
+    </Sheet>
+  )
+}
 
 function RenameRunnerSheet({
   runner,

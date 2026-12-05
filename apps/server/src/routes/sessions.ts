@@ -10,6 +10,7 @@ import { resolveDirectory, workspaceAccessRoots, WorkspaceError } from '../files
 import type { AgentProfileStore } from '../agents/profiles.js'
 import { isAgentRuntimeId } from '../agents/manifest.js'
 import { OPENCODE_PROFILE_PROVIDER, opencodeProfileModelId } from '../agents/profileRuntime.js'
+import { ProjectNameStore, projectNameKey } from '../providers/projectNames.js'
 
 /**
  * The sentinel `?provider=` value meaning "every provider, merged".
@@ -119,16 +120,34 @@ export function registerSessionRoutes(app: FastifyInstance, config: Config, prof
 
   // ------------------------------------------------------------- projects
 
+  const projectNames = new ProjectNameStore(config.stateDir)
+
   app.get('/api/projects', auth, async (req) => {
     const provider = registry.default
-    if (!provider) return { data: [] }
-    const projects = await provider.listProjects()
+    const projects = provider ? await provider.listProjects() : []
+    const names = (() => {
+      try {
+        return projectNames.list()
+      } catch (err) {
+        req.log.warn({ err }, 'could not read project names')
+        return []
+      }
+    })()
+    const byPath = new Map(names.map((item) => [projectNameKey(item.path), item.name]))
     req.log.debug({ count: projects.length }, 'listed projects')
     return {
-      data: projects,
+      data: projects.map((project) => ({ ...project, name: byPath.get(projectNameKey(project.path)) ?? project.name })),
+      names,
       defaultCwd: config.workspaceDefaultCwd ?? config.workspaceRoots[0],
       mountedAccess: Boolean(config.workspaceMountedAccess),
     }
+  })
+
+  app.patch<{ Body: { path?: unknown; name?: unknown } }>('/api/projects', auth, async (req, reply) => {
+    const { path, name } = req.body ?? {}
+    const renamed = projectNames.rename(path, name)
+    if (!renamed) return reply.code(400).send({ error: '项目路径或名称无效' })
+    return renamed
   })
 
   // ------------------------------------------------------------- sessions

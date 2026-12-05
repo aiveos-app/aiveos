@@ -45,6 +45,20 @@ describe('desktop session groups', () => {
     expect(items[0].id).toBe('recent')
   })
 
+  it('applies a custom name to exactly one full project path and keeps the original path visible', () => {
+    const oldPath = 'D:/code/vibemobile'
+    const currentPath = 'D:/code/dyb/vibemobile'
+    const groups = groupSessionsByWorkspace(
+      [session('old', oldPath), session('new', currentPath)],
+      [],
+      [{ path: 'd:/CODE/dyb/vibemobile/', name: 'AiveOS 正式工程' }],
+    )
+    expect(groups.map(({ name, cwd, parent }) => ({ name, cwd, parent }))).toEqual([
+      { name: 'vibemobile', cwd: oldPath, parent: undefined },
+      { name: 'AiveOS 正式工程', cwd: currentPath, parent: currentPath },
+    ])
+  })
+
   it('renders generated titles compactly while preserving their source text', () => {
     const original = '阅读codex会话01a20710-31ad-4c11-a123-abcdef123456'
     const item = session('1', '/workspace', { title: original })

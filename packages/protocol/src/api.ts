@@ -271,6 +271,12 @@ export interface Project {
   gitBranch?: string | null
 }
 
+/** A Runner-local display name for a project or session working directory. */
+export interface ProjectName {
+  path: string
+  name: string
+}
+
 // ----------------------------------------------------------------- health
 
 /**

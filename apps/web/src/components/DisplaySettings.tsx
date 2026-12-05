@@ -20,7 +20,7 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
   const isCompact = !prefs.autoCollapse && DISPLAY_OPTIONS.every(({ key }) => prefs[key] === COMPACT_PREFS[key])
   const isAll = !prefs.autoCollapse && DISPLAY_OPTIONS.every(({ key }) => !prefs[key])
   const options = prefs.autoCollapse
-    ? [{ key: 'foldFailedCommands' as const, label: '折叠执行出错的命令' }, ...DISPLAY_OPTIONS]
+    ? [{ key: 'foldFailedCommands' as const, label: '折叠失败的命令和文件修改' }, ...DISPLAY_OPTIONS]
     : DISPLAY_OPTIONS
   const presets = [
     { label: '全部', selected: isAll, apply: reset },

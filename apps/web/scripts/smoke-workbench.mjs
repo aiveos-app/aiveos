@@ -542,9 +542,18 @@ async function checkMobileChatPresentation(browser, origin) {
     ...Array.from({ length: 2 }, (_, index) => ({
       kind: 'fileChange',
       id: `edit-${index}`,
-      status: 'done',
+      status: index === 0 ? 'failed' : 'done',
       changes: [],
     })),
+    {
+      kind: 'tool',
+      id: 'failed-edit',
+      name: 'edit_file',
+      label: '编辑文件',
+      title: 'app.ts · /src',
+      status: 'failed',
+      output: 'File is locked',
+    },
     { kind: 'webSearch', id: 'search', status: 'done', query: 'layout' },
     { kind: 'tool', id: 'skill', status: 'done', name: 'Skill', title: 'layout' },
     { kind: 'tool', id: 'tool', status: 'done', name: 'Other', title: 'layout' },
@@ -571,9 +580,9 @@ async function checkMobileChatPresentation(browser, origin) {
     page.on('pageerror', (error) => faults.push(error.message))
     await page.goto(`${origin}/r/build/chat/${threadId}`)
 
-    const counters = page.getByRole('button', { name: /10 思考.*15 命令.*2 次改动.*2失败/ })
+    const counters = page.getByRole('button', { name: /10 思考.*15 命令.*2 次改动.*2 工具$/ })
     await counters.waitFor()
-    assert.equal(await counters.getByText('2失败', { exact: true }).isVisible(), true)
+    assert.equal(await counters.getByText(/\d+失败/).count(), 0)
     const countersTitle = counters.getByTitle(/10.*思考/)
     assert.ok(await countersTitle.evaluate((element) => element.scrollWidth <= element.clientWidth))
     assert.equal(await page.getByTitle(session.title, { exact: true }).isVisible(), true)
@@ -583,8 +592,12 @@ async function checkMobileChatPresentation(browser, origin) {
     )
     assert.equal(await page.getByText('空闲', { exact: true }).isVisible(), true)
     assert.equal(await page.getByRole('button', { name: '显示设置', exact: true }).isVisible(), true)
+    const failedEdit = page.getByRole('button', { name: /编辑文件.*app\.ts.*失败/ })
+    assert.equal(await failedEdit.count(), 0)
     await counters.click()
     assert.equal(await page.getByText('Exit 1', { exact: true }).count(), 2)
+    await failedEdit.click()
+    await page.getByText('File is locked', { exact: true }).waitFor()
     await counters.click()
 
     const socket = sockets.get('build')

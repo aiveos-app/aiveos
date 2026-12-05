@@ -9,7 +9,7 @@ import { conversationText } from '../lib/exportMarkdown'
 import { isItemHidden, useDisplayPrefs } from '../lib/displayPrefs'
 import { collapseUnansweredRetries } from '../lib/retry'
 import { groupTaskCalls, type ToolItem } from '../lib/agyToolCards'
-import { groupProcessSteps, processGroupSummary, stepStatus } from '../lib/processSteps'
+import { groupProcessSteps, processGroupSummary } from '../lib/processSteps'
 import type { FileRef } from '../lib/fileLink'
 import CopyButton from './CopyButton'
 import ItemCard, { Collapsible } from './ItemCard'
@@ -112,15 +112,11 @@ const ChatItemList = memo(function ChatItemList({
                 />
               ))
               if (steps.length === 1) return cards[0]
-              const failedCommands = steps.filter(
-                (item) => item.kind === 'command' && stepStatus(item) === 'failed',
-              ).length
               return (
                 <Collapsible
                   key={steps[0].id}
                   title={processGroupSummary(steps, !desktop)}
                   status="done"
-                  meta={failedCommands ? `${failedCommands}失败` : undefined}
                   desktop={desktop}
                   wrapTitle={!desktop}
                   autoCollapse

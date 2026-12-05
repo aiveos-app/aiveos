@@ -60,7 +60,7 @@ describe('automatically folded process steps', () => {
     expect(groupProcessSteps([reasoning('empty', ' ')])).toEqual([])
   })
 
-  it('folds completed failed commands with successful steps by default, without merging active or failed tool calls', () => {
+  it('folds completed failed commands with successful steps by default, without merging active or failed read calls', () => {
     const failedRead: AgentItem = { ...command('failed-read', 1), actions: [{ type: 'read', path: '/src/a.ts' }] }
     const items: AgentItem[] = [
       command('first'),
@@ -87,6 +87,36 @@ describe('automatically folded process steps', () => {
       ['second'],
       ['running'],
       ['failed-tool'],
+      ['last'],
+    ])
+  })
+
+  it('folds failed edit tools and file changes with adjacent steps when failure folding is enabled', () => {
+    const edit: AgentItem = {
+      kind: 'tool',
+      id: 'edit',
+      name: 'edit_file',
+      label: '编辑文件',
+      title: 'kernel.cpp · src',
+      status: 'failed',
+      output: 'File is locked',
+    }
+    const change: AgentItem = { kind: 'fileChange', id: 'change', status: 'failed', changes: [] }
+    const write: AgentItem = { ...edit, id: 'write', name: 'Write', label: undefined, status: 'done', error: 'failed' }
+    const active: AgentItem = { ...edit, id: 'active', status: 'running' }
+    const items = [command('first'), edit, change, write, reasoning('thought'), active, command('last')]
+    expect(groupProcessSteps(items).map((group) => group.map((item) => item.id))).toEqual([
+      ['first', 'edit', 'change', 'write', 'thought'],
+      ['active'],
+      ['last'],
+    ])
+    expect(groupProcessSteps(items, new Set(), false).map((group) => group.map((item) => item.id))).toEqual([
+      ['first'],
+      ['edit'],
+      ['change'],
+      ['write'],
+      ['thought'],
+      ['active'],
       ['last'],
     ])
   })

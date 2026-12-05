@@ -14,6 +14,14 @@ export function isSearchTool(item: ToolItem) {
   )
 }
 
+function isFileEditTool(item: ToolItem) {
+  return (
+    item.label === '编辑文件' ||
+    item.label === '写入文件' ||
+    /^(edit|edit_file|write|write_file|multiedit|patch|apply_patch)$/i.test(item.name)
+  )
+}
+
 export function readFileInput(input: unknown): { params: Record<string, unknown>; path: string } | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const params = input as Record<string, unknown>
@@ -46,7 +54,12 @@ function hasReasoningText(item: Extract<AgentItem, { kind: 'reasoning' }>) {
 function completedStep(item: AgentItem, streamingItems: ReadonlySet<string>, foldFailedCommands: boolean) {
   if (item.kind === 'tool' && item.name === 'update_steps') return false
   if (item.kind === 'reasoning') return !streamingItems.has(item.id) && hasReasoningText(item)
-  if (item.kind === 'command' && foldFailedCommands && stepStatus(item) === 'failed') return true
+  if (
+    foldFailedCommands &&
+    stepStatus(item) === 'failed' &&
+    (item.kind === 'command' || item.kind === 'fileChange' || (item.kind === 'tool' && isFileEditTool(item)))
+  )
+    return true
   return ['command', 'tool', 'mcpTool', 'webSearch', 'fileChange'].includes(item.kind) && stepStatus(item) === 'done'
 }
 

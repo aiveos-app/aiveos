@@ -6,6 +6,7 @@ import ImageViewer from './ImageViewer'
 import { useRunnerApi } from '../lib/api'
 import { formatClock, formatTokens, shortPath } from '../lib/format'
 import CopyButton from './CopyButton'
+import { planUpdateSteps, taskRequest, taskResults, type ToolItem } from '../lib/agyToolCards'
 import PlanCard from './PlanCard'
 import { ChevronRight } from 'lucide-react'
 import {
@@ -201,8 +202,6 @@ function show(value: unknown): string {
   }
 }
 
-type ToolItem = Extract<AgentItem, { kind: 'tool' }>
-
 function readFileRange(params: Record<string, unknown>): string | undefined {
   const { StartLine: start, EndLine: end } = params
   if (typeof start === 'number' && Number.isInteger(start) && start >= 1) {
@@ -237,8 +236,128 @@ function ToolDetails({ item }: { item: ToolItem }) {
   )
 }
 
+const taskActionLabels: Record<string, string> = {
+  status: '查询状态',
+  list: '列出任务',
+  kill: '终止任务',
+}
+
+const callStatusLabels: Record<ItemStatus, string> = {
+  running: '调用中',
+  done: '调用完成',
+  failed: '调用失败',
+  declined: '调用取消',
+}
+
+function taskStatusLabel(status: string) {
+  switch (status.toUpperCase()) {
+    case 'RUNNING':
+    case 'IN_PROGRESS':
+      return '运行中'
+    case 'DONE':
+    case 'COMPLETED':
+    case 'SUCCESS':
+      return '已完成'
+    case 'FAILED':
+    case 'ERROR':
+      return '失败'
+    case 'KILLED':
+    case 'CANCELLED':
+    case 'CANCELED':
+      return '已终止'
+    case 'PENDING':
+    case 'QUEUED':
+      return '等待中'
+    default:
+      return status
+  }
+}
+
+function TaskManagementCard({ item, calls, desktop }: { item: ToolItem; calls?: ToolItem[]; desktop: boolean }) {
+  const { action, taskId } = taskRequest(item)
+  const results = taskResults(item.output)
+  const actionLabel = action ? (taskActionLabels[action] ?? action) : '任务操作'
+  const result = results.length === 1 ? results[0] : undefined
+  const id = taskId ?? result?.taskId
+  const shortId = id?.split('/').at(-1)
+  const status = result?.status ? taskStatusLabel(result.status) : action === 'status' ? '任务状态未知' : undefined
+  const summary = [
+    actionLabel,
+    calls && calls.length > 1 ? `${calls.length} 次` : undefined,
+    status,
+    callStatusLabels[item.status],
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <Collapsible title="任务管理" subtitle={shortId || undefined} meta={summary} desktop={desktop}>
+      {id && (
+        <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-muted-foreground">
+          <span className="shrink-0">任务 ID</span>
+          <span className="min-w-0 flex-1 break-all font-mono text-foreground">{id}</span>
+          <CopyButton getText={() => id} label="复制任务 ID" className="size-6 shrink-0" />
+        </div>
+      )}
+      {results.length > 0 && (
+        <div className="space-y-2 border-t border-border px-3.5 py-2.5">
+          {results.map((task, index) => (
+            <div key={`${task.taskId ?? 'task'}-${index}`} className="space-y-1 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {task.taskId && <span className="break-all font-mono">{task.taskId.split('/').at(-1)}</span>}
+                {task.status && <span className="font-medium text-foreground">{taskStatusLabel(task.status)}</span>}
+              </div>
+              {task.log && (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <span className="shrink-0">日志</span>
+                  <span className="min-w-0 flex-1 break-all font-mono">{task.log}</span>
+                  <CopyButton getText={() => task.log || ''} label="复制日志路径" className="size-6 shrink-0" />
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="divide-y divide-border border-t border-border">
+        {(calls ?? [item]).map((call, index) => (
+          <div key={call.id}>
+            {calls && calls.length > 1 && (
+              <div className="flex items-center gap-2 px-3.5 pt-2.5 text-xs text-muted-foreground">
+                <StatusDot status={call.status} />第 {index + 1} 次查询 · {callStatusLabels[call.status]}
+              </div>
+            )}
+            <ToolDetails item={call} />
+          </div>
+        ))}
+      </div>
+    </Collapsible>
+  )
+}
+
+function PlanUpdateCard({ item, desktop, cwd, onOpenFile }: { item: ToolItem; desktop: boolean } & LinkContext) {
+  const steps = planUpdateSteps(item.input)
+  if (!steps.length) {
+    return (
+      <Collapsible title="更新计划" status={item.status} desktop={desktop} defaultOpen>
+        <ToolDetails item={item} />
+      </Collapsible>
+    )
+  }
+  return (
+    <div className="space-y-1">
+      <PlanCard title="更新计划" steps={steps} cwd={cwd} onOpenFile={onOpenFile} />
+      {(item.output || item.error || item.status === 'failed') && (
+        <Collapsible title="计划更新结果" status={item.status} desktop={desktop}>
+          {item.output && <ToolSection label="输出" text={item.output} />}
+          {item.error && <ToolSection label="错误" text={item.error} />}
+        </Collapsible>
+      )}
+    </div>
+  )
+}
+
 const ItemCard = memo(function ItemCard({
   item,
+  taskCalls,
   streamText,
   sentAt,
   desktop = false,
@@ -247,6 +366,7 @@ const ItemCard = memo(function ItemCard({
   onOpenFile,
 }: {
   item: AgentItem
+  taskCalls?: ToolItem[]
   streamText?: string
   /** When this turn's prompt was sent, for the clock under a user bubble. */
   sentAt?: number | null
@@ -533,6 +653,9 @@ const ItemCard = memo(function ItemCard({
     // item falls to `default: return null` and the card silently vanishes —
     // the turn looks stalled with nothing to explain why.
     case 'tool': {
+      if (item.name === 'manage_task') return <TaskManagementCard item={item} calls={taskCalls} desktop={desktop} />
+      if (item.name === 'update_steps')
+        return <PlanUpdateCard item={item} desktop={desktop} cwd={cwd} onOpenFile={onOpenFile} />
       const isRead = isReadTool(item)
       const read = isRead ? readFileInput(item.input) : null
       const hasOutput = Boolean(item.output?.trim() || item.error?.trim())

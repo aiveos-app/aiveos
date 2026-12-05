@@ -1,6 +1,6 @@
 import type { FileContent, FileEntry } from '@aiveos/protocol'
 import { ApiError, getRunnerApi } from './api'
-import { filePathKey } from './fileLink'
+import { filePathKey, matchesFilePath } from './fileLink'
 import { runnerId as routeRunnerId } from './runner'
 import { useRunnerId } from './runnerScope'
 
@@ -24,9 +24,10 @@ function createFileSnapshots(runnerId: string) {
     return [...savingFiles].some((candidate) => filePathKey(candidate) === key)
   }
 
-  function hasFileEdits(path: string): boolean {
-    const key = filePathKey(path)
-    return isFileSaving(path) || [...fileDrafts.keys()].some((candidate) => filePathKey(candidate) === key)
+  function hasFileEdits(path: string, includeDescendants = false): boolean {
+    return [...fileDrafts.keys(), ...savingFiles].some((candidate) =>
+      matchesFilePath(candidate, path, includeDescendants),
+    )
   }
 
   function getFileSnapshot(path: string): FileContent | null {
@@ -52,10 +53,9 @@ function createFileSnapshots(runnerId: string) {
     savingFiles.clear()
   }
 
-  function invalidateFileSnapshot(path: string) {
-    const key = filePathKey(path)
+  function invalidateFileSnapshot(path: string, includeDescendants = false) {
     for (const candidate of new Set([...snapshots.keys(), ...pending.keys()])) {
-      if (filePathKey(candidate) === key) {
+      if (matchesFilePath(candidate, path, includeDescendants)) {
         snapshots.delete(candidate)
         pending.delete(candidate)
       }
@@ -70,11 +70,13 @@ function createFileSnapshots(runnerId: string) {
     return directories.get(directoryKey(path, showHidden))?.entries ?? null
   }
 
-  function invalidateDirectorySnapshot(path: string) {
-    for (const showHidden of [false, true]) {
-      const key = directoryKey(path, showHidden)
-      directories.delete(key)
-      pendingDirectories.delete(key)
+  function invalidateDirectorySnapshot(path: string, includeDescendants = false) {
+    for (const key of new Set([...directories.keys(), ...pendingDirectories.keys()])) {
+      const [candidate] = JSON.parse(key) as [string, boolean]
+      if (matchesFilePath(candidate, path, includeDescendants)) {
+        directories.delete(key)
+        pendingDirectories.delete(key)
+      }
     }
   }
 

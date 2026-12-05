@@ -25,6 +25,8 @@ export default function CommandPalette({
   runners,
   runnerId,
   terminalCwd,
+  diffRunnerId,
+  diffRoot,
   onSelectSession,
   onCreateSession,
   onFocusComposer,
@@ -37,6 +39,8 @@ export default function CommandPalette({
   runners?: RunnerInfo[]
   runnerId?: string
   terminalCwd?: string
+  diffRunnerId?: string
+  diffRoot: string
   onSelectSession: (session: WorkbenchSession) => void
   onCreateSession?: () => void
   onFocusComposer?: () => void
@@ -137,12 +141,16 @@ export default function CommandPalette({
         icon: <PanelRight className="size-4 text-muted-foreground" strokeWidth={1.5} />,
         run: () => toggleInspector(),
       },
-      {
-        id: 'cmd:diff',
-        label: '查看工作区改动 (Git Diff)',
-        icon: <GitBranch className="size-4 text-muted-foreground" strokeWidth={1.5} />,
-        run: () => openDiffTab(runnerId ? { runnerId } : undefined),
-      },
+      ...(diffRoot
+        ? [
+            {
+              id: 'cmd:diff',
+              label: '查看工作区改动 (Git Diff)',
+              icon: <GitBranch className="size-4 text-muted-foreground" strokeWidth={1.5} />,
+              run: () => openDiffTab({ path: diffRoot, directory: true, runnerId: diffRunnerId }),
+            },
+          ]
+        : []),
       {
         id: 'cmd:settings',
         label: '打开设置',
@@ -198,6 +206,8 @@ export default function CommandPalette({
     toggleSplit,
     toggleInspector,
     openDiffTab,
+    diffRoot,
+    diffRunnerId,
     openSettingsTab,
     onSelectSession,
     onCreateSession,

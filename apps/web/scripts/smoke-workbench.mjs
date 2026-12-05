@@ -177,6 +177,7 @@ async function routeHttp(route, mode = 'multi', settings) {
     })
   if (endpoint === '/api/providers')
     return route.fulfill({ json: { default: 'codex', data: [{ id: 'codex', name: 'Codex', available: true }] } })
+  if (endpoint === '/api/files/locations') return route.fulfill({ json: { data: [] } })
   if (endpoint === '/api/files') {
     if (id === 'build' && searchParams.get('path') === emptyProjectCwd) {
       return route.fulfill({ json: { data: [] } })
@@ -354,6 +355,8 @@ async function checkLegacyBoot(browser, origin, mode, base) {
 
     const navigation = page.getByRole('navigation', { name: '主导航' })
     await navigation.getByRole('link', { name: '文件', exact: true }).click()
+    await page.getByRole('button', { name: '文件操作', exact: true }).click()
+    await page.getByRole('menuitemcheckbox', { name: '显示隐藏文件和目录' }).click()
     await page.getByText('.gitignore', { exact: true }).waitFor()
     await page.getByText('.github', { exact: true }).waitFor()
     await navigation.getByRole('link', { name: '会话', exact: true }).click()
@@ -1030,6 +1033,193 @@ async function checkSettings(browser, origin) {
   }
 }
 
+async function checkAdaptedFeatures(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  const sessionRoots = { local: cwd + '/worktree-a', build: cwd + '/worktree-b' }
+  const folders = { local: 'scratch', build: 'scratch' }
+  const task = (id, output) => ({
+    id,
+    kind: 'tool',
+    name: 'manage_task',
+    title: 'status',
+    status: 'done',
+    input: { Action: 'status', TaskId: 'synthetic/task-79' },
+    output,
+  })
+  const tasks = [
+    task('status-1'),
+    {
+      id: 'update-plan',
+      kind: 'tool',
+      name: 'update_steps',
+      title: '更新计划',
+      status: 'done',
+      input: {
+        steps: [
+          { title: 'First step', status: 'done' },
+          { title: 'Second step', status: 'in_progress' },
+        ],
+      },
+    },
+    task('status-2'),
+    {
+      ...task('status-3', 'Task: synthetic/task-80\nStatus: DONE\nLog: /fixture/log.txt'),
+      input: { Action: 'status', TaskId: 'synthetic/task-80' },
+    },
+  ]
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, async (route) => {
+      const { pathname, searchParams } = new URL(route.request().url())
+      const match = /^\/r\/(local|build)(\/api\/.*)$/.exec(pathname)
+      if (!match) return routeHttp(route)
+      const [, runner, endpoint] = match
+      const session = { ...summary(runners.find((value) => value.id === runner)), cwd: sessionRoots[runner] }
+      if (endpoint === '/api/sessions') return route.fulfill({ json: { data: [session] } })
+      if (endpoint === '/api/sessions/' + threadId + '/open') return route.fulfill({ json: session })
+      if (endpoint === '/api/sessions/' + threadId)
+        return route.fulfill({ json: { session, turns: [{ id: 'adapted', status: 'completed', items: tasks }] } })
+      if (endpoint === '/api/files') {
+        const method = route.request().method()
+        if (method === 'PATCH' || method === 'DELETE') {
+          const body = route.request().postDataJSON()
+          assert.equal(body.type, 'directory')
+          assert.equal(body.path, sessionRoots[runner] + '/' + folders[runner])
+          if (method === 'PATCH') {
+            folders[runner] = body.name
+            return route.fulfill({
+              json: { type: 'directory', path: sessionRoots[runner] + '/' + body.name, name: body.name },
+            })
+          }
+          assert.equal(body.confirmed, true)
+          folders[runner] = null
+          return route.fulfill({ json: { ok: true } })
+        }
+        const path = searchParams.get('path')
+        if (path === sessionRoots[runner]) {
+          return route.fulfill({
+            json: {
+              data: folders[runner]
+                ? [{ name: folders[runner], path: path + '/' + folders[runner], type: 'directory' }]
+                : [],
+            },
+          })
+        }
+        if (path === sessionRoots[runner] + '/' + folders[runner])
+          return route.fulfill({ json: { data: [{ name: 'child.txt', path: path + '/child.txt', type: 'file' }] } })
+        return route.fulfill({ json: { data: [] } })
+      }
+      if (endpoint === '/api/files/content')
+        return route.fulfill({
+          json: { path: searchParams.get('path'), text: 'fixture', bytes: 7, truncated: false, rev: '1' },
+        })
+      if (endpoint === '/api/files/diff') return route.fulfill({ json: { diff: '' } })
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(12_000)
+    await page.addInitScript(
+      ({ threadId, roots }) => {
+        if (sessionStorage.getItem('adapted-test')) return
+        sessionStorage.setItem('adapted-test', 'true')
+        localStorage.setItem(
+          'aiveos.workbench.runners.v1',
+          JSON.stringify({
+            tabs: ['local', 'build'].map((runner) => ({
+              id: 'runner:' + runner + ':chat:' + threadId,
+              kind: 'chat',
+              threadId,
+              title: runner === 'local' ? '会话 · 本机' : '会话 · 构建机',
+              runnerId: runner,
+              cwd: roots[runner],
+            })),
+            paneIds: ['runner:local:chat:' + threadId],
+            activeTabId: 'runner:local:chat:' + threadId,
+            sidebarTab: 'files',
+            sidebarOpen: true,
+          }),
+        )
+        Object.defineProperty(navigator, 'clipboard', {
+          value: {
+            writeText: async (text) => {
+              window.fixtureCopied = text
+            },
+          },
+        })
+      },
+      { threadId, roots: sessionRoots },
+    )
+    await page.goto(origin + '/workbench')
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    const root = (path) =>
+      sidebar
+        .locator('span[title]')
+        .and(sidebar.getByTitle(path, { exact: true }))
+        .filter({ visible: true })
+    const row = (name) => sidebar.getByRole('treeitem', { name, exact: true })
+    const follow = sidebar.getByRole('button', { name: '跟随会话', exact: true })
+    const nav = page.getByRole('navigation', { name: '工作区导航' })
+    await root(sessionRoots.local).waitFor()
+    await row('scratch').waitFor()
+    assert.equal(await follow.getAttribute('aria-pressed'), 'true')
+    const task79 = page.getByRole('button', { name: /任务管理.*2 次.*任务状态未知.*task-79/ })
+    await task79.waitFor()
+    await page.getByRole('region', { name: '更新计划', exact: true }).getByText('1/2', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /任务管理.*已完成.*task-80/ }).click()
+    await page.getByRole('button', { name: '复制日志路径' }).waitFor()
+    await follow.click()
+    await page.getByRole('tab').filter({ hasText: '会话 · 构建机' }).click()
+    await root(sessionRoots.local).waitFor()
+    const pinnedRequest = page.waitForRequest((request) => {
+      const url = new URL(request.url())
+      return url.pathname === '/r/local/api/files' && url.searchParams.get('path') === sessionRoots.local
+    })
+    await sidebar.getByRole('button', { name: '刷新文件树' }).click()
+    await pinnedRequest
+    await follow.click()
+    await root(sessionRoots.build).waitFor()
+    await row('scratch').waitFor()
+    const diffRequest = page.waitForRequest((request) => {
+      const url = new URL(request.url())
+      return url.pathname === '/r/build/api/files/diff' && url.searchParams.get('path') === sessionRoots.build
+    })
+    await nav.getByRole('button', { name: '工作区改动', exact: true }).click()
+    await diffRequest
+    await page.getByRole('button', { name: '关闭 改动 · worktree-b' }).click()
+    await root(sessionRoots.build).waitFor()
+    await row('scratch').click({ button: 'right' })
+    const copy = page.getByRole('menuitem', { name: '复制相对路径', exact: true })
+    const box = await copy.boundingBox()
+    await copy.click()
+    const notice = page.getByRole('status').filter({ hasText: '已复制路径' })
+    await notice.waitFor()
+    const noticeBox = await notice.boundingBox()
+    assert.ok(Math.abs(noticeBox.x - (box.x + box.width / 2)) < 40)
+    assert.equal(await page.evaluate(() => window.fixtureCopied), 'scratch')
+    await notice.waitFor({ state: 'hidden' })
+    await row('scratch').click()
+    await row('child.txt').click()
+    await page.getByRole('region', { name: 'child.txt · 构建机', exact: true }).waitFor()
+    await row('scratch').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '更名', exact: true }).click()
+    await page.getByRole('textbox', { name: '新文件夹名' }).fill('renamed')
+    await page.getByRole('button', { name: '确认更名' }).click()
+    await row('renamed').waitFor()
+    await row('child.txt').waitFor()
+    await row('renamed').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+    await page.getByRole('button', { name: '确认删除' }).last().click()
+    await row('renamed').waitFor({ state: 'hidden' })
+    await page.getByRole('region', { name: 'child.txt · 构建机', exact: true }).waitFor({ state: 'hidden' })
+    await page.getByRole('tab').filter({ hasText: '会话 · 构建机' }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '关闭其他标签页', exact: true }).click()
+    await page.getByRole('tab').filter({ hasText: '会话 · 本机' }).waitFor({ state: 'hidden' })
+    console.log('Adapted editor, explorer, Git and AGY presentation smoke passed.')
+  } finally {
+    await context.close()
+  }
+}
+
 const vite = await createServer({
   root: fileURLToPath(new URL('../', import.meta.url)),
   server: { host: '127.0.0.1', port: 0, open: false, watch: null, hmr: false },
@@ -1047,6 +1237,7 @@ try {
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
+  await checkAdaptedFeatures(browser, origin)
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route))
   await context.routeWebSocket(/\/r\/[^/]+\/ws(?:\/terminal(?:\?.*)?)?$/, routeSocket)
@@ -1335,6 +1526,7 @@ try {
   await local.locator('textarea').click()
   const localFile = await openFile(page, sidebar, '本机', 'same.txt')
   await localFile.getByText('本机 文件内容').waitFor()
+  await sidebar.getByRole('button', { name: '显示隐藏文件和目录', exact: true }).click()
   await sidebar.getByRole('treeitem', { name: '.gitignore', exact: true }).waitFor()
   await sidebar.getByRole('treeitem', { name: '.github', exact: true }).waitFor()
   await build.locator('textarea').click()

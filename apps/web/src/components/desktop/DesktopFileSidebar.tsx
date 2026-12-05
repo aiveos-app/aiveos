@@ -15,10 +15,10 @@ import {
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
 import type { FileEntry } from '@aiveos/protocol'
 import { useRunnerApi } from '../../lib/api'
-import { filePathKey as pathKey } from '../../lib/fileLink'
+import { filePathKey as pathKey, matchesFilePath } from '../../lib/fileLink'
 import { useRunnerId } from '../../lib/runnerScope'
 import FileActions from '../FileActions'
-import { useWorkspaceStore, workspaceRootFor } from '../../lib/workspace'
+import { useWorkspaceStore } from '../../lib/workspace'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
 
 interface SidebarProps {
@@ -138,8 +138,8 @@ function WorkspaceFileTree({
   )
 
   useEffect(() => {
-    void loadDirectory(rootPath)
-  }, [rootPath, loadDirectory])
+    if (visible) void loadDirectory(rootPath)
+  }, [rootPath, loadDirectory, visible])
 
   const activeKey = activeFilePath ? pathKey(activeFilePath) : null
   useEffect(() => {
@@ -258,6 +258,28 @@ function WorkspaceFileTree({
     reveal.current.completed = false
     void loadDirectory(rootPath, next)
     for (const path of expanded) void loadDirectory(path, next)
+  }
+
+  function handleEntryChanged(row: TreeRow, replacement?: FileEntry) {
+    if (row.entry.type === 'directory') {
+      const path = row.entry.path
+      const affected = (candidate: string) =>
+        matchesFilePath(candidate, path, true) || (replacement && matchesFilePath(candidate, replacement.path, true))
+      for (const candidate of pending.current.keys()) {
+        if (affected(candidate)) pending.current.delete(candidate)
+      }
+      setDirectories((previous) =>
+        Object.fromEntries(Object.entries(previous).filter(([candidate]) => !affected(candidate))),
+      )
+      setExpanded((previous) => {
+        const next = new Set([...previous].filter((candidate) => !affected(candidate)))
+        if (replacement && previous.has(path)) next.add(replacement.path)
+        return next
+      })
+      if (replacement && expanded.has(path)) void loadDirectory(replacement.path)
+    }
+    pending.current.delete(row.parent)
+    void loadDirectory(row.parent)
   }
 
   const root = directories[rootPath]
@@ -409,20 +431,13 @@ function WorkspaceFileTree({
             )
             return (
               <div key={entry.path} role="none">
-                {isDirectory ? (
-                  rowElement
-                ) : (
-                  <FileActions
-                    entry={entry}
-                    root={rootPath}
-                    onChanged={() => {
-                      pending.current.delete(row.parent)
-                      void loadDirectory(row.parent)
-                    }}
-                  >
-                    {rowElement}
-                  </FileActions>
-                )}
+                <FileActions
+                  entry={entry}
+                  root={rootPath}
+                  onChanged={(replacement) => handleEntryChanged(row, replacement)}
+                >
+                  {rowElement}
+                </FileActions>
                 {isOpen && (!directory?.entries?.length || directory.error) && (
                   <div
                     role="none"
@@ -441,22 +456,24 @@ function WorkspaceFileTree({
   )
 }
 
-export default function DesktopFileSidebar(props: SidebarProps) {
+export default function DesktopFileSidebar({
+  rootPath,
+  waitingForSession,
+  onChangeRoot,
+  ...props
+}: SidebarProps & {
+  rootPath: string
+  waitingForSession: boolean
+  onChangeRoot: (path: string) => void
+}) {
   const runnerId = useRunnerId()
-  const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const projects = useWorkspaceStore((state) => state.projects)
-  const mountedAccess = useWorkspaceStore((state) => state.mountedAccess)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
   const workspaceError = useWorkspaceStore((state) => state.error)
   const loadWorkspace = useWorkspaceStore((state) => state.load)
-  const [browseDirectory, setBrowseDirectory] = useState<{ runnerId: string; path: string } | null>(null)
   const [pickingDirectory, setPickingDirectory] = useState(false)
 
-  if (workspaceLoaded && defaultCwd) {
-    const rootPath =
-      browseDirectory?.runnerId === runnerId && (mountedAccess || workspaceRootFor(projects, browseDirectory.path))
-        ? browseDirectory.path
-        : defaultCwd
+  if (workspaceLoaded && rootPath) {
     return (
       <>
         <WorkspaceFileTree
@@ -473,7 +490,7 @@ export default function DesktopFileSidebar(props: SidebarProps) {
             title="选择浏览目录"
             onClose={() => setPickingDirectory(false)}
             onSelect={(path) => {
-              setBrowseDirectory({ runnerId, path })
+              onChangeRoot(path)
               setPickingDirectory(false)
             }}
           />
@@ -485,7 +502,13 @@ export default function DesktopFileSidebar(props: SidebarProps) {
   return (
     <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
       <span role="status">
-        {workspaceError ? '无法加载工作区' : workspaceLoaded ? '没有可用的工作区' : '正在加载工作区…'}
+        {workspaceError
+          ? '无法加载工作区'
+          : waitingForSession
+            ? '正在获取会话目录…'
+            : workspaceLoaded
+              ? '没有可用的工作区'
+              : '正在加载工作区…'}
       </span>
       {workspaceError && (
         <button

@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import { createStore, type StoreApi, useStore } from 'zustand'
 import type { FileEntry, ProviderId, SessionStatus } from '@aiveos/protocol'
-import { filePathKey } from './fileLink'
+import { filePathKey, matchesFilePath, normalizeFilePath } from './fileLink'
 import { runnerId, runnerStorageKey } from './runner'
 import { terminalSessionKey } from './terminalSession'
 import { workbenchNamespace } from './runtime'
@@ -90,6 +90,8 @@ interface PersistedWorkbench extends TabSelection {
   sidebarOpen: boolean
   sidebarTab: SidebarTab
   sidebarWidth: number
+  explorerFollowSession: boolean
+  explorerLocation: { runnerId: string; path: string } | null
   terminalOpen: boolean
   terminalFollowPane: boolean
   terminalFollowPaneExplicit?: true
@@ -172,6 +174,8 @@ function defaultState(scope?: string): PersistedWorkbench {
     sidebarOpen: true,
     sidebarTab: 'agents',
     sidebarWidth: SIDEBAR_DEFAULT,
+    explorerFollowSession: true,
+    explorerLocation: null,
     terminalOpen: false,
     terminalFollowPane: Boolean(scope),
     terminalFollowPaneExplicit: undefined,
@@ -260,6 +264,11 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
       sidebarOpen: parsed.sidebarOpen ?? true,
       sidebarTab: parsed.sidebarTab === 'files' ? 'files' : 'agents',
       sidebarWidth: clamp(parsed.sidebarWidth ?? SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),
+      explorerFollowSession: parsed.explorerFollowSession !== false,
+      explorerLocation:
+        typeof parsed.explorerLocation?.runnerId === 'string' && typeof parsed.explorerLocation?.path === 'string'
+          ? parsed.explorerLocation
+          : null,
       terminalOpen: Boolean(parsed.terminalOpen),
       terminalFollowPane:
         scope && !terminalFollowPaneExplicit ? fallback.terminalFollowPane : Boolean(parsed.terminalFollowPane),
@@ -301,6 +310,8 @@ function pickPersisted(s: WorkbenchState): PersistedWorkbench {
     sidebarOpen: s.sidebarOpen,
     sidebarTab: s.sidebarTab,
     sidebarWidth: s.sidebarWidth,
+    explorerFollowSession: s.explorerFollowSession,
+    explorerLocation: s.explorerLocation,
     terminalOpen: s.terminalOpen,
     terminalFollowPane: s.terminalFollowPane,
     terminalFollowPaneExplicit: s.terminalFollowPaneExplicit,
@@ -346,8 +357,9 @@ export interface WorkbenchState extends PersistedWorkbench {
     runnerId?: string,
   ) => void
   closeTab: (id: string) => void
+  closeTabs: (ids: string[]) => void
   closeAllTabs: (id: string) => void
-  fileChanged: (path: string, replacement?: FileEntry, runnerId?: string) => void
+  fileChanged: (path: string, replacement?: FileEntry, runnerId?: string, includeDescendants?: boolean) => void
   setActiveTab: (id: string) => void
   focusPane: (index: number) => void
   showTabInPane: (index: number, id: string) => void
@@ -364,6 +376,7 @@ export interface WorkbenchState extends PersistedWorkbench {
   setSidebarOpen: (open: boolean) => void
   setSidebarTab: (tab: SidebarTab) => void
   setSidebarWidth: (width: number) => void
+  setExplorerLocation: (followSession: boolean, runnerId: string, path: string) => void
 
   toggleTerminal: () => void
   setTerminalOpen: (open: boolean) => void
@@ -521,6 +534,27 @@ function selectionAfterClose(previousTabs: WorkbenchTab[], tabs: WorkbenchTab[],
     panes,
     focusId && panes.includes(focusId) ? panes.indexOf(focusId) : Math.min(current.focusedPane, panes.length - 1),
   )
+}
+
+function removeTabs(state: WorkbenchState, ids: string[]): Partial<WorkbenchState> {
+  const closedIds = new Set(ids)
+  const tabs = state.tabs.filter((tab) => !closedIds.has(tab.id))
+  if (tabs.length === state.tabs.length) return {}
+  if (isSettingsTabId(state.activeTabId)) {
+    const previous = state.settingsReturn && selectionAfterClose(state.tabs, tabs, state.settingsReturn)
+    if (state.activeTabId && closedIds.has(state.activeTabId)) {
+      const nextSettings = tabs.length === 1 && tabs[0].kind === 'settings' ? tabs[0] : undefined
+      return {
+        tabs,
+        ...(nextSettings ? tabSelection([nextSettings.id], 0) : restoreSelection(tabs, previous)),
+        settingsReturn: null,
+      }
+    }
+    return { tabs, settingsReturn: previous }
+  }
+  if (tabs.length === 1 && tabs[0].kind === 'settings')
+    return { tabs, ...tabSelection([tabs[0].id], 0), settingsReturn: null }
+  return { tabs, ...selectionAfterClose(state.tabs, tabs, state) }
 }
 
 function resizePanes(state: WorkbenchState, count: PaneCount) {
@@ -700,58 +734,37 @@ function initializeWorkbench(
         return changed ? { tabs } : {}
       }),
 
-    closeTab: (id) =>
-      commit((state) => {
-        const index = state.tabs.findIndex((t) => t.id === id)
-        if (index === -1) return {}
-        const tabs = state.tabs.filter((t) => t.id !== id)
-        if (isSettingsTabId(state.activeTabId)) {
-          if (id === state.activeTabId) {
-            const previous = restoreSelection(tabs, state.settingsReturn)
-            return {
-              tabs,
-              ...previous,
-              settingsReturn: null,
-            }
-          }
-          const next = state.settingsReturn && selectionAfterClose(state.tabs, tabs, state.settingsReturn)
-          return { tabs, settingsReturn: next }
-        }
-        return { tabs, ...selectionAfterClose(state.tabs, tabs, state) }
-      }),
+    closeTab: (id) => commit((state) => removeTabs(state, [id])),
+    closeTabs: (ids) => commit((state) => removeTabs(state, ids)),
 
-    fileChanged: (filePath, replacement, requested) =>
+    fileChanged: (filePath, replacement, requested, includeDescendants = false) =>
       commit((state) => {
         const scope = scopeFor(requested)
-        const key = filePathKey(filePath)
         const matching = state.tabs.filter(
           (tab) =>
             tab.runnerId === scope &&
             (tab.kind === 'file' || tab.kind === 'diff') &&
             tab.path &&
-            filePathKey(tab.path) === key,
+            matchesFilePath(tab.path, filePath, includeDescendants),
         )
         if (!matching.length) return {}
         const ids = new Set(matching.map((tab) => tab.id))
-        if (!replacement) {
-          const tabs = state.tabs.filter((tab) => !ids.has(tab.id))
-          return isSettingsTabId(state.activeTabId)
-            ? {
-                tabs,
-                settingsReturn: state.settingsReturn && selectionAfterClose(state.tabs, tabs, state.settingsReturn),
-              }
-            : { tabs, ...selectionAfterClose(state.tabs, tabs, state) }
-        }
+        if (!replacement) return removeTabs(state, [...ids])
+        const base = normalizeFilePath(filePath.replace(/\\/g, '/'))
+        const windows = replacement.path.includes('\\')
         const mapping = new Map<string, string>()
         const tabs = state.tabs.map((tab) => {
-          if (!ids.has(tab.id) || (tab.kind !== 'file' && tab.kind !== 'diff')) return tab
-          const id = tab.kind === 'file' ? fileTabId(replacement.path, scope) : diffTabId(replacement.path, scope)
+          if (!ids.has(tab.id) || (tab.kind !== 'file' && tab.kind !== 'diff') || !tab.path) return tab
+          const exact = matchesFilePath(tab.path, filePath)
+          const suffix = normalizeFilePath(tab.path.replace(/\\/g, '/')).slice(base.length)
+          const path = exact ? replacement.path : replacement.path + (windows ? suffix.replace(/\//g, '\\') : suffix)
+          const id = tab.kind === 'file' ? fileTabId(path, scope) : diffTabId(path, scope)
           mapping.set(tab.id, id)
           return {
             ...tab,
             id,
-            path: replacement.path,
-            title: tab.kind === 'file' ? replacement.name : `改动 · ${replacement.name}`,
+            path,
+            title: exact ? (tab.kind === 'file' ? replacement.name : `改动 · ${replacement.name}`) : tab.title,
           }
         })
         const uniqueTabs = [...new Map(tabs.map((tab) => [tab.id, tab])).values()]
@@ -877,6 +890,14 @@ function initializeWorkbench(
     setSidebarOpen: (open) => commit(() => ({ sidebarOpen: open })),
     setSidebarTab: (tab) => commit(() => ({ sidebarTab: tab, sidebarOpen: true })),
     setSidebarWidth: (width) => commit(() => ({ sidebarWidth: clamp(width, SIDEBAR_MIN, SIDEBAR_MAX) })),
+    setExplorerLocation: (followSession, runnerId, path) =>
+      commit((state) =>
+        state.explorerFollowSession === followSession &&
+        state.explorerLocation?.runnerId === runnerId &&
+        state.explorerLocation.path === path
+          ? {}
+          : { explorerFollowSession: followSession, explorerLocation: { runnerId, path } },
+      ),
 
     toggleTerminal: () => commit((state) => ({ terminalOpen: !state.terminalOpen })),
     setTerminalOpen: (open) => commit(() => ({ terminalOpen: open })),

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import type { FileEntry } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { requireAuth } from './guards.js'
 import {
@@ -94,21 +95,29 @@ export function registerFileRoutes(app: FastifyInstance, config: Config): void {
     })
   }
 
-  app.patch<{ Body: { path?: string; name?: string } }>('/api/files', auth, async (req, reply) => {
-    const { path, name } = req.body ?? {}
-    if (typeof path !== 'string' || typeof name !== 'string')
-      return reply.code(400).send({ error: 'path and name are required' })
-    return wrap(() => renameWorkspaceFile(accessRoots(), path, name), reply)
-  })
-  app.delete<{ Body: { path?: string; confirmed?: boolean } }>('/api/files', auth, async (req, reply) => {
-    const { path, confirmed } = req.body ?? {}
-    if (typeof path !== 'string' || confirmed !== true)
-      return reply.code(400).send({ error: 'confirmed file path is required' })
-    return wrap(async () => {
-      await deleteWorkspaceFile(accessRoots(), path)
-      return { ok: true }
-    }, reply)
-  })
+  app.patch<{ Body: { path?: string; name?: string; type?: FileEntry['type'] } }>(
+    '/api/files',
+    auth,
+    async (req, reply) => {
+      const { path, name, type = 'file' } = req.body ?? {}
+      if (typeof path !== 'string' || typeof name !== 'string' || (type !== 'file' && type !== 'directory'))
+        return reply.code(400).send({ error: 'path and name are required' })
+      return wrap(() => renameWorkspaceFile(accessRoots(), path, name, type), reply)
+    },
+  )
+  app.delete<{ Body: { path?: string; confirmed?: boolean; type?: FileEntry['type'] } }>(
+    '/api/files',
+    auth,
+    async (req, reply) => {
+      const { path, confirmed, type = 'file' } = req.body ?? {}
+      if (typeof path !== 'string' || confirmed !== true || (type !== 'file' && type !== 'directory'))
+        return reply.code(400).send({ error: 'confirmed file path is required' })
+      return wrap(async () => {
+        await deleteWorkspaceFile(accessRoots(), path, type)
+        return { ok: true }
+      }, reply)
+    },
+  )
 
   /**
    * Save a file. `PUT`, not `PATCH`: the body is the file's whole new content,

@@ -4,7 +4,8 @@ import { parsePlanSteps } from '../lib/plan'
 import Markdown, { type MarkdownProps } from './Markdown'
 
 type PlanCardProps = Pick<MarkdownProps, 'cwd' | 'onOpenFile'> & {
-  steps?: PlanStep[]
+  steps?: (Omit<PlanStep, 'status'> & { status: PlanStep['status'] | 'unknown' })[]
+  title?: string
   text?: string
   collapsible?: boolean
   compact?: boolean
@@ -13,6 +14,7 @@ type PlanCardProps = Pick<MarkdownProps, 'cwd' | 'onOpenFile'> & {
 /** Shared presentation for streamed plans and plan snapshots in the transcript. */
 export default function PlanCard({
   steps,
+  title = '执行计划',
   text,
   collapsible = false,
   compact = false,
@@ -25,10 +27,17 @@ export default function PlanCard({
   const header = (
     <>
       <ListChecks aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
-      <span className="min-w-0 flex-1 font-medium text-foreground/90">执行计划</span>
+      <span className="min-w-0 flex-1 font-medium text-foreground/90">{title}</span>
       {total > 0 && (
         <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
-          <span className="h-1.5 w-12 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+          <span
+            className="h-1.5 w-12 overflow-hidden rounded-full bg-secondary"
+            role="progressbar"
+            aria-label="计划完成进度"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={completed}
+          >
             <span
               className="block h-full rounded-full bg-success transition-all"
               style={{ width: `${(completed / total) * 100}%` }}
@@ -60,9 +69,12 @@ export default function PlanCard({
               <span className="sr-only">进行中</span>
             </span>
           ) : (
-            <span className="mt-0.5 shrink-0 text-muted-foreground/55" title="待处理">
+            <span
+              className="mt-0.5 shrink-0 text-muted-foreground/55"
+              title={task.status === 'unknown' ? '未知' : '待处理'}
+            >
               <CircleDashed aria-hidden="true" className="size-4" strokeWidth={1.6} />
-              <span className="sr-only">待处理</span>
+              <span className="sr-only">{task.status === 'unknown' ? '未知' : '待处理'}</span>
             </span>
           )}
           <div
@@ -97,7 +109,7 @@ export default function PlanCard({
     )
   }
   return (
-    <section aria-label="执行计划" className={cardClass}>
+    <section aria-label={title} className={cardClass}>
       <div className={headerClass}>{header}</div>
       {body}
     </section>

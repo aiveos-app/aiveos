@@ -18,6 +18,7 @@ export default function InspectorPane({
   approvals,
   runnerName,
   diffRunnerId,
+  diffRoot,
   loading,
   error,
   threadId,
@@ -29,6 +30,7 @@ export default function InspectorPane({
   approvals: WorkbenchApproval[]
   runnerName: (id?: string) => string | undefined
   diffRunnerId?: string
+  diffRoot: string
   loading: boolean
   error: boolean
   threadId?: string
@@ -218,7 +220,10 @@ export default function InspectorPane({
           </div>
           <button
             type="button"
-            onClick={() => openDiffTab(diffRunnerId ? { runnerId: diffRunnerId } : undefined, { inSecondary: true })}
+            disabled={!diffRoot}
+            onClick={() =>
+              openDiffTab({ path: diffRoot, directory: true, runnerId: diffRunnerId }, { inSecondary: true })
+            }
             className="flex w-full items-center justify-between rounded-lg border border-border/70 bg-background/50 px-2.5 py-2 text-xs text-foreground transition-colors hover:bg-secondary"
           >
             <span>分屏查看工作区改动</span>

@@ -98,6 +98,31 @@ describe('file transfer and management', () => {
     expect((await remove(true)).statusCode).toBe(200)
     expect(fs.existsSync(renamed)).toBe(false)
   })
+
+  it('renames and deletes folders with their contents, without replacing existing entries', async () => {
+    const folder = path.join(dir, 'original')
+    const existing = path.join(dir, 'existing')
+    fs.mkdirSync(path.join(folder, 'nested'), { recursive: true })
+    fs.writeFileSync(path.join(folder, 'nested', 'file.txt'), 'content')
+    fs.mkdirSync(existing)
+    const rename = (name: string) =>
+      app.inject({ method: 'PATCH', url: '/api/files', payload: { path: folder, name, type: 'directory' } })
+    expect((await rename('existing')).statusCode).toBe(409)
+    const result = await rename('renamed')
+    const renamed = path.join(dir, 'renamed')
+    expect(result.statusCode).toBe(200)
+    expect(result.json()).toEqual({ path: renamed, name: 'renamed', type: 'directory' })
+    expect(fs.existsSync(folder)).toBe(false)
+    expect(fs.readFileSync(path.join(renamed, 'nested', 'file.txt'), 'utf8')).toBe('content')
+    const remove = (payload: { path: string; confirmed: boolean; type?: 'directory' }) =>
+      app.inject({ method: 'DELETE', url: '/api/files', payload })
+    expect((await remove({ path: renamed, confirmed: false, type: 'directory' })).statusCode).toBe(400)
+    expect((await remove({ path: renamed, confirmed: true })).statusCode).toBe(404)
+    expect((await remove({ path: dir, confirmed: true, type: 'directory' })).statusCode).toBe(403)
+    expect((await remove({ path: renamed, confirmed: true, type: 'directory' })).statusCode).toBe(200)
+    expect(fs.existsSync(renamed)).toBe(false)
+    expect(fs.existsSync(existing)).toBe(true)
+  })
 })
 
 afterEach(async () => {

@@ -47,6 +47,7 @@ export default function WorkbenchTabs({
   secondaryTabId,
   onSelect,
   onClose,
+  onCloseTabs,
   onCloseAll,
   onSplit,
   compact = false,
@@ -61,6 +62,7 @@ export default function WorkbenchTabs({
   secondaryTabId: string | null
   onSelect: (id: string) => void
   onClose: (id: string) => void
+  onCloseTabs: (ids: string[]) => void
   onCloseAll: (id: string) => void
   onSplit?: (id: string) => void
   compact?: boolean
@@ -124,7 +126,7 @@ export default function WorkbenchTabs({
   const arrowClass =
     'grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-30'
   const menuItemClass =
-    'flex cursor-default select-none items-center rounded px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent'
+    'flex cursor-default select-none items-center rounded px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50'
   const pathLabel =
     contextPath &&
     (contextRunner ? contextPath.split(/[\\/]/).filter(Boolean).at(-1) || contextPath : shortPath(contextPath, 2))
@@ -250,6 +252,27 @@ export default function WorkbenchTabs({
                   >
                     <ContextMenu.Item className={menuItemClass} onSelect={() => onClose(tab.id)}>
                       关闭标签页
+                    </ContextMenu.Item>
+                    <ContextMenu.Item
+                      className={menuItemClass}
+                      disabled={index === 0}
+                      onSelect={() => onCloseTabs(tabs.slice(0, index).map((item) => item.id))}
+                    >
+                      关闭左侧标签页
+                    </ContextMenu.Item>
+                    <ContextMenu.Item
+                      className={menuItemClass}
+                      disabled={index === tabs.length - 1}
+                      onSelect={() => onCloseTabs(tabs.slice(index + 1).map((item) => item.id))}
+                    >
+                      关闭右侧标签页
+                    </ContextMenu.Item>
+                    <ContextMenu.Item
+                      className={menuItemClass}
+                      disabled={tabs.length === 1}
+                      onSelect={() => onCloseTabs(tabs.filter((item) => item.id !== tab.id).map((item) => item.id))}
+                    >
+                      关闭其他标签页
                     </ContextMenu.Item>
                     {tab.kind !== 'settings' && (
                       <>

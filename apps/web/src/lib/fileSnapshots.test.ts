@@ -51,6 +51,29 @@ describe('file snapshots', () => {
     expect(remote.hasFileEdits(path)).toBe(false)
   })
 
+  it('invalidates descendants and protects drafts across both hidden views on the correct Runner', async () => {
+    const local = getRunnerFileSnapshots('folder-local')
+    const remote = getRunnerFileSnapshots('folder-remote')
+    const child = '/repo/src/nested/a.ts'
+    local.fileDrafts.set(child, { text: 'draft', base: initial })
+    expect(local.hasFileEdits('/repo/src', true)).toBe(true)
+    expect(local.hasFileEdits('/repo/src-other', true)).toBe(false)
+    expect(remote.hasFileEdits('/repo/src', true)).toBe(false)
+    local.rememberFileSnapshot(child, initial)
+    remote.rememberFileSnapshot(child, initial)
+    vi.spyOn(getRunnerApi('folder-local'), 'files').mockResolvedValue({ data: [] })
+    await local.readDirectorySnapshot('/repo/src/nested', false, true)
+    await local.readDirectorySnapshot('/repo/src/nested')
+    local.invalidateFileSnapshot('/repo/src', true)
+    local.invalidateDirectorySnapshot('/repo/src', true)
+    expect(local.getFileSnapshot(child)).toBeNull()
+    expect(remote.getFileSnapshot(child)).toBe(initial)
+    expect(local.getDirectorySnapshot('/repo/src/nested')).toBeNull()
+    expect(local.getDirectorySnapshot('/repo/src/nested', true)).toBeNull()
+    local.clearFileSnapshots()
+    remote.clearFileSnapshots()
+  })
+
   it('shares concurrent reads, reuses fresh content and preserves identity when revalidated', async () => {
     vi.useFakeTimers()
     const request = vi.spyOn(api, 'fileContent').mockResolvedValue({ ...initial })

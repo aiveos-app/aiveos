@@ -14,6 +14,7 @@ export interface DisplayPrefs {
   hideReasoning: boolean
   hideCommand: boolean
   hideTool: boolean
+  hideTask: boolean
   hideFileChange: boolean
   hideMcp: boolean
   hideWebSearch: boolean
@@ -27,6 +28,7 @@ export const ALL_PREFS: DisplayPrefs = {
   hideReasoning: false,
   hideCommand: false,
   hideTool: false,
+  hideTask: false,
   hideFileChange: false,
   hideMcp: false,
   hideWebSearch: false,
@@ -40,6 +42,7 @@ export const COMPACT_PREFS: DisplayPrefs = {
   hideReasoning: true,
   hideCommand: true,
   hideTool: true,
+  hideTask: true,
   hideFileChange: true,
   hideMcp: true,
   hideWebSearch: true,
@@ -59,6 +62,7 @@ export const DISPLAY_OPTIONS: DisplayOption[] = [
   { key: 'hideReasoning', label: '不显示思考过程' },
   { key: 'hideCommand', label: '不显示命令' },
   { key: 'hideTool', label: '不显示工具调用' },
+  { key: 'hideTask', label: '不显示任务管理' },
   { key: 'hideFileChange', label: '不显示文件 diff' },
   { key: 'hideMcp', label: '不显示 MCP' },
   { key: 'hideWebSearch', label: '不显示搜索' },
@@ -130,13 +134,15 @@ export const useDisplayPrefs = create<DisplayState>((set, get) => ({
 }))
 
 /** Whether an item kind is hidden by the current preferences. */
-export function isItemHidden(kind: AgentItem['kind'], prefs: DisplayPrefs): boolean {
+export function isItemHidden(kind: AgentItem['kind'], prefs: DisplayPrefs, toolName?: string): boolean {
   switch (kind) {
     case 'reasoning':
       return prefs.hideReasoning
     case 'command':
       return prefs.hideCommand
     case 'tool':
+      if (toolName === 'manage_task') return prefs.hideTask
+      if (toolName === 'update_steps') return prefs.hidePlan
       return prefs.hideTool
     case 'fileChange':
       return prefs.hideFileChange

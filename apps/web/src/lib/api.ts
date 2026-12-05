@@ -258,15 +258,15 @@ function createRunnerApi(scope: string) {
       request<{ data: FileEntry[]; path?: string }>(`/api/files${qs({ path, hidden })}`),
     fileLocations: () => request<{ data: string[] }>('/api/files/locations'),
     fileContent: (path: string) => request<FileContent>(`/api/files/content${qs({ path })}`),
-    renameFile: (path: string, name: string) =>
+    renameFile: (path: string, name: string, type: FileEntry['type'] = 'file') =>
       request<FileEntry>('/api/files', {
         method: 'PATCH',
-        body: JSON.stringify({ path, name }),
+        body: JSON.stringify({ path, name, type }),
       }),
-    deleteFile: (path: string) =>
+    deleteFile: (path: string, type: FileEntry['type'] = 'file') =>
       request<{ ok: true }>('/api/files', {
         method: 'DELETE',
-        body: JSON.stringify({ path, confirmed: true }),
+        body: JSON.stringify({ path, confirmed: true, type }),
       }),
     /**
      * Save a file. `rev` is the digest of the text being replaced; the server

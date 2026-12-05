@@ -27,6 +27,12 @@ export function filePathKey(value: string): string {
   return /^[a-z]:[\\/]/i.test(value) || value.startsWith('\\\\') ? normalized.toLowerCase() : normalized
 }
 
+export function matchesFilePath(candidate: string, path: string, includeDescendants = false): boolean {
+  const key = filePathKey(candidate)
+  const base = filePathKey(path)
+  return key === base || (includeDescendants && key.startsWith(base.replace(/\/+$/, '') + '/'))
+}
+
 /** `http:`, `mailto:`, `app:` … but `D:` is one letter and is a drive. */
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/
 

@@ -19,6 +19,8 @@ import {
   FolderOpen,
   Focus,
   GitBranch,
+  Link2,
+  Unlink2,
   PanelLeft,
   PanelRight,
   Plus,
@@ -325,6 +327,9 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const sidebarOpen = useWorkbenchStore((s) => s.sidebarOpen)
   const sidebarTab = useWorkbenchStore((s) => s.sidebarTab)
   const sidebarWidth = useWorkbenchStore((s) => s.sidebarWidth)
+  const explorerFollowSession = useWorkbenchStore((s) => s.explorerFollowSession)
+  const explorerLocation = useWorkbenchStore((s) => s.explorerLocation)
+  const setExplorerLocation = useWorkbenchStore((s) => s.setExplorerLocation)
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
   const inspectorOpen = useWorkbenchStore((s) => s.inspectorOpen)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
@@ -336,6 +341,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const switchSettingsRunner = useWorkbenchStore((s) => s.switchSettingsRunner)
   const removeRunnerSettings = useWorkbenchStore((s) => s.removeRunnerSettings)
   const closeTab = useWorkbenchStore((s) => s.closeTab)
+  const closeTabs = useWorkbenchStore((s) => s.closeTabs)
   const setActiveTab = useWorkbenchStore((s) => s.setActiveTab)
   const closeAllTabs = useWorkbenchStore((s) => s.closeAllTabs)
   const toggleSplit = useWorkbenchStore((s) => s.toggleSplit)
@@ -368,6 +374,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const pendingPath = useRef<string | null>(null)
   const browsePane = useRef<number | undefined>(undefined)
   const previousTabId = useRef(activeTabId)
+  const lastExplorerAgentId = useRef<string | null>(null)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const onRunnersChanged = useCallback((snapshot: RunnerSnapshot) => {
     runnerSnapshotEpoch.current++
@@ -441,6 +448,40 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
     splitDirection === 'horizontal' && (paneIds.length === 3 || paneIds.length === 4) ? paneIds.length : null
   const widths = columnCount ? columnWidths[columnCount] : null
   const visibleAgent = activeTab?.kind === 'chat' ? activeTab : visibleTabs.find((tab) => tab?.kind === 'chat')
+  const sameRunnerAgent = visibleTabs.find(
+    (tab) =>
+      tab?.kind === 'chat' &&
+      tab.id === lastExplorerAgentId.current &&
+      (tab.runnerId ?? primaryRunner) === focusRunnerId,
+  )
+  const explorerAgent =
+    activeTab?.kind === 'chat'
+      ? activeTab
+      : sameRunnerAgent?.kind === 'chat'
+        ? sameRunnerAgent
+        : visibleTabs.find((tab) => tab?.kind === 'chat' && (tab.runnerId ?? primaryRunner) === focusRunnerId)
+  const lockedExplorer =
+    !explorerFollowSession && explorerLocation && (!knownRunnerIds || knownRunnerIds.has(explorerLocation.runnerId))
+  const explorerRunnerId = lockedExplorer ? explorerLocation.runnerId : (explorerAgent?.runnerId ?? focusRunnerId)
+  const explorerWorkspace = getRunnerWorkspaceStore(explorerRunnerId)
+  const explorerDefaultCwd = useStore(explorerWorkspace, (state) => state.defaultCwd)
+  const lastExplorerPath = explorerLocation?.runnerId === explorerRunnerId ? explorerLocation.path : ''
+  const explorerRoot =
+    explorerFollowSession && explorerAgent?.kind === 'chat'
+      ? explorerAgent.cwd || ''
+      : lastExplorerPath || explorerDefaultCwd
+  const explorerTabRunner = runnerSnapshot ? explorerRunnerId : undefined
+
+  useEffect(() => {
+    void explorerWorkspace.getState().load()
+  }, [explorerWorkspace, connection])
+
+  useEffect(() => {
+    lastExplorerAgentId.current = explorerAgent?.id ?? null
+    if (explorerRoot && (explorerLocation?.runnerId !== explorerRunnerId || explorerLocation.path !== explorerRoot)) {
+      setExplorerLocation(explorerFollowSession, explorerRunnerId, explorerRoot)
+    }
+  }, [explorerAgent?.id, explorerRoot, explorerLocation, explorerRunnerId, explorerFollowSession, setExplorerLocation])
   const mixedSplit =
     paneIds.length === 2 &&
     visibleTabs.every(Boolean) &&
@@ -605,6 +646,13 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
       if (sidebarDragFrame.current !== null) cancelAnimationFrame(sidebarDragFrame.current)
     },
     [],
+  )
+  const handleCloseTabs = useCallback(
+    (ids: string[]) => {
+      closeTabs(ids)
+      requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }))
+    },
+    [closeTabs],
   )
   const handleCloseAllTabs = useCallback(
     (id: string) => {
@@ -859,7 +907,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
             <ChromeButton
               label="工作区改动"
               active={activeTab?.kind === 'diff'}
-              onClick={() => openDiffTab(runnerSnapshot ? { runnerId: focusRunnerId } : undefined)}
+              disabled={!explorerRoot}
+              onClick={() => openDiffTab({ path: explorerRoot, directory: true, runnerId: explorerTabRunner })}
             >
               <GitBranch className="size-[17px]" strokeWidth={1.65} />
             </ChromeButton>
@@ -882,10 +931,27 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
           >
             <div className="flex h-[38px] shrink-0 items-center justify-between gap-2 px-3">
               <h2 className="text-xs font-semibold">{sidebarTab === 'agents' ? '会话' : '资源管理器'}</h2>
-              {sidebarTab === 'agents' && (
+              {sidebarTab === 'agents' ? (
                 <span title={workspace} className="truncate font-mono text-[10px] text-muted-foreground">
                   {workspace.split(/[\\/]/).filter(Boolean).at(-1)}
                 </span>
+              ) : (
+                <button
+                  type="button"
+                  aria-pressed={explorerFollowSession}
+                  title={explorerFollowSession ? '取消跟随会话目录' : '跟随当前会话目录'}
+                  onClick={() =>
+                    setExplorerLocation(
+                      !explorerFollowSession,
+                      explorerRunnerId,
+                      explorerRoot || lastExplorerPath || explorerDefaultCwd,
+                    )
+                  }
+                  className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                >
+                  {explorerFollowSession ? <Link2 className="size-3.5" /> : <Unlink2 className="size-3.5" />}
+                  跟随会话
+                </button>
               )}
             </div>
             <div hidden={sidebarTab !== 'agents'} className="min-h-0 flex-1 overflow-hidden">
@@ -907,32 +973,26 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
             </div>
             <div hidden={sidebarTab !== 'files'} className="min-h-0 flex-1 overflow-hidden">
               {(filesVisited || sidebarTab === 'files') && (
-                <RunnerScopeContext.Provider value={focusRunnerId}>
+                <RunnerScopeContext.Provider value={explorerRunnerId}>
                   <DesktopFileSidebar
+                    rootPath={explorerRoot}
+                    waitingForSession={explorerFollowSession && Boolean(explorerAgent) && !explorerRoot}
+                    onChangeRoot={(path) => setExplorerLocation(false, explorerRunnerId, path)}
                     visible={sidebarOpen && sidebarTab === 'files'}
                     canSplit={canAddPane}
                     activeFilePath={
-                      activeFile && (activeFile.runnerId ?? primaryRunner) === focusRunnerId ? activeFile.path : null
+                      activeFile && (activeFile.runnerId ?? primaryRunner) === explorerRunnerId ? activeFile.path : null
                     }
                     onOpenFile={(path, name) => {
                       const targetPane = browsePane.current
                       browsePane.current = undefined
-                      openFileTab(
-                        { path, title: name, runnerId: runnerSnapshot ? focusRunnerId : undefined },
-                        { targetPane },
-                      )
+                      openFileTab({ path, title: name, runnerId: explorerTabRunner }, { targetPane })
                     }}
                     onSplitFile={(path, name) =>
-                      openFileTab(
-                        { path, title: name, runnerId: runnerSnapshot ? focusRunnerId : undefined },
-                        { split: true },
-                      )
+                      openFileTab({ path, title: name, runnerId: explorerTabRunner }, { split: true })
                     }
                     onOpenDiff={(path, directory) =>
-                      openDiffTab(
-                        { path, directory, runnerId: runnerSnapshot ? focusRunnerId : undefined },
-                        { inSecondary: true },
-                      )
+                      openDiffTab({ path, directory, runnerId: explorerTabRunner }, { inSecondary: true })
                     }
                   />
                 </RunnerScopeContext.Provider>
@@ -1026,6 +1086,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                             secondaryTabId={null}
                             onSelect={setActiveTab}
                             onClose={closeTab}
+                            onCloseTabs={handleCloseTabs}
                             onCloseAll={handleCloseAllTabs}
                             onSplit={canAddPane ? splitTab : undefined}
                             menuContainer={portalContainer}
@@ -1106,6 +1167,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                                 secondaryTabId={null}
                                 onSelect={(id) => (paneIds.length === 1 ? setActiveTab(id) : showTabInPane(index, id))}
                                 onClose={closeTab}
+                                onCloseTabs={handleCloseTabs}
                                 onCloseAll={handleCloseAllTabs}
                                 onSplit={canAddPane ? splitTab : undefined}
                                 menuContainer={portalContainer}
@@ -1172,7 +1234,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
               sessions={sessions}
               approvals={approvals}
               runnerName={runnerName}
-              diffRunnerId={runnerSnapshot ? focusRunnerId : undefined}
+              diffRunnerId={explorerTabRunner}
+              diffRoot={explorerRoot}
               loading={sessionsLoading}
               error={sessionsError}
               threadId={visibleAgent?.threadId}
@@ -1238,6 +1301,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
           runners={runnerSnapshot?.data}
           runnerId={runnerSnapshot ? focusRunnerId : undefined}
           terminalCwd={runnerSnapshot ? focusCwd : undefined}
+          diffRunnerId={explorerTabRunner}
+          diffRoot={explorerRoot}
           onSelectSession={handleSelectSession}
           onCreateSession={projects.length ? createSession : undefined}
           onFocusComposer={visibleAgent ? focusComposer : undefined}

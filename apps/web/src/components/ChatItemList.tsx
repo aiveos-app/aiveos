@@ -8,6 +8,7 @@ import { formatClock } from '../lib/format'
 import { conversationText } from '../lib/exportMarkdown'
 import { isItemHidden, useDisplayPrefs } from '../lib/displayPrefs'
 import { collapseUnansweredRetries } from '../lib/retry'
+import { groupTaskCalls, type ToolItem } from '../lib/agyToolCards'
 import { groupProcessSteps, processGroupSummary, stepStatus } from '../lib/processSteps'
 import type { FileRef } from '../lib/fileLink'
 import CopyButton from './CopyButton'
@@ -72,13 +73,21 @@ const ChatItemList = memo(function ChatItemList({
     // Display preferences hide cards but not data: the actions below keep the
     // full turn, so an export or copy is unaffected by what is on screen.
     return groups
-      .map((group) => ({ group, visible: group.items.filter((item) => !isItemHidden(item.kind, prefs)) }))
+      .map((group) => ({
+        group,
+        visible: group.items.filter(
+          (item) => !isItemHidden(item.kind, prefs, item.kind === 'tool' ? item.name : undefined),
+        ),
+      }))
       .filter((entry) => entry.visible.length > 0)
   }, [items, chatStore, canHaveRetries, streamingItems, prefs])
 
   const rendered = useMemo(() => {
     const streamingIds = new Set(streamingItems)
     return visibleGroups.map(({ group, visible }, index) => {
+      const aggregated = groupTaskCalls(visible)
+      const displayItems = aggregated.map(({ item }) => item)
+      const taskHistory = new Map(aggregated.map(({ item, taskCalls }) => [item.id, taskCalls]))
       // The last turn is still being written while `running`: offering export
       // or copy there would capture a partial answer, so the actions appear
       // only once it has finished.
@@ -87,13 +96,14 @@ const ChatItemList = memo(function ChatItemList({
         <div key={group.items[0]?.id ?? group.turnId}>
           <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
             {(prefs.autoCollapse
-              ? groupProcessSteps(visible, streamingIds, prefs.foldFailedCommands)
-              : visible.map((item) => [item])
+              ? groupProcessSteps(displayItems, streamingIds, prefs.foldFailedCommands)
+              : displayItems.map((item) => [item])
             ).map((steps) => {
               const cards = steps.map((item) => (
                 <TranscriptItem
-                  key={item.id}
+                  key={taskHistory.get(item.id)?.[0]?.id ?? item.id}
                   item={item}
+                  taskCalls={taskHistory.get(item.id)}
                   chatStore={chatStore}
                   cwd={cwd}
                   onOpenFile={onOpenFile}
@@ -159,12 +169,13 @@ export default ChatItemList
 
 const TranscriptItem = memo(function TranscriptItem({
   item,
+  taskCalls,
   chatStore,
   cwd,
   desktop,
   autoCollapse,
   onOpenFile,
-}: { item: AgentItem; autoCollapse: boolean } & TranscriptAppearance) {
+}: { item: AgentItem; taskCalls?: ToolItem[]; autoCollapse: boolean } & TranscriptAppearance) {
   const stream = useStore(chatStore, (state) => state.streams[item.id])
   const reasoningStream = item.kind === 'reasoning' && stream?.channel === 'reasoning'
   const commandStream = autoCollapse && item.kind === 'command' && stream?.channel === 'commandOutput'
@@ -175,6 +186,7 @@ const TranscriptItem = memo(function TranscriptItem({
       {(!stream || !isEmptyMessage) && (
         <ItemCard
           item={item}
+          taskCalls={taskCalls}
           streamText={reasoningStream || commandStream ? stream?.text : undefined}
           sentAt={isUser ? (item.at ?? null) : null}
           cwd={cwd}

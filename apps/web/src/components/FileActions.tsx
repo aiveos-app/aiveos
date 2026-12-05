@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
 import { Copy, Download, Ellipsis, Pencil, Trash2 } from 'lucide-react'
 import type { FileEntry } from '@aiveos/protocol'
@@ -67,8 +67,28 @@ export default function FileActions({
   const [name, setName] = useState(entry.name)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ text: string; x: number; y: number } | null>(null)
+  const noticeRef = useRef<HTMLDivElement>(null)
+  const copyRequest = useRef(0)
+  const isDirectory = entry.type === 'directory'
+  const entryLabel = isDirectory ? '文件夹' : '文件'
   const Menu = mobile ? DropdownMenu : ContextMenu
+  useEffect(() => {
+    if (!notice) return
+    const timeout = window.setTimeout(() => setNotice(null), 1800)
+    return () => window.clearTimeout(timeout)
+  }, [notice])
+
+  useLayoutEffect(() => {
+    const element = noticeRef.current
+    if (!notice || !element) return
+    const { width, height } = element.getBoundingClientRect()
+    const x = notice.x + 12
+    const y = notice.y + 12
+    element.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`
+    element.style.top = `${Math.max(8, y + height <= window.innerHeight - 8 ? y : notice.y - height - 12)}px`
+  }, [notice])
+
   function ask(action: 'rename' | 'delete') {
     setError('')
     setName(entry.name)
@@ -76,21 +96,29 @@ export default function FileActions({
   }
   async function perform() {
     if (!operation || busy) return
-    if (cache.hasFileEdits(entry.path)) {
-      setError('文件有未保存的修改或正在保存，请先完成编辑。')
+    if (cache.hasFileEdits(entry.path, isDirectory)) {
+      setError(
+        isDirectory
+          ? '文件夹内有未保存的修改或正在保存的文件，请先完成编辑。'
+          : '文件有未保存的修改或正在保存，请先完成编辑。',
+      )
       return
     }
     setBusy(true)
     setError('')
     try {
       let replacement: FileEntry | undefined
-      if (operation === 'rename') replacement = await api.renameFile(entry.path, name)
-      else await api.deleteFile(entry.path)
-      cache.invalidateFileSnapshot(entry.path)
-      if (replacement) cache.invalidateFileSnapshot(replacement.path)
+      if (operation === 'rename') replacement = await api.renameFile(entry.path, name, entry.type)
+      else await api.deleteFile(entry.path, entry.type)
+      cache.invalidateFileSnapshot(entry.path, isDirectory)
+      if (replacement) cache.invalidateFileSnapshot(replacement.path, isDirectory)
+      if (isDirectory) {
+        cache.invalidateDirectorySnapshot(entry.path, true)
+        if (replacement) cache.invalidateDirectorySnapshot(replacement.path, true)
+      }
       cache.invalidateDirectorySnapshot(parentPath(entry.path))
       if (onFileChanged) onFileChanged(entry.path, replacement)
-      else workbench.getState().fileChanged(entry.path, replacement, runnerId)
+      else workbench.getState().fileChanged(entry.path, replacement, runnerId, isDirectory)
       setOperation(null)
       onChanged(replacement)
     } catch (err) {
@@ -99,16 +127,23 @@ export default function FileActions({
           ? '该名称已存在，请使用其他名称。'
           : err instanceof Error
             ? err.message
-            : '文件操作失败',
+            : `${entryLabel}操作失败`,
       )
     } finally {
       setBusy(false)
     }
   }
-  function copy(value: string) {
+  function copy(value: string, event: MouseEvent<HTMLElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.detail ? event.clientX : rect.left + rect.width / 2
+    const y = event.detail ? event.clientY : rect.top + rect.height / 2
+    const request = ++copyRequest.current
+    const show = (text: string) => {
+      if (copyRequest.current === request) setNotice({ text, x, y })
+    }
     void copyText(value).then(
-      () => setNotice('已复制路径'),
-      () => setNotice('复制失败，请重试'),
+      () => show('已复制路径'),
+      () => show('复制失败，请重试'),
     )
   }
   return (
@@ -118,7 +153,7 @@ export default function FileActions({
           {mobile ? (
             <button
               type="button"
-              aria-label={`${entry.name} 的文件操作`}
+              aria-label={`${entry.name} 的${entryLabel}操作`}
               className="tap shrink-0 rounded-lg text-muted-foreground"
             >
               <Ellipsis className="size-5" />
@@ -128,22 +163,24 @@ export default function FileActions({
           )}
         </Menu.Trigger>
         <Menu.Portal>
-          <Menu.Content collisionPadding={8} className={menuClass} aria-label="文件操作">
-            <Menu.Item asChild className={itemClass}>
-              <a href={api.fileDownloadUrl(entry.path)} download>
-                <Download className="size-3.5" />
-                下载
-              </a>
-            </Menu.Item>
+          <Menu.Content collisionPadding={8} className={menuClass} aria-label={`${entryLabel}操作`}>
+            {!isDirectory && (
+              <Menu.Item asChild className={itemClass}>
+                <a href={api.fileDownloadUrl(entry.path)} download>
+                  <Download className="size-3.5" />
+                  下载
+                </a>
+              </Menu.Item>
+            )}
             <Menu.Item className={itemClass} onSelect={() => ask('rename')}>
               <Pencil className="size-3.5" />
               更名
             </Menu.Item>
-            <Menu.Item className={itemClass} onSelect={() => copy(relativePath(root, entry.path))}>
+            <Menu.Item className={itemClass} onClick={(event) => copy(relativePath(root, entry.path), event)}>
               <Copy className="size-3.5" />
               复制相对路径
             </Menu.Item>
-            <Menu.Item className={itemClass} onSelect={() => copy(entry.path)}>
+            <Menu.Item className={itemClass} onClick={(event) => copy(entry.path, event)}>
               <Copy className="size-3.5" />
               复制绝对路径
             </Menu.Item>
@@ -171,17 +208,19 @@ export default function FileActions({
             onPointerDownOutside={(event) => event.preventDefault()}
           >
             <Dialog.Title className="text-base font-semibold">
-              {operation === 'delete' ? '确认删除文件？' : '更名文件'}
+              {operation === 'delete' ? `确认删除${entryLabel}？` : `更名${entryLabel}`}
             </Dialog.Title>
             <Dialog.Description className="mt-2 break-all text-sm text-muted-foreground">
-              {operation === 'delete' ? '此文件将被永久删除，操作无法撤销。' : '请输入新的文件名。'}
-              <span className="mt-2 block font-mono text-xs">
-                {runnerId ? `${runnerId} · ${entry.path}` : entry.path}
-              </span>
+              {operation === 'delete'
+                ? isDirectory
+                  ? '此文件夹及其所有内容将被永久删除，操作无法撤销。'
+                  : '此文件将被永久删除，操作无法撤销。'
+                : `请输入新的${entryLabel}名。`}
+              <span className="mt-2 block font-mono text-xs">{entry.path}</span>
             </Dialog.Description>
             {operation === 'rename' && (
               <input
-                aria-label="新文件名"
+                aria-label={`新${entryLabel}名`}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 disabled={busy}
@@ -216,13 +255,13 @@ export default function FileActions({
       </Dialog.Root>
       {notice &&
         createPortal(
-          <button
-            type="button"
-            onClick={() => setNotice('')}
-            className="fixed bottom-12 left-1/2 z-[90] -translate-x-1/2 rounded-lg border bg-popover px-4 py-2 text-sm shadow-lg"
+          <div
+            ref={noticeRef}
+            role="status"
+            className="pointer-events-none fixed z-[90] max-w-[calc(100vw-16px)] rounded-md border border-border bg-popover px-3 py-1.5 text-xs text-foreground shadow-lg"
           >
-            <span role="status">{notice}</span> · 关闭
-          </button>,
+            {notice.text}
+          </div>,
           document.body,
         )}
     </>

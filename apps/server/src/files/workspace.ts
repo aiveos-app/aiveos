@@ -3,7 +3,7 @@
  */
 import fs from 'node:fs/promises'
 import crypto from 'node:crypto'
-import { existsSync, realpathSync, type Dirent } from 'node:fs'
+import { existsSync, lstatSync, realpathSync, renameSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import type { FileContent, FileEntry } from '@aiveos/protocol'
@@ -343,15 +343,28 @@ export async function writeFileText(
 
 // --------------------------------------------------------------------- git
 
-async function regularFile(roots: string[], candidate: string) {
+async function workspaceEntry(roots: string[], candidate: string, type: FileEntry['type']) {
   const file = resolveInside(roots, candidate)
   const stat = await fs.lstat(file).catch(() => null)
-  if (!stat?.isFile()) throw new WorkspaceError('not a regular file', 404)
+  if (type === 'directory') {
+    if (!stat?.isDirectory()) throw new WorkspaceError('not a directory', 404)
+    const real = realpathOfNearestExisting(file)
+    if (roots.some((root) => isInside(root, file) || isInside(realpathOfNearestExisting(root), real))) {
+      throw new WorkspaceError('cannot modify a workspace root', 403)
+    }
+  } else if (!stat?.isFile()) {
+    throw new WorkspaceError('not a regular file', 404)
+  }
   return file
 }
 
-export async function renameWorkspaceFile(roots: string[], candidate: string, name: string): Promise<FileEntry> {
-  const source = await regularFile(roots, candidate)
+export async function renameWorkspaceFile(
+  roots: string[],
+  candidate: string,
+  name: string,
+  type: FileEntry['type'] = 'file',
+): Promise<FileEntry> {
+  const source = await workspaceEntry(roots, candidate, type)
   if (
     typeof name !== 'string' ||
     !name.trim() ||
@@ -364,6 +377,22 @@ export async function renameWorkspaceFile(roots: string[], candidate: string, na
     throw new WorkspaceError('invalid file name')
   }
   const target = resolveInside(roots, path.join(path.dirname(source), name))
+  if (type === 'directory') {
+    if (source !== target) {
+      // Keep the existence check and rename together so concurrent requests
+      // cannot replace an existing empty destination directory.
+      try {
+        if (lstatSync(target, { throwIfNoEntry: false })) throw new WorkspaceError('file name already exists', 409)
+        renameSync(source, target)
+      } catch (err) {
+        if (err instanceof WorkspaceError) throw err
+        if (['EEXIST', 'ENOTEMPTY'].includes((err as NodeJS.ErrnoException).code ?? ''))
+          throw new WorkspaceError('file name already exists', 409)
+        throw new WorkspaceError('cannot rename directory', 400)
+      }
+    }
+    return { name, path: target, type }
+  }
   if (source !== target) {
     try {
       // Linking reserves the destination without overwriting an existing file.
@@ -383,11 +412,18 @@ export async function renameWorkspaceFile(roots: string[], candidate: string, na
   return { name, path: target, type: 'file', size: stat.size }
 }
 
-export async function deleteWorkspaceFile(roots: string[], candidate: string): Promise<void> {
-  const file = await regularFile(roots, candidate)
-  await fs.unlink(file).catch(() => {
-    throw new WorkspaceError('cannot delete file', 400)
-  })
+export async function deleteWorkspaceFile(
+  roots: string[],
+  candidate: string,
+  type: FileEntry['type'] = 'file',
+): Promise<void> {
+  const file = await workspaceEntry(roots, candidate, type)
+  try {
+    if (type === 'directory') await fs.rm(file, { recursive: true })
+    else await fs.unlink(file)
+  } catch {
+    throw new WorkspaceError(type === 'directory' ? 'cannot delete directory' : 'cannot delete file', 400)
+  }
 }
 
 function git(args: string[], cwd: string): Promise<string> {

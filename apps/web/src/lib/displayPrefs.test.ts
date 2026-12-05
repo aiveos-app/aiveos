@@ -71,6 +71,7 @@ describe('display preferences', () => {
       hideReasoning: true,
       hideCommand: true,
       hideTool: true,
+      hideTask: true,
       hideFileChange: true,
       hideMcp: true,
       hideWebSearch: true,
@@ -115,5 +116,13 @@ describe('display preferences', () => {
       useDisplayPrefs.setState({ prefs: { ...DEFAULT_PREFS } })
       vi.unstubAllGlobals()
     }
+  })
+
+  it('controls AGY task and plan cards independently of generic tools', () => {
+    const prefs = { ...DEFAULT_PREFS, hideTool: true }
+    expect(isItemHidden('tool', prefs, 'manage_task')).toBe(false)
+    expect(isItemHidden('tool', prefs, 'update_steps')).toBe(false)
+    expect(isItemHidden('tool', { ...prefs, hideTask: true }, 'manage_task')).toBe(true)
+    expect(isItemHidden('tool', { ...prefs, hidePlan: true }, 'update_steps')).toBe(true)
   })
 })

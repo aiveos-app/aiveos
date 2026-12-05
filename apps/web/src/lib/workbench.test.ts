@@ -380,6 +380,57 @@ describe('useWorkbenchStore', () => {
 })
 
 describe('multi-runner workbench', () => {
+  it('batch closes tabs atomically while retaining other Runner selections', () => {
+    const workbench = createWorkbenchStore('local')
+    const store = workbench.getState()
+    store.openChatTab({ threadId: 'a', runnerId: 'local' })
+    store.openChatTab({ threadId: 'b', runnerId: 'local' })
+    store.openFileTab({ path: '/repo/a.ts', runnerId: 'build' })
+    store.closeTabs([chatTabId('a', 'local'), chatTabId('b', 'local')])
+    expect(workbench.getState().tabs.map((tab) => tab.id)).toEqual([fileTabId('/repo/a.ts', 'build')])
+    expect(workbench.getState().activeTabId).toBe(fileTabId('/repo/a.ts', 'build'))
+  })
+
+  it('renames only descendants on the affected Runner and closes them when deleted', () => {
+    const store = createWorkbenchStore('local')
+    const actions = store.getState()
+    actions.openFileTab({ path: '/repo/src/nested/a.ts', runnerId: 'local', line: 7 })
+    actions.openDiffTab({ path: '/repo/src/b.ts', runnerId: 'local' })
+    actions.openFileTab({ path: '/repo/src-other/c.ts', runnerId: 'local' })
+    actions.openFileTab({ path: '/repo/src/nested/a.ts', runnerId: 'build' })
+    actions.fileChanged('/repo/src', { path: '/repo/renamed', name: 'renamed', type: 'directory' }, 'local', true)
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([
+      fileTabId('/repo/renamed/nested/a.ts', 'local'),
+      diffTabId('/repo/renamed/b.ts', 'local'),
+      fileTabId('/repo/src-other/c.ts', 'local'),
+      fileTabId('/repo/src/nested/a.ts', 'build'),
+    ])
+    actions.fileChanged('/repo/renamed', undefined, 'local', true)
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([
+      fileTabId('/repo/src-other/c.ts', 'local'),
+      fileTabId('/repo/src/nested/a.ts', 'build'),
+    ])
+  })
+
+  it('persists an independently pinned explorer Runner and path', () => {
+    const saved = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    })
+    try {
+      const store = createWorkbenchStore('local')
+      expect(store.getState().explorerFollowSession).toBe(true)
+      store.getState().setExplorerLocation(false, 'build', '/repo/sub')
+      expect(createWorkbenchStore('local').getState()).toMatchObject({
+        explorerFollowSession: false,
+        explorerLocation: { runnerId: 'build', path: '/repo/sub' },
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('replaces the active settings target and keeps the original split when switching runners', () => {
     const store = createWorkbenchStore('local')
     const actions = store.getState()

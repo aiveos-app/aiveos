@@ -500,7 +500,7 @@ export interface FileContent {
 
 // --------------------------------------------------- Codex global documents
 
-export type CodexGlobalCategory = 'rules' | 'skills' | 'memory'
+export type CodexGlobalCategory = 'rules' | 'skills' | 'memory' | 'hooks'
 
 export interface CodexGlobalEntry {
   id: string
@@ -530,6 +530,80 @@ export interface CodexGlobalDocument {
   /** Files belonging to the selected skill, including its SKILL.md. */
   files: CodexGlobalEntry[]
 }
+
+export interface CodexMcpSettings {
+  revision: string
+  servers: {
+    name: string
+    transport: 'stdio' | 'http' | null
+    enabled: boolean
+    editable: boolean
+  }[]
+}
+
+export interface CodexMcpDocument {
+  text: string
+  revision: string
+}
+
+export type CodexMcpChange = { name: string; revision: string } & (
+  | { action: 'save'; text: string; create: boolean }
+  | { action: 'remove' }
+  | { action: 'toggle'; enabled: boolean }
+)
+
+export interface CodexMcpStatus {
+  connected: boolean
+  auth: 'unknown' | 'unsupported' | 'notLoggedIn' | 'bearerToken' | 'oAuth'
+  tools: string[]
+}
+
+export interface CodexPlugins {
+  plugins: {
+    id: string
+    name: string
+    marketplace: string
+    description?: string
+    version?: string
+    installed: boolean
+    enabled: boolean
+    available: boolean
+  }[]
+  loadErrors: number
+}
+
+export type CodexPluginChange =
+  | { action: 'install' | 'uninstall'; id: string }
+  | { action: 'toggle'; id: string; enabled: boolean }
+  | { action: 'addMarketplace'; source: string }
+
+export interface CodexHook {
+  key: string
+  hash: string
+  event: string
+  source: string
+  path: string
+  command: string
+  matcher: string | null
+  enabled: boolean
+  managed: boolean
+  trust: 'managed' | 'untrusted' | 'trusted' | 'modified'
+}
+
+export interface CodexHooksSettings {
+  enabled: boolean
+  revision: string
+  file: CodexGlobalDocument | null
+  inline: string
+  hooks: CodexHook[]
+  warnings: string[]
+}
+
+export type CodexHooksChange =
+  | { action: 'toggle'; enabled: boolean; revision: string }
+  | { action: 'saveFile' | 'saveInline'; text: string; revision: string }
+  | { action: 'trust'; key: string; hash: string }
+  | { action: 'toggleHook'; key: string; hash: string; enabled: boolean }
 
 // --------------------------------------------------------------- runners
 

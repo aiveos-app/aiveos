@@ -39,6 +39,57 @@ export class CodexGlobalError extends Error {
   }
 }
 
+const HOOK_EVENTS = new Set([
+  'PreModelRequest',
+  'PostModelRequest',
+  'PreToolUse',
+  'PermissionRequest',
+  'PostToolUse',
+  'PreCompact',
+  'PostCompact',
+  'SessionStart',
+  'SessionEnd',
+  'UserPromptSubmit',
+  'SubagentStart',
+  'SubagentStop',
+  'Stop',
+  'Interrupt',
+])
+
+export function parseCodexSettingsJson(text: unknown): Record<string, unknown> {
+  if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_BYTES)
+    throw new CodexGlobalError('codex_global_invalid_text')
+  try {
+    const result: unknown = JSON.parse(text.replace(/^\uFEFF/, ''))
+    if (result && typeof result === 'object' && !Array.isArray(result)) return result as Record<string, unknown>
+  } catch {
+    // The editor keeps the draft on invalid JSON.
+  }
+  throw new CodexGlobalError('codex_global_invalid_json')
+}
+
+export function validateCodexHooks(definitions: unknown): void {
+  if (!definitions || typeof definitions !== 'object' || Array.isArray(definitions))
+    throw new CodexGlobalError('codex_global_invalid_hooks')
+  for (const [event, groups] of Object.entries(definitions)) {
+    if (!HOOK_EVENTS.has(event) || !Array.isArray(groups)) throw new CodexGlobalError('codex_global_invalid_hooks')
+    for (const group of groups) {
+      if (!group || !Array.isArray(group.hooks) || (group.matcher != null && typeof group.matcher !== 'string'))
+        throw new CodexGlobalError('codex_global_invalid_hooks')
+      for (const hook of group.hooks) {
+        if (
+          (hook?.type === 'command' && typeof hook.command === 'string' && hook.command.trim()) ||
+          (hook?.type === 'mcp_tool' && typeof hook.server === 'string' && typeof hook.tool === 'string') ||
+          hook?.type === 'agent' ||
+          hook?.type === 'prompt'
+        )
+          continue
+        throw new CodexGlobalError('codex_global_invalid_hooks')
+      }
+    }
+  }
+}
+
 interface Root {
   key: string
   directory: string
@@ -64,6 +115,7 @@ export class CodexGlobalStore {
     this.#skillLocations = options.skills
     this.#roots = [
       { key: 'rules', directory: this.codexHome, category: 'rules', label: '全局规则' },
+      { key: 'hooks', directory: this.codexHome, category: 'hooks', label: '全局 Hooks' },
       { key: 'skills', directory: path.join(this.codexHome, 'skills'), category: 'skills', label: 'Codex 技能' },
       { key: 'user-skills', directory: path.join(home, '.agents', 'skills'), category: 'skills', label: '用户技能' },
       {
@@ -109,6 +161,8 @@ export class CodexGlobalStore {
   #resolve(root: Root, relative: string) {
     const segments = relative.split('/')
     if (root.category === 'rules' && !['AGENTS.md', 'AGENTS.override.md'].includes(relative))
+      throw new CodexGlobalError('codex_global_invalid_path', 403)
+    if (root.category === 'hooks' && relative !== 'hooks.json')
       throw new CodexGlobalError('codex_global_invalid_path', 403)
     if (root.category === 'memory' && (!/\.md$/i.test(relative) || segments.some((part) => part.startsWith('.'))))
       throw new CodexGlobalError('codex_global_invalid_path', 403)
@@ -197,7 +251,9 @@ export class CodexGlobalStore {
         warnings.push(`无法读取 ${name}，请检查文件权限或链接。`)
       }
     }
-    for (const root of this.#roots.filter((item) => item.category !== 'rules' && item.key !== 'plugins')) {
+    for (const root of this.#roots.filter(
+      (item) => item.category === 'memory' || (item.category === 'skills' && item.key !== 'plugins'),
+    )) {
       try {
         const files = this.#walk(root)
         for (const file of files) {
@@ -257,7 +313,8 @@ export class CodexGlobalStore {
   read(id: string): CodexGlobalDocument {
     const { root, file } = this.#decode(id)
     const entry = this.#entry(root, file)
-    if (!entry.exists && root.category !== 'rules') throw new CodexGlobalError('codex_global_not_found', 404)
+    if (!entry.exists && root.category !== 'rules' && root.category !== 'hooks')
+      throw new CodexGlobalError('codex_global_not_found', 404)
     const bytes = entry.exists ? this.#readBytes(file) : null
     const truncated = entry.bytes > MAX_BYTES
     const text = bytes?.toString('utf8') ?? ''
@@ -268,6 +325,10 @@ export class CodexGlobalStore {
       files = this.#walk(root, directory).map((item) => this.#entry(root, item))
     }
     return { entry, text, truncated, editable, revision: revision(bytes), files }
+  }
+
+  hookDocument(): CodexGlobalDocument {
+    return this.read(this.#entry(this.#root('hooks'), path.join(this.codexHome, 'hooks.json')).id)
   }
 
   #readBytes(file: string): Buffer {
@@ -291,6 +352,7 @@ export class CodexGlobalStore {
     if (!current.editable) throw new CodexGlobalError('codex_global_read_only', 415)
     const { root, file } = this.#decode(id)
     if (root.category === 'skills' && path.basename(file) === 'SKILL.md') validateSkill(text)
+    if (root.category === 'hooks') validateCodexHooks(parseCodexSettingsJson(text).hooks)
     // Do not turn an absent override into an empty file unless the user saved
     // it explicitly; reads above never create directories or shadow AGENTS.md.
     const bytes = current.entry.exists ? fs.readFileSync(file) : null

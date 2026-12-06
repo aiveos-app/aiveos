@@ -3,21 +3,26 @@ import os from 'node:os'
 import path from 'node:path'
 import cookie from '@fastify/cookie'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CodexGlobalCatalog, CodexGlobalDocument } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { CodexGlobalStore } from '../agents/codexGlobal.js'
+import type { AppServerRequest } from '../codex/AppServerClient.js'
+import { CodexExtensions } from '../codex/extensions.js'
+import { allowedPath } from '../distributed/wire.js'
 import { registerCodexGlobalRoutes } from './codexGlobal.js'
 
 let directory: string
 let app: FastifyInstance
-async function build(authDisabled = true) {
+async function build(authDisabled = true, request?: AppServerRequest) {
   app = Fastify()
   await app.register(cookie)
+  const store = new CodexGlobalStore({ home: directory, env: {} })
   registerCodexGlobalRoutes(
     app,
     { authDisabled, secret: 'test' } as Config,
-    new CodexGlobalStore({ home: directory, env: {} }),
+    store,
+    request && new CodexExtensions(request, [directory], store),
   )
   await app.ready()
 }
@@ -30,17 +35,29 @@ afterEach(async () => {
 })
 
 it('requires authentication for browsing, reading, saving and creating', async () => {
-  await build(false)
+  const request = vi.fn()
+  await build(false, request)
   for (const [method, url] of [
     ['GET', '/api/codex/global'],
     ['GET', '/api/codex/global/document?id=x'],
     ['PUT', '/api/codex/global/document'],
     ['POST', '/api/codex/global/skills'],
+    ['GET', '/api/codex/global/mcp'],
+    ['PUT', '/api/codex/global/mcp'],
+    ['GET', '/api/codex/global/mcp-document?name=demo'],
+    ['GET', '/api/codex/global/mcp-status?name=demo'],
+    ['POST', '/api/codex/global/mcp-login'],
+    ['GET', '/api/codex/global/plugins?catalog=true'],
+    ['PUT', '/api/codex/global/plugins'],
+    ['GET', '/api/codex/global/hooks'],
+    ['PUT', '/api/codex/global/hooks'],
   ] as const) {
+    expect(allowedPath(url)).toBe(true)
     const response = await app.inject({ method, url })
     expect(response.statusCode).toBe(401)
     expect(response.headers['cache-control']).toBe('no-store')
   }
+  expect(request).not.toHaveBeenCalled()
 })
 
 it('reads and edits the runner user global rules while returning a conflict for stale drafts', async () => {
@@ -113,4 +130,191 @@ it('rejects forged ids, unexpected files and oversized or malformed content', as
     payload: { id, text: 'x'.repeat(512 * 1024 + 1) },
   })
   expect(large.statusCode).toBe(413)
+})
+
+it('lists MCP metadata without credentials and applies only versioned edits to the user layer', async () => {
+  const user = { mcp_servers: { demo: { command: 'fixture', env: { TOKEN: 'private-fixture-value' } } } }
+  const rpc = vi.fn(async (method: string) => {
+    if (method === 'config/read')
+      return {
+        config: { mcp_servers: { ...user.mcp_servers, managed: { url: 'https://mcp.example.test' } } },
+        layers: [{ name: { type: 'user' }, version: 'v1', config: user }],
+      }
+    if (method === 'config/batchWrite') return { status: 'ok' }
+    return {}
+  })
+  await build(true, rpc as AppServerRequest)
+  const base = '/api/codex/global/mcp'
+  const list = await app.inject(base)
+  expect(list.json().servers).toEqual([
+    { name: 'demo', transport: 'stdio', enabled: true, editable: true },
+    { name: 'managed', transport: 'http', enabled: true, editable: false },
+  ])
+  expect(list.body).not.toContain('private-fixture-value')
+  const doc = await app.inject(base + '-document?name=demo')
+  expect(doc.headers['cache-control']).toBe('no-store')
+  expect(JSON.parse(doc.json().text)).toEqual(user.mcp_servers.demo)
+  expect(
+    (
+      await app.inject({
+        method: 'PUT',
+        url: base,
+        payload: {
+          action: 'remove',
+          name: 'demo',
+          revision: 'stale',
+        },
+      })
+    ).statusCode,
+  ).toBe(409)
+  expect(
+    (
+      await app.inject({
+        method: 'PUT',
+        url: base,
+        payload: {
+          action: 'remove',
+          name: 'managed',
+          revision: 'v1',
+        },
+      })
+    ).statusCode,
+  ).toBe(404)
+  expect(rpc.mock.calls.some(([method]) => method === 'config/batchWrite')).toBe(false)
+  expect(
+    (
+      await app.inject({
+        method: 'PUT',
+        url: base,
+        payload: {
+          action: 'toggle',
+          name: 'demo',
+          revision: 'v1',
+          enabled: false,
+        },
+      })
+    ).statusCode,
+  ).toBe(200)
+  expect(rpc).toHaveBeenCalledWith('config/batchWrite', {
+    edits: [{ keyPath: 'mcp_servers."demo".enabled', value: false, mergeStrategy: 'replace' }],
+    expectedVersion: 'v1',
+    reloadUserConfig: true,
+  })
+  expect(rpc).toHaveBeenCalledWith('config/mcpServer/reload', {})
+})
+
+it('installs plugins using the marketplace reported by Codex', async () => {
+  const market = path.join(directory, '.agents', 'plugins', 'marketplace.json')
+  const request = vi.fn(async () => ({
+    marketplaces: [
+      {
+        name: 'demo',
+        path: market,
+        plugins: [{ id: 'fixture@demo', name: 'fixture', installed: false, enabled: false }],
+      },
+    ],
+  }))
+  await build(true, request as AppServerRequest)
+  const response = await app.inject({
+    method: 'PUT',
+    url: '/api/codex/global/plugins',
+    payload: {
+      action: 'install',
+      id: 'fixture@demo',
+      marketplacePath: 'untrusted-input',
+    },
+  })
+  expect(response.statusCode).toBe(200)
+  expect(request).toHaveBeenCalledWith('plugin/install', { pluginName: 'fixture', marketplacePath: market })
+})
+
+it('validates hook files and checks the current content hash before trusting a user hook', async () => {
+  const hookFile = path.join(directory, '.codex', 'hooks.json')
+  const hook = {
+    key: hookFile + ':stop:0:0',
+    currentHash: 'sha256:fixture',
+    eventName: 'stop',
+    source: 'user',
+    sourcePath: hookFile,
+    command: 'echo fixture',
+    isManaged: false,
+    enabled: true,
+    trustStatus: 'untrusted',
+  }
+  const request = vi.fn(async (method: string) => {
+    if (method === 'hooks/list') return { data: [{ hooks: [hook] }] }
+    if (method === 'config/read') return { config: {}, layers: [] }
+    return { status: 'ok' }
+  })
+  await build(true, request as AppServerRequest)
+  const url = '/api/codex/global/hooks'
+  const { revision } = (await app.inject(url)).json().file
+  expect(
+    (
+      await app.inject({
+        method: 'PUT',
+        url,
+        payload: {
+          action: 'saveFile',
+          revision,
+          text: '{"hooks":{"Stop":[{"hooks":[{}]}]}}',
+        },
+      })
+    ).statusCode,
+  ).toBe(400)
+  expect(fs.existsSync(hookFile)).toBe(false)
+  const text = '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo fixture"}]}]}}'
+  expect(
+    (
+      await app.inject({
+        method: 'PUT',
+        url,
+        payload: {
+          action: 'saveFile',
+          revision,
+          text,
+        },
+      })
+    ).statusCode,
+  ).toBe(200)
+  expect(fs.readFileSync(hookFile, 'utf8')).toBe(text)
+  expect(
+    (
+      await app.inject({
+        method: 'PUT',
+        url,
+        payload: {
+          action: 'trust',
+          key: hook.key,
+          hash: 'stale',
+        },
+      })
+    ).statusCode,
+  ).toBe(409)
+  expect(request.mock.calls.some(([method]) => method === 'config/batchWrite')).toBe(false)
+  expect(
+    (
+      await app.inject({
+        method: 'PUT',
+        url,
+        payload: {
+          action: 'trust',
+          key: hook.key,
+          hash: hook.currentHash,
+        },
+      })
+    ).statusCode,
+  ).toBe(200)
+  expect(request).toHaveBeenCalledWith(
+    'config/batchWrite',
+    expect.objectContaining({
+      edits: [
+        {
+          keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
+          value: hook.currentHash,
+          mergeStrategy: 'replace',
+        },
+      ],
+    }),
+  )
 })

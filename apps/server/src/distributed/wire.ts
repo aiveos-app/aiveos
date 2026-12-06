@@ -35,6 +35,7 @@ export function allowedPath(value: string, ws = false): boolean {
   if (ws) return pathname === '/ws' || pathname === '/ws/terminal'
   if (pathname === '/api/agent-profiles/antigravity/key') return true
   if (/^\/api\/agents\/(codex|antigravity)\/(network-proxy|restart)$/.test(pathname)) return true
+  if (/^\/api\/codex\/global\/(mcp|mcp-document|mcp-status|mcp-login|plugins|hooks)$/.test(pathname)) return true
   return (
     /^\/api\/(?:health|features|providers(?:\/[^/]+\/models)?|projects|sessions(?:\/[^/]+(?:\/(?:open|fork|fork-turn))?)?|files(?:\/(?:content|diff|image|download|video))?|images\/[^/]+|agents(?:\/[^/]+\/(?:update|check))?|codex\/global(?:\/(?:document|skills))?|agent-profiles(?:\/(?:codex|claude|opencode|antigravity)(?:\/(?:profile-[a-f0-9]{16}|native)(?:\/activate|\/models)?|\/models)?)?|system\/update(?:\/check)?)$/.test(
       pathname,

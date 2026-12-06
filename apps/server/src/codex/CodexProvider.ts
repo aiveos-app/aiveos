@@ -26,7 +26,7 @@ import type {
 import { AppServerClient, type ServerRequestContext } from './AppServerClient.js'
 import { AppServerSupervisor } from './supervisor.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
-import type { GlobalSkillLocation } from '../agents/codexGlobal.js'
+import { CodexGlobalError, type GlobalSkillLocation } from '../agents/codexGlobal.js'
 
 function contextWindowField(value: any): { contextWindow?: number } {
   const candidate = value?.contextWindow ?? value?.context_window ?? value?.context_length ?? value?.max_context_length
@@ -529,6 +529,11 @@ export class CodexProvider extends EventEmitter {
       data?: Array<{ skills?: GlobalSkillLocation[] }>
     }
     return (result.data ?? []).flatMap((entry) => entry.skills ?? [])
+  }
+
+  requestGlobalSettings = <T>(method: string, params?: unknown): Promise<T> => {
+    if (!this.ready) return Promise.reject(new CodexGlobalError('codex_global_offline', 503))
+    return this.#client.request<T>(method, params)
   }
 
   async listProjects(): Promise<Project[]> {

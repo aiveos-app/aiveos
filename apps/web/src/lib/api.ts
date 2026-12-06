@@ -11,6 +11,14 @@ import type {
   CreateSessionOptions,
   CodexGlobalCatalog,
   CodexGlobalDocument,
+  CodexHooksChange,
+  CodexHooksSettings,
+  CodexMcpChange,
+  CodexMcpDocument,
+  CodexMcpSettings,
+  CodexMcpStatus,
+  CodexPluginChange,
+  CodexPlugins,
   FileContent,
   FileEntry,
   HealthResponse,
@@ -172,6 +180,22 @@ function createRunnerApi(scope: string) {
       request<CodexGlobalDocument>('/api/codex/global/document', { method: 'PUT', body: JSON.stringify(body) }),
     createCodexGlobalSkill: (body: { name: string; text: string }) =>
       request<CodexGlobalDocument>('/api/codex/global/skills', { method: 'POST', body: JSON.stringify(body) }),
+    codexMcp: () => request<CodexMcpSettings>('/api/codex/global/mcp'),
+    codexMcpDocument: (name: string) => request<CodexMcpDocument>('/api/codex/global/mcp-document' + qs({ name })),
+    codexMcpStatus: (name: string) => request<CodexMcpStatus>('/api/codex/global/mcp-status' + qs({ name })),
+    codexMcpLogin: (name: string) =>
+      request<{ authorizationUrl: string }>('/api/codex/global/mcp-login', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      }),
+    changeCodexMcp: (body: CodexMcpChange) =>
+      request<{ ok: boolean }>('/api/codex/global/mcp', { method: 'PUT', body: JSON.stringify(body) }),
+    codexPlugins: (catalog: boolean) => request<CodexPlugins>('/api/codex/global/plugins' + qs({ catalog })),
+    changeCodexPlugin: (body: CodexPluginChange) =>
+      request<{ ok: boolean }>('/api/codex/global/plugins', { method: 'PUT', body: JSON.stringify(body) }),
+    codexHooks: () => request<CodexHooksSettings>('/api/codex/global/hooks'),
+    changeCodexHooks: (body: CodexHooksChange) =>
+      request<{ ok: boolean }>('/api/codex/global/hooks', { method: 'PUT', body: JSON.stringify(body) }),
     fetchAgentProfileModels: (
       agent: AgentProfileId,
       id: string,

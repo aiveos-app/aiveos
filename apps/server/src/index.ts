@@ -28,6 +28,7 @@ import { NativeAgentConfigStore } from './agents/nativeConfig.js'
 import { registerAgentProfileRoutes } from './routes/agentProfiles.js'
 import { registerCodexGlobalRoutes } from './routes/codexGlobal.js'
 import { CodexGlobalStore } from './agents/codexGlobal.js'
+import { CodexExtensions } from './codex/extensions.js'
 import { registerSystemRoutes } from './routes/system.js'
 import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
@@ -220,7 +221,17 @@ registerAgentProfileRoutes(
 )
 const hasActiveTasks = registerHub(app, config)
 registerSystemRoutes(app, config, hasActiveTasks)
-registerCodexGlobalRoutes(app, config, new CodexGlobalStore({ skills: () => codex.listGlobalSkills() }))
+const codexGlobal = new CodexGlobalStore({ skills: () => codex.listGlobalSkills() })
+registerCodexGlobalRoutes(
+  app,
+  config,
+  codexGlobal,
+  new CodexExtensions(
+    codex.requestGlobalSettings,
+    config.workspaceRoots,
+    config.codex.attachUrl ? undefined : codexGlobal,
+  ),
+)
 registerSessionRoutes(app, config, agentProfiles)
 registerFileRoutes(app, config)
 registerImageRoutes(app, config)

@@ -1024,9 +1024,45 @@ async function checkInspectorSessionActivity(browser, origin) {
 async function checkSettings(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
+  const codexGlobal = '/r/build/api/codex/global'
+  const mcp = { revision: '1', servers: [] }
+  const plugin = {
+    id: 'fixtures@tests',
+    name: '测试插件',
+    marketplace: 'tests',
+    enabled: false,
+    installed: false,
+    available: true,
+  }
+  const hooks = { enabled: false, revision: '1', file: null, inline: '{}', hooks: [], warnings: [] }
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname } = new URL(route.request().url())
+      const method = route.request().method()
+      if (pathname === codexGlobal + '/mcp') {
+        if (method === 'GET') return route.fulfill({ json: mcp })
+        const change = route.request().postDataJSON()
+        assert.equal(change.revision, '1')
+        assert.equal(change.action, 'save')
+        assert.deepEqual(JSON.parse(change.text), { url: 'https://mcp.example.test/api' })
+        mcp.servers.push({ name: change.name, transport: 'http', enabled: true, editable: true })
+        return route.fulfill({ json: { ok: true } })
+      }
+      if (pathname === codexGlobal + '/mcp-status')
+        return route.fulfill({ json: { auth: 'unsupported', connected: true, tools: ['find_fixture'] } })
+      if (pathname === codexGlobal + '/plugins') {
+        if (method === 'GET') return route.fulfill({ json: { plugins: [plugin], loadErrors: 0 } })
+        assert.deepEqual(route.request().postDataJSON(), { action: 'install', id: plugin.id })
+        plugin.installed = true
+        plugin.enabled = true
+        return route.fulfill({ json: { ok: true } })
+      }
+      if (pathname === codexGlobal + '/hooks') {
+        if (method === 'GET') return route.fulfill({ json: hooks })
+        assert.deepEqual(route.request().postDataJSON(), { action: 'toggle', revision: '1', enabled: true })
+        hooks.enabled = true
+        return route.fulfill({ json: { ok: true } })
+      }
       if (pathname.endsWith('/api/agent-profiles')) {
         return route.fulfill({ json: { data: { codex: [] }, active: { codex: null } } })
       }
@@ -1065,10 +1101,37 @@ async function checkSettings(browser, origin) {
       await page.keyboard.press('Escape')
       await details.waitFor({ state: 'hidden' })
     }
-    async function expectAgentRunner(name) {
+    async function expectAgentRunner(name, checkExtensions = false) {
       await settingsCategory('代理').click()
       await page.getByRole('button', { name: 'codex详情', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: `codex | ${name}`, exact: true })
+      if (checkExtensions) {
+        await dialog.getByRole('button', { name: /^MCP 服务/ }).click()
+        const mcpSheet = page.getByRole('dialog', { name: 'MCP 服务', exact: true })
+        await mcpSheet.getByRole('button', { name: '添加 HTTP', exact: true }).click()
+        await mcpSheet.getByRole('textbox', { name: '服务名称', exact: true }).fill('fixture-mcp')
+        await mcpSheet
+          .getByRole('textbox', { name: '服务配置 JSON', exact: true })
+          .fill('{"url":"https://mcp.example.test/api"}')
+        await mcpSheet.getByRole('button', { name: '保存', exact: true }).click()
+        await mcpSheet.getByRole('heading', { name: 'fixture-mcp', exact: true }).waitFor()
+        await mcpSheet.getByRole('button', { name: '检查连接', exact: true }).click()
+        await mcpSheet.getByText('find_fixture', { exact: true }).waitFor()
+        await mcpSheet.getByRole('button', { name: '关闭', exact: true }).click()
+
+        await dialog.getByRole('button', { name: /^插件/ }).click()
+        const pluginsSheet = page.getByRole('dialog', { name: '插件', exact: true })
+        await pluginsSheet.getByRole('button', { name: '插件目录', exact: true }).click()
+        await pluginsSheet.getByRole('button', { name: '安装', exact: true }).click()
+        await pluginsSheet.getByText('已启用', { exact: true }).waitFor()
+        await pluginsSheet.getByRole('button', { name: '关闭', exact: true }).click()
+
+        await dialog.getByRole('button', { name: /^Hooks/ }).click()
+        const hooksSheet = page.getByRole('dialog', { name: 'Hooks', exact: true })
+        await hooksSheet.getByRole('button', { name: '启用 Hooks', exact: true }).click()
+        await hooksSheet.getByRole('button', { name: '停用 Hooks', exact: true }).waitFor()
+        await hooksSheet.getByRole('button', { name: '关闭', exact: true }).click()
+      }
       await dialog.getByRole('button', { name: '关闭', exact: true }).click()
       await dialog.waitFor({ state: 'hidden' })
     }
@@ -1103,7 +1166,7 @@ async function checkSettings(browser, origin) {
     await expectVersion('build')
     const buildHealthRequests = fixture.requests.filter((request) => request === 'GET /r/build/api/health').length
 
-    await expectAgentRunner('构建机')
+    await expectAgentRunner('构建机', true)
     await settingsCategory('更新').click()
     await page.getByRole('tabpanel', { name: '更新' }).getByRole('button', { name: 'Hub详情' }).waitFor()
     assert.ok(fixture.requests.includes('GET /r/build/api/system/update'))

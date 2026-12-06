@@ -3,18 +3,22 @@ import {
   ArrowLeft,
   BookOpen,
   Brain,
+  Cable,
   ChevronRight,
   FileText,
   Plus,
+  Puzzle,
   RefreshCw,
   Save,
   Search,
   Sparkles,
+  Workflow,
 } from 'lucide-react'
 import type { CodexGlobalCatalog, CodexGlobalCategory, CodexGlobalDocument } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import Sheet from './Sheet'
 import FileBody, { isRenderable, SourcePreviewToggle } from './FileBody'
+import { CodexHooksSettingsSheet, CodexMcpSettingsSheet, CodexPluginsSettingsSheet } from './CodexExtensionSettings'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
@@ -22,7 +26,13 @@ const CATEGORIES = [
   { id: 'rules' as const, title: '固定规则', description: '每个项目都遵循的指令', icon: BookOpen },
   { id: 'skills' as const, title: 'Skills', description: '可复用的工作流', icon: Sparkles },
   { id: 'memory' as const, title: '记忆', description: '长期保留的偏好与经验', icon: Brain },
+  { id: 'mcp' as const, title: 'MCP 服务', description: '连接外部工具和数据源', icon: Cable },
+  { id: 'plugins' as const, title: '插件', description: '安装和管理 Codex 扩展', icon: Puzzle },
+  { id: 'hooks' as const, title: 'Hooks', description: '为会话和工具事件配置自动操作', icon: Workflow },
 ]
+
+type Setting = (typeof CATEGORIES)[number]['id']
+type DocumentCategory = Exclude<CodexGlobalCategory, 'hooks'>
 
 const ERRORS: Record<string, string> = {
   codex_global_invalid_path: '此文件不属于可管理的 Codex 全局文档，或链接指向了其他目录。',
@@ -45,7 +55,8 @@ function errorLabel(error: unknown): string {
 }
 
 export default function CodexGlobalSection() {
-  const [category, setCategory] = useState<CodexGlobalCategory | null>(null)
+  const [category, setCategory] = useState<Setting | null>(null)
+  const close = () => setCategory(null)
   return (
     <section aria-label="Codex 全局设置">
       <h2 className="mb-2 text-xs font-medium text-muted-foreground">全局设置</h2>
@@ -67,12 +78,17 @@ export default function CodexGlobalSection() {
         ))}
       </div>
       <p className="mt-3 text-xs leading-5 text-muted-foreground">适用于当前执行机上的所有项目</p>
-      {category && <CodexGlobalManager category={category} onClose={() => setCategory(null)} />}
+      {category === 'mcp' && <CodexMcpSettingsSheet onClose={close} />}
+      {category === 'plugins' && <CodexPluginsSettingsSheet onClose={close} />}
+      {category === 'hooks' && <CodexHooksSettingsSheet onClose={close} />}
+      {(category === 'rules' || category === 'skills' || category === 'memory') && (
+        <CodexGlobalManager category={category} onClose={close} />
+      )}
     </section>
   )
 }
 
-export function CodexGlobalManager({ category, onClose }: { category: CodexGlobalCategory; onClose: () => void }) {
+export function CodexGlobalManager({ category, onClose }: { category: DocumentCategory; onClose: () => void }) {
   const api = useRunnerApi()
   const [catalog, setCatalog] = useState<CodexGlobalCatalog | null>(null)
   const [loading, setLoading] = useState(true)

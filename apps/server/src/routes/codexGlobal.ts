@@ -1,9 +1,36 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
-import type { CodexHooksChange, CodexMcpChange, CodexPluginChange } from '@aiveos/protocol'
+import type {
+  AgentGlobalCatalog,
+  CodexGlobalDocument,
+  CodexHooksChange,
+  CodexMcpChange,
+  CodexMcpDocument,
+  CodexMcpSettings,
+  CodexMcpStatus,
+  CodexPluginChange,
+  GlobalSettingsAgent,
+} from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { CodexGlobalStore, codexGlobalFailure } from '../agents/codexGlobal.js'
 import type { CodexExtensions } from '../codex/extensions.js'
 import { requireAuth } from './guards.js'
+
+interface Documents {
+  catalog(): Promise<AgentGlobalCatalog>
+  read(id: string): CodexGlobalDocument
+  save(id: string, text: string, revision: string): CodexGlobalDocument
+  createSkill(name: string, text: string): CodexGlobalDocument
+}
+
+type Extensions = Pick<CodexExtensions, 'changeMcp' | 'plugins' | 'changePlugin'> &
+  Partial<Pick<CodexExtensions, 'hooks' | 'changeHooks'>> & {
+    mcp(scope?: string): Promise<CodexMcpSettings>
+    mcpDocument(name: string, scope?: string): Promise<CodexMcpDocument>
+    mcpStatus?(name: string, scope?: string): Promise<CodexMcpStatus>
+    mcpLogin?(name: string, project?: string): Promise<{ authorizationUrl: string; loginId?: string }>
+  }
+
+type McpQuery = { name?: string; project?: string; source?: string }
 
 export function registerCodexGlobalRoutes(
   app: FastifyInstance,
@@ -11,11 +38,22 @@ export function registerCodexGlobalRoutes(
   store = new CodexGlobalStore(),
   extensions?: CodexExtensions,
 ): void {
+  registerAgentGlobalRoutes(app, config, 'codex', store, extensions)
+}
+
+export function registerAgentGlobalRoutes(
+  app: FastifyInstance,
+  config: Config,
+  agent: GlobalSettingsAgent,
+  store: Documents,
+  extensions?: Extensions,
+): void {
   const auth = { preHandler: requireAuth(config) }
+  const base = '/api/' + agent + '/global'
   app.addHook('onSend', async (request, reply) => {
-    if (request.url.startsWith('/api/codex/global')) reply.header('Cache-Control', 'no-store')
+    if (request.url.startsWith(base)) reply.header('Cache-Control', 'no-store')
   })
-  app.get('/api/codex/global', auth, async (_req, reply) => {
+  app.get(base, auth, async (_req, reply) => {
     try {
       return await store.catalog()
     } catch (error) {
@@ -23,7 +61,7 @@ export function registerCodexGlobalRoutes(
       return reply.code(failure.status).send({ error: failure.code })
     }
   })
-  app.get<{ Querystring: { id?: string } }>('/api/codex/global/document', auth, async (req, reply) => {
+  app.get<{ Querystring: { id?: string } }>(base + '/document', auth, async (req, reply) => {
     try {
       return store.read(req.query.id ?? '')
     } catch (error) {
@@ -32,7 +70,7 @@ export function registerCodexGlobalRoutes(
     }
   })
   app.put<{ Body: { id?: string; text?: string; revision?: string } }>(
-    '/api/codex/global/document',
+    base + '/document',
     {
       ...auth,
       bodyLimit: 4 * 1024 * 1024,
@@ -47,7 +85,7 @@ export function registerCodexGlobalRoutes(
     },
   )
   app.post<{ Body: { name?: string; text?: string } }>(
-    '/api/codex/global/skills',
+    base + '/skills',
     {
       ...auth,
       bodyLimit: 4 * 1024 * 1024,
@@ -73,27 +111,39 @@ export function registerCodexGlobalRoutes(
   }
 
   const edit = { ...auth, bodyLimit: 1024 * 1024 }
-  app.get('/api/codex/global/mcp', auth, (_req, reply) => respond(reply, () => extensions.mcp()))
-  app.put<{ Body: CodexMcpChange }>('/api/codex/global/mcp', edit, (req, reply) =>
+  app.get<{ Querystring: McpQuery }>(base + '/mcp', auth, (req, reply) =>
+    respond(reply, () => extensions.mcp(req.query.source ?? req.query.project)),
+  )
+  app.put<{ Body: CodexMcpChange }>(base + '/mcp', edit, (req, reply) =>
     respond(reply, () => extensions.changeMcp(req.body)),
   )
-  app.get<{ Querystring: { name?: string } }>('/api/codex/global/mcp-document', auth, (req, reply) =>
-    respond(reply, () => extensions.mcpDocument(req.query.name ?? '')),
+  app.get<{ Querystring: McpQuery }>(base + '/mcp-document', auth, (req, reply) =>
+    respond(reply, () => extensions.mcpDocument(req.query.name ?? '', req.query.source ?? req.query.project)),
   )
-  app.get<{ Querystring: { name?: string } }>('/api/codex/global/mcp-status', auth, (req, reply) =>
-    respond(reply, () => extensions.mcpStatus(req.query.name ?? '')),
-  )
-  app.post<{ Body: { name?: string } }>('/api/codex/global/mcp-login', edit, (req, reply) =>
-    respond(reply, () => extensions.mcpLogin(req.body?.name ?? '')),
-  )
-  app.get<{ Querystring: { catalog?: string } }>('/api/codex/global/plugins', auth, (req, reply) =>
+  const status = extensions.mcpStatus?.bind(extensions)
+  if (status) {
+    app.get<{ Querystring: McpQuery }>(base + '/mcp-status', auth, (req, reply) =>
+      respond(reply, () => status(req.query.name ?? '', req.query.source ?? req.query.project)),
+    )
+  }
+  const login = extensions.mcpLogin?.bind(extensions)
+  if (login) {
+    app.post<{ Body: { name?: string; project?: string } }>(base + '/mcp-login', edit, (req, reply) =>
+      respond(reply, () => login(req.body?.name ?? '', req.body?.project)),
+    )
+  }
+  app.get<{ Querystring: { catalog?: string } }>(base + '/plugins', auth, (req, reply) =>
     respond(reply, () => extensions.plugins(req.query.catalog === 'true')),
   )
-  app.put<{ Body: CodexPluginChange }>('/api/codex/global/plugins', edit, (req, reply) =>
+  app.put<{ Body: CodexPluginChange }>(base + '/plugins', edit, (req, reply) =>
     respond(reply, () => extensions.changePlugin(req.body)),
   )
-  app.get('/api/codex/global/hooks', auth, (_req, reply) => respond(reply, () => extensions.hooks()))
-  app.put<{ Body: CodexHooksChange }>('/api/codex/global/hooks', edit, (req, reply) =>
-    respond(reply, () => extensions.changeHooks(req.body)),
-  )
+  const hooks = extensions.hooks?.bind(extensions)
+  const changeHooks = extensions.changeHooks?.bind(extensions)
+  if (hooks && changeHooks) {
+    app.get(base + '/hooks', auth, (_req, reply) => respond(reply, hooks))
+    app.put<{ Body: CodexHooksChange }>(base + '/hooks', edit, (req, reply) =>
+      respond(reply, () => changeHooks(req.body)),
+    )
+  }
 }

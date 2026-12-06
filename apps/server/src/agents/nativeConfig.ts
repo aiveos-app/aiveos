@@ -8,6 +8,7 @@ import type { AgentProfileRequest, AgentRuntimeId, NativeAgentProfile, NativeAge
 import { AgentProfileError, cleanProfile } from './profiles.js'
 import { editTomlValue } from './nativeToml.js'
 import { migrateCodexConfig } from './codexNativeProvider.js'
+import { opencodeConfigPaths } from '../opencode/configPaths.js'
 
 type ObjectValue = Record<string, unknown>
 interface Document {
@@ -52,14 +53,7 @@ export class NativeAgentConfigStore {
     if (agent === 'codex') return path.join(this.#env.CODEX_HOME || path.join(this.#home, '.codex'), 'config.toml')
     if (agent === 'claude')
       return path.join(this.#env.CLAUDE_CONFIG_DIR || path.join(this.#home, '.claude'), 'settings.json')
-    if (this.#env.OPENCODE_CONFIG) return path.resolve(this.#env.OPENCODE_CONFIG)
-    const dir = path.join(this.#env.XDG_CONFIG_HOME || path.join(this.#home, '.config'), 'opencode')
-    // Match OpenCode's precedence: opencode.jsonc overrides opencode.json, which overrides config.json.
-    return (
-      ['opencode.jsonc', 'opencode.json', 'config.json']
-        .map((name) => path.join(dir, name))
-        .find((file) => fs.existsSync(file)) ?? path.join(dir, 'opencode.json')
-    )
+    return opencodeConfigPaths(this.#home, this.#env).writable
   }
 
   #document(file: string, toml = false): Document {
@@ -91,12 +85,7 @@ export class NativeAgentConfigStore {
       agent === 'codex' && includeAuth ? this.#document(path.join(path.dirname(config.file), 'auth.json')) : undefined
     let sources = [config, ...(auth ? [auth] : [])]
     if (agent === 'opencode') {
-      const dir = path.join(this.#env.XDG_CONFIG_HOME || path.join(this.#home, '.config'), 'opencode')
-      const files = [
-        ...new Set(
-          ['config.json', 'opencode.json', 'opencode.jsonc'].map((name) => path.join(dir, name)).concat(config.file),
-        ),
-      ]
+      const { files } = opencodeConfigPaths(this.#home, this.#env)
       sources = files.map((file) => (file === config.file ? config : this.#document(file)))
       config.data = sources.reduce((data, source) => merge(data, source.data), {})
     }

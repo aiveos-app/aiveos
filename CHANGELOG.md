@@ -6,10 +6,12 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.86` / `web 0.1.163`。
+当前 workspace 版本：`server 0.1.88` / `web 0.1.165`。
 
 ### Added
 
+- OpenCode 和 Antigravity 支持按执行机编辑全局规则、Skills、MCP 服务、插件和 Hooks。Antigravity 的 `/learn` 内容可在规则和 Skills 中管理。
+- Claude Code 全局设置支持用户规则、Skills、项目自动记忆、MCP 服务、插件和 Hooks。MCP 服务的启停状态按所选项目保存。
 - Codex 全局设置支持在当前执行机管理 MCP 服务、插件和 Hooks。
 - 桌面会话项目右键支持自定义显示名称，按 Runner 和完整目录路径持久化，显示真实目录以区分同名项目。
 

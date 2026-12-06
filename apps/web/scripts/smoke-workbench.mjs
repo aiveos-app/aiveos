@@ -1035,10 +1035,92 @@ async function checkSettings(browser, origin) {
     available: true,
   }
   const hooks = { enabled: false, revision: '1', file: null, inline: '{}', hooks: [], warnings: [] }
+  const claudeProjects = ['/repo/main', '/repo/alternate']
+  const disabledClaudeProjects = new Set()
+  const opencodeGlobal = '/r/build/api/opencode/global'
+  const opencodeSources = ['/home/runner/.config/opencode/opencode.json', '/home/runner/settings.jsonc']
+  const opencodeMcp = []
+  const agyGlobal = '/r/build/api/antigravity/global'
+  const agyPlugins = []
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname } = new URL(route.request().url())
       const method = route.request().method()
+      if (pathname === '/r/build/api/providers') {
+        return route.fulfill({
+          json: {
+            default: 'codex',
+            data: [
+              { id: 'codex', available: true },
+              { id: 'claude', displayName: 'Claude Code', available: true },
+              { id: 'opencode', displayName: 'OpenCode', available: true },
+              { id: 'antigravity', displayName: 'Antigravity', available: true },
+            ],
+          },
+        })
+      }
+      if (pathname === opencodeGlobal + '/mcp') {
+        const source = new URL(route.request().url()).searchParams.get('source') ?? opencodeSources[1]
+        if (method === 'GET') {
+          return route.fulfill({
+            json: {
+              revision: source,
+              source,
+              sources: opencodeSources,
+              servers: opencodeMcp.filter((server) => server.source === source),
+            },
+          })
+        }
+        const change = route.request().postDataJSON()
+        assert.equal(change.source, opencodeSources[0])
+        assert.equal(change.revision, change.source)
+        assert.deepEqual(JSON.parse(change.text), { type: 'remote', url: 'https://mcp.example.test/api' })
+        opencodeMcp.push({ name: change.name, source: change.source, transport: 'http', enabled: true, editable: true })
+        return route.fulfill({ json: { ok: true } })
+      }
+      if (pathname === agyGlobal + '/plugins') {
+        if (method === 'GET') return route.fulfill({ json: { plugins: agyPlugins, loadErrors: 0 } })
+        assert.deepEqual(route.request().postDataJSON(), { action: 'installFromSource', source: 'fixture-plugin' })
+        agyPlugins.push({
+          id: 'fixture-plugin',
+          name: 'Fixture Plugin',
+          installed: true,
+          enabled: true,
+          available: true,
+          marketplace: 'antigravity-plugins-official',
+        })
+        return route.fulfill({ json: { ok: true } })
+      }
+      if (pathname === '/r/build/api/claude/global/mcp') {
+        if (method === 'GET') {
+          const project = new URL(route.request().url()).searchParams.get('project') ?? claudeProjects[0]
+          return route.fulfill({
+            json: {
+              project,
+              projects: claudeProjects,
+              revision: 'claude-mcp',
+              servers: [
+                {
+                  name: 'claude-fixture',
+                  transport: 'http',
+                  enabled: !disabledClaudeProjects.has(project),
+                  editable: true,
+                },
+              ],
+            },
+          })
+        }
+        const change = route.request().postDataJSON()
+        assert.deepEqual(change, {
+          name: 'claude-fixture',
+          action: 'toggle',
+          revision: 'claude-mcp',
+          enabled: false,
+          project: claudeProjects[1],
+        })
+        disabledClaudeProjects.add(change.project)
+        return route.fulfill({ json: { ok: true } })
+      }
       if (pathname === codexGlobal + '/mcp') {
         if (method === 'GET') return route.fulfill({ json: mcp })
         const change = route.request().postDataJSON()
@@ -1069,7 +1151,7 @@ async function checkSettings(browser, origin) {
       if (pathname.endsWith('/api/codex/global')) {
         return route.fulfill({ json: { codexHome: '', entries: [], warnings: [], memoryEnabled: null } })
       }
-      if (pathname.endsWith('/api/agents/codex/network-proxy')) {
+      if (/\/api\/agents\/(?:codex|antigravity)\/network-proxy$/.test(pathname)) {
         return route.fulfill({ json: { supported: true, managed: true, url: '', noProxy: '' } })
       }
       return routeHttp(route, 'multi', fixture)
@@ -1167,6 +1249,45 @@ async function checkSettings(browser, origin) {
     const buildHealthRequests = fixture.requests.filter((request) => request === 'GET /r/build/api/health').length
 
     await expectAgentRunner('构建机', true)
+    await page.getByRole('button', { name: 'Claude Code详情', exact: true }).click()
+    const claudeDialog = page.getByRole('dialog', { name: 'Claude Code | 构建机', exact: true })
+    await claudeDialog.getByRole('button', { name: /^MCP 服务/ }).click()
+    const claudeMcpSheet = page.getByRole('dialog', { name: 'MCP 服务', exact: true })
+    const projectPicker = claudeMcpSheet.getByRole('combobox', { name: '项目', exact: true })
+    await projectPicker.selectOption(claudeProjects[1])
+    await claudeMcpSheet.getByRole('button', { name: '停用', exact: true }).click()
+    await claudeMcpSheet.getByRole('button', { name: '启用', exact: true }).waitFor()
+    await projectPicker.selectOption(claudeProjects[0])
+    await claudeMcpSheet.getByRole('button', { name: '停用', exact: true }).waitFor()
+    await claudeMcpSheet.getByRole('button', { name: '关闭', exact: true }).click()
+    await claudeDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+    await page.getByRole('button', { name: 'OpenCode详情', exact: true }).click()
+    const opencodeDialog = page.getByRole('dialog', { name: 'OpenCode | 构建机', exact: true })
+    await opencodeDialog.getByRole('button', { name: /^MCP 服务/ }).click()
+    const opencodeMcpSheet = page.getByRole('dialog', { name: 'MCP 服务', exact: true })
+    await opencodeMcpSheet.getByRole('combobox', { name: '配置文件' }).selectOption(opencodeSources[0])
+    await opencodeMcpSheet.getByRole('button', { name: '添加 HTTP', exact: true }).click()
+    await opencodeMcpSheet.getByRole('textbox', { name: '服务名称', exact: true }).fill('opencode-fixture')
+    const opencodeEditor = opencodeMcpSheet.getByRole('textbox', { name: '服务配置 JSON', exact: true })
+    assert.equal(JSON.parse(await opencodeEditor.inputValue()).type, 'remote')
+    await opencodeEditor.fill('{"type":"remote","url":"https://mcp.example.test/api"}')
+    await opencodeMcpSheet.getByRole('button', { name: '保存', exact: true }).click()
+    await opencodeMcpSheet.getByRole('heading', { name: 'opencode-fixture', exact: true }).waitFor()
+    await opencodeMcpSheet.getByRole('button', { name: '关闭', exact: true }).click()
+    await opencodeDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+    await page.getByRole('button', { name: 'Antigravity详情', exact: true }).click()
+    const agyDialog = page.getByRole('dialog', { name: 'Antigravity | 构建机', exact: true })
+    await agyDialog.getByRole('button', { name: /^插件/ }).click()
+    const agyPluginSheet = page.getByRole('dialog', { name: '插件', exact: true })
+    await agyPluginSheet.getByRole('button', { name: '安装插件', exact: true }).click()
+    await agyPluginSheet.getByRole('textbox', { name: '插件来源', exact: true }).fill('fixture-plugin')
+    await agyPluginSheet.getByRole('button', { name: '安装', exact: true }).click()
+    await agyPluginSheet.getByRole('heading', { name: 'Fixture Plugin', exact: true }).waitFor()
+    await agyPluginSheet.getByRole('button', { name: '关闭', exact: true }).click()
+    await agyDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
     await settingsCategory('更新').click()
     await page.getByRole('tabpanel', { name: '更新' }).getByRole('button', { name: 'Hub详情' }).waitFor()
     assert.ok(fixture.requests.includes('GET /r/build/api/system/update'))

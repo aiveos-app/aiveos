@@ -238,7 +238,7 @@ export class CodexExtensions {
       await this.#rpc('marketplace/add', { source: change.source.trim() })
       return { ok: true }
     }
-    if (!change || typeof change.id !== 'string' || !change.id)
+    if (!change || typeof change !== 'object' || !('id' in change) || typeof change.id !== 'string' || !change.id)
       throw new CodexGlobalError('codex_global_invalid_action')
     const { marketplaces } = await this.#marketplaces(change.action === 'install')
     const marketplace = marketplaces.find(({ plugins }) => plugins.some((plugin) => plugin.id === change.id))

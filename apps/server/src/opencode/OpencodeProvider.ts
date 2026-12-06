@@ -17,6 +17,7 @@ import type {
   AgentInput,
   ApprovalDecision,
   ApprovalPolicy,
+  CodexMcpStatus,
   ModelInfo,
   Project,
   SandboxMode,
@@ -25,6 +26,7 @@ import type {
 } from '@aiveos/protocol'
 import { capImages } from '../images/store.js'
 import { AgentProfileError } from '../agents/profiles.js'
+import { CodexGlobalError } from '../agents/codexGlobal.js'
 import {
   OPENCODE_PROFILE_PROVIDER,
   opencodeProfileModelId,
@@ -414,6 +416,27 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   async assertProfileManaged(): Promise<void> {
     await this.#service.ensure()
     if (this.profileLimitation) throw new AgentProfileError('agent_profile_external_service', 409)
+  }
+
+  async mcpStatus(name: string): Promise<CodexMcpStatus> {
+    try {
+      await this.#ensureService()
+      const directory = this.#opts.workspaceRoots[0]
+      const query = directory ? '?' + new URLSearchParams({ 'location[directory]': directory }) : ''
+      const { data } = await this.#requireClient().get<{ data: unknown[] }>('/api/mcp' + query)
+      const server = data.map(asRecord).find((item) => item?.name === name)
+      const status = asRecord(server?.status)?.status
+      if (typeof status === 'string') {
+        return {
+          connected: status === 'connected',
+          auth: status === 'needs_auth' ? 'notLoggedIn' : 'unknown',
+          tools: [],
+        }
+      }
+    } catch {
+      // The native error can contain a configured URL or its credentials.
+    }
+    throw new CodexGlobalError('codex_global_status_unavailable', 503)
   }
 
   // ------------------------------------------------------------------ turns

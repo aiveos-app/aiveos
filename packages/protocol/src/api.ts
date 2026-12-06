@@ -514,11 +514,18 @@ export interface CodexGlobalEntry {
   updatedAt: number
 }
 
-export interface CodexGlobalCatalog {
-  codexHome: string
+export type GlobalSettingsAgent = AgentProfileId
+
+export interface AgentGlobalCatalog {
+  configDir?: string
+  codexHome?: string
   entries: CodexGlobalEntry[]
   warnings: string[]
   memoryEnabled: boolean | null
+}
+
+export interface CodexGlobalCatalog extends AgentGlobalCatalog {
+  codexHome: string
 }
 
 export interface CodexGlobalDocument {
@@ -533,9 +540,13 @@ export interface CodexGlobalDocument {
 
 export interface CodexMcpSettings {
   revision: string
+  projects?: string[]
+  project?: string
+  sources?: string[]
+  source?: string
   servers: {
     name: string
-    transport: 'stdio' | 'http' | null
+    transport: 'stdio' | 'http' | 'sse' | 'ws' | null
     enabled: boolean
     editable: boolean
   }[]
@@ -546,7 +557,7 @@ export interface CodexMcpDocument {
   revision: string
 }
 
-export type CodexMcpChange = { name: string; revision: string } & (
+export type CodexMcpChange = { name: string; revision: string; project?: string; source?: string } & (
   | { action: 'save'; text: string; create: boolean }
   | { action: 'remove' }
   | { action: 'toggle'; enabled: boolean }
@@ -568,14 +579,18 @@ export interface CodexPlugins {
     installed: boolean
     enabled: boolean
     available: boolean
+    removable?: boolean
   }[]
   loadErrors: number
+  configurations?: { path: string; text: string; revision: string }[]
 }
 
 export type CodexPluginChange =
   | { action: 'install' | 'uninstall'; id: string }
   | { action: 'toggle'; id: string; enabled: boolean }
   | { action: 'addMarketplace'; source: string }
+  | { action: 'installFromSource'; source: string }
+  | { action: 'saveConfig'; path: string; text: string; revision: string }
 
 export interface CodexHook {
   key: string
@@ -585,9 +600,10 @@ export interface CodexHook {
   path: string
   command: string
   matcher: string | null
+  group?: string
   enabled: boolean
   managed: boolean
-  trust: 'managed' | 'untrusted' | 'trusted' | 'modified'
+  trust: 'managed' | 'untrusted' | 'trusted' | 'modified' | null
 }
 
 export interface CodexHooksSettings {

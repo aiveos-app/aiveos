@@ -26,9 +26,17 @@ import { AgentProfileStore, AgentProfileError } from './agents/profiles.js'
 import { opencodeProfileEnv } from './agents/profileRuntime.js'
 import { NativeAgentConfigStore } from './agents/nativeConfig.js'
 import { registerAgentProfileRoutes } from './routes/agentProfiles.js'
-import { registerCodexGlobalRoutes } from './routes/codexGlobal.js'
-import { CodexGlobalStore } from './agents/codexGlobal.js'
+import { registerAgentGlobalRoutes, registerCodexGlobalRoutes } from './routes/codexGlobal.js'
+import {
+  AntigravityGlobalStore,
+  ClaudeGlobalStore,
+  CodexGlobalStore,
+  OpencodeGlobalStore,
+} from './agents/codexGlobal.js'
 import { CodexExtensions } from './codex/extensions.js'
+import { ClaudeExtensions } from './claude/extensions.js'
+import { OpencodeExtensions } from './opencode/extensions.js'
+import { AntigravityExtensions } from './antigravity/extensions.js'
 import { registerSystemRoutes } from './routes/system.js'
 import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
@@ -231,6 +239,32 @@ registerCodexGlobalRoutes(
     config.workspaceRoots,
     config.codex.attachUrl ? undefined : codexGlobal,
   ),
+)
+const claudeExtensions = new ClaudeExtensions({ workspaceRoots: config.workspaceRoots, agentsDir: config.agentsDir })
+registerAgentGlobalRoutes(
+  app,
+  config,
+  'claude',
+  new ClaudeGlobalStore({ skills: () => claudeExtensions.listGlobalSkills() }),
+  claudeExtensions,
+)
+registerAgentGlobalRoutes(
+  app,
+  config,
+  'opencode',
+  new OpencodeGlobalStore(),
+  new OpencodeExtensions({ status: (name) => opencode.mcpStatus(name) }),
+)
+const antigravityGlobal = new AntigravityGlobalStore()
+registerAgentGlobalRoutes(
+  app,
+  config,
+  'antigravity',
+  antigravityGlobal,
+  new AntigravityExtensions(antigravityGlobal, {
+    bin: agyBin,
+    proxyEnv: () => agentNetworkProxies.env('antigravity'),
+  }),
 )
 registerSessionRoutes(app, config, agentProfiles)
 registerFileRoutes(app, config)

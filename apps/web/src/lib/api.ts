@@ -9,7 +9,7 @@ import type {
   AgentRuntimeId,
   AgentRuntimeStatus,
   CreateSessionOptions,
-  CodexGlobalCatalog,
+  AgentGlobalCatalog,
   CodexGlobalDocument,
   CodexHooksChange,
   CodexHooksSettings,
@@ -21,6 +21,7 @@ import type {
   CodexPlugins,
   FileContent,
   FileEntry,
+  GlobalSettingsAgent,
   HealthResponse,
   LoginResponse,
   ModelInfo,
@@ -120,6 +121,31 @@ function createRunnerApi(scope: string) {
     return request<T>(`/api/sessions/${encodeURIComponent(id)}${suffix}`, init)
   }
 
+  function globalSettings(agent: GlobalSettingsAgent) {
+    const base = '/api/' + agent + '/global'
+    const save = <T>(suffix: string, body: unknown, method = 'PUT') =>
+      request<T>(base + suffix, { method, body: JSON.stringify(body) })
+    return {
+      catalog: () => request<AgentGlobalCatalog>(base),
+      document: (id: string) => request<CodexGlobalDocument>(base + '/document' + qs({ id })),
+      saveDocument: (body: { id: string; text: string; revision: string }) =>
+        save<CodexGlobalDocument>('/document', body),
+      createSkill: (body: { name: string; text: string }) => save<CodexGlobalDocument>('/skills', body, 'POST'),
+      mcp: (project?: string, source?: string) => request<CodexMcpSettings>(base + '/mcp' + qs({ project, source })),
+      mcpDocument: (name: string, project?: string, source?: string) =>
+        request<CodexMcpDocument>(base + '/mcp-document' + qs({ name, project, source })),
+      mcpStatus: (name: string, project?: string, source?: string) =>
+        request<CodexMcpStatus>(base + '/mcp-status' + qs({ name, project, source })),
+      mcpLogin: (name: string, project?: string) =>
+        save<{ authorizationUrl: string; loginId?: string }>('/mcp-login', { name, project }, 'POST'),
+      changeMcp: (body: CodexMcpChange) => save<{ ok: boolean }>('/mcp', body),
+      plugins: (catalog: boolean) => request<CodexPlugins>(base + '/plugins' + qs({ catalog })),
+      changePlugin: (body: CodexPluginChange) => save<{ ok: boolean }>('/plugins', body),
+      hooks: () => request<CodexHooksSettings>(base + '/hooks'),
+      changeHooks: (body: CodexHooksChange) => save<{ ok: boolean }>('/hooks', body),
+    }
+  }
+
   return {
     // Relative URLs let media and download requests carry the session cookie.
     imageUrl: (token: string) => mediaUrl(scope, `/api/images/${encodeURIComponent(token)}`),
@@ -174,28 +200,12 @@ function createRunnerApi(scope: string) {
     restartAgent: (id: AgentNetworkProxyId) =>
       request<AgentNetworkProxyStatus>(`/api/agents/${id}/restart`, { method: 'POST' }),
     agentProfiles: () => request<AgentProfilesResponse>('/api/agent-profiles'),
-    codexGlobal: () => request<CodexGlobalCatalog>('/api/codex/global'),
-    codexGlobalDocument: (id: string) => request<CodexGlobalDocument>(`/api/codex/global/document${qs({ id })}`),
-    saveCodexGlobalDocument: (body: { id: string; text: string; revision: string }) =>
-      request<CodexGlobalDocument>('/api/codex/global/document', { method: 'PUT', body: JSON.stringify(body) }),
-    createCodexGlobalSkill: (body: { name: string; text: string }) =>
-      request<CodexGlobalDocument>('/api/codex/global/skills', { method: 'POST', body: JSON.stringify(body) }),
-    codexMcp: () => request<CodexMcpSettings>('/api/codex/global/mcp'),
-    codexMcpDocument: (name: string) => request<CodexMcpDocument>('/api/codex/global/mcp-document' + qs({ name })),
-    codexMcpStatus: (name: string) => request<CodexMcpStatus>('/api/codex/global/mcp-status' + qs({ name })),
-    codexMcpLogin: (name: string) =>
-      request<{ authorizationUrl: string }>('/api/codex/global/mcp-login', {
-        method: 'POST',
-        body: JSON.stringify({ name }),
-      }),
-    changeCodexMcp: (body: CodexMcpChange) =>
-      request<{ ok: boolean }>('/api/codex/global/mcp', { method: 'PUT', body: JSON.stringify(body) }),
-    codexPlugins: (catalog: boolean) => request<CodexPlugins>('/api/codex/global/plugins' + qs({ catalog })),
-    changeCodexPlugin: (body: CodexPluginChange) =>
-      request<{ ok: boolean }>('/api/codex/global/plugins', { method: 'PUT', body: JSON.stringify(body) }),
-    codexHooks: () => request<CodexHooksSettings>('/api/codex/global/hooks'),
-    changeCodexHooks: (body: CodexHooksChange) =>
-      request<{ ok: boolean }>('/api/codex/global/hooks', { method: 'PUT', body: JSON.stringify(body) }),
+    globalSettings: {
+      codex: globalSettings('codex'),
+      claude: globalSettings('claude'),
+      opencode: globalSettings('opencode'),
+      antigravity: globalSettings('antigravity'),
+    },
     fetchAgentProfileModels: (
       agent: AgentProfileId,
       id: string,

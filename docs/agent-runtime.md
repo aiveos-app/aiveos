@@ -64,6 +64,22 @@ npm run agents:update -- claude   # 只更新一个
 
 MCP 服务可添加 STDIO 或 HTTP 配置、编辑或移除用户级条目、检查连接和工具，并获取 OAuth 授权链接。插件支持查看已安装和可安装的条目、添加插件来源、安装、启停与卸载。Hooks 支持全局开关、编辑用户级 `hooks.json` 和内联定义，以及按 Codex 报告的版本信任和启停用户 Hook。连接外部 Codex App Server 时，内联 Hooks 设置通过该服务写入，`hooks.json` 由外部服务所在机器管理。
 
+## Claude Code 全局设置
+
+「代理 → Claude → 全局设置」读写当前执行机上运行 Claude Code 的用户配置。执行机设置了 `CLAUDE_CONFIG_DIR` 时，AiveOS 使用该目录。
+
+- 固定规则可编辑用户 `CLAUDE.md` 和 `rules/` 下的 Markdown。Skills 可新建用户技能，并浏览和编辑用户技能与已启用用户插件的技能文件。
+- 记忆页浏览和编辑各项目 `projects/<project>/memory/` 下的 Markdown，以及用户设置中指定的自动记忆目录。
+- MCP 服务可添加、编辑或移除用户级定义，也可检查所选项目的连接。启停状态按项目保存，与 Claude Code 的 `/mcp` 开关一致。OAuth 授权通过执行机终端中的 `claude mcp login <name> --no-browser` 完成。
+- 插件管理通过当前执行机的 Claude CLI 添加插件来源，浏览目录，安装、启停和卸载用户级插件。
+- Hooks 页读写用户 `settings.json` 中的 `hooks` 和 `disableAllHooks`。修改单个 Hook 时可在定义编辑器中更新或删除它。
+
+## OpenCode 和 Antigravity 全局设置
+
+- OpenCode 在执行机的 XDG 配置目录管理 `AGENTS.md`、Skills 和本地 Hook 插件。MCP 和插件可按文件编辑 `opencode.json`、`opencode.jsonc` 或 `OPENCODE_CONFIG` 指定的文件。MCP 用 `mcp.servers`，插件用 `plugins`。OpenCode 服务负责加载这些配置与插件。
+- Antigravity 个人规则和 Skills 读取 `~/.gemini` 下的原生目录。全局 `/learn` 保存的规则和技能在相应页面编辑。
+- Antigravity 的 MCP 和 Hooks 分别写入 `~/.gemini/config/mcp_config.json` 和 `hooks.json`。按命名定义启停 Hooks。插件使用执行机的 `agy plugin` 查询、安装、启停和卸载。
+
 ## 解析优先级
 
 | 场景 | 使用 |

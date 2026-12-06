@@ -14,11 +14,21 @@ import {
   Sparkles,
   Workflow,
 } from 'lucide-react'
-import type { CodexGlobalCatalog, CodexGlobalCategory, CodexGlobalDocument } from '@aiveos/protocol'
+import type {
+  AgentGlobalCatalog,
+  CodexGlobalCategory,
+  CodexGlobalDocument,
+  GlobalSettingsAgent,
+} from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import Sheet from './Sheet'
 import FileBody, { isRenderable, SourcePreviewToggle } from './FileBody'
-import { CodexHooksSettingsSheet, CodexMcpSettingsSheet, CodexPluginsSettingsSheet } from './CodexExtensionSettings'
+import {
+  CodexHooksSettingsSheet,
+  CodexMcpSettingsSheet,
+  CodexPluginsSettingsSheet,
+  OpencodePluginsSettingsSheet,
+} from './CodexExtensionSettings'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
@@ -27,15 +37,30 @@ const CATEGORIES = [
   { id: 'skills' as const, title: 'Skills', description: '可复用的工作流', icon: Sparkles },
   { id: 'memory' as const, title: '记忆', description: '长期保留的偏好与经验', icon: Brain },
   { id: 'mcp' as const, title: 'MCP 服务', description: '连接外部工具和数据源', icon: Cable },
-  { id: 'plugins' as const, title: '插件', description: '安装和管理 Codex 扩展', icon: Puzzle },
+  { id: 'plugins' as const, title: '插件', description: '安装和管理扩展', icon: Puzzle },
   { id: 'hooks' as const, title: 'Hooks', description: '为会话和工具事件配置自动操作', icon: Workflow },
 ]
 
 type Setting = (typeof CATEGORIES)[number]['id']
-type DocumentCategory = Exclude<CodexGlobalCategory, 'hooks'>
+const AGENT_NAMES: Record<GlobalSettingsAgent, string> = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+}
+
+const OPENCODE_HOOK_TEMPLATE = `export default {
+  id: 'aiveos.hooks',
+  async setup(ctx) {
+    await ctx.tool.hook('execute.after', (event) => {
+      // Add your handler here.
+    })
+  },
+}
+`
 
 const ERRORS: Record<string, string> = {
-  codex_global_invalid_path: '此文件不属于可管理的 Codex 全局文档，或链接指向了其他目录。',
+  codex_global_invalid_path: '文件位置超出全局文档目录。',
   codex_global_not_found: '文件已不存在，请刷新列表。',
   codex_global_not_file: '此路径是目录，无法作为文件编辑。',
   codex_global_not_text: '此文件不是可编辑的文本。',
@@ -54,14 +79,16 @@ function errorLabel(error: unknown): string {
   return ERRORS[message] ?? message
 }
 
-export default function CodexGlobalSection() {
+export default function CodexGlobalSection({ agent = 'codex' }: { agent?: GlobalSettingsAgent }) {
   const [category, setCategory] = useState<Setting | null>(null)
   const close = () => setCategory(null)
+  const nativeMemory = agent === 'codex' || agent === 'claude'
+  const categories = nativeMemory ? CATEGORIES : CATEGORIES.filter(({ id }) => id !== 'memory')
   return (
-    <section aria-label="Codex 全局设置">
+    <section aria-label={AGENT_NAMES[agent] + ' 全局设置'}>
       <h2 className="mb-2 text-xs font-medium text-muted-foreground">全局设置</h2>
       <div className="divide-y divide-border/50">
-        {CATEGORIES.map(({ id, title, description, icon: Icon }) => (
+        {categories.map(({ id, title, description, icon: Icon }) => (
           <button
             key={id}
             type="button"
@@ -71,26 +98,50 @@ export default function CodexGlobalSection() {
             <Icon aria-hidden="true" strokeWidth={1.5} className="size-5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
               <span className="block text-[15px] font-medium text-foreground">{title}</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">{description}</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {agent === 'claude' && id === 'memory'
+                  ? '按项目保存的自动记忆'
+                  : agent === 'antigravity' && id === 'rules'
+                    ? '全局指令和 /learn 保存的规则'
+                    : agent === 'opencode' && id === 'hooks'
+                      ? '编辑注册事件处理器的本地插件'
+                      : description}
+              </span>
             </span>
             <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/50" />
           </button>
         ))}
       </div>
       <p className="mt-3 text-xs leading-5 text-muted-foreground">适用于当前执行机上的所有项目</p>
-      {category === 'mcp' && <CodexMcpSettingsSheet onClose={close} />}
-      {category === 'plugins' && <CodexPluginsSettingsSheet onClose={close} />}
-      {category === 'hooks' && <CodexHooksSettingsSheet onClose={close} />}
-      {(category === 'rules' || category === 'skills' || category === 'memory') && (
-        <CodexGlobalManager category={category} onClose={close} />
+      {category === 'mcp' && <CodexMcpSettingsSheet agent={agent} onClose={close} />}
+      {category === 'plugins' &&
+        (agent === 'opencode' ? (
+          <OpencodePluginsSettingsSheet onClose={close} />
+        ) : (
+          <CodexPluginsSettingsSheet agent={agent} onClose={close} />
+        ))}
+      {category === 'hooks' && agent !== 'opencode' && <CodexHooksSettingsSheet agent={agent} onClose={close} />}
+      {(category === 'rules' ||
+        category === 'skills' ||
+        category === 'memory' ||
+        (category === 'hooks' && agent === 'opencode')) && (
+        <CodexGlobalManager agent={agent} category={category} onClose={close} />
       )}
     </section>
   )
 }
 
-export function CodexGlobalManager({ category, onClose }: { category: DocumentCategory; onClose: () => void }) {
-  const api = useRunnerApi()
-  const [catalog, setCatalog] = useState<CodexGlobalCatalog | null>(null)
+export function CodexGlobalManager({
+  agent = 'codex',
+  category,
+  onClose,
+}: {
+  agent?: GlobalSettingsAgent
+  category: CodexGlobalCategory
+  onClose: () => void
+}) {
+  const api = useRunnerApi().globalSettings[agent]
+  const [catalog, setCatalog] = useState<AgentGlobalCatalog | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -112,7 +163,7 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      setCatalog(await api.codexGlobal())
+      setCatalog(await api.catalog())
       setError(null)
     } catch (err) {
       setError(errorLabel(err))
@@ -134,7 +185,7 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
     setSaved(false)
     setConflict(false)
     api
-      .codexGlobalDocument(selectedId)
+      .document(selectedId)
       .then((result) => {
         if (cancelled) return
         setDocument(result)
@@ -176,7 +227,7 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
     setBusy(true)
     setError(null)
     try {
-      const result = await api.saveCodexGlobalDocument({
+      const result = await api.saveDocument({
         id: document.entry.id,
         text: draft,
         revision: document.revision,
@@ -188,7 +239,7 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
       setConflict(false)
       // Refresh metadata without clearing the file or its saved feedback.
       api
-        .codexGlobal()
+        .catalog()
         .then(setCatalog)
         .catch(() => undefined)
     } catch (err) {
@@ -206,13 +257,13 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
       const text =
         newSkillText ||
         `---\nname: ${skillName.trim()}\ndescription: 在此描述技能的用途和触发条件。\n---\n\n# ${skillName.trim()}\n\n在此填写执行步骤。\n`
-      const result = await api.createCodexGlobalSkill({ name: skillName.trim(), text })
+      const result = await api.createSkill({ name: skillName.trim(), text })
       setCreating(false)
       setSkillName('')
       setNewSkillText('')
       setSelectedId(result.entry.id)
       api
-        .codexGlobal()
+        .catalog()
         .then(setCatalog)
         .catch(() => undefined)
     } catch (err) {
@@ -317,6 +368,7 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
                 type="button"
                 className="min-h-11 w-full"
                 onClick={() => {
+                  if (category === 'hooks' && !document.entry.exists) setDraft(OPENCODE_HOOK_TEMPLATE)
                   setEditing(true)
                   setSaved(false)
                 }}
@@ -456,8 +508,8 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
                   <summary className="cursor-pointer py-1">文件信息</summary>
                   <div className="space-y-2 pt-2 leading-5">
                     <p className="break-all font-mono text-[11px]">{document.entry.path}</p>
-                    {category === 'rules' && <p>AGENTS.override.md 优先于 AGENTS.md。</p>}
-                    {category === 'memory' && <p>Codex 自动整理时可能更新这里的内容。</p>}
+                    {category === 'rules' && agent === 'codex' && <p>AGENTS.override.md 优先于 AGENTS.md。</p>}
+                    {category === 'memory' && <p>代理自动整理记忆时可能更新这里的内容。</p>}
                     {document.entry.source === '插件技能' && <p>插件更新可能覆盖手动修改。</p>}
                     <p>修改适用于新加载的上下文，已有会话可能仍使用原内容。</p>
                   </div>
@@ -473,7 +525,7 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
                   ? '全局配置已关闭记忆，仍可浏览已有文件。'
                   : catalog.memoryEnabled === true
                     ? '全局配置已启用记忆。'
-                    : '记忆开关沿用 Codex 默认值或启动配置。'}
+                    : '记忆开关沿用默认值或启动配置。'}
               </p>
             )}
             <div className="flex gap-2">
@@ -546,14 +598,18 @@ export function CodexGlobalManager({ category, onClose }: { category: DocumentCa
                 {query
                   ? '没有匹配的文件。'
                   : category === 'memory'
-                    ? '尚无记忆文件。Codex 生成后可在这里浏览和编辑。'
-                    : '尚无全局技能，可以新建一个。'}
+                    ? '尚无记忆文件。' + AGENT_NAMES[agent] + ' 生成后可在这里浏览和编辑。'
+                    : category === 'skills'
+                      ? '尚无全局技能，可以新建一个。'
+                      : '当前目录没有可编辑的文件。'}
               </p>
             )}
-            {catalog && (
+            {(catalog?.configDir || catalog?.codexHome) && (
               <details className="pt-2 text-xs text-muted-foreground">
                 <summary className="cursor-pointer py-1">存储位置</summary>
-                <p className="break-all pt-2 font-mono text-[11px] leading-5">{catalog.codexHome}</p>
+                <p className="break-all pt-2 font-mono text-[11px] leading-5">
+                  {catalog.configDir ?? catalog.codexHome}
+                </p>
               </details>
             )}
           </>

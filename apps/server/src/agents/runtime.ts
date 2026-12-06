@@ -288,6 +288,24 @@ export function resolveClaudeBin(agentsDir?: string): string | null {
   return claudeBinaryInPack(currentPackPath(agentsDir, 'claude'))
 }
 
+/** Resolve the same bundled native CLI the SDK uses for queries. */
+export function resolveClaudeSettingsBin(agentsDir?: string): string | null {
+  const packed = resolveClaudeBin(agentsDir)
+  if (packed) return packed
+  const target = CLAUDE_PLATFORM[claudePlatformKey()]
+  if (!target) return null
+  try {
+    const sdkDir = path.dirname(require.resolve('@anthropic-ai/claude-agent-sdk'))
+    const pkg = require.resolve(target.package.replace('claude-code', 'claude-agent-sdk') + '/package.json', {
+      paths: [sdkDir],
+    })
+    const binary = path.join(path.dirname(pkg), target.file)
+    return existsSync(binary) ? binary : null
+  } catch {
+    return null
+  }
+}
+
 /** Version of the bundled agent (the one in node_modules), or null. */
 export function bundledAgentVersion(id: AgentRuntimeId): string | null {
   if (id === 'codex') {

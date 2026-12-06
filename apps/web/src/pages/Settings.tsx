@@ -1316,9 +1316,11 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
             }
           >
             {(id === 'codex' || id === 'claude' || id === 'opencode' || id === 'antigravity') && (
-              <AgentProfilesSection agent={id} onChanged={loadProviders} />
+              <>
+                <AgentProfilesSection agent={id} onChanged={loadProviders} />
+                <CodexGlobalSection key={runnerId + ':' + id} agent={id} />
+              </>
             )}
-            {id === 'codex' && <CodexGlobalSection />}
             {(id === 'codex' || id === 'antigravity') && (
               <AgentNetworkProxySection key={`${runnerId}:${id}`} agent={id} onRestart={loadProviders} />
             )}

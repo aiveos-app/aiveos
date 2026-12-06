@@ -49,7 +49,7 @@ import { getRunnerSocket } from '../../lib/ws'
 import { workbenchRuntime } from '../../lib/runtime'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
-import { getRunnerWorkspaceStore, useWorkspaceStore } from '../../lib/workspace'
+import { getRunnerWorkspaceStore, parentPath, useWorkspaceStore } from '../../lib/workspace'
 import { paneWorkingDirectory, paneEngine, PANE_STATUS_LABEL } from '../../lib/workbenchContext'
 import {
   useWorkbenchApprovals,
@@ -69,6 +69,7 @@ import InspectorPane from './InspectorPane'
 import CommandPalette from './CommandPalette'
 import DesktopAgentSidebar from './DesktopAgentSidebar'
 import DesktopFileSidebar from './DesktopFileSidebar'
+import FileUploadQueue from '../FileUploadQueue'
 import './workbench.css'
 
 const Chat = lazy(() => import('../../pages/Chat'))
@@ -936,22 +937,39 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                   {workspace.split(/[\\/]/).filter(Boolean).at(-1)}
                 </span>
               ) : (
-                <button
-                  type="button"
-                  aria-pressed={explorerFollowSession}
-                  title={explorerFollowSession ? '取消跟随会话目录' : '跟随当前会话目录'}
-                  onClick={() =>
-                    setExplorerLocation(
-                      !explorerFollowSession,
-                      explorerRunnerId,
-                      explorerRoot || lastExplorerPath || explorerDefaultCwd,
-                    )
-                  }
-                  className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                >
-                  {explorerFollowSession ? <Link2 className="size-3.5" /> : <Unlink2 className="size-3.5" />}
-                  跟随会话
-                </button>
+                <div className="flex shrink-0 items-center">
+                  <FileUploadQueue
+                    onLocate={(job) => {
+                      if (!job.entry) return
+                      const directory = job.entry.type === 'directory' ? job.entry.path : parentPath(job.entry.path)
+                      setExplorerLocation(false, job.runnerId, directory)
+                      setSidebarTab('files')
+                      if (job.entry.type === 'file') {
+                        openFileTab({
+                          path: job.entry.path,
+                          title: job.entry.name,
+                          runnerId: runnerSnapshot ? job.runnerId : undefined,
+                        })
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-pressed={explorerFollowSession}
+                    title={explorerFollowSession ? '取消跟随会话目录' : '跟随当前会话目录'}
+                    onClick={() =>
+                      setExplorerLocation(
+                        !explorerFollowSession,
+                        explorerRunnerId,
+                        explorerRoot || lastExplorerPath || explorerDefaultCwd,
+                      )
+                    }
+                    className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                  >
+                    {explorerFollowSession ? <Link2 className="size-3.5" /> : <Unlink2 className="size-3.5" />}
+                    跟随会话
+                  </button>
+                </div>
               )}
             </div>
             <div hidden={sidebarTab !== 'agents'} className="min-h-0 flex-1 overflow-hidden">
@@ -976,6 +994,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
                 <RunnerScopeContext.Provider value={explorerRunnerId}>
                   <DesktopFileSidebar
                     rootPath={explorerRoot}
+                    runnerName={runnerName(explorerRunnerId) || scopedRunnerName}
                     waitingForSession={explorerFollowSession && Boolean(explorerAgent) && !explorerRoot}
                     onChangeRoot={(path) => setExplorerLocation(false, explorerRunnerId, path)}
                     visible={sidebarOpen && sidebarTab === 'files'}

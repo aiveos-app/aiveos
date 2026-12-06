@@ -6,7 +6,12 @@ import websocket from '@fastify/websocket'
 import fastifyStatic from '@fastify/static'
 import type { Config } from '../config.js'
 import { build } from '../buildInfo.js'
-import type { CreateRunnerRequest, RenameRunnerRequest } from '@aiveos/protocol'
+import {
+  FILE_UPLOAD_CHUNK_BYTES,
+  FILE_UPLOAD_ID,
+  type CreateRunnerRequest,
+  type RenameRunnerRequest,
+} from '@aiveos/protocol'
 import { COOKIE_NAME, verifySession } from '../auth/jwt.js'
 import { registerAuthRoutes } from '../routes/auth.js'
 import { registerSystemRoutes } from '../routes/system.js'
@@ -16,6 +21,7 @@ import { allowedPath, MAX_BODY, MAX_FRAME, PROTOCOL, RESPONSE_HEADERS } from './
 import { relayFileTransfer } from './fileTransfer.js'
 import type { HubHttpsOptions } from './tls.js'
 import type { RunnerStore } from './runnerStore.js'
+import { RunnerUploadTunnel } from './uploadTunnel.js'
 
 export interface RunnerSpec {
   id: string
@@ -88,7 +94,12 @@ export async function createHub(
   const entries = new Map(
     specs.map((spec) => [
       spec.id,
-      { spec, tunnel: undefined as RunnerTunnel | undefined, lastSeen: null as number | null },
+      {
+        spec,
+        tunnel: undefined as RunnerTunnel | undefined,
+        uploads: undefined as RunnerUploadTunnel | undefined,
+        lastSeen: null as number | null,
+      },
     ]),
   )
   /** Runners created through the Hub — the only ones the UI may rotate or delete. */
@@ -147,7 +158,7 @@ export async function createHub(
       const created = write(() =>
         store.create(typeof req.body?.name === 'string' ? req.body.name : '', (id) => entries.has(id)),
       )
-      entries.set(created.spec.id, { spec: created.spec, tunnel: undefined, lastSeen: null })
+      entries.set(created.spec.id, { spec: created.spec, tunnel: undefined, uploads: undefined, lastSeen: null })
       remoteIds.add(created.spec.id)
       app.log.info({ runner: created.spec.id }, 'runner credential created')
       reply.header('cache-control', 'no-store')
@@ -165,6 +176,7 @@ export async function createHub(
       // The old token is dead from here. Drop a live runner so a revoked
       // credential cannot keep executing work until it happens to reconnect.
       entry.tunnel?.socket.terminate()
+      entry.uploads?.socket.terminate()
       app.log.info({ runner: id }, 'runner credential rotated')
       reply.header('cache-control', 'no-store')
       return { id, name: rotated.spec.name, token: rotated.token }
@@ -194,6 +206,7 @@ export async function createHub(
       write(() => store.remove(id))
       const entry = entries.get(id)
       entry?.tunnel?.socket.terminate()
+      entry?.uploads?.socket.terminate()
       entries.delete(id)
       remoteIds.delete(id)
       app.log.info({ runner: id }, 'runner credential deleted')
@@ -201,55 +214,60 @@ export async function createHub(
     })
   }
 
-  app.get(
-    '/runner/connect',
-    {
-      websocket: true,
-      preValidation: async (req, reply) => {
-        const id = req.headers['x-runner-id']
-        const entry = typeof id === 'string' ? entries.get(id) : undefined
-        const token = req.headers.authorization?.replace(/^Bearer /, '')
-        if (
-          !entry ||
-          !token ||
-          token.length < 32 ||
-          !crypto.timingSafeEqual(Buffer.from(tokenHash(token), 'hex'), Buffer.from(entry.spec.tokenHash, 'hex'))
-        )
-          return reply.code(401).send({ error: 'invalid_runner_credentials' })
-        if (req.headers['sec-websocket-protocol'] !== PROTOCOL)
-          return reply.code(426).send({ error: 'runner_protocol_mismatch' })
-        // A new process must not silently replace an active executor with the same identity.
-        if (entry.tunnel?.socket.readyState === 1) return reply.code(409).send({ error: 'runner_already_connected' })
+  for (const uploading of [false, true])
+    app.get(
+      uploading ? '/runner/uploads' : '/runner/connect',
+      {
+        websocket: true,
+        preValidation: async (req, reply) => {
+          const id = req.headers['x-runner-id']
+          const entry = typeof id === 'string' ? entries.get(id) : undefined
+          const token = req.headers.authorization?.replace(/^Bearer /, '')
+          if (
+            !entry ||
+            !token ||
+            token.length < 32 ||
+            !crypto.timingSafeEqual(Buffer.from(tokenHash(token), 'hex'), Buffer.from(entry.spec.tokenHash, 'hex'))
+          )
+            return reply.code(401).send({ error: 'invalid_runner_credentials' })
+          if (req.headers['sec-websocket-protocol'] !== PROTOCOL)
+            return reply.code(426).send({ error: 'runner_protocol_mismatch' })
+          // A new process must not silently replace an active executor with the same identity.
+          if ((uploading ? entry.uploads : entry.tunnel)?.socket.readyState === 1)
+            return reply.code(409).send({ error: 'runner_already_connected' })
+        },
       },
-    },
-    (socket, req) => {
-      const entry = entries.get(req.headers['x-runner-id'] as string)!
-      if (entry.tunnel?.socket.readyState === 1) {
-        socket.close(1008, 'duplicate runner')
-        return
-      }
-      const tunnel = new RunnerTunnel(socket)
-      entry.tunnel = tunnel
-      entry.lastSeen = Date.now()
-      let alive = true
-      socket.on('pong', () => {
-        alive = true
-        entry.lastSeen = Date.now()
-      })
-      const heartbeat = setInterval(() => {
-        if (!alive) socket.terminate()
-        else {
-          alive = false
-          socket.ping()
+      (socket, req) => {
+        const entry = entries.get(req.headers['x-runner-id'] as string)!
+        if ((uploading ? entry.uploads : entry.tunnel)?.socket.readyState === 1) {
+          socket.close(1008, 'duplicate runner')
+          return
         }
-      }, 30_000)
-      heartbeat.unref()
-      socket.on('close', () => {
-        clearInterval(heartbeat)
-        if (entry.tunnel === tunnel) entry.tunnel = undefined
-      })
-    },
-  )
+        if (uploading) entry.uploads = new RunnerUploadTunnel(socket)
+        else {
+          entry.tunnel = new RunnerTunnel(socket)
+          entry.lastSeen = Date.now()
+        }
+        let alive = true
+        socket.on('pong', () => {
+          alive = true
+          if (!uploading) entry.lastSeen = Date.now()
+        })
+        const heartbeat = setInterval(() => {
+          if (!alive) socket.terminate()
+          else {
+            alive = false
+            socket.ping()
+          }
+        }, 30_000)
+        heartbeat.unref()
+        socket.on('close', () => {
+          clearInterval(heartbeat)
+          if (uploading && entry.uploads?.socket === socket) entry.uploads = undefined
+          else if (!uploading && entry.tunnel?.socket === socket) entry.tunnel = undefined
+        })
+      },
+    )
 
   const tunnelFor = (runner: string) => {
     const entry = entries.get(runner)
@@ -257,6 +275,46 @@ export async function createHub(
     if (!entry.tunnel || entry.tunnel.socket.readyState !== 1) throw new RunnerOfflineError()
     return entry.tunnel
   }
+  await app.register(async (relay) => {
+    relay.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) =>
+      done(null, body),
+    )
+    const reserved = new WeakMap<object, RunnerUploadTunnel>()
+    relay.put<{
+      Params: { runner: string; id: string }
+      Querystring: { offset?: string }
+      Body: Buffer
+    }>(
+      '/r/:runner/api/files/uploads/:id/chunk',
+      {
+        bodyLimit: FILE_UPLOAD_CHUNK_BYTES,
+        onRequest: [
+          requireAuth(config),
+          async (req, reply) => {
+            if (!FILE_UPLOAD_ID.test(req.params.id)) return reply.code(400).send({ error: 'upload_invalid_id' })
+            const entry = entries.get(req.params.runner)
+            if (!entry) return reply.code(404).send({ error: 'unknown_runner' })
+            if (!entry.uploads || entry.uploads.socket.readyState !== 1)
+              return reply.code(503).send({ error: 'upload_tunnel_disconnected' })
+            const release = entry.uploads.reserve()
+            reserved.set(req, entry.uploads)
+            reply.raw.once('finish', release)
+            reply.raw.once('close', release)
+          },
+        ],
+      },
+      async (req, reply) => {
+        const offset = Number(req.query.offset ?? NaN)
+        if (!Number.isSafeInteger(offset) || offset < 0 || !Buffer.isBuffer(req.body) || !req.body.length) {
+          return reply.code(400).send({ error: 'upload_invalid_chunk' })
+        }
+        const tunnel = reserved.get(req)
+        if (!tunnel) return reply.code(503).send({ error: 'upload_tunnel_disconnected' })
+        const result = await tunnel.send(req.params.id, offset, req.body)
+        return reply.header('cache-control', 'no-store').code(result.status).send(result.body)
+      },
+    )
+  })
   for (const kind of ['download', 'video'] as const) {
     app.route<{ Params: { runner: string }; Querystring: { path?: string } }>({
       method: ['GET', 'HEAD'],
@@ -306,7 +364,10 @@ export async function createHub(
     })
   }
   app.addHook('onClose', async () => {
-    for (const entry of entries.values()) entry.tunnel?.socket.terminate()
+    for (const entry of entries.values()) {
+      entry.tunnel?.socket.terminate()
+      entry.uploads?.socket.terminate()
+    }
   })
   if (fs.existsSync(config.webDist)) {
     await app.register(fastifyStatic, { root: config.webDist, index: false })

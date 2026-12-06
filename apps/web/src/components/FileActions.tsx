@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
-import { Copy, Download, Ellipsis, FilePlus2, FolderPlus, Pencil, Trash2 } from 'lucide-react'
+import { Copy, Download, Ellipsis, FilePlus2, FolderPlus, Pencil, Trash2, Upload } from 'lucide-react'
 import type { FileEntry } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
@@ -50,6 +50,7 @@ export default function FileActions({
   onChanged,
   onFileChanged,
   onCreate,
+  onUpload,
   children,
   mobile = false,
 }: {
@@ -58,6 +59,7 @@ export default function FileActions({
   onChanged: (entry?: FileEntry) => void
   onFileChanged?: (path: string, replacement?: FileEntry) => void
   onCreate?: (type: FileEntry['type']) => void
+  onUpload?: (folder: boolean) => void
   children?: ReactElement
   mobile?: boolean
 }) {
@@ -188,6 +190,19 @@ export default function FileActions({
                 <Menu.Item className={itemClass} onSelect={() => (createAfterMenu.current = 'directory')}>
                   <FolderPlus className="size-3.5" />
                   新建文件夹
+                </Menu.Item>
+                <Menu.Separator className="my-1 h-px bg-border" />
+              </>
+            )}
+            {onUpload && isDirectory && (
+              <>
+                <Menu.Item className={itemClass} onSelect={() => onUpload(false)}>
+                  <Upload className="size-3.5" />
+                  上传文件
+                </Menu.Item>
+                <Menu.Item className={itemClass} onSelect={() => onUpload(true)}>
+                  <Upload className="size-3.5" />
+                  上传文件夹
                 </Menu.Item>
                 <Menu.Separator className="my-1 h-px bg-border" />
               </>

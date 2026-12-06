@@ -44,6 +44,10 @@ export interface WorkbenchRuntime {
   }
   transport?: {
     request(scope: string, path: string, init: RequestInit): Promise<Response>
+    trySendOnUploadPeer?<T>(
+      scope: string,
+      send: (peer: RTCPeerConnection, disconnected: AbortSignal) => Promise<T> | undefined,
+    ): Promise<T> | undefined
     openSocket(scope: string, path: string): RunnerSocket
     mediaUrl(scope: string, path: string): string
     subscribeConnections(observer: () => void): () => void

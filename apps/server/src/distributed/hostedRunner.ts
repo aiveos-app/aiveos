@@ -1,7 +1,10 @@
 import { HOSTED_CHANNEL, HOSTED_VERSION, connectFramedChannel, type HostedPairing } from '@aiveos/protocol/hosted'
+import { FILE_UPLOAD_CHANNEL } from '@aiveos/protocol'
 import { type RTCIceCandidateInit, RTCPeerConnection } from 'werift'
 import { WebSocket } from 'ws'
+import { acceptUploadChannels } from '../files/uploadPeer.js'
 import { bindExecutionBridge, type BridgeOptions } from './bridge.js'
+import { forwardUploadChunk } from './uploadTunnel.js'
 import { parseFrame } from './wire.js'
 
 type ConnectionError = 'runner_negotiation_failed' | 'runner_ice_failed' | 'runner_connection_timeout'
@@ -149,7 +152,12 @@ export function connectHostedRunner(
             if (state === 'closed') stop()
           })
           let bound = false
+          const acceptUpload = acceptUploadChannels((chunk, signal) => forwardUploadChunk(options, chunk, signal))
           peer.onDataChannel.subscribe((channel) => {
+            if (channel.label === FILE_UPLOAD_CHANNEL) {
+              acceptUpload(channel)
+              return
+            }
             if (bound || channel.label !== HOSTED_CHANNEL || !channel.ordered) {
               channel.close()
               return

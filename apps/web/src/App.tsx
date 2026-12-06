@@ -15,6 +15,7 @@ import { routeTitle, useDocumentTitle } from './lib/title'
 import { useIsDesktop } from './lib/viewport'
 import { clearSessionLists, updateSessionListsStatus } from './lib/sessionLists'
 import { clearFileSnapshots } from './lib/fileSnapshots'
+import { clearFileUploads } from './lib/fileUploads'
 import { clearRunnerSnapshot, readRunnerSnapshot } from './lib/runnerSnapshot'
 import { clearProviderSnapshots } from './lib/providerSnapshot'
 import { clearApprovalStores } from './lib/approvals'
@@ -123,6 +124,7 @@ export default function App() {
     setWorkbenchRunners(undefined)
     clearSessionLists()
     clearFileSnapshots()
+    clearFileUploads()
     clearRunnerSnapshot()
     clearProviderSnapshots()
     clearApprovalStores()

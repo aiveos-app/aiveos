@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
 import { WebSocket } from 'ws'
@@ -11,7 +11,7 @@ import type { Config } from '../config.js'
 import { hashPin } from '../config.js'
 import { signSession, COOKIE_NAME } from '../auth/jwt.js'
 import { createHub, parsePublicOrigins, tokenHash } from './hubApp.js'
-import { connectRunner, parseHubUrl } from './bridge.js'
+import { bindExecutionBridge, connectRunner, parseHubUrl } from './bridge.js'
 import { allowedPath, MAX_BODY, PROTOCOL, TIMEOUT, requestTimeout } from './wire.js'
 import { assertFree, port } from './runtime.js'
 import { AgentProfileStore } from '../agents/profiles.js'
@@ -22,6 +22,7 @@ import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { CodexGlobalStore } from '../agents/codexGlobal.js'
 import { registerCodexGlobalRoutes } from '../routes/codexGlobal.js'
 import { sendFileTransfer } from '../files/transfer.js'
+import { registerUploadRoutes } from '../routes/uploads.js'
 
 const serviceToken = crypto.randomBytes(32).toString('hex')
 const tokens = [crypto.randomBytes(32).toString('hex'), crypto.randomBytes(32).toString('hex')]
@@ -93,6 +94,12 @@ beforeAll(async () => {
     })
     const profileDir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-tunnel-profiles-'))
     profileDirs.push(profileDir)
+    registerUploadRoutes(app, {
+      ...config,
+      authDisabled: true,
+      workspaceRoots: [profileDir],
+      stateDir: profileDir,
+    })
     for (const kind of ['download', 'video'] as const) {
       app.route<{ Querystring: { path: string } }>({
         method: ['GET', 'HEAD'],
@@ -210,6 +217,66 @@ afterAll(async () => {
 })
 
 describe('distributed Hub and two reverse runners', () => {
+  it('allows upload peer negotiation through the self-hosted Hub and rejects it on the Hosted bridge', async () => {
+    const peerPath = '/api/files/uploads/peer'
+    const send = vi.fn(() => true)
+    const receive = bindExecutionBridge({ localUrl: 'http://127.0.0.1:1', serviceToken }, { send, onClose: () => {} })
+    await receive({ type: 'http', id: 'peer', path: peerPath + '?offer=1', method: 'POST' })
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'failure', id: 'peer', error: 'path_not_allowed' })
+
+    const result = await hub.inject({
+      method: 'POST',
+      url: '/r/r1' + peerPath,
+      headers: { cookie },
+      payload: { sdp: 'invalid' },
+    })
+    expect(result.statusCode).toBe(400)
+    expect(result.json()).toMatchObject({ error: 'upload_bad_offer' })
+  })
+
+  it('delivers binary upload chunks to the selected runner using its upload tunnel', async () => {
+    const id = crypto.randomBytes(16).toString('hex')
+    const directory = profileDirs[1]
+    const base = '/r/r1/api/files/uploads'
+    const bytes = Buffer.from([0, 255, 128, 10, 13, 42])
+    const start = await hub.inject({
+      method: 'POST',
+      url: base,
+      headers: { cookie },
+      payload: { id, directory, relativePath: 'upload.bin', type: 'file', size: bytes.length, policy: 'ask' },
+    })
+    expect(start.statusCode).toBe(200)
+    const chunk = base + '/' + id + '/chunk?offset=0'
+    const headers = { cookie, 'content-type': 'application/octet-stream' }
+    expect(
+      (
+        await hub.inject({
+          method: 'PUT',
+          url: chunk,
+          payload: bytes,
+          headers: { 'content-type': 'application/octet-stream' },
+        })
+      ).statusCode,
+    ).toBe(401)
+    await until(async () => {
+      const result = await hub.inject({ method: 'PUT', url: chunk, payload: bytes, headers })
+      if (result.statusCode === 503) return false
+      expect(result.json()).toMatchObject({ state: 'pending', offset: bytes.length })
+      return true
+    })
+    const status = await hub.inject({ url: base + '/' + id, headers: { cookie } })
+    expect(status.json()).toMatchObject({ offset: bytes.length })
+    const result = await hub.inject({
+      method: 'POST',
+      url: base + '/' + id + '/complete',
+      headers: { cookie },
+      payload: {},
+    })
+    expect(result.json()).toMatchObject({ state: 'complete' })
+    expect(readFileSync(path.join(directory, 'upload.bin'))).toEqual(bytes)
+    expect((await hub.inject({ url: '/r/r0/api/files/uploads/' + id, headers: { cookie } })).statusCode).toBe(404)
+  })
+
   it('stores proxy settings on the selected runner and only restarts on the separate request', async () => {
     const url = '/r/r1/api/agents/antigravity/network-proxy'
     const headers = { cookie }

@@ -17,6 +17,7 @@ import {
   WorkspaceError,
 } from '../files/workspace.js'
 import { sendFileTransfer } from '../files/transfer.js'
+import { registerUploadRoutes } from './uploads.js'
 
 /**
  * How much JSON a save may be.
@@ -29,6 +30,7 @@ import { sendFileTransfer } from '../files/transfer.js'
 const SAVE_BODY_LIMIT = 2 * 1024 * 1024
 
 export function registerFileRoutes(app: FastifyInstance, config: Config): void {
+  registerUploadRoutes(app, config)
   const auth = { preHandler: requireAuth(config) }
   const accessRoots = () => workspaceAccessRoots(config.workspaceRoots, config.workspaceMountedAccess)
 

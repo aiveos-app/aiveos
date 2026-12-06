@@ -13,6 +13,7 @@ import {
   FolderPlus,
   GitBranch,
   RefreshCw,
+  Upload,
 } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
@@ -22,14 +23,18 @@ import { filePathKey as pathKey, matchesFilePath } from '../../lib/fileLink'
 import { useRunnerId } from '../../lib/runnerScope'
 import FileActions from '../FileActions'
 import FileCreateForm from '../FileCreateForm'
+import { useFileUploadPicker } from '../FileUploadPicker'
+import { onFileUploaded } from '../../lib/fileUploads'
 import { useWorkspaceStore } from '../../lib/workspace'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 
 interface SidebarProps {
   activeFilePath: string | null
   visible?: boolean
   canSplit: boolean
+  runnerName?: string
   onOpenFile: (path: string, name: string) => void
   onSplitFile: (path: string, name: string) => void
   onOpenDiff: (path: string, directory: boolean) => void
@@ -104,12 +109,16 @@ function WorkspaceFileTree({
   activeFilePath,
   visible = true,
   canSplit,
+  runnerName,
   onOpenFile,
   onSplitFile,
   onOpenDiff,
   onChooseDirectory,
 }: SidebarProps & { rootPath: string; onChooseDirectory: () => void }) {
   const api = useRunnerApi()
+  const runnerId = useRunnerId()
+  const upload = useFileUploadPicker(runnerName)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [directories, setDirectories] = useState<Record<string, Directory>>({})
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [showHidden, setShowHidden] = useState(false)
@@ -152,6 +161,32 @@ function WorkspaceFileTree({
     if (visible) void loadDirectory(rootPath)
     else setCreation(null)
   }, [rootPath, loadDirectory, visible])
+
+  useEffect(() => {
+    if (!visible) return
+    const touched = new Set<string>()
+    let timer: number | undefined
+    const unsubscribe = onFileUploaded((job) => {
+      if (job.runnerId !== runnerId || !job.entry) return
+      const path = job.entry.path
+      for (const directory of [rootPath, ...expanded]) {
+        if (matchesFilePath(path, directory, true)) touched.add(directory)
+      }
+      if (!touched.size || timer !== undefined) return
+      timer = window.setTimeout(() => {
+        timer = undefined
+        for (const directory of touched) {
+          pending.current.delete(directory)
+          void loadDirectory(directory)
+        }
+        touched.clear()
+      }, 180)
+    })
+    return () => {
+      unsubscribe()
+      window.clearTimeout(timer)
+    }
+  }, [expanded, loadDirectory, rootPath, runnerId, visible])
 
   const activeKey = activeFilePath ? pathKey(activeFilePath) : null
   useEffect(() => {
@@ -358,6 +393,7 @@ function WorkspaceFileTree({
       .at(-1) || rootPath
   return (
     <div className="flex h-full flex-col overflow-hidden">
+      {upload.inputs}
       <div className="flex h-9 shrink-0 items-center gap-1.5 px-2.5">
         <span title={rootPath} className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
           {workspaceName}
@@ -383,6 +419,17 @@ function WorkspaceFileTree({
         >
           <FolderPlus className="size-3.5" strokeWidth={1.6} />
         </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" title={`上传 · ${diffDirectory}`} aria-label="上传" className={toolbarButton}>
+              <Upload className="size-3.5" strokeWidth={1.6} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => upload.pick(diffDirectory)}>上传文件</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => upload.pick(diffDirectory, true)}>上传文件夹</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <button
           type="button"
           onClick={onChooseDirectory}
@@ -422,7 +469,41 @@ function WorkspaceFileTree({
         </button>
       </div>
 
-      <div className="scroll-y flex min-h-0 flex-1 flex-col px-1.5 pb-3">
+      {upload.reading && (
+        <p role="status" className="px-2 text-xs text-muted-foreground">
+          正在读取拖入的文件…
+        </p>
+      )}
+      {upload.error && (
+        <p role="alert" className="px-2 text-xs text-destructive">
+          {upload.error}
+        </p>
+      )}
+      <div
+        className={`scroll-y flex min-h-0 flex-1 flex-col px-1.5 pb-3 ${dropTarget === rootPath ? 'bg-primary/10 outline-1 -outline-offset-1 outline-primary' : ''}`}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+          const target =
+            event.target instanceof Element ? event.target.closest<HTMLElement>('[data-upload-folder]') : null
+          setDropTarget(target?.dataset.uploadFolder ?? rootPath)
+        }}
+        onDragLeave={(event) => {
+          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+            setDropTarget(null)
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          const target =
+            event.target instanceof Element ? event.target.closest<HTMLElement>('[data-upload-folder]') : null
+          const folder = target?.dataset.uploadFolder ?? rootPath
+          setDropTarget(null)
+          if (folder !== rootPath) setDirectoryOpen(folder, true)
+          void upload.drop(folder, event.dataTransfer)
+        }}
+      >
         {((!root?.entries?.length && creation?.directory !== rootPath) || root?.error) && (
           <div className="px-2 py-1 text-xs text-muted-foreground">
             <DirectoryFeedback root directory={root} onRetry={() => void loadDirectory(rootPath)} />
@@ -454,6 +535,7 @@ function WorkspaceFileTree({
                   else rowElements.current.delete(entry.path)
                 }}
                 role="treeitem"
+                data-upload-folder={isDirectory ? entry.path : row.parent}
                 aria-label={entry.name}
                 aria-level={level}
                 aria-posinset={position}
@@ -467,9 +549,11 @@ function WorkspaceFileTree({
                 onClick={() => activateRow(entry)}
                 onKeyDown={(event) => handleRowKey(event, row, index)}
                 className={`group flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-md pr-1.5 text-[12.5px] transition-colors focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-primary ${
-                  isSelected
-                    ? 'bg-primary/12 font-medium text-foreground'
-                    : 'text-foreground/85 hover:bg-secondary/60 hover:text-foreground'
+                  isDirectory && dropTarget === entry.path
+                    ? 'bg-primary/15 outline-1 -outline-offset-1 outline-primary'
+                    : isSelected
+                      ? 'bg-primary/12 font-medium text-foreground'
+                      : 'text-foreground/85 hover:bg-secondary/60 hover:text-foreground'
                 }`}
               >
                 {isDirectory ? (
@@ -523,6 +607,7 @@ function WorkspaceFileTree({
                   root={rootPath}
                   onChanged={(replacement) => handleEntryChanged(row, replacement)}
                   onCreate={!creation && isDirectory ? (type) => startCreation(entry.path, type) : undefined}
+                  onUpload={isDirectory ? (folder) => upload.pick(entry.path, folder) : undefined}
                 >
                   {rowElement}
                 </FileActions>
@@ -569,6 +654,14 @@ function WorkspaceFileTree({
           >
             <FolderPlus className="size-3.5" />
             新建文件夹
+          </ContextMenu.Item>
+          <ContextMenu.Item className={MENU_ITEM} onSelect={() => upload.pick(rootPath)}>
+            <Upload className="size-3.5" />
+            上传文件
+          </ContextMenu.Item>
+          <ContextMenu.Item className={MENU_ITEM} onSelect={() => upload.pick(rootPath, true)}>
+            <Upload className="size-3.5" />
+            上传文件夹
           </ContextMenu.Item>
         </WorkbenchContextMenu>
       </div>

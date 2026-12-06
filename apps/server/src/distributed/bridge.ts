@@ -16,6 +16,7 @@ import {
   type Frame,
 } from './wire.js'
 import { isFileTransferPath } from '../files/transfer.js'
+import { bindUploadBridge } from './uploadTunnel.js'
 
 export interface BridgeOptions {
   hubUrl: string
@@ -41,8 +42,17 @@ export function connectRunner(options: BridgeOptions): () => void {
   const local = new URL(options.localUrl)
   if (local.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(local.hostname))
     throw new Error('runner local service must use loopback HTTP')
+  const control = connectChannel(options, false)
+  const uploads = connectChannel(options, true)
+  return () => {
+    control()
+    uploads()
+  }
+}
+
+function connectChannel(options: BridgeOptions, uploading: boolean): () => void {
   const hub = parseHubUrl(options.hubUrl)
-  hub.pathname = '/runner/connect'
+  hub.pathname = uploading ? '/runner/uploads' : '/runner/connect'
   hub.search = ''
   let stopped = false
   let socket: WebSocket | undefined
@@ -59,10 +69,23 @@ export function connectRunner(options: BridgeOptions): () => void {
       handshakeTimeout: 10_000,
     })
     socket = channel
-    const receive = bindExecutionBridge(options, {
-      send: (frame) => sendFrame(channel, frame),
-      onClose: (cleanup) => channel.on('close', cleanup),
-    })
+    if (uploading) bindUploadBridge(options, channel)
+    else {
+      const receive = bindExecutionBridge(
+        { ...options, allowUploadPeer: true },
+        {
+          send: (frame) => sendFrame(channel, frame),
+          onClose: (cleanup) => channel.on('close', cleanup),
+        },
+      )
+      channel.on('message', (raw) => {
+        try {
+          void receive(parseFrame(raw)).catch(() => channel.close(1011, 'bridge failure'))
+        } catch {
+          channel.close(1008, 'invalid hub message')
+        }
+      })
+    }
     let lastPing = Date.now()
     channel.on('ping', () => {
       lastPing = Date.now()
@@ -73,22 +96,15 @@ export function connectRunner(options: BridgeOptions): () => void {
     watchdog.unref()
     channel.on('open', () => {
       attempts = 0
-      options.onStatus?.('connected')
-    })
-    channel.on('message', (raw) => {
-      try {
-        void receive(parseFrame(raw)).catch(() => channel.close(1011, 'bridge failure'))
-      } catch {
-        channel.close(1008, 'invalid hub message')
-      }
+      if (!uploading) options.onStatus?.('connected')
     })
     channel.on('error', (error: Error & { code?: string }) => {
       // Error codes help diagnose certificate failures without logging credentials or URLs.
-      options.onStatus?.(`connection_error:${error.code ?? 'connection_failed'}`)
+      if (!uploading) options.onStatus?.(`connection_error:${error.code ?? 'connection_failed'}`)
     })
     channel.on('close', () => {
       clearInterval(watchdog)
-      options.onStatus?.('disconnected')
+      if (!uploading) options.onStatus?.('disconnected')
       if (!stopped)
         timer = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5)) + Math.random() * 250)
     })
@@ -102,7 +118,7 @@ export function connectRunner(options: BridgeOptions): () => void {
 }
 
 export function bindExecutionBridge(
-  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'>,
+  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'> & { allowUploadPeer?: boolean },
   channel: { send(frame: Frame): boolean; onClose(cleanup: () => void): void },
 ): (frame: Frame) => Promise<void> {
   const local = new URL(options.localUrl)
@@ -114,7 +130,10 @@ export function bindExecutionBridge(
 
   const receive = async (frame: Frame) => {
     if (frame.type === 'http') {
-      if (!allowedPath(frame.path)) {
+      if (
+        !allowedPath(frame.path) ||
+        (!options.allowUploadPeer && frame.path.split('?')[0] === '/api/files/uploads/peer')
+      ) {
         fail(frame.id, 'path_not_allowed')
         return
       }

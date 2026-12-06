@@ -22,6 +22,7 @@ import {
   FileWarning,
   WrapText,
   Download,
+  Upload,
 } from 'lucide-react'
 import {
   DropdownMenu,
@@ -55,6 +56,11 @@ import FileBody, { isRenderable } from '../components/FileBody'
 import MediaFilePreview from '../components/MediaFilePreview'
 import FileActions from '../components/FileActions'
 import FileCreateForm from '../components/FileCreateForm'
+import FileUploadQueue from '../components/FileUploadQueue'
+import { useFileUploadPicker } from '../components/FileUploadPicker'
+import { onFileUploaded } from '../lib/fileUploads'
+import { matchesFilePath } from '../lib/fileLink'
+import { getRunnerSnapshot } from '../lib/runnerSnapshot'
 import { isImageFile, isNativeMedia, isVideoFile } from '../lib/fileImage'
 import { fileReadError } from '../lib/fileErrors'
 import FileEditor, { MAX_EDIT_LINES } from '../components/FileEditor'
@@ -115,6 +121,7 @@ export default function Files({
   const runnerId = useRunnerId()
   const api = useRunnerApi()
   const cache = useRunnerFileSnapshots()
+  const upload = useFileUploadPicker(getRunnerSnapshot()?.data.find((runner) => runner.id === runnerId)?.name)
   const drafts = cache.fileDrafts
   const workspaceCwd = useWorkspaceStore((state) => state.defaultCwd)
   const workspaceLoaded = useWorkspaceStore((state) => state.loaded)
@@ -170,6 +177,22 @@ export default function Files({
   const [reload, setReload] = useState(0)
   const refresh = useCallback(() => setReload((n) => n + 1), [])
   const lastReload = useRef(reload)
+
+  useEffect(() => {
+    if (!visible || view.kind !== 'list') return
+    let timer: number | undefined
+    const unsubscribe = onFileUploaded((job) => {
+      if (job.runnerId !== runnerId || !job.entry || !matchesFilePath(job.entry.path, view.path, true)) return
+      timer ??= window.setTimeout(() => {
+        timer = undefined
+        refresh()
+      }, 180)
+    })
+    return () => {
+      unsubscribe()
+      window.clearTimeout(timer)
+    }
+  }, [refresh, runnerId, view, visible])
 
   // Editing state lives here rather than inside `FileEditor`, because three
   // things outside it need to know: the header (which buttons to draw), the
@@ -542,6 +565,7 @@ export default function Files({
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
+      {upload.inputs}
       <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
         <ToolbarRow compact={embedded}>
           {view.kind === 'file' && editing ? (
@@ -667,6 +691,12 @@ export default function Files({
                       >
                         <FolderPlus /> 新建文件夹
                       </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => upload.pick(view.path)} className="min-h-11 rounded-lg">
+                        <Upload /> 上传文件
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => upload.pick(view.path, true)} className="min-h-11 rounded-lg">
+                        <Upload /> 上传文件夹
+                      </DropdownMenuItem>
                       <DropdownMenuSeparator />
                     </>
                   )}
@@ -764,6 +794,16 @@ export default function Files({
           </div>
         )}
       </header>
+      {visible && view.kind === 'list' && (
+        <FileUploadQueue
+          scope={runnerId}
+          onLocate={(job) => {
+            if (!job.entry) return
+            if (job.entry.type === 'directory') go({ kind: 'list', path: job.entry.path })
+            else openEntry(job.entry)
+          }}
+        />
+      )}
       {saveError && (
         <div
           role="alert"

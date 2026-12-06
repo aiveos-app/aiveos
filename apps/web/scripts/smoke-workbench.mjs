@@ -1356,6 +1356,9 @@ async function checkAdaptedFeatures(browser, origin) {
   const projectNames = { local: [], build: [] }
   const createdEntries = { local: new Map(), build: new Map() }
   const createRequests = []
+  const uploads = new Map()
+  const uploadRequests = []
+  let lostUploadAck = false
   const task = (id, output) => ({
     id,
     kind: 'tool',
@@ -1412,6 +1415,57 @@ async function checkAdaptedFeatures(browser, origin) {
       if (endpoint === '/api/sessions/' + threadId + '/open') return route.fulfill({ json: session })
       if (endpoint === '/api/sessions/' + threadId)
         return route.fulfill({ json: { session, turns: [{ id: 'adapted', status: 'completed', items: tasks }] } })
+      const prefix = '/api/files/uploads'
+      if (endpoint === prefix + '/capabilities') {
+        return route.fulfill({ json: { chunkBytes: 1024 * 1024, webRtc: false } })
+      }
+      if (endpoint === prefix + '/check') {
+        const { entries } = route.request().postDataJSON()
+        return route.fulfill({
+          json: {
+            conflicts: entries
+              .filter((entry) => entry.relativePath === '同名.txt')
+              .map((entry) => ({
+                relativePath: entry.relativePath,
+                reason: 'exists',
+                canReplace: true,
+              })),
+          },
+        })
+      }
+      if (endpoint === prefix) {
+        const request = route.request().postDataJSON()
+        uploadRequests.push({ runner, ...request })
+        const key = runner + ':' + request.id
+        let upload = uploads.get(key)
+        if (!upload) {
+          upload = { ...request, offset: 0, state: 'pending' }
+          uploads.set(key, upload)
+        }
+        return route.fulfill({ json: { state: upload.state, offset: upload.offset, entry: upload.entry } })
+      }
+      if (endpoint.startsWith(prefix + '/')) {
+        const [, id, action] = endpoint.slice(prefix.length).split('/')
+        const upload = uploads.get(runner + ':' + id)
+        if (!upload) return route.fulfill({ status: 404, json: { error: 'upload_not_found' } })
+        if (action === 'chunk') {
+          assert.equal(Number(searchParams.get('offset')), upload.offset)
+          upload.offset += route.request().postDataBuffer().length
+          if (upload.relativePath === '拖放.txt' && !lostUploadAck) {
+            lostUploadAck = true
+            return route.abort('failed')
+          }
+        } else if (action === 'complete') {
+          assert.equal(upload.offset, upload.size)
+          assert.equal(route.request().postDataJSON().policy, upload.relativePath === '同名.txt' ? 'keepBoth' : 'ask')
+          const name = upload.relativePath === '同名.txt' ? '同名 (1).txt' : upload.relativePath
+          upload.entry = { path: upload.directory + '/' + name, name, type: 'file', size: upload.size }
+          upload.state = 'complete'
+          const entries = createdEntries[runner].get(upload.directory) ?? []
+          createdEntries[runner].set(upload.directory, [...entries, upload.entry])
+        }
+        return route.fulfill({ json: { state: upload.state, offset: upload.offset, entry: upload.entry } })
+      }
       if (endpoint === '/api/files') {
         const method = route.request().method()
         if (method === 'POST') {
@@ -1591,6 +1645,32 @@ async function checkAdaptedFeatures(browser, origin) {
     ])
     await page.getByRole('button', { name: '关闭 说明.md', exact: true }).click()
 
+    await row('scripts').click({ button: 'right' })
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByRole('menuitem', { name: '上传文件', exact: true }).click()
+    await (await chooser).setFiles({ name: '同名.txt', mimeType: 'text/plain', buffer: Buffer.from('fixture') })
+    const transfer = await page.evaluateHandle(() => {
+      const data = new DataTransfer()
+      data.items.add(new File(['drag and drop'], '拖放.txt'))
+      return data
+    })
+    await row('scripts').dispatchEvent('drop', { dataTransfer: transfer })
+    await transfer.dispose()
+    await sidebar.getByRole('button', { name: '上传队列', exact: true }).click()
+    const uploadQueue = page.getByRole('dialog', { name: '上传队列', exact: true })
+    await uploadQueue.getByText('构建机', { exact: true }).first().waitFor()
+    await uploadQueue.getByRole('button', { name: '保留两份', exact: true }).click()
+    await uploadQueue.getByText('已完成', { exact: true }).nth(1).waitFor()
+    assert.equal(lostUploadAck, true)
+    assert.ok(
+      uploadRequests.every(
+        (upload) => upload.runner === 'build' && upload.directory === sessionRoots.build + '/scripts',
+      ),
+    )
+    await uploadQueue.getByRole('button', { name: '关闭', exact: true }).click()
+    await row('同名 (1).txt').waitFor()
+    await row('拖放.txt').waitFor()
+
     await row('scratch').click({ button: 'right' })
     const copy = page.getByRole('menuitem', { name: '复制相对路径', exact: true })
     const box = await copy.boundingBox()
@@ -1628,6 +1708,16 @@ async function checkAdaptedFeatures(browser, origin) {
     await mobileCreate.getByRole('button', { name: '创建', exact: true }).click()
     await page.getByRole('button', { name: '手机目录', exact: true }).waitFor()
     assert.deepEqual(createRequests.at(-1), { runner: 'build', path: cwd, name: '手机目录', type: 'directory' })
+    await page.getByRole('button', { name: '文件操作', exact: true }).click()
+    const mobileChooser = page.waitForEvent('filechooser')
+    await page.getByRole('menuitem', { name: '上传文件', exact: true }).click()
+    await (await mobileChooser).setFiles({
+      name: '手机上传.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('mobile'),
+    })
+    await page.getByRole('button', { name: '手机上传.txt 6 B', exact: true }).waitFor()
+    assert.equal(uploadRequests.at(-1).directory, cwd)
 
     console.log('Adapted editor, explorer, Git and AGY presentation smoke passed.')
   } finally {

@@ -21,6 +21,12 @@ import type {
   CodexPlugins,
   FileContent,
   FileEntry,
+  FileUploadCapabilities,
+  FileUploadConflict,
+  FileUploadPolicy,
+  FileUploadRequest,
+  FileUploadSource,
+  FileUploadStatus,
   GlobalSettingsAgent,
   HealthResponse,
   LoginResponse,
@@ -298,6 +304,42 @@ function createRunnerApi(scope: string) {
       request<{ data: FileEntry[]; path?: string }>(`/api/files${qs({ path, hidden })}`),
     fileLocations: () => request<{ data: string[] }>('/api/files/locations'),
     fileContent: (path: string) => request<FileContent>(`/api/files/content${qs({ path })}`),
+    uploadCapabilities: () => request<FileUploadCapabilities>('/api/files/uploads/capabilities'),
+    checkUploads: (directory: string, entries: FileUploadSource[]) =>
+      request<{ conflicts: FileUploadConflict[] }>('/api/files/uploads/check', {
+        method: 'POST',
+        body: JSON.stringify({ directory, entries }),
+      }),
+    startUpload: (body: FileUploadRequest, signal?: AbortSignal) =>
+      request<FileUploadStatus>('/api/files/uploads', { method: 'POST', body: JSON.stringify(body), signal }),
+    uploadStatus: (id: string, signal?: AbortSignal) =>
+      request<FileUploadStatus>('/api/files/uploads/' + id, { signal }),
+    completeUpload: (id: string, policy: FileUploadPolicy, signal?: AbortSignal) =>
+      request<FileUploadStatus>('/api/files/uploads/' + id + '/complete', {
+        method: 'POST',
+        body: JSON.stringify({ policy }),
+        signal,
+      }),
+    cancelUpload: (id: string) => request<FileUploadStatus>('/api/files/uploads/' + id, { method: 'DELETE' }),
+    openUploadPeer: (sdp: string, signal: AbortSignal) =>
+      request<{ sdp: string }>('/api/files/uploads/peer', {
+        method: 'POST',
+        body: JSON.stringify({ sdp }),
+        signal,
+      }),
+    uploadChunk: (id: string, offset: number, data: Blob, signal: AbortSignal) =>
+      request<FileUploadStatus>('/api/files/uploads/' + id + '/chunk' + qs({ offset }), {
+        method: 'PUT',
+        body: data,
+        headers: { 'Content-Type': 'application/octet-stream' },
+        signal,
+      }),
+    uploadChunkJson: (id: string, offset: number, data: string, signal: AbortSignal) =>
+      request<FileUploadStatus>('/api/files/uploads/' + id + '/chunk-json' + qs({ offset }), {
+        method: 'PUT',
+        body: JSON.stringify({ data }),
+        signal,
+      }),
     createFile: (directory: string, name: string, type: FileEntry['type']) =>
       request<FileEntry>('/api/files', {
         method: 'POST',

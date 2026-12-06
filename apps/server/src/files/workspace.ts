@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import { existsSync, lstatSync, realpathSync, renameSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import type { FileContent, FileEntry } from '@aiveos/protocol'
+import { FILE_UPLOAD_PART_NAME, type FileContent, type FileEntry } from '@aiveos/protocol'
 import { applyEol, detectEol, toLf } from './eol.js'
 
 export class WorkspaceError extends Error {
@@ -157,6 +157,7 @@ export async function listDirectory(
 
   const out: FileEntry[] = []
   for (const entry of entries) {
+    if (FILE_UPLOAD_PART_NAME.test(entry.name)) continue
     if (!opts.showHidden && (entry.name.startsWith('.') || hiddenEntries?.has(entry.name))) continue
     const full = path.join(dir, entry.name)
     let isDirectory = entry.isDirectory()
@@ -361,10 +362,7 @@ export async function createWorkspaceEntry(
   name: string,
   type: FileEntry['type'],
 ): Promise<FileEntry> {
-  const reservedDevice = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i
-  if (!validEntryName(name) || (process.platform === 'win32' && reservedDevice.test(name))) {
-    throw new WorkspaceError('invalid file name', 400, 'file_name_invalid')
-  }
+  validateNewEntryName(name)
   const parent = await resolveDirectory(roots, directory)
   const target = resolveInside(roots, path.join(parent, name))
   try {
@@ -381,6 +379,13 @@ export async function createWorkspaceEntry(
     throw new WorkspaceError('cannot create file or directory', 500)
   }
   return type === 'directory' ? { name, path: target, type } : { name, path: target, type, size: 0 }
+}
+
+export function validateNewEntryName(name: string): void {
+  const reservedDevice = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i
+  if (!validEntryName(name) || (process.platform === 'win32' && reservedDevice.test(name))) {
+    throw new WorkspaceError('invalid file name', 400, 'file_name_invalid')
+  }
 }
 
 async function workspaceEntry(roots: string[], candidate: string, type: FileEntry['type']) {

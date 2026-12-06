@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import {
   ChevronRight,
   Columns2,
-  Eye,
-  EyeOff,
+  Ellipsis,
   FileCode2,
   FileImage,
   FilePlus2,
@@ -28,7 +27,18 @@ import { onFileUploaded } from '../../lib/fileUploads'
 import { useWorkspaceStore } from '../../lib/workspace'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu'
+import { Hint } from '../ui/tooltip'
 
 interface SidebarProps {
   activeFilePath: string | null
@@ -419,45 +429,6 @@ function WorkspaceFileTree({
         >
           <FolderPlus className="size-3.5" strokeWidth={1.6} />
         </button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" title={`上传 · ${diffDirectory}`} aria-label="上传" className={toolbarButton}>
-              <Upload className="size-3.5" strokeWidth={1.6} />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => upload.pick(diffDirectory)}>上传文件</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => upload.pick(diffDirectory, true)}>上传文件夹</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <button
-          type="button"
-          onClick={onChooseDirectory}
-          title="选择浏览目录"
-          aria-label="选择浏览目录"
-          className={toolbarButton}
-        >
-          <FolderOpen className="size-3.5" strokeWidth={1.5} />
-        </button>
-        <button
-          type="button"
-          onClick={toggleHidden}
-          title={showHidden ? '不显示隐藏文件和目录' : '显示隐藏文件和目录'}
-          aria-label="显示隐藏文件和目录"
-          aria-pressed={showHidden}
-          className={`${toolbarButton} ${showHidden ? 'bg-secondary text-foreground' : ''}`}
-        >
-          {showHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => onOpenDiff(diffDirectory, true)}
-          title={`查看目录改动 · ${diffDirectory}`}
-          aria-label="查看当前目录改动"
-          className={toolbarButton}
-        >
-          <GitBranch className="size-3.5" strokeWidth={1.5} />
-        </button>
         <button
           type="button"
           onClick={refreshTree}
@@ -467,6 +438,44 @@ function WorkspaceFileTree({
         >
           <RefreshCw className={`size-3.5 ${root?.loading ? 'motion-safe:animate-spin' : ''}`} strokeWidth={1.5} />
         </button>
+        <DropdownMenu modal={false}>
+          <Hint content="更多操作" side="bottom">
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label="资源管理器更多操作" className={toolbarButton}>
+                <Ellipsis aria-hidden="true" className="size-4" />
+              </button>
+            </DropdownMenuTrigger>
+          </Hint>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={onChooseDirectory}>
+              <FolderOpen aria-hidden="true" />
+              选择浏览目录
+            </DropdownMenuItem>
+            <DropdownMenuCheckboxItem
+              checked={showHidden}
+              onCheckedChange={toggleHidden}
+              onSelect={(event) => event.preventDefault()}
+            >
+              显示隐藏文件和目录
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuItem onSelect={() => onOpenDiff(diffDirectory, true)} title={diffDirectory}>
+              <GitBranch aria-hidden="true" />
+              查看当前目录改动
+            </DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger title={`上传 · ${diffDirectory}`}>
+                <Upload aria-hidden="true" />
+                上传
+              </DropdownMenuSubTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuSubContent>
+                  <DropdownMenuItem onSelect={() => upload.pick(diffDirectory)}>上传文件</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => upload.pick(diffDirectory, true)}>上传文件夹</DropdownMenuItem>
+                </DropdownMenuSubContent>
+              </DropdownMenuPortal>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {upload.reading && (

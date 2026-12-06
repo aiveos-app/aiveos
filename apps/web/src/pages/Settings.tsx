@@ -478,74 +478,86 @@ function RunnerSettings({
           </Section>
 
           {(target || hub) && (
-            <Section section="runners">
-              {configurableRunners.map((runner) => (
-                <div
-                  key={runner.id}
-                  className={`flex min-w-0 flex-wrap items-center gap-2 ${embedded ? 'min-h-10 px-3 py-1' : 'min-h-14 py-2 pl-4 pr-1'}`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 shrink-0 rounded-full ${runner.online ? 'bg-success' : 'bg-muted-foreground'}`}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-sm">
-                    <span className="font-medium text-foreground/90">{runner.name}</span>
-                  </span>
-                  <span
-                    className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${runner.online ? 'text-success' : 'text-muted-foreground'}`}
+            <Section
+              section="runners"
+              action={
+                <Hint content="添加执行机">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="添加执行机"
+                    className="text-primary"
+                    onClick={() => {
+                      setRunnerName('')
+                      setRunnerSheetError(null)
+                      setRunnerSheet({ kind: 'create' })
+                    }}
                   >
-                    {runner.online
-                      ? runner.workbenchEnabled === false
-                        ? '在线'
-                        : (connectionLabel(runner.id) ?? '在线')
-                      : '离线'}
-                  </span>
-                  {runner.workbenchEnabled !== undefined && <RunnerWorkbenchSwitch runner={runner} />}
-                  {runner.online && runner.workbenchEnabled !== undefined && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-1.5 text-xs"
-                      onClick={() => setUpdateRunner(runner)}
+                    <Plus aria-hidden="true" />
+                  </Button>
+                </Hint>
+              }
+            >
+              {configurableRunners.map((runner) => {
+                const status = runner.online ? '在线' : '离线'
+                const connection =
+                  runner.online && runner.workbenchEnabled !== false ? connectionLabel(runner.id) : undefined
+                const statusHint = connection && connection !== status ? `${status} · ${connection}` : status
+                return (
+                  <div
+                    key={runner.id}
+                    className={`flex min-w-0 flex-wrap items-center gap-1.5 ${embedded ? 'min-h-10 px-3 py-1' : 'min-h-14 px-3 py-2'}`}
+                  >
+                    <Hint content={statusHint}>
+                      <span role="img" aria-label={status} className="grid size-4 shrink-0 place-items-center">
+                        <span
+                          aria-hidden="true"
+                          className={`size-1.5 rounded-full ${runner.online ? 'bg-success' : 'bg-muted-foreground'}`}
+                        />
+                      </span>
+                    </Hint>
+                    <span
+                      className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/90"
+                      title={runner.name}
                     >
-                      检查更新
-                    </Button>
-                  )}
-                  {/* 刷新/删除很少用且不可撤销，收在操作入口里，避免误触。 */}
-                  {runner.managed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRunnerSheetError(null)
-                        setRunnerSheet({ kind: 'menu', runner })
-                      }}
-                      className={`shrink-0 text-muted-foreground active:bg-secondary ${embedded ? 'grid size-7 place-items-center rounded-md hover:bg-secondary' : 'tap w-11'}`}
-                      aria-label={`${runner.name} 的操作`}
-                    >
-                      <MoreVertical aria-hidden="true" className="mx-auto size-5" />
-                    </button>
-                  )}
-                </div>
-              ))}
-              <div className={embedded ? 'px-1.5 py-1' : 'px-3 py-2.5'}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    setRunnerName('')
-                    setRunnerSheetError(null)
-                    setRunnerSheet({ kind: 'create' })
-                  }}
-                  className={
-                    embedded
-                      ? 'h-8 w-full justify-start rounded-md text-[13px] text-primary'
-                      : 'tap h-11 w-full justify-start rounded-xl text-sm text-primary'
-                  }
-                >
-                  <Plus aria-hidden="true" className="size-4" /> 添加执行机
-                </Button>
-              </div>
+                      {runner.name}
+                    </span>
+                    {runner.workbenchEnabled !== undefined && <RunnerWorkbenchSwitch runner={runner} />}
+                    {runner.online && runner.workbenchEnabled !== undefined && (
+                      <Hint content="检查更新">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size={embedded ? 'icon-sm' : 'icon'}
+                          aria-label="检查更新"
+                          className="text-muted-foreground"
+                          onClick={() => setUpdateRunner(runner)}
+                        >
+                          <ArrowUpCircle aria-hidden="true" />
+                        </Button>
+                      </Hint>
+                    )}
+                    {runner.managed && (
+                      <Hint content="更多操作">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size={embedded ? 'icon-sm' : 'icon'}
+                          aria-label={`${runner.name} 的操作`}
+                          className="text-muted-foreground"
+                          onClick={() => {
+                            setRunnerSheetError(null)
+                            setRunnerSheet({ kind: 'menu', runner })
+                          }}
+                        >
+                          <MoreVertical aria-hidden="true" />
+                        </Button>
+                      </Hint>
+                    )}
+                  </div>
+                )
+              })}
             </Section>
           )}
 
@@ -830,25 +842,26 @@ function RunnerWorkbenchSwitch({ runner }: { runner: RunnerInfo }) {
 
   return (
     <>
-      <button
-        type="button"
-        role="switch"
-        aria-label={`在工作台启用 ${runner.name}`}
-        aria-checked={enabled}
-        disabled={saving}
-        onClick={() => void toggle()}
-        className="flex h-9 shrink-0 items-center gap-1.5 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
-      >
-        <span>在工作台启用</span>
-        <span
-          aria-hidden="true"
-          className={`relative h-4 w-7 rounded-full ${enabled ? 'bg-primary' : 'bg-muted-foreground/50'}`}
+      <Hint content="在工作台启用">
+        <button
+          type="button"
+          role="switch"
+          aria-label={`在工作台启用 ${runner.name}`}
+          aria-checked={enabled}
+          disabled={saving}
+          onClick={() => void toggle()}
+          className="grid h-8 shrink-0 place-items-center rounded-md px-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
         >
           <span
-            className={`absolute top-0.5 left-0.5 size-3 rounded-full bg-background shadow-sm transition-transform ${enabled ? 'translate-x-3' : ''}`}
-          />
-        </span>
-      </button>
+            aria-hidden="true"
+            className={`relative h-4 w-7 rounded-full ${enabled ? 'bg-primary' : 'bg-muted-foreground/50'}`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 size-3 rounded-full bg-background shadow-sm transition-transform ${enabled ? 'translate-x-3' : ''}`}
+            />
+          </span>
+        </button>
+      </Hint>
       {error && (
         <p role="alert" className="basis-full pb-1 text-xs text-destructive">
           {error}

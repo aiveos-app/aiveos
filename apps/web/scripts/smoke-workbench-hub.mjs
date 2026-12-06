@@ -450,7 +450,9 @@ async function verify() {
     await until(async () => (await buildSwitch.getAttribute('aria-checked')) === 'false', 'build switch off')
     await until(() => runners[1].sockets.size === 0, 'build workbench disconnected')
     assert.equal(await sidebar.getByText('构建机', { exact: true }).count(), 0)
-    await buildSwitch.locator('..').getByText('在线', { exact: true }).waitFor()
+    const buildStatus = buildSwitch.locator('..').getByRole('img', { name: '在线', exact: true })
+    await buildStatus.hover()
+    await page.getByRole('tooltip', { name: '在线', exact: true }).waitFor()
 
     const buildTraffic = []
     const recordBuildTraffic = (requestUrl) => {
@@ -482,7 +484,7 @@ async function verify() {
     await page.goto(`${url}/workbench?runner=build&thread=${threadId}`)
     await page.getByRole('heading', { name: '工作台没有已启用的执行机' }).waitFor()
     await page.getByRole('button', { name: '管理执行机' }).click()
-    await buildSwitch.locator('..').getByText('在线', { exact: true }).waitFor()
+    await buildStatus.waitFor()
     await buildSwitch.click()
     await until(() => runners[1].sockets.size > 0, 'build workbench reconnected after switching on')
     assert.equal(runners[0].sockets.size, 0)

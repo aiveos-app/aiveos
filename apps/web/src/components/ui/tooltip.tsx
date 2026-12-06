@@ -17,19 +17,21 @@ export function Hint({
   side?: 'top' | 'bottom'
 }) {
   return (
-    <TooltipPrimitive.Provider delayDuration={250}>
+    <TooltipPrimitive.Provider delayDuration={250} disableHoverableContent>
       <TooltipPrimitive.Root>
         <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
-          <TooltipPrimitive.Content
-            side={side}
-            sideOffset={6}
-            collisionPadding={8}
-            className="z-50 max-w-72 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-[11px] leading-relaxed text-popover-foreground shadow-lg"
-          >
-            {content}
-            <TooltipPrimitive.Arrow className="fill-popover" width={8} height={4} />
-          </TooltipPrimitive.Content>
+          <div className="pointer-events-none">
+            <TooltipPrimitive.Content
+              side={side}
+              sideOffset={6}
+              collisionPadding={8}
+              className="z-50 max-w-72 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-[11px] leading-relaxed text-popover-foreground shadow-lg"
+            >
+              {content}
+              <TooltipPrimitive.Arrow className="fill-popover" width={8} height={4} />
+            </TooltipPrimitive.Content>
+          </div>
         </TooltipPrimitive.Portal>
       </TooltipPrimitive.Root>
     </TooltipPrimitive.Provider>

@@ -12,7 +12,7 @@ Hub 提供统一的浏览器入口并自带本机 Runner。需要管理多台开
 
 - 在各台机器的终端中切换到希望管理的项目目录，该目录默认为首次安装的工作区。
 - 使用实际运行服务的普通用户账户。Linux/macOS 需要 `curl`、`sh`、`tar` 和 `sha256sum` 或 `shasum`，Windows 需要 PowerShell、`curl.exe` 和 `tar.exe`。
-- 安装器自动准备 Node.js 22+、PM2 和锁定版本的运行依赖。安装需要访问 GitHub Releases、npm registry，缺少 Node.js 时还需访问 nodejs.org。系统需能运行官方 Node.js 二进制。平台原生依赖按当前实际环境安装或使用对应预编译产物。
+- 安装器复用本机的 Node.js 22+ 和 npm，缺少兼容版本时自动下载与发布包对应的 Node.js 24。安装需要访问 GitHub Releases、npm registry，自动下载 Node.js 时还需访问 nodejs.org。安装器会准备 PM2 和锁定版本的运行依赖，并根据实际运行环境使用预编译的原生依赖或在本机编译。
 - 按需使用运行服务的用户登录 Codex、Claude Code 等代理 CLI。
 
 ## 安装 Hub（默认正式发行版）

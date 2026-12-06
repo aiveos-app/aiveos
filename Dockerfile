@@ -4,7 +4,7 @@
 # linux prebuilds, so `npm ci` below runs node-gyp, and this variant already
 # carries python3, make and g++. The slim/alpine variants do not, which is what
 # killed the image job with `gyp ERR! not ok`.
-FROM node:22-bookworm AS builder
+FROM node:24-bookworm AS builder
 
 WORKDIR /app
 
@@ -60,9 +60,9 @@ RUN npm prune --omit=dev
 
 # Stage 2: Runtime
 # Same base as the builder, so the node-pty binary compiled there matches the
-# runtime libc. bookworm (buildpack-deps) already ships git and bash, which
+# runtime Node.js ABI and libc. bookworm (buildpack-deps) already ships git and bash, which
 # Codex's git operations and AIVEOS_SHELL=/bin/bash need.
-FROM node:22-bookworm AS runner
+FROM node:24-bookworm AS runner
 
 WORKDIR /app
 

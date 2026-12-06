@@ -160,7 +160,7 @@ curl -LsSf https://github.com/aiveos-app/aiveos/releases/download/latest/runner-
 
 ### 从源码部署
 
-要求 **Node.js 20+**（推荐 22）和 npm。
+使用 **Node.js 24 LTS** 和 npm。通过 nvm 管理版本时，可运行 `nvm use` 读取仓库的 `.nvmrc`。
 
 ```bash
 npm ci

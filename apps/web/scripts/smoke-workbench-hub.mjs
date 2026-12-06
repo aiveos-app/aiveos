@@ -192,14 +192,7 @@ async function verify() {
     const specs = runners.map(({ id, name, token }) => ({ id, name, tokenHash: tokenHash(token) }))
     const runnersFile = path.join(base, 'runners.json')
     writeFileSync(runnersFile, JSON.stringify(specs.slice(1)))
-    hub = await createHub(
-      config,
-      specs,
-      'local',
-      undefined,
-      undefined,
-      new RunnerStore(runnersFile),
-    )
+    hub = await createHub(config, specs, 'local', undefined, undefined, new RunnerStore(runnersFile))
     const url = await hub.listen({ host: '127.0.0.1', port: 0 })
     const hubUrl = url.replace('http:', 'ws:')
     function startBridge(runner) {

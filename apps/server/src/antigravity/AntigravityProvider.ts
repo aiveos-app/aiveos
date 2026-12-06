@@ -68,6 +68,7 @@ interface OpenSession {
   commands: string[]
   starting: boolean
   activeTurn?: ActiveTurn
+  modelLookupFailed?: boolean
   touched: number
   stale?: boolean
   revision?: string
@@ -101,6 +102,9 @@ const publicId = (nativeId: string) => `agy:${nativeId}`
 const workspacePath = (cwd: string) => (process.platform === 'win32' ? cwd.replace(/^\/(?=[A-Za-z]:\/)/, '') : cwd)
 const loginHint = '请在设置的 Antigravity 页面保存 Gemini API Key，或在执行机上运行 agy acp --login。'
 const authRequired = (err: unknown) => err instanceof RequestError && err.code === -32000
+const unknownModelKey = /\bunknown model key [^:\s]+:\s*model not found\b/i
+const unknownModelWarning =
+  /(?:^|\n)[ \t]*⚠\uFE0F?[ \t]*(?:failed to construct executor|generating and executing):[ \t]*unknown model key [^:\s]+:[ \t]*model not found\.?[ \t]*(?:\r?\n[ \t]*Error ID:[^\r\n]*)?\s*$/i
 const clientError = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode })
 const selectOption = (options: SessionConfigOption[], category: string) =>
   options.find((opt) => opt.type === 'select' && (opt.category === category || opt.id === category))
@@ -1021,12 +1025,24 @@ export class AntigravityProvider implements AgentProvider {
     if (turn.pending > 0) return
 
     const result = turn.latestOutcome ?? outcome
-    if (result.status !== 'failed') {
+    // AGY can stream an executor failure as text and still return end_turn.
+    const modelLookupFailed =
+      unknownModelKey.test(result.error ?? '') ||
+      session.history.turn?.items.some(
+        (item) => item.kind === 'message' && item.role === 'assistant' && unknownModelWarning.test(item.text),
+      )
+    if (modelLookupFailed) session.modelLookupFailed = true
+    if (result.status !== 'failed' || modelLookupFailed) {
       try {
         this.#journal.clear(session.summary.id)
       } catch {
         /* Recover the unconfirmed entry later. */
       }
+    }
+    if (modelLookupFailed && !turn.cancelled && result.status !== 'interrupted') {
+      const hint = 'Antigravity CLI 无法解析当前模型。再次发送时会重新连接原会话。'
+      this.#finish(session, 'failed', result.error && !result.reported ? `${result.error}\n${hint}` : hint)
+      return
     }
     this.#finish(session, turn.cancelled ? 'interrupted' : result.status, result.reported ? undefined : result.error)
   }
@@ -1043,6 +1059,7 @@ export class AntigravityProvider implements AgentProvider {
     const settings = session.client.gateway ? { model } : opts
     const unattended = policy === 'never'
     if (
+      !session.modelLookupFailed &&
       session.client.unattended === unattended &&
       (!session.client.gateway || !model || session.client.gateway.byAcpId.has(acpModelId(model)))
     ) {
@@ -1067,6 +1084,7 @@ export class AntigravityProvider implements AgentProvider {
       await this.#attach(session, false)
       await this.#configure(session, { ...settings, model })
       await this.#configurePermission(session, policy)
+      session.modelLookupFailed = false
     } catch (err) {
       if (this.#opened.get(session.summary.id) === session) {
         session.summary.model = previous

@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.94` / `web 0.1.172`。
+当前 workspace 版本：`server 0.1.95` / `web 0.1.172`。
 
 开发、GitHub Actions、Docker 镜像及发布包默认使用 Node.js 24 LTS。
 
@@ -104,6 +104,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 - 清理文档中的主机名、内网地址、进程号和内部路径。
 
 ### Fixed
+
+- Antigravity CLI 报告模型键找不到时将该轮标记为失败，下次发送时用新进程接回原会话。
 
 - 修复 Hub 和 Runner 的发行版加载上传协议时启动失败的问题。升级管理器会核对协议运行文件后再复用依赖缓存。
 

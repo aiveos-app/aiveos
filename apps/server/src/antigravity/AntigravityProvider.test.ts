@@ -834,6 +834,68 @@ describe('Antigravity ACP session lifecycle', () => {
     ])
   })
 
+  it.each(['streamed warning', 'RPC error'])('reattaches the same session after a model lookup %s', async (failure) => {
+    const error = 'failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found'
+    const close = vi.fn(() => ({}))
+    const oldPrompt = vi.fn()
+    agent
+      .onRequest('session/new', () => ({ sessionId: 'missing-model', configOptions }))
+      .onRequest('session/close', close)
+      .onRequest('session/prompt', async ({ client, params }) => {
+        oldPrompt(params)
+        if (failure === 'RPC error') throw new RequestError(-32603, error)
+        for (const text of [
+          '⚠️ failed to construct executor: unknown model key ',
+          'MODEL_PLACEHOLDER_M532: model not found\nError ID: test',
+        ]) {
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+          })
+        }
+        return { stopReason: 'end_turn' }
+      })
+    const fresh = mockAgent()
+    const load = vi.fn(() => ({ configOptions }))
+    const prompt = vi.fn(() => ({ stopReason: 'end_turn' as const }))
+    fresh.onRequest('session/load', load).onRequest('session/prompt', prompt)
+
+    const { id } = await provider.createSession({ cwd })
+    nextAgent = () => fresh
+    const first = await provider.startTurn(id, [{ type: 'text', text: 'original message' }])
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(
+        expect.objectContaining({ kind: 'turn.completed', turnId: first.turnId, status: 'failed' }),
+      ),
+    )
+    expect((await provider.getTranscript(id))?.turns.at(-1)?.status).toBe('failed')
+    expect(new AgyTurnJournal(path.join(cwd, 'antigravity-active-turns.json')).pending()).toEqual([])
+    expect(oldPrompt).toHaveBeenCalledTimes(1)
+    expect(load).not.toHaveBeenCalled()
+    expect(launchKeys).toHaveLength(1)
+
+    const second = await provider.startTurn(id, [{ type: 'text', text: 'continue' }], { model: 'gemini-a' })
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(
+        expect.objectContaining({ kind: 'turn.completed', turnId: second.turnId, status: 'completed' }),
+      ),
+    )
+    expect(close).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ params: { sessionId: 'missing-model' } }))
+    expect(load).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ params: expect.objectContaining({ sessionId: 'missing-model' }) }),
+    )
+    expect(close.mock.invocationCallOrder[0]).toBeLessThan(load.mock.invocationCallOrder[0])
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        params: {
+          sessionId: 'missing-model',
+          prompt: [{ type: 'text', text: 'continue' }],
+        },
+      }),
+    )
+    expect((await provider.getTranscript(id))?.turns.map((turn) => turn.status)).toEqual(['failed', 'completed'])
+  })
+
   it('replays newer native history when a user continues in the terminal between phone visits', async () => {
     let revision = 1
     let loads = 0

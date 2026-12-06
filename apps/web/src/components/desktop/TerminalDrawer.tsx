@@ -109,7 +109,7 @@ export default function TerminalDrawer({
   const terminalOpen = useWorkbenchStore((s) => s.terminalOpen)
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const terminalMaximized = useWorkbenchStore((s) => s.terminalMaximized)
-  const terminals = useWorkbenchStore((s) => s.terminals)
+  const savedTerminals = useWorkbenchStore((s) => s.terminals)
   const activeTerminalId = useWorkbenchStore((s) => s.activeTerminalId)
   const setTerminalOpen = useWorkbenchStore((s) => s.setTerminalOpen)
   const setTerminalHeight = useWorkbenchStore((s) => s.setTerminalHeight)
@@ -123,14 +123,17 @@ export default function TerminalDrawer({
   const openTerminalFor = useWorkbenchStore((s) => s.openTerminalFor)
   const updateTerminalCwd = useWorkbenchStore((s) => s.updateTerminalCwd)
   const tabs = useWorkbenchStore((s) => s.tabs)
+  const runnerInfo = new Map(runners?.map((runner) => [runner.id, runner]))
+  const terminals = runners
+    ? savedTerminals.filter((term) => runnerInfo.has(term.runnerId ?? defaultRunnerId))
+    : savedTerminals
   const activeTerminal = terminals.find((term) => term.id === activeTerminalId)
   const focusedRunnerId = contextRunnerId ?? defaultRunnerId
-  const scopeRunnerId = activeTerminal?.runnerId ?? defaultRunnerId
+  const scopeRunnerId = activeTerminal ? (activeTerminal.runnerId ?? defaultRunnerId) : focusedRunnerId
   const activeWorkspace = useStore(getRunnerWorkspaceStore(scopeRunnerId), (s) => s.defaultCwd)
   const focusedWorkspace = useStore(getRunnerWorkspaceStore(focusedRunnerId), (s) => s.defaultCwd)
   const projects = useStore(getRunnerWorkspaceStore(scopeRunnerId), (s) => s.projects)
   const unified = Boolean(runners)
-  const runnerInfo = new Map(runners?.map((runner) => [runner.id, runner]))
   const showRunner =
     runnerInfo.size > 1 ||
     focusedRunnerId !== defaultRunnerId ||
@@ -152,7 +155,8 @@ export default function TerminalDrawer({
   addScope(scopeRunnerId, activeWorkspace)
   for (const project of projects) addScope(scopeRunnerId, project.path)
   for (const tab of tabs) {
-    if (tab.kind === 'chat') addScope(tab.runnerId ?? defaultRunnerId, tab.cwd)
+    const scope = tab.runnerId ?? defaultRunnerId
+    if (tab.kind === 'chat' && (!runners || runnerInfo.has(scope))) addScope(scope, tab.cwd)
   }
   const differentDirectory = Boolean(focusedCwd && focusedScopeKey !== scopeKey)
   const focusMismatch = contextPending || focusedRunnerId !== scopeRunnerId || differentDirectory
@@ -201,8 +205,9 @@ export default function TerminalDrawer({
   }, [terminalOpen, waitingForFollow, activeTerminalId])
 
   useLayoutEffect(() => {
-    if (terminalOpen && waitingForFollow && focusedCwd) openTerminalFor(focusedCwd, focusedRunnerId)
-  }, [terminalOpen, waitingForFollow, focusedCwd, focusedRunnerId, openTerminalFor])
+    if (terminalOpen && (waitingForFollow || !activeTerminal) && focusedCwd)
+      openTerminalFor(focusedCwd, focusedRunnerId)
+  }, [terminalOpen, waitingForFollow, activeTerminal, focusedCwd, focusedRunnerId, openTerminalFor])
 
   // A confirmation is only valid for the current terminal and focused context.
   useLayoutEffect(() => {

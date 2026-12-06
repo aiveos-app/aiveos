@@ -15,6 +15,8 @@ const MAX_RUNNERS = 200
 const MAX_NAME = 100
 const ID_ATTEMPTS = 16
 
+type LocalRunnerSettings = { id: string; name?: string; workbenchEnabled?: boolean }
+
 export class RunnerStoreError extends Error {
   constructor(
     message: string,
@@ -73,9 +75,17 @@ export class RunnerStore {
   }
 
   rename(id: string, name: unknown): RunnerSpec {
+    return this.#update(id, { name: validateName(name) })
+  }
+
+  setWorkbenchEnabled(id: string, workbenchEnabled: boolean): RunnerSpec {
+    return this.#update(id, { workbenchEnabled })
+  }
+
+  #update(id: string, changes: Partial<Omit<LocalRunnerSettings, 'id'>>): RunnerSpec {
     const index = this.#specs.findIndex((spec) => spec.id === id)
     if (index === -1) throw new RunnerStoreError('runner_not_found', 404)
-    const spec = { ...this.#specs[index], name: validateName(name) }
+    const spec = { ...this.#specs[index], ...changes }
     const next = [...this.#specs]
     next[index] = spec
     this.#persist(next)
@@ -83,16 +93,27 @@ export class RunnerStore {
     return { ...spec }
   }
 
-  localName(id: string): string | undefined {
+  localSettings(id: string): LocalRunnerSettings | undefined {
     if (!fs.existsSync(this.#localNameFile)) return undefined
-    const saved = JSON.parse(fs.readFileSync(this.#localNameFile, 'utf8')) as { id?: string; name?: unknown } | null
-    return saved?.id === id ? validateName(saved.name) : undefined
+    const saved = JSON.parse(fs.readFileSync(this.#localNameFile, 'utf8')) as LocalRunnerSettings | null
+    if (saved?.id !== id) return undefined
+    return {
+      id,
+      ...(saved.name !== undefined ? { name: validateName(saved.name) } : {}),
+      workbenchEnabled: saved.workbenchEnabled !== false,
+    }
   }
 
   renameLocal(id: string, name: unknown): string {
     const trimmed = validateName(name)
-    this.#persist({ id, name: trimmed }, this.#localNameFile)
+    this.#persist({ ...this.localSettings(id), id, name: trimmed }, this.#localNameFile)
     return trimmed
+  }
+
+  setLocalWorkbenchEnabled(spec: RunnerSpec, workbenchEnabled: boolean): RunnerSpec {
+    const { id } = spec
+    this.#persist({ ...this.localSettings(id), id, workbenchEnabled }, this.#localNameFile)
+    return { ...spec, workbenchEnabled }
   }
 
   refresh(id: string): { spec: RunnerSpec; token: string } {
@@ -122,7 +143,7 @@ export class RunnerStore {
    * Write first, mutate memory only after the rename succeeds: a read-only
    * mount must leave the token still valid, not a half-applied rotation.
    */
-  #persist(data: RunnerSpec[] | { id: string; name: string }, file = this.#file): void {
+  #persist(data: RunnerSpec[] | LocalRunnerSettings, file = this.#file): void {
     let temporary: string | undefined
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true })

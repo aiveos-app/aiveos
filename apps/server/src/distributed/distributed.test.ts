@@ -778,7 +778,7 @@ describe('runner credential management', () => {
   const list = async () =>
     (await admin.inject({ url: '/api/runners', headers: { cookie } })).json() as {
       default: string
-      data: { id: string; managed?: boolean; online: boolean }[]
+      data: { id: string; managed?: boolean; online: boolean; workbenchEnabled: boolean }[]
     }
 
   it('requires a session and rejects cross-origin mutation', async () => {
@@ -821,8 +821,16 @@ describe('runner credential management', () => {
     ).toBe(400)
   })
 
-  it('renames remote and local runners by ID and keeps their names after a Hub restart', async () => {
+  it('persists remote and local Runner names and workbench preferences across a Hub restart', async () => {
     const remote = await create('原执行机')
+    const setWorkbench = (id: string, workbenchEnabled: unknown, headers = { cookie }) =>
+      admin.inject({ method: 'PATCH', url: `/api/runners/${id}/workbench`, headers, payload: { workbenchEnabled } })
+    expect((await list()).data.every((runner) => runner.workbenchEnabled)).toBe(true)
+    expect((await setWorkbench(remote.id, false, { cookie: '' })).statusCode).toBe(401)
+    expect((await setWorkbench(remote.id, 'false')).statusCode).toBe(400)
+    expect((await setWorkbench('missing', false)).statusCode).toBe(404)
+    expect((await setWorkbench(remote.id, false)).json()).toEqual({ workbenchEnabled: false })
+    expect((await setWorkbench('local', false)).json()).toEqual({ workbenchEnabled: false })
     const patch = (id: string, name: string, headers = { cookie }) =>
       admin.inject({ method: 'PATCH', url: `/api/runners/${id}`, headers, payload: { name } })
     expect((await patch(remote.id, '无权限的名称', { cookie: '' })).statusCode).toBe(401)
@@ -845,6 +853,7 @@ describe('runner credential management', () => {
       id: remote.id,
       name: '新执行机',
       tokenHash: tokenHash(remote.token),
+      workbenchEnabled: false,
     })
     const restarted = await createHub(
       config,
@@ -858,8 +867,8 @@ describe('runner credential management', () => {
       const response = await restarted.inject({ url: '/api/runners', headers: { cookie } })
       expect(response.json().data).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ id: remote.id, name: '新执行机' }),
-          expect.objectContaining({ id: 'local', name: '本地工作站' }),
+          expect.objectContaining({ id: remote.id, name: '新执行机', workbenchEnabled: false }),
+          expect.objectContaining({ id: 'local', name: '本地工作站', workbenchEnabled: false }),
         ]),
       )
     } finally {

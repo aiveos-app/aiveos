@@ -8,7 +8,7 @@ import type {
   ServerMessage,
 } from '@aiveos/protocol'
 import { runnerId } from './runner'
-import { openRunnerSocket, type RunnerSocket } from './runtime'
+import { openRunnerSocket, runnerWorkbenchSignal, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
 
@@ -104,6 +104,7 @@ class AgentSocket {
   }
 
   connect(): void {
+    if (runnerWorkbenchSignal(this.scope)?.aborted) return
     if (
       this.#socket &&
       (this.#socket.readyState === WebSocket.OPEN || this.#socket.readyState === WebSocket.CONNECTING)
@@ -116,6 +117,7 @@ class AgentSocket {
     this.#started = true
     this.#setState('connecting')
     const socket = openRunnerSocket(this.scope, '/ws')
+    if (!socket) return
     this.#socket = socket
 
     socket.onmessage = (ev) => {
@@ -204,7 +206,7 @@ class AgentSocket {
   }
 
   #scheduleReconnect() {
-    if (!this.#started || this.#timer !== undefined) return
+    if (!this.#started || this.#timer !== undefined || runnerWorkbenchSignal(this.scope)?.aborted) return
     const delay = Math.min(500 * 2 ** this.#attempt, MAX_BACKOFF)
     this.#attempt++
     this.#timer = window.setTimeout(() => {
@@ -334,14 +336,14 @@ export function acquireRunnerSocket(scope: string) {
 
 export function measureRunnerLatency(scope: string, onSample: (latency: number) => void) {
   const socket = openRunnerSocket(scope, '/ws')
+  if (!socket) return () => {}
   let sentAt: number | undefined
-  const timer = window.setTimeout(close, 5_000)
-
-  function close() {
+  const close = () => {
     clearTimeout(timer)
     socket.onmessage = null
     socket.close()
   }
+  const timer = window.setTimeout(close, 5_000)
 
   socket.onclose = () => clearTimeout(timer)
   socket.onmessage = (event) => {

@@ -41,6 +41,7 @@ describe('API errors', () => {
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/r/left/api/sessions/native%2Fthread%231/open', {
       credentials: 'include',
       headers: undefined,
+      signal: expect.any(AbortSignal),
       method: 'POST',
     })
   })

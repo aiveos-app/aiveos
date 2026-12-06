@@ -272,6 +272,7 @@ export default function TerminalPage({
     if (initialShell) query.set('shell', initialShell)
 
     const socket = openRunnerSocket(runnerId, `/ws/terminal?${query}`)
+    if (!socket) return
     socketRef.current = socket
     changeStatus('connecting')
     setError(null)

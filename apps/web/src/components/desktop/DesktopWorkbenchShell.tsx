@@ -44,9 +44,9 @@ import {
 } from '../../lib/workbench'
 import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
-import { clearRunnerSnapshot, getRunnerSnapshot, readRunnerSnapshot } from '../../lib/runnerSnapshot'
+import { getRunnerSnapshot, preferredRunner, publishRunnerSnapshot, useRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
-import { workbenchRuntime } from '../../lib/runtime'
+import { workbenchRuntime, type WorkbenchRunnerSnapshot } from '../../lib/runtime'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
 import { getRunnerWorkspaceStore, parentPath, useWorkspaceStore } from '../../lib/workspace'
@@ -278,14 +278,12 @@ const WorkbenchPane = memo(function WorkbenchPane({
   )
 })
 
-type RunnerSnapshot = Awaited<ReturnType<typeof readRunnerSnapshot>>
-
 export default function DesktopWorkbenchShell({
   onLogout,
   initialRunners,
 }: {
   onLogout: () => void
-  initialRunners?: RunnerSnapshot
+  initialRunners?: WorkbenchRunnerSnapshot
 }) {
   if (!initialRunners) return <WorkbenchShell onLogout={onLogout} />
   return (
@@ -297,30 +295,52 @@ export default function DesktopWorkbenchShell({
   )
 }
 
-function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; initialRunners?: RunnerSnapshot }) {
+function WorkbenchShell({
+  onLogout,
+  initialRunners,
+}: {
+  onLogout: () => void
+  initialRunners?: WorkbenchRunnerSnapshot
+}) {
   const location = useLocation()
   const navigate = useNavigate()
   const workbenchStore = useWorkbenchStoreApi()
-  const [runnerSnapshot, setRunnerSnapshot] = useState(initialRunners)
-  const [scopedRunnerName] = useState(
-    () => getRunnerSnapshot()?.data.find((runner) => runner.id === urlRunnerId)?.name ?? (urlRunnerId || '本机'),
-  )
-  const runnerSnapshotEpoch = useRef(0)
+  const snapshot = useRunnerSnapshot()
+  const runnerSnapshot = initialRunners && (snapshot ?? initialRunners)
+  const scopedRunnerName = snapshot?.data.find((runner) => runner.id === urlRunnerId)?.name ?? (urlRunnerId || '本机')
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('agents')
-  const primaryRunner = runnerSnapshot?.default ?? urlRunnerId
-  const onlineScopes = runnerSnapshot
-    ? runnerSnapshot.data.filter((runner) => runner.online).map((runner) => runner.id)
+  const enabledRunners = useMemo(
+    () => runnerSnapshot?.data.filter((runner) => runner.workbenchEnabled !== false),
+    [runnerSnapshot],
+  )
+  const knownRunnerIds = useMemo(
+    () => enabledRunners && new Set(enabledRunners.map((runner) => runner.id)),
+    [enabledRunners],
+  )
+  const primaryRunner = (runnerSnapshot && preferredRunner(runnerSnapshot)?.id) || urlRunnerId
+  const onlineScopes = enabledRunners
+    ? enabledRunners.filter((runner) => runner.online).map((runner) => runner.id)
     : [primaryRunner]
   useWorkbenchRunnerConnections(runnerSnapshot ? onlineScopes : [])
-  const approvals = useWorkbenchApprovals(
-    runnerSnapshot ? runnerSnapshot.data.map((runner) => runner.id) : [primaryRunner],
-  )
+  const approvals = useWorkbenchApprovals(enabledRunners ? enabledRunners.map((runner) => runner.id) : [primaryRunner])
   const pendingApprovals = approvals.length
 
-  const tabs = useWorkbenchStore((s) => s.tabs)
+  const savedTabs = useWorkbenchStore((s) => s.tabs)
+  const tabs = useMemo(
+    () =>
+      knownRunnerIds
+        ? savedTabs.filter((tab) => tab.kind === 'settings' || knownRunnerIds.has(tab.runnerId ?? primaryRunner))
+        : savedTabs,
+    [knownRunnerIds, primaryRunner, savedTabs],
+  )
   const settingsReturn = useWorkbenchStore((s) => s.settingsReturn)
-  const activeTabId = useWorkbenchStore((s) => s.activeTabId)
-  const paneIds = useWorkbenchStore((s) => s.paneIds)
+  const savedActiveTabId = useWorkbenchStore((s) => s.activeTabId)
+  const savedPaneIds = useWorkbenchStore((s) => s.paneIds)
+  const paneIds = useMemo(
+    () => savedPaneIds.map((id) => (tabs.some((tab) => tab.id === id) ? id : null)),
+    [savedPaneIds, tabs],
+  )
+  const activeTabId = savedActiveTabId && tabs.some((tab) => tab.id === savedActiveTabId) ? savedActiveTabId : null
   const focusedPane = useWorkbenchStore((s) => s.focusedPane)
   const focusPane = useWorkbenchStore((s) => s.focusPane)
   const showTabInPane = useWorkbenchStore((s) => s.showTabInPane)
@@ -344,7 +364,6 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const closeTab = useWorkbenchStore((s) => s.closeTab)
   const closeTabs = useWorkbenchStore((s) => s.closeTabs)
   const setActiveTab = useWorkbenchStore((s) => s.setActiveTab)
-  const closeAllTabs = useWorkbenchStore((s) => s.closeAllTabs)
   const toggleSplit = useWorkbenchStore((s) => s.toggleSplit)
   const toggleSidebar = useWorkbenchStore((s) => s.toggleSidebar)
   const setSidebarTab = useWorkbenchStore((s) => s.setSidebarTab)
@@ -377,26 +396,20 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const previousTabId = useRef(activeTabId)
   const lastExplorerAgentId = useRef<string | null>(null)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
-  const onRunnersChanged = useCallback((snapshot: RunnerSnapshot) => {
-    runnerSnapshotEpoch.current++
-    setRunnerSnapshot(snapshot)
-  }, [])
   const onRunnerRenamed = useCallback((id: string, name: string) => {
-    runnerSnapshotEpoch.current++
-    clearRunnerSnapshot()
-    setRunnerSnapshot(
-      (current) =>
-        current && {
-          ...current,
-          data: current.data.map((runner) => (runner.id === id ? { ...runner, name } : runner)),
-        },
-    )
+    const current = getRunnerSnapshot()
+    if (current) {
+      publishRunnerSnapshot({
+        ...current,
+        data: current.data.map((runner) => (runner.id === id ? { ...runner, name } : runner)),
+      })
+    }
   }, [])
   const onRunnerRemoved = useCallback(
     (id: string) => {
-      runnerSnapshotEpoch.current++
       removeRunnerSettings(id, primaryRunner)
-      setRunnerSnapshot((current) => current && { ...current, data: current.data.filter((runner) => runner.id !== id) })
+      const current = getRunnerSnapshot()
+      if (current) publishRunnerSnapshot({ ...current, data: current.data.filter((runner) => runner.id !== id) })
     },
     [primaryRunner, removeRunnerSettings],
   )
@@ -405,11 +418,10 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
     section: settingsSection,
     onSectionChange: setSettingsSection,
     onSelectRunner: switchSettingsRunner,
-    onRunnersChanged,
     onRunnerRemoved,
   }
-  const knownRunnerIds = runnerSnapshot ? new Set(runnerSnapshot.data.map((runner) => runner.id)) : undefined
-  const focusRunnerId = activeTab?.runnerId ?? primaryRunner
+  const activeRunnerId = activeTab?.runnerId ?? primaryRunner
+  const focusRunnerId = !knownRunnerIds || knownRunnerIds.has(activeRunnerId) ? activeRunnerId : primaryRunner
   const focusWorkspace = getRunnerWorkspaceStore(focusRunnerId)
   const workspace = useStore(focusWorkspace, (state) => state.defaultCwd)
   const projects = useStore(focusWorkspace, (state) => state.projects)
@@ -461,8 +473,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
       : sameRunnerAgent?.kind === 'chat'
         ? sameRunnerAgent
         : visibleTabs.find((tab) => tab?.kind === 'chat' && (tab.runnerId ?? primaryRunner) === focusRunnerId)
-  const lockedExplorer =
-    !explorerFollowSession && explorerLocation && (!knownRunnerIds || knownRunnerIds.has(explorerLocation.runnerId))
+  const explorerUnavailable = explorerLocation && knownRunnerIds && !knownRunnerIds.has(explorerLocation.runnerId)
+  const lockedExplorer = !explorerFollowSession && explorerLocation && !explorerUnavailable
   const explorerRunnerId = lockedExplorer ? explorerLocation.runnerId : (explorerAgent?.runnerId ?? focusRunnerId)
   const explorerWorkspace = getRunnerWorkspaceStore(explorerRunnerId)
   const explorerDefaultCwd = useStore(explorerWorkspace, (state) => state.defaultCwd)
@@ -479,10 +491,22 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
 
   useEffect(() => {
     lastExplorerAgentId.current = explorerAgent?.id ?? null
-    if (explorerRoot && (explorerLocation?.runnerId !== explorerRunnerId || explorerLocation.path !== explorerRoot)) {
+    if (
+      !explorerUnavailable &&
+      explorerRoot &&
+      (explorerLocation?.runnerId !== explorerRunnerId || explorerLocation.path !== explorerRoot)
+    ) {
       setExplorerLocation(explorerFollowSession, explorerRunnerId, explorerRoot)
     }
-  }, [explorerAgent?.id, explorerRoot, explorerLocation, explorerRunnerId, explorerFollowSession, setExplorerLocation])
+  }, [
+    explorerAgent?.id,
+    explorerRoot,
+    explorerLocation,
+    explorerRunnerId,
+    explorerFollowSession,
+    explorerUnavailable,
+    setExplorerLocation,
+  ])
   const mixedSplit =
     paneIds.length === 2 &&
     visibleTabs.every(Boolean) &&
@@ -534,11 +558,14 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   const activeFile = activeTab?.kind === 'file' ? activeTab : visibleTabs.find((tab) => tab?.kind === 'file')
   const needsSessions = commandPaletteOpen || inspectorOpen
   const {
-    sessions,
+    sessions: runnerSessions,
     setSessions,
     loading: sessionsLoading,
     error: sessionsError,
   } = useWorkbenchSessions(onlineScopes, needsSessions, Boolean(runnerSnapshot))
+  const sessions = knownRunnerIds
+    ? runnerSessions.filter((session) => knownRunnerIds.has(session.runnerId ?? primaryRunner))
+    : runnerSessions
   const mod = /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
   useDocumentTitle(activeTab?.title || '工作台')
 
@@ -563,29 +590,6 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   useEffect(() => {
     void focusWorkspace.getState().load()
   }, [focusWorkspace, connection])
-  useEffect(() => {
-    if (!initialRunners) return
-    let active = true
-    const refresh = () => {
-      if (document.visibilityState === 'hidden') return
-      const epoch = runnerSnapshotEpoch.current
-      void readRunnerSnapshot().then(
-        (snapshot) => {
-          if (active && epoch === runnerSnapshotEpoch.current) setRunnerSnapshot(snapshot)
-        },
-        (error) => {
-          if (active && error?.status === 401) onLogout()
-        },
-      )
-    }
-    const timer = window.setInterval(refresh, 5000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [initialRunners, onLogout])
   useEffect(() => {
     if (nextVisibleFocus >= 0 && nextVisibleFocus !== focusedPane) focusPane(nextVisibleFocus)
   }, [nextVisibleFocus, focusedPane, focusPane])
@@ -657,10 +661,14 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
   )
   const handleCloseAllTabs = useCallback(
     (id: string) => {
-      closeAllTabs(id)
-      requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }))
+      const target = tabs.find((tab) => tab.id === id)
+      if (!target || target.kind === 'settings') return
+      const related = tabs.filter(
+        (tab) => tab.kind !== 'settings' && (tab.kind === 'chat') === (target.kind === 'chat'),
+      )
+      handleCloseTabs(related.map((tab) => tab.id))
     },
-    [closeAllTabs],
+    [handleCloseTabs, tabs],
   )
 
   useEffect(() => {
@@ -682,6 +690,11 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
 
       const chatPath = /^\/chat\/([^/]+)\/?$/.exec(path)
       const workbenchThread = path === '/workbench' ? params.get('thread') : null
+      if (targetRunner && knownRunnerIds && !knownRunnerIds.has(targetRunner) && (workbenchThread || chatPath)) {
+        pendingPath.current = '/workbench'
+        navigate('/workbench', { replace: true })
+        return
+      }
       if (workbenchThread) {
         openChatTab({ threadId: workbenchThread, runnerId: targetRunner })
       } else if (chatPath) {
@@ -722,6 +735,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
     location.pathname,
     location.search,
     initialRunners,
+    knownRunnerIds,
     navigate,
     openChatTab,
     openSettingsTab,
@@ -761,14 +775,14 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
         event.preventDefault()
         toggleInspector()
       } else if (key === 'w' && !event.shiftKey) {
-        const current = workbenchStore.getState().activeTabId
+        const current = activeTabId
         if (current) {
           event.preventDefault()
           closeTab(current)
         }
       } else if (key >= '1' && key <= '9') {
         const idx = Number(key) - 1
-        const target = workbenchStore.getState().tabs[idx]
+        const target = tabs[idx]
         if (target) {
           event.preventDefault()
           setActiveTab(target.id)
@@ -779,6 +793,8 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
+    activeTabId,
+    tabs,
     setCommandPaletteOpen,
     toggleSidebar,
     toggleTerminal,
@@ -975,7 +991,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
             <div hidden={sidebarTab !== 'agents'} className="min-h-0 flex-1 overflow-hidden">
               <DesktopAgentSidebar
                 menuContainer={portalContainer}
-                runners={runnerSnapshot?.data}
+                runners={enabledRunners}
                 defaultRunnerId={primaryRunner}
                 activeRunnerId={focusRunnerId}
                 activeThreadId={activeTab?.kind === 'chat' ? activeTab.threadId : null}
@@ -1243,7 +1259,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
               contextCwd={terminalCwd}
               contextRunnerId={terminalRunnerId}
               contextPending={Boolean(runnerSnapshot) && terminalContextTab?.kind === 'chat' && !terminalCwd}
-              runners={runnerSnapshot?.data}
+              runners={enabledRunners}
             />
           </div>
 
@@ -1317,7 +1333,7 @@ function WorkbenchShell({ onLogout, initialRunners }: { onLogout: () => void; in
           sessions={sessions}
           sessionsLoading={sessionsLoading}
           sessionsError={sessionsError}
-          runners={runnerSnapshot?.data}
+          runners={enabledRunners}
           runnerId={runnerSnapshot ? focusRunnerId : undefined}
           terminalCwd={runnerSnapshot ? focusCwd : undefined}
           diffRunnerId={explorerTabRunner}

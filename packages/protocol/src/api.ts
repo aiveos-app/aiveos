@@ -634,6 +634,8 @@ export interface RunnerInfo {
    * local runner is managed by the Hub process and has no flag.
    */
   managed?: boolean
+  /** Older Hubs omit this field. */
+  workbenchEnabled?: boolean
 }
 
 export interface CreateRunnerRequest {
@@ -642,6 +644,10 @@ export interface CreateRunnerRequest {
 
 export interface RenameRunnerRequest {
   name: string
+}
+
+export interface SetRunnerWorkbenchRequest {
+  workbenchEnabled: boolean
 }
 
 /** The only response that ever carries a plaintext token; it is not stored. */

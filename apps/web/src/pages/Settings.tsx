@@ -52,7 +52,12 @@ import { InfoRow } from '../components/InfoRow'
 import { agentStatus } from '../lib/agentStatus'
 import { runnerId as routeRunnerId, runnerSwitchUrl } from '../lib/runner'
 import { useRunnerId } from '../lib/runnerScope'
-import { clearRunnerSnapshot, getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
+import {
+  preferredRunner,
+  readRunnerSnapshot,
+  setRunnerWorkbenchEnabled,
+  useRunnerSnapshot,
+} from '../lib/runnerSnapshot'
 import { clearProviderSnapshot, readProviderSnapshot } from '../lib/providerSnapshot'
 import { runnerAdminError } from '../lib/runnerAdmin'
 import { WEB_BUILD, buildLabel, builtAtLabel, halvesDiverge, serverRestartPending, uptimeLabel } from '../lib/build'
@@ -133,7 +138,6 @@ export interface SettingsRunnerTarget {
   section: SettingsSectionId
   onSectionChange: (section: SettingsSectionId) => void
   onSelectRunner: (runnerId: string) => void
-  onRunnersChanged: (snapshot: Awaited<ReturnType<typeof readRunnerSnapshot>>) => void
   onRunnerRemoved: (runnerId: string) => void
 }
 
@@ -141,6 +145,8 @@ interface SettingsProps {
   onLogout: () => void
   embedded?: boolean
   target?: SettingsRunnerTarget
+  runnersOnly?: boolean
+  onBack?: () => void
 }
 
 export default function Settings(props: SettingsProps) {
@@ -163,6 +169,8 @@ function RunnerSettings({
   embedded = false,
   runnerId,
   target,
+  runnersOnly = false,
+  onBack,
   runnerInstall,
   setRunnerInstall,
 }: SettingsProps & {
@@ -175,9 +183,8 @@ function RunnerSettings({
   const connectionLabel = useRunnerConnectionLabel()
   const { SecuritySettings, revokeSessionsMessage } = workbenchRuntime()
   const [localSection, setLocalSection] = useState<SettingsSectionId>('agents')
-  const section = target?.section ?? localSection
+  const requestedSection = target?.section ?? localSection
   const setSection = target?.onSectionChange ?? setLocalSection
-  const onRunnersChanged = target?.onRunnersChanged
   const unified = Boolean(target)
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
@@ -195,21 +202,24 @@ function RunnerSettings({
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [healthError, setHealthError] = useState<string>()
   const [healthAttempt, setHealthAttempt] = useState(0)
-  // Hub-only runner management. `hub` stays false on a standalone server, which
-  // is exactly what hides the section.
-  const [hub, setHub] = useState(false)
-  const [runners, setRunners] = useState<RunnerInfo[]>(() => getRunnerSnapshot()?.data ?? [])
-  const [defaultRunner, setDefaultRunner] = useState(() => getRunnerSnapshot()?.default ?? '')
+  const snapshot = useRunnerSnapshot()
+  const hub = Boolean(snapshot)
+  const runners = target?.runners ?? snapshot?.data ?? []
+  const [updateRunner, setUpdateRunner] = useState<RunnerInfo>()
   const [runnerSheet, setRunnerSheet] = useState<RunnerSheet | null>(null)
   const [runnerSelectOpen, setRunnerSelectOpen] = useState(false)
   const [runnerName, setRunnerName] = useState('')
   const [runnerBusy, setRunnerBusy] = useState(false)
   const [runnerSheetError, setRunnerSheetError] = useState<string | null>(null)
-  const selectedRunner = (target?.runners ?? runners).find((runner) => runner.id === runnerId)
+  const selectedRunner = runners.find((runner) => runner.id === runnerId)
   const runnerOnline = selectedRunner?.online
+  const canUseRunner = !runnersOnly && selectedRunner?.workbenchEnabled !== false
+  const showUpdates = canUseRunner || workbenchRuntime().hubUpdates !== false
+  const hiddenSections: SettingsSectionId[] = canUseRunner ? [] : ['agents', 'workspace', 'system']
+  if (!showUpdates) hiddenSections.push('updates')
+  const section = hiddenSections.includes(requestedSection) ? 'runners' : requestedSection
 
-  const showingSystem = !embedded || section === 'system'
-  const showingRunners = !embedded || section === 'runners'
+  const showingSystem = canUseRunner && (!embedded || section === 'system')
   const showingUpdates = !embedded || section === 'updates'
 
   useEffect(() => {
@@ -240,59 +250,7 @@ function RunnerSettings({
     }
   }, [showingSystem, api, healthAttempt, runnerOnline])
 
-  const reloadRunners = useCallback(async () => {
-    clearRunnerSnapshot()
-    const result = await readRunnerSnapshot()
-    setRunners(result.data)
-    setDefaultRunner(result.default)
-    onRunnersChanged?.(result)
-  }, [onRunnersChanged])
-
-  // Hub-only: `/api/hub` 404 is the standalone server, where there is no runner
-  // concept at all and the section below must stay hidden.
-  useEffect(() => {
-    if (unified) return
-    let active = true
-    api
-      .hubMode()
-      .then(() => {
-        if (active) setHub(true)
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
-    }
-  }, [api, unified])
-
-  useEffect(() => {
-    if (unified) return
-    if (!hub || (!showingRunners && !showingUpdates)) return
-    let active = true
-    let pending = false
-    async function refresh() {
-      if (pending || document.visibilityState === 'hidden') return
-      pending = true
-      try {
-        const result = await readRunnerSnapshot()
-        if (active) {
-          setRunners(result.data)
-          setDefaultRunner(result.default)
-        }
-      } catch {
-        // Keep the previously loaded list available until the next refresh.
-      } finally {
-        pending = false
-      }
-    }
-    void refresh()
-    const timer = showingRunners ? setInterval(() => void refresh(), 10_000) : undefined
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      active = false
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [hub, showingRunners, showingUpdates, unified])
+  const reloadRunners = () => readRunnerSnapshot(true)
 
   function closeRunnerSheet() {
     setRunnerSheet(null)
@@ -342,11 +300,10 @@ function RunnerSettings({
       closeRunnerSheet()
       if (target) {
         target.onRunnerRemoved(runner.id)
-      } else if (runner.id === routeRunnerId && defaultRunner) {
-        window.location.assign(runnerSwitchUrl(defaultRunner))
-        return
       }
-      await reloadRunners().catch(() => undefined)
+      const result = await reloadRunners().catch(() => undefined)
+      const fallback = result && preferredRunner(result)
+      if (!target && runner.id === routeRunnerId && fallback) window.location.assign(runnerSwitchUrl(fallback.id))
     } catch (error) {
       setRunnerSheetError(runnerAdminError(error))
     } finally {
@@ -396,8 +353,7 @@ function RunnerSettings({
     : [builtAtLabel(server) ? `构建于 ${builtAtLabel(server)}` : '开发模式（直接跑源码）', uptimeLabel(health?.uptime)]
         .filter(Boolean)
         .join(' · ')
-  // The Hub's own default runner is not editable; only stored credentials are.
-  const managedRunners = (target?.runners ?? runners).filter((runner) => runner.managed === true)
+  const configurableRunners = runners.filter((runner) => runner.workbenchEnabled !== undefined || runner.managed)
   const Layout = embedded ? DesktopSettingsLayout : MobileSettingsLayout
   const logoutButton = (
     <button
@@ -425,7 +381,10 @@ function RunnerSettings({
               open={runnerSelectOpen}
               onOpenChange={setRunnerSelectOpen}
               value={runnerId}
-              onValueChange={target.onSelectRunner}
+              onValueChange={(id) => {
+                if (runners.find((runner) => runner.id === id)?.workbenchEnabled === false) setSection('runners')
+                target.onSelectRunner(id)
+              }}
             >
               <SelectTrigger
                 aria-label="设置执行机"
@@ -450,18 +409,26 @@ function RunnerSettings({
             </span>
           </div>
         )}
-        <Layout hub={unified || hub} section={section} onSectionChange={setSection}>
-          <AgentsSection runnerName={selectedRunner?.name || runnerId || '本机'} />
+        <Layout hub={unified || hub} section={section} onSectionChange={setSection} hiddenSections={hiddenSections}>
+          {onBack && (
+            <Button variant="ghost" size="sm" className="mt-3" onClick={onBack}>
+              返回工作台
+            </Button>
+          )}
+          {canUseRunner && <AgentsSection runnerName={selectedRunner?.name || runnerId || '本机'} />}
           {embedded && <WorkbenchSection />}
 
-          <SystemUpdateSection
-            active={showingUpdates}
-            runnerName={selectedRunner?.name}
-            runners={target?.runners ?? runners}
-            unified={unified}
-          />
+          {showUpdates && (
+            <SystemUpdateSection
+              active={showingUpdates}
+              hubOnly={!canUseRunner}
+              runnerName={selectedRunner?.name}
+              runners={runners.filter((runner) => runner.workbenchEnabled !== false)}
+              unified={unified}
+            />
+          )}
 
-          <Section section="workspace">
+          <Section section="workspace" enabled={canUseRunner}>
             <div className={`flex min-w-0 items-center ${embedded ? 'px-3' : 'pl-4 pr-1'}`}>
               <button
                 type="button"
@@ -512,10 +479,10 @@ function RunnerSettings({
 
           {(target || hub) && (
             <Section section="runners">
-              {managedRunners.map((runner) => (
+              {configurableRunners.map((runner) => (
                 <div
                   key={runner.id}
-                  className={`flex min-w-0 items-center gap-2 ${embedded ? 'min-h-10 px-3' : 'min-h-14 py-2 pl-4 pr-1'}`}
+                  className={`flex min-w-0 flex-wrap items-center gap-2 ${embedded ? 'min-h-10 px-3 py-1' : 'min-h-14 py-2 pl-4 pr-1'}`}
                 >
                   <span
                     aria-hidden="true"
@@ -527,20 +494,38 @@ function RunnerSettings({
                   <span
                     className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${runner.online ? 'text-success' : 'text-muted-foreground'}`}
                   >
-                    {runner.online ? (connectionLabel(runner.id) ?? '在线') : '离线'}
+                    {runner.online
+                      ? runner.workbenchEnabled === false
+                        ? '在线'
+                        : (connectionLabel(runner.id) ?? '在线')
+                      : '离线'}
                   </span>
+                  {runner.workbenchEnabled !== undefined && <RunnerWorkbenchSwitch runner={runner} />}
+                  {runner.online && runner.workbenchEnabled !== undefined && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-1.5 text-xs"
+                      onClick={() => setUpdateRunner(runner)}
+                    >
+                      检查更新
+                    </Button>
+                  )}
                   {/* 刷新/删除很少用且不可撤销，收在操作入口里，避免误触。 */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRunnerSheetError(null)
-                      setRunnerSheet({ kind: 'menu', runner })
-                    }}
-                    className={`shrink-0 text-muted-foreground active:bg-secondary ${embedded ? 'grid size-7 place-items-center rounded-md hover:bg-secondary' : 'tap w-11'}`}
-                    aria-label={`${runner.name} 的操作`}
-                  >
-                    <MoreVertical aria-hidden="true" className="mx-auto size-5" />
-                  </button>
+                  {runner.managed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRunnerSheetError(null)
+                        setRunnerSheet({ kind: 'menu', runner })
+                      }}
+                      className={`shrink-0 text-muted-foreground active:bg-secondary ${embedded ? 'grid size-7 place-items-center rounded-md hover:bg-secondary' : 'tap w-11'}`}
+                      aria-label={`${runner.name} 的操作`}
+                    >
+                      <MoreVertical aria-hidden="true" className="mx-auto size-5" />
+                    </button>
+                  )}
                 </div>
               ))}
               <div className={embedded ? 'px-1.5 py-1' : 'px-3 py-2.5'}>
@@ -564,7 +549,7 @@ function RunnerSettings({
             </Section>
           )}
 
-          <Section section="system">
+          <Section section="system" enabled={canUseRunner}>
             <InfoRow label="连接" value={<span className={CONN_TEXT[conn].tone}>{CONN_TEXT[conn].label}</span>}>
               <Detail label="访问地址">
                 <code>{location.host}</code>
@@ -652,7 +637,15 @@ function RunnerSettings({
           {!embedded && logoutButton}
         </Layout>
 
-        {pickingDirectory && (
+        {updateRunner && (
+          <RunnerUpdateSheet
+            initialRunners={[updateRunner]}
+            onlyRunnerId={updateRunner.id}
+            onClose={() => setUpdateRunner(undefined)}
+          />
+        )}
+
+        {canUseRunner && pickingDirectory && (
           <DirectoryPickerSheet
             projects={projects}
             initialPath={defaultCwd}
@@ -818,6 +811,53 @@ function RunnerSettings({
   )
 }
 
+function RunnerWorkbenchSwitch({ runner }: { runner: RunnerInfo }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string>()
+  const enabled = runner.workbenchEnabled !== false
+
+  async function toggle() {
+    setSaving(true)
+    setError(undefined)
+    try {
+      await setRunnerWorkbenchEnabled(runner.id, !enabled)
+    } catch (error) {
+      setError(`保存失败：${runnerAdminError(error)}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        role="switch"
+        aria-label={`在工作台启用 ${runner.name}`}
+        aria-checked={enabled}
+        disabled={saving}
+        onClick={() => void toggle()}
+        className="flex h-9 shrink-0 items-center gap-1.5 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+      >
+        <span>在工作台启用</span>
+        <span
+          aria-hidden="true"
+          className={`relative h-4 w-7 rounded-full ${enabled ? 'bg-primary' : 'bg-muted-foreground/50'}`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 size-3 rounded-full bg-background shadow-sm transition-transform ${enabled ? 'translate-x-3' : ''}`}
+          />
+        </span>
+      </button>
+      {error && (
+        <p role="alert" className="basis-full pb-1 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </>
+  )
+}
+
 const UPDATE_REASONS: Record<string, string> = {
   docker: 'Docker · 宿主机更新',
   windows_service: 'Windows 服务 · 更新脚本',
@@ -830,17 +870,19 @@ const UPDATE_REASONS: Record<string, string> = {
 
 function SystemUpdateSection({
   active,
+  hubOnly = false,
   runnerName,
   runners,
   unified = false,
 }: {
   active: boolean
+  hubOnly?: boolean
   runnerName?: string
   runners: readonly RunnerInfo[]
   unified?: boolean
 }) {
   const runnerId = useRunnerId()
-  const canUpdateBatch = runners.length > 1 && Boolean(runnerId)
+  const canUpdateBatch = !hubOnly && runners.length > 1 && Boolean(runnerId)
   const {
     current,
     hub,
@@ -857,16 +899,16 @@ function SystemUpdateSection({
   const [batch, setBatch] = useState<{ channel?: UpdateChannel }>()
   const submitting = confirming?.which === 'hub' ? hubSubmitting : currentSubmitting
   const inRunner = Boolean(runnerId)
-  const showHubUpdate = inRunner && workbenchRuntime().hubUpdates !== false
+  const showHubUpdate = (inRunner || hubOnly) && workbenchRuntime().hubUpdates !== false
   const currentLabel = inRunner ? `Runner · ${runnerName || runnerId}` : 'AiveOS 灵舵'
-  const runnerRunning = jobRunning(current?.job)
+  const runnerRunning = !hubOnly && jobRunning(current?.job)
   const hubRunning = showHubUpdate && jobRunning(hub?.job)
 
   useEffect(() => {
     if (!active) return
-    void load()
+    if (!hubOnly) void load()
     if (showHubUpdate) void load({ hub: true })
-  }, [active, load, showHubUpdate])
+  }, [active, hubOnly, load, showHubUpdate])
 
   useEffect(() => {
     if (!runnerRunning && !hubRunning) return
@@ -907,20 +949,22 @@ function SystemUpdateSection({
           )
         }
       >
-        <UpdateRow
-          status={current}
-          label={currentLabel}
-          error={currentError}
-          loading={currentLoading}
-          submitting={currentSubmitting}
-          onRetry={() => void load({ force: true })}
-          onCheck={() => void load({ force: true })}
-          onChannel={(channel) => void load({ force: true, channel })}
-          onUpgrade={(selection) => {
-            if (canUpdateBatch) setBatch({ channel: selection.channel })
-            else setConfirming({ which: 'current', selection })
-          }}
-        />
+        {!hubOnly && (
+          <UpdateRow
+            status={current}
+            label={currentLabel}
+            error={currentError}
+            loading={currentLoading}
+            submitting={currentSubmitting}
+            onRetry={() => void load({ force: true })}
+            onCheck={() => void load({ force: true })}
+            onChannel={(channel) => void load({ force: true, channel })}
+            onUpgrade={(selection) => {
+              if (canUpdateBatch) setBatch({ channel: selection.channel })
+              else setConfirming({ which: 'current', selection })
+            }}
+          />
+        )}
         {showHubUpdate && (
           <UpdateRow
             status={hub}
@@ -1426,12 +1470,15 @@ function Section({
   section,
   action,
   children,
+  enabled = true,
 }: {
   section: SettingsSectionId
   action?: React.ReactNode
   children: React.ReactNode
+  enabled?: boolean
 }) {
   const desktop = useDesktopSettings()
+  if (!enabled) return null
   if (desktop)
     return (
       <DesktopSettingsSection section={section} action={action}>

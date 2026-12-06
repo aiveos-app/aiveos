@@ -6,7 +6,7 @@ export const settingsSections = {
   agents: { label: '代理', icon: Bot },
   workbench: { label: '工作台', icon: PanelsTopLeft },
   workspace: { label: '工作区', icon: FolderOpen },
-  runners: { label: '远程执行机', icon: Monitor },
+  runners: { label: '执行机器', icon: Monitor },
   updates: { label: '更新', icon: CircleArrowUp },
   system: { label: '系统', icon: Server },
   security: { label: '安全', icon: ShieldCheck },
@@ -28,11 +28,13 @@ export default function DesktopSettingsLayout({
   section,
   onSectionChange,
   children,
+  hiddenSections,
 }: {
   hub: boolean
   section: SettingsSectionId
   onSectionChange: (section: SettingsSectionId) => void
   children: ReactNode
+  hiddenSections?: readonly SettingsSectionId[]
 }) {
   const [vertical, setVertical] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -72,7 +74,7 @@ export default function DesktopSettingsLayout({
           }`}
         >
           {Object.entries(settingsSections).map(([id, { label, icon: Icon }]) =>
-            id === 'runners' && !hub ? null : (
+            (id === 'runners' && !hub) || hiddenSections?.some((section) => section === id) ? null : (
               <Tabs.Trigger
                 key={id}
                 value={id}

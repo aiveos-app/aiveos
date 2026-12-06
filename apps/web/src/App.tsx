@@ -16,7 +16,13 @@ import { useIsDesktop } from './lib/viewport'
 import { clearSessionLists, updateSessionListsStatus } from './lib/sessionLists'
 import { clearFileSnapshots } from './lib/fileSnapshots'
 import { clearFileUploads } from './lib/fileUploads'
-import { clearRunnerSnapshot, readRunnerSnapshot } from './lib/runnerSnapshot'
+import {
+  clearRunnerSnapshot,
+  preferredRunner,
+  publishRunnerSnapshot,
+  readRunnerSnapshot,
+  useRunnerSnapshot,
+} from './lib/runnerSnapshot'
 import { clearProviderSnapshots } from './lib/providerSnapshot'
 import { clearApprovalStores } from './lib/approvals'
 import { clearChatDrafts } from './lib/chatDrafts'
@@ -117,6 +123,8 @@ export default function App() {
   const { Login = PinLogin, Setup, preferUnifiedWorkbench, verifySession, offlineMessage } = workbenchRuntime()
   const [auth, setAuth] = useState<AuthState>('checking')
   const [workbenchRunners, setWorkbenchRunners] = useState<Awaited<ReturnType<typeof readRunnerSnapshot>>>()
+  const runnerSnapshot = useRunnerSnapshot()
+  const hasRunnerSnapshot = Boolean(runnerSnapshot)
   const entryPath = useRef(window.location.pathname.replace(/\/+$/, '') || '/')
   const entrySearch = useRef(window.location.search)
   const logout = useCallback(() => {
@@ -146,6 +154,10 @@ export default function App() {
       : routeTitle(routePath),
   )
   const loadWorkspace = useWorkspaceStore((state) => state.load)
+  const fallbackRunner = runnerSnapshot && preferredRunner(runnerSnapshot)
+  const scopeEnabled =
+    !runnerSnapshot || runnerSnapshot.data.some((runner) => runner.id === runnerId && runner.workbenchEnabled !== false)
+  const usesScopedWorkbench = scopeEnabled && (!workbenchRunners || !isDesktop)
 
   useEffect(() => {
     let cancelled = false
@@ -189,12 +201,13 @@ export default function App() {
           ) {
             setWorkbenchRunners(runners)
           } else if (!runners.data.some((runner) => runner.id === runnerId)) {
-            // A known scope that no longer exists keeps its page; a URL with no
-            // scope at all is an old bookmark and goes to the default root.
-            window.location.replace(
-              runnerId ? runnerSwitchUrl(runners.default) : `/r/${encodeURIComponent(runners.default)}/`,
-            )
-            return
+            const fallback = preferredRunner(runners)
+            if (fallback) {
+              window.location.replace(
+                runnerId ? runnerSwitchUrl(fallback.id) : `/r/${encodeURIComponent(fallback.id)}/`,
+              )
+              return
+            }
           }
         }
         if (!cancelled) setAuth('authed')
@@ -219,7 +232,7 @@ export default function App() {
   }, [bootAttempt, logout, preferUnifiedWorkbench, verifySession])
 
   useEffect(() => {
-    if (auth !== 'authed' || (workbenchRunners && (isDesktop || !runnerId))) return
+    if (auth !== 'authed' || !usesScopedWorkbench) return
     const unsubscribe = socket.onEvent((event) => {
       if (event.kind === 'session.status') updateSessionListsStatus(event.threadId, event.status)
     })
@@ -228,24 +241,56 @@ export default function App() {
       unsubscribe()
       release()
     }
-  }, [auth, isDesktop, workbenchRunners])
+  }, [auth, usesScopedWorkbench])
 
   useEffect(() => {
-    if (auth === 'authed' && (!workbenchRunners || (!isDesktop && runnerId))) void loadWorkspace()
-  }, [auth, isDesktop, loadWorkspace, workbenchRunners])
+    if (auth === 'authed' && usesScopedWorkbench) void loadWorkspace()
+  }, [auth, loadWorkspace, usesScopedWorkbench])
 
   useEffect(() => {
-    if (auth !== 'authed' || isDesktop || !workbenchRunners || runnerId) return
-    if (Setup && routePath === '/setup') return
+    if (auth !== 'authed' || !hasRunnerSnapshot) return
+    let active = true
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return
+      void readRunnerSnapshot().catch((error: unknown) => {
+        if (active && error instanceof ApiError && error.status === 401) logout()
+      })
+    }
+    const timer = window.setInterval(refresh, 5000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [auth, hasRunnerSnapshot, logout])
+
+  useEffect(() => {
+    if (auth !== 'authed' || !fallbackRunner || scopeEnabled || (isDesktop && workbenchRunners)) return
+    if ((runnerId && routePath === '/settings') || (Setup && routePath === '/setup')) return
     const params = new URLSearchParams(location.search || entrySearch.current)
-    const requestedRunner = workbenchRunners.data.find((runner) => runner.id === params.get('runner'))
-    const scope = requestedRunner?.id ?? workbenchRunners.default
-    if (!scope) return
-    const thread = params.get('thread')
-    window.location.replace(
-      `/r/${encodeURIComponent(scope)}${thread ? `/chat/${encodeURIComponent(thread)}` : routePath === '/workbench' ? '/' : routePath}`,
-    )
-  }, [auth, isDesktop, workbenchRunners, location.search, routePath, Setup])
+    const requestedScope = params.get('runner') || runnerSnapshot?.default
+    const requestedRunner =
+      !runnerId &&
+      runnerSnapshot?.data.find((runner) => runner.id === requestedScope && runner.workbenchEnabled !== false)
+    const scope = (requestedRunner || fallbackRunner).id
+    const thread = requestedRunner && params.get('thread')
+    const followsRunner =
+      ['/files', '/terminal', '/settings'].includes(routePath) || (requestedRunner && routePath.startsWith('/chat/'))
+    const page = !runnerId && followsRunner ? pathAfterScope(location.pathname) : '/'
+    window.location.replace(`/r/${encodeURIComponent(scope)}${thread ? `/chat/${encodeURIComponent(thread)}` : page}`)
+  }, [
+    auth,
+    fallbackRunner,
+    isDesktop,
+    workbenchRunners,
+    location.pathname,
+    location.search,
+    routePath,
+    runnerSnapshot,
+    scopeEnabled,
+    Setup,
+  ])
 
   if (auth === 'checking') {
     return (
@@ -322,20 +367,39 @@ export default function App() {
     )
   }
 
-  if (Setup && workbenchRunners && (routePath === '/setup' || workbenchRunners.data.length === 0)) {
+  if (Setup && runnerSnapshot && (routePath === '/setup' || runnerSnapshot.data.length === 0)) {
     if (routePath !== '/setup') return <Navigate to="/setup" replace />
     return (
       <Suspense fallback={<PageFallback full />}>
         <Setup
-          initialRunners={workbenchRunners}
+          initialRunners={runnerSnapshot}
           onContinue={(runners) => {
-            clearRunnerSnapshot()
+            publishRunnerSnapshot(runners)
             setWorkbenchRunners(runners)
             navigate('/workbench', { replace: true })
           }}
           onLogout={logout}
         />
       </Suspense>
+    )
+  }
+
+  if (runnerSnapshot && (!fallbackRunner || (!scopeEnabled && (!isDesktop || !workbenchRunners)))) {
+    if (routePath === '/settings') {
+      return (
+        <div className="app-height overflow-hidden">
+          <Suspense fallback={<PageFallback full />}>
+            <Settings onLogout={logout} runnersOnly onBack={() => navigate('/', { replace: true })} />
+          </Suspense>
+        </div>
+      )
+    }
+    if (fallbackRunner) return <PageFallback full />
+    return (
+      <main className="app-height flex flex-col items-center justify-center gap-4 px-6 text-center">
+        <h1 className="text-lg font-semibold">工作台没有已启用的执行机</h1>
+        <Button onClick={() => navigate('/settings')}>管理执行机</Button>
+      </main>
     )
   }
 

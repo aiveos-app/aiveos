@@ -1293,7 +1293,7 @@ async function checkSettings(browser, origin) {
     assert.ok(fixture.requests.includes('GET /r/build/api/system/update'))
     assert.ok(fixture.requests.includes('GET /api/system/update'))
 
-    const management = settingsCategory('远程执行机')
+    const management = settingsCategory('执行机器')
     await management.click()
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     await page.getByRole('button', { name: '添加执行机', exact: true }).click()

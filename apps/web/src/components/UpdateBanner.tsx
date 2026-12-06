@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { UpdateSelection } from '@aiveos/protocol'
-import { getRunnerSnapshot } from '../lib/runnerSnapshot'
+import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import { useRunnerId } from '../lib/runnerScope'
 import {
   channelLabel,
@@ -28,7 +28,7 @@ export default function UpdateBanner({
   onViewDetails?: () => void
 } = {}) {
   const runnerId = useRunnerId()
-  const runners = getRunnerSnapshot()?.data ?? []
+  const runners = useRunnerSnapshot()?.data.filter((runner) => runner.workbenchEnabled !== false) ?? []
   const canUpdateBatch = !hubOnly && Boolean(runnerId) && runners.length > 1
   const { current, hub, load, start, currentSubmitting, hubSubmitting, currentError, hubError } = useSystemStore({
     reloadRunner: !canUpdateBatch,

@@ -11,6 +11,7 @@ import { chromium } from 'playwright'
 import { hashPin } from '../../server/dist/config.js'
 import { connectRunner } from '../../server/dist/distributed/bridge.js'
 import { createHub, tokenHash } from '../../server/dist/distributed/hubApp.js'
+import { RunnerStore } from '../../server/dist/distributed/runnerStore.js'
 import { registerTerminal } from '../../server/dist/ws/terminal.js'
 
 const threadId = '00000000-0000-4000-8000-000000000001'
@@ -127,6 +128,7 @@ async function startFixture(runner) {
     return file()
   })
   app.get('/api/features', () => ({ terminal: true, terminalReason: null, terminalShells: [shell] }))
+  app.get('/api/system/update', () => ({ supported: false, sharedInstall: runner.id === 'local' }))
   app.get('/ws', { websocket: true }, (socket) => {
     runner.sockets.add(socket)
     socket.on('close', () => runner.sockets.delete(socket))
@@ -134,6 +136,10 @@ async function startFixture(runner) {
     socket.on('message', (raw) => {
       const value = JSON.parse(raw.toString())
       if (value.type === 'subscribe' || value.type === 'unsubscribe') return
+      if (value.type === 'ping') {
+        socket.send(JSON.stringify({ type: 'pong' }))
+        return
+      }
       runner.sent.push(value)
       socket.send(JSON.stringify({ type: 'ack', requestId: value.clientRequestId, ok: true }))
       if (value.type === 'answerApproval') {
@@ -183,10 +189,16 @@ async function verify() {
   let browser
   try {
     await Promise.all(runners.map(startFixture))
+    const specs = runners.map(({ id, name, token }) => ({ id, name, tokenHash: tokenHash(token) }))
+    const runnersFile = path.join(base, 'runners.json')
+    writeFileSync(runnersFile, JSON.stringify(specs.slice(1)))
     hub = await createHub(
       config,
-      runners.map(({ id, name, token }) => ({ id, name, tokenHash: tokenHash(token) })),
+      specs,
       'local',
+      undefined,
+      undefined,
+      new RunnerStore(runnersFile),
     )
     const url = await hub.listen({ host: '127.0.0.1', port: 0 })
     const hubUrl = url.replace('http:', 'ws:')
@@ -434,6 +446,53 @@ async function verify() {
     await mobile.waitForURL('**/r/local/')
     await mobile.getByText('会话 · 本机', { exact: true }).waitFor()
     assert.equal(await mobile.getByText('会话 · 构建机', { exact: true }).count(), 0)
+
+    await mobile.close()
+    await page.goto(`${url}/settings`)
+    await page.getByRole('tab', { name: '执行机器', exact: true }).click()
+    const buildSwitch = page.getByRole('switch', { name: '在工作台启用 构建机' })
+    const localSwitch = page.getByRole('switch', { name: '在工作台启用 本机' })
+    await until(() => runners[1].sockets.size > 0, 'build workbench connected before switching off')
+    await buildSwitch.click()
+    await until(async () => (await buildSwitch.getAttribute('aria-checked')) === 'false', 'build switch off')
+    await until(() => runners[1].sockets.size === 0, 'build workbench disconnected')
+    assert.equal(await sidebar.getByText('构建机', { exact: true }).count(), 0)
+    await buildSwitch.locator('..').getByText('在线', { exact: true }).waitFor()
+
+    const buildTraffic = []
+    const recordBuildTraffic = (requestUrl) => {
+      const request = new URL(requestUrl)
+      if (/^\/r\/build\/(?:api\/|ws)/.test(request.pathname)) buildTraffic.push(request.pathname)
+    }
+    page.on('request', (request) => recordBuildTraffic(request.url()))
+    page.on('websocket', (socket) => recordBuildTraffic(socket.url()))
+    const disabledLink = await context.newPage()
+    await disabledLink.setViewportSize({ width: 390, height: 820 })
+    disabledLink.on('request', (request) => recordBuildTraffic(request.url()))
+    disabledLink.on('websocket', (socket) => recordBuildTraffic(socket.url()))
+    await disabledLink.goto(`${url}/r/build/chat/${threadId}`)
+    await disabledLink.waitForURL('**/r/local/')
+    await disabledLink.getByText('会话 · 本机', { exact: true }).waitFor()
+    await delay(5_200)
+    assert.deepEqual(buildTraffic, [])
+    assert.equal(runners[1].sockets.size, 0)
+    await disabledLink.close()
+
+    await buildSwitch.locator('..').getByRole('button', { name: '检查更新' }).click()
+    const updater = page.getByRole('dialog', { name: '更新执行机' })
+    await updater.getByText('不支持在线更新', { exact: true }).waitFor()
+    assert.deepEqual(buildTraffic, ['/r/build/api/system/update'])
+    await page.keyboard.press('Escape')
+
+    await localSwitch.click()
+    await until(() => runners[0].sockets.size === 0, 'local workbench disconnected')
+    await page.goto(`${url}/workbench?runner=build&thread=${threadId}`)
+    await page.getByRole('heading', { name: '工作台没有已启用的执行机' }).waitFor()
+    await page.getByRole('button', { name: '管理执行机' }).click()
+    await buildSwitch.locator('..').getByText('在线', { exact: true }).waitFor()
+    await buildSwitch.click()
+    await until(() => runners[1].sockets.size > 0, 'build workbench reconnected after switching on')
+    assert.equal(runners[0].sockets.size, 0)
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()
@@ -451,7 +510,7 @@ try {
   await verify()
   writeSync(
     1,
-    'Production browser, Hub login, two Runner tunnels, chat and approvals, reconnect, scoped file writes, native PTYs and mobile layout passed.\n',
+    'Production browser, Hub login, chat, approvals, reconnect, scoped files, PTYs, mobile layout and Runner workbench preferences passed.\n',
   )
   process.exitCode = 0
 } catch (error) {

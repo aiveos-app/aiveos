@@ -172,6 +172,7 @@ export class UploadTransport {
   #capabilities?: FileUploadCapabilities
   #peer?: UploadPeer
   #retryPeerAt = 0
+  #closed = false
 
   constructor(private readonly runnerId: string) {
     this.#api = getRunnerApi(runnerId)
@@ -184,6 +185,7 @@ export class UploadTransport {
 
   #connectPeer() {
     if (
+      this.#closed ||
       workbenchRuntime().transport ||
       !this.#capabilities?.webRtc ||
       this.#peer ||
@@ -246,6 +248,7 @@ export class UploadTransport {
   }
 
   close() {
+    this.#closed = true
     this.#peer?.close()
   }
 }

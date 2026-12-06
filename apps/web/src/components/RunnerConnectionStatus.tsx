@@ -3,9 +3,14 @@ import { useEffect, useState } from 'react'
 import { useRunnerConnectionLabel, workbenchRuntime } from '../lib/runtime'
 import { getRunnerSocket, measureRunnerLatency } from '../lib/ws'
 
-export default function RunnerConnectionStatus({ runner }: { runner: Pick<RunnerInfo, 'id' | 'online'> }) {
+export default function RunnerConnectionStatus({
+  runner,
+}: {
+  runner: Pick<RunnerInfo, 'id' | 'online' | 'workbenchEnabled'>
+}) {
   const connectionLabel = useRunnerConnectionLabel()
   if (!runner.online) return '离线'
+  if (runner.workbenchEnabled === false) return '在线'
   if (workbenchRuntime().transport) return connectionLabel(runner.id) ?? '在线'
   return <RunnerLatency scope={runner.id} />
 }

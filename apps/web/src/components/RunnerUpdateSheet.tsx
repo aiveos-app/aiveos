@@ -88,10 +88,12 @@ export default function RunnerUpdateSheet({
   initialRunners,
   onClose,
   preferred,
+  onlyRunnerId,
 }: {
   initialRunners: readonly RunnerInfo[]
   onClose: () => void
   preferred?: { id: string; channel: UpdateChannel }
+  onlyRunnerId?: string
 }) {
   const [runnersAtOpen] = useState(initialRunners)
   const [rows, setRows] = useState(() => runnersAtOpen.map(initialRow))
@@ -120,7 +122,7 @@ export default function RunnerUpdateSheet({
         } else {
           const channel = runner.id === preferredId ? preferredChannel : undefined
           const status = await checkWithTimeout(signal, (requestSignal) =>
-            getRunnerApi(runner.id).systemUpdate(channel, requestSignal),
+            getRunnerApi(runner.id).systemUpdate(channel, requestSignal, Boolean(onlyRunnerId)),
           )
           result = { runner, status, error: jobRunning(status.job) ? undefined : (submissionError ?? undefined) }
         }
@@ -129,7 +131,7 @@ export default function RunnerUpdateSheet({
       }
       if (!signal.aborted) setRows((current) => current.map((row) => (row.runner.id === runner.id ? result : row)))
     },
-    [preferredId, preferredChannel],
+    [onlyRunnerId, preferredId, preferredChannel],
   )
 
   useEffect(() => {
@@ -148,8 +150,13 @@ export default function RunnerUpdateSheet({
     setRefreshing(true)
     setReadError(undefined)
     try {
-      const { data } = await checkWithTimeout(signal, (requestSignal) => getRunnerApi('').runners(requestSignal))
+      const { data: runners } = await checkWithTimeout(signal, (requestSignal) =>
+        getRunnerApi('').runners(requestSignal),
+      )
       if (signal.aborted) return
+      const data = runners.filter((runner) =>
+        onlyRunnerId ? runner.id === onlyRunnerId : runner.workbenchEnabled !== false,
+      )
       setRows(data.map(initialRow))
       for (const runner of data) {
         runnerUpdateStore(runner.id).setState({ submissionError: null })
@@ -364,7 +371,12 @@ export default function RunnerUpdateSheet({
                       <span className={`max-w-[46%] break-words text-right text-xs ${color}`}>
                         {updateMessage(row)}
                         {status?.job && jobRunning(status.job) && (
-                          <RunnerUpdatePoll id={runner.id} job={status.job} onStatus={onStatus} />
+                          <RunnerUpdatePoll
+                            id={runner.id}
+                            job={status.job}
+                            management={Boolean(onlyRunnerId)}
+                            onStatus={onStatus}
+                          />
                         )}
                       </span>
                     </label>
@@ -395,10 +407,12 @@ export default function RunnerUpdateSheet({
 function RunnerUpdatePoll({
   id,
   job,
+  management,
   onStatus,
 }: {
   id: string
   job: UpdateJob
+  management: boolean
   onStatus: (id: string, jobId: string, status: UpdateStatus) => void
 }) {
   const [reconnecting, setReconnecting] = useState(false)
@@ -410,7 +424,7 @@ function RunnerUpdatePoll({
     async function poll() {
       try {
         const status = await checkWithTimeout(controller.signal, (signal) =>
-          getRunnerApi(id).systemUpdate(channel, signal),
+          getRunnerApi(id).systemUpdate(channel, signal, management),
         )
         if (controller.signal.aborted) return
         setReconnecting(false)
@@ -428,6 +442,6 @@ function RunnerUpdatePoll({
       controller.abort()
       clearTimeout(timer)
     }
-  }, [id, jobId, channel, onStatus])
+  }, [id, jobId, channel, management, onStatus])
   return reconnecting ? ' · 等待重连' : null
 }

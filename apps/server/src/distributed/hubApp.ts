@@ -6,7 +6,7 @@ import websocket from '@fastify/websocket'
 import fastifyStatic from '@fastify/static'
 import type { Config } from '../config.js'
 import { build } from '../buildInfo.js'
-import type { CreateRunnerRequest, RenameRunnerRequest } from '@aiveos/protocol'
+import type { CreateRunnerRequest, RenameRunnerRequest, SetRunnerWorkbenchRequest } from '@aiveos/protocol'
 import { FILE_UPLOAD_CHUNK_BYTES, FILE_UPLOAD_ID } from '@aiveos/protocol/file-upload'
 import { COOKIE_NAME, verifySession } from '../auth/jwt.js'
 import { registerAuthRoutes } from '../routes/auth.js'
@@ -23,6 +23,7 @@ export interface RunnerSpec {
   id: string
   name: string
   tokenHash: string
+  workbenchEnabled?: boolean
 }
 export const tokenHash = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
 
@@ -38,6 +39,7 @@ export function validateRunners(value: unknown): RunnerSpec[] {
       !runner.name.length ||
       runner.name.length > 100 ||
       !/^[a-f0-9]{64}$/.test(runner.tokenHash) ||
+      (runner.workbenchEnabled !== undefined && typeof runner.workbenchEnabled !== 'boolean') ||
       ids.has(runner.id)
     )
       throw new Error('invalid or duplicate runner config')
@@ -101,8 +103,8 @@ export async function createHub(
   /** Runners created through the Hub — the only ones the UI may rotate or delete. */
   const remoteIds = new Set(runnerStore ? runnerStore.list().map((spec) => spec.id) : [])
   const localEntry = remoteIds.has(defaultRunner) ? undefined : entries.get(defaultRunner)
-  const localName = localEntry && runnerStore?.localName(defaultRunner)
-  if (localEntry && localName) localEntry.spec = { ...localEntry.spec, name: localName }
+  const localSettings = localEntry && runnerStore?.localSettings(defaultRunner)
+  if (localEntry && localSettings) localEntry.spec = { ...localEntry.spec, ...localSettings }
   const sameOrigin = (origin: string | undefined, protocol: string, host: string | undefined) =>
     !origin ||
     (publicOrigins.length ? publicOrigins.includes(origin.toLowerCase()) : origin === `${protocol}://${host}`)
@@ -122,17 +124,26 @@ export async function createHub(
       defaultRunnerOnline: entries.get(defaultRunner)?.tunnel?.socket.readyState === 1,
     }
   })
-  app.get('/api/runners', auth, () => ({
-    default: defaultRunner,
-    data: [...entries.values()].map(({ spec, tunnel, lastSeen }) => ({
-      id: spec.id,
-      name: spec.name,
-      online: tunnel?.socket.readyState === 1,
-      lastSeen,
-      // The default runner is managed by the Hub process, not by the store.
-      ...(remoteIds.has(spec.id) ? { managed: true } : {}),
-    })),
-  }))
+  app.get('/api/runners', auth, (_req, reply) => {
+    reply.header('cache-control', 'no-store')
+    return {
+      default: defaultRunner,
+      data: [...entries.values()].map((entry) => {
+        const { spec, tunnel, lastSeen } = entry
+        const managed = remoteIds.has(spec.id)
+        return {
+          id: spec.id,
+          name: spec.name,
+          online: tunnel?.socket.readyState === 1,
+          lastSeen,
+          ...(managed ? { managed: true } : {}),
+          ...(runnerStore && (managed || entry === localEntry)
+            ? { workbenchEnabled: spec.workbenchEnabled !== false }
+            : {}),
+        }
+      }),
+    }
+  })
 
   if (runnerStore) {
     const store = runnerStore
@@ -191,6 +202,28 @@ export async function createHub(
       )
       return { id, name: entry.spec.name }
     })
+
+    app.patch<{ Params: { id: string }; Body: Partial<SetRunnerWorkbenchRequest> }>(
+      '/api/runners/:id/workbench',
+      auth,
+      async (req) => {
+        const { id } = req.params
+        const entry = entries.get(id)
+        if (!entry || (!remoteIds.has(id) && entry !== localEntry)) {
+          throw Object.assign(new Error('runner_not_found'), { statusCode: 404 })
+        }
+        const workbenchEnabled = req.body?.workbenchEnabled
+        if (typeof workbenchEnabled !== 'boolean') {
+          throw Object.assign(new Error('invalid_workbench_enabled'), { statusCode: 400 })
+        }
+        entry.spec = write(() =>
+          entry === localEntry
+            ? store.setLocalWorkbenchEnabled(entry.spec, workbenchEnabled)
+            : store.setWorkbenchEnabled(id, workbenchEnabled),
+        )
+        return { workbenchEnabled }
+      },
+    )
 
     app.delete<{ Params: { id: string } }>('/api/runners/:id', auth, async (req) => {
       const id = req.params.id

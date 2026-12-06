@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Monitor } from 'lucide-react'
-import { getRunnerSnapshot, readRunnerSnapshot } from '../lib/runnerSnapshot'
-import { runnerId, runnerSwitchUrl, type RunnerInfo } from '../lib/runner'
+import { useRunnerSnapshot } from '../lib/runnerSnapshot'
+import { runnerId, runnerSwitchUrl } from '../lib/runner'
 import RunnerConnectionStatus from './RunnerConnectionStatus'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectValue, SelectTrigger } from './ui/select'
 
@@ -12,39 +12,15 @@ export default function RunnerSelector({
   compact?: boolean
   workbench?: boolean
 }) {
-  const [runners, setRunners] = useState<RunnerInfo[]>(() => getRunnerSnapshot()?.data ?? [])
-  const [error, setError] = useState(false)
+  const snapshot = useRunnerSnapshot()
+  const runners = snapshot?.data.filter((runner) => runner.workbenchEnabled !== false) ?? []
   const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (!runnerId) return
-    let active = true
-    const refresh = () => {
-      if (document.visibilityState === 'hidden') return
-      void readRunnerSnapshot()
-        .then((result) => {
-          if (active) {
-            setRunners(result.data)
-            setError(false)
-          }
-        })
-        .catch(() => {
-          if (active) setError(true)
-        })
-    }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 10_000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      active = false
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [])
   if (!runnerId) return null
   const selected = runners.find((runner) => runner.id === runnerId)
+  if (snapshot && !selected) return null
   const choices = runners.length ? runners : [{ id: runnerId, name: runnerId, online: false, lastSeen: null }]
-  const status = error ? '状态获取失败' : !selected ? '连接中' : selected.online ? '在线' : '离线'
-  const dot = error || !selected ? 'bg-warning' : selected.online ? 'bg-success' : 'bg-muted-foreground'
+  const status = !selected ? '连接中' : selected.online ? '在线' : '离线'
+  const dot = !selected ? 'bg-warning' : selected.online ? 'bg-success' : 'bg-muted-foreground'
   return (
     <div
       className={
@@ -120,11 +96,6 @@ export default function RunnerSelector({
           </SelectGroup>
         </SelectContent>
       </Select>
-      {error && (
-        <span role="status" className={compact ? 'sr-only' : 'text-xs text-destructive'}>
-          状态获取失败
-        </span>
-      )}
     </div>
   )
 }

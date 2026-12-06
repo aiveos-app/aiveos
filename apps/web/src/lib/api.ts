@@ -35,6 +35,7 @@ import type {
   ProjectName,
   ProviderStatus,
   RenameRunnerRequest,
+  SetRunnerWorkbenchRequest,
   RunnerTokenResponse,
   SessionSummary,
   Transcript,
@@ -45,7 +46,7 @@ import type {
 } from '@aiveos/protocol'
 import { runnerId, runnerPath, type RunnerInfo } from './runner'
 import { useRunnerId } from './runnerScope'
-import { mediaUrl, workbenchRuntime } from './runtime'
+import { mediaUrl, runnerWorkbenchSignal, workbenchRuntime } from './runtime'
 
 export class ApiError extends Error {
   constructor(
@@ -58,7 +59,7 @@ export class ApiError extends Error {
   }
 }
 
-type RequestOptions = { hub?: boolean }
+type RequestOptions = { hub?: boolean; management?: boolean }
 
 async function requestForRunner<T>(
   scope: string,
@@ -70,12 +71,21 @@ async function requestForRunner<T>(
   // else belongs to the runner bound to this client. `hub: true` forces
   // the Hub even from a runner page (used for the separate Hub update row).
   const hubLevel =
-    path.startsWith('/api/auth/') || path === '/api/hub' || path === '/api/runners' || path.startsWith('/api/runners/')
-  const scoped = options.hub || hubLevel ? path : runnerPath(path, scope)
+    options.hub ||
+    path.startsWith('/api/auth/') ||
+    path === '/api/hub' ||
+    path === '/api/runners' ||
+    path.startsWith('/api/runners/')
+  const scoped = hubLevel ? path : runnerPath(path, scope)
+  const availability = hubLevel || options.management ? undefined : runnerWorkbenchSignal(scope)
+  availability?.throwIfAborted()
+  if (availability) {
+    init = { ...init, signal: init.signal ? AbortSignal.any([init.signal, availability]) : availability }
+  }
   const transport = workbenchRuntime().transport
   const res =
-    transport && scope && !options.hub && !hubLevel
-      ? await transport.request(scope, path, init)
+    transport && scope && !hubLevel
+      ? await transport.request(scope, path, init, options.management)
       : await fetch(scoped, {
           // The session lives in an httpOnly cookie.
           credentials: 'include',
@@ -166,6 +176,11 @@ function createRunnerApi(scope: string) {
         method: 'PATCH',
         body: JSON.stringify({ name } satisfies RenameRunnerRequest),
       }),
+    setRunnerWorkbenchEnabled: (id: string, workbenchEnabled: boolean) =>
+      request<SetRunnerWorkbenchRequest>(`/api/runners/${encodeURIComponent(id)}/workbench`, {
+        method: 'PATCH',
+        body: JSON.stringify({ workbenchEnabled } satisfies SetRunnerWorkbenchRequest),
+      }),
     refreshRunnerToken: (id: string) =>
       request<RunnerTokenResponse>(`/api/runners/${encodeURIComponent(id)}/token`, { method: 'POST' }),
     deleteRunner: (id: string) => request<{ ok: true }>(`/api/runners/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -243,12 +258,16 @@ function createRunnerApi(scope: string) {
     // ---- app update ----
     // Scoped by default: on the Hub root this is the Hub, under /r/<id>/ it is the
     // runner. The `hub*` variants are for showing the Hub row from a runner page.
-    systemUpdate: (channel?: UpdateChannel, signal?: AbortSignal) =>
-      request<UpdateStatus>(`/api/system/update${qs({ channel })}`, { signal }),
+    systemUpdate: (channel?: UpdateChannel, signal?: AbortSignal, management = false) =>
+      request<UpdateStatus>(`/api/system/update${qs({ channel })}`, { signal }, { management }),
     checkSystemUpdate: (channel?: UpdateChannel) =>
-      request<UpdateStatus>(`/api/system/update/check${qs({ channel })}`, { method: 'POST' }),
+      request<UpdateStatus>(`/api/system/update/check${qs({ channel })}`, { method: 'POST' }, { management: true }),
     startSystemUpdate: (selection: UpdateSelection) =>
-      request<{ job: UpdateJob }>('/api/system/update', { method: 'POST', body: JSON.stringify(selection) }),
+      request<{ job: UpdateJob }>(
+        '/api/system/update',
+        { method: 'POST', body: JSON.stringify(selection) },
+        { management: true },
+      ),
     hubSystemUpdate: (channel?: UpdateChannel) =>
       request<UpdateStatus>(`/api/system/update${qs({ channel })}`, {}, { hub: true }),
     hubCheckSystemUpdate: (channel?: UpdateChannel) =>

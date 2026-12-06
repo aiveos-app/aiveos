@@ -13,7 +13,8 @@ import {
 import { ApiError, getRunnerApi } from './api'
 import { matchesFilePath } from './fileLink'
 import { getRunnerFileSnapshots } from './fileSnapshots'
-import { workbenchNamespace } from './runtime'
+import { subscribeRunnerSnapshot, useRunnerSnapshot } from './runnerSnapshot'
+import { isRunnerWorkbenchEnabled, runnerWorkbenchSignal, workbenchNamespace } from './runtime'
 import { newUploadId, UploadTransport, type UploadLink } from './uploadTransport'
 import { parentPath } from './workspace'
 
@@ -140,11 +141,13 @@ export class UploadQueue {
   readonly #transports = new Map<string, UploadTransport>()
   readonly #listeners = new Set<() => void>()
   readonly #inactive = new AbortController()
+  readonly #unsubscribe: () => void
   #persistTimer?: number
   #notifyTimer?: number
 
   constructor(private readonly storageKey: string) {
     this.#jobs = loadJobs(storageKey)
+    this.#unsubscribe = subscribeRunnerSnapshot(() => this.#pauseUnavailableRunners())
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.#persist)
   }
 
@@ -178,7 +181,7 @@ export class UploadQueue {
   }
 
   add(destination: UploadDestination, sources: LocalUploadSource[]) {
-    if (!sources.length) return
+    if (!sources.length || !isRunnerWorkbenchEnabled(destination.runnerId)) return
     const batch = newUploadId()
     const jobs: UploadJob[] = sources.map(({ file, ...source }) => {
       const id = newUploadId()
@@ -200,7 +203,8 @@ export class UploadQueue {
 
   async #preflight(destination: UploadDestination, jobs: UploadJob[]) {
     const api = getRunnerApi(destination.runnerId)
-    const signal = this.#inactive.signal
+    const availability = runnerWorkbenchSignal(destination.runnerId)
+    const signal = availability ? AbortSignal.any([this.#inactive.signal, availability]) : this.#inactive.signal
     for (let index = 0; index < jobs.length && !signal.aborted; index += FILE_UPLOAD_BATCH_SIZE) {
       const slice = jobs.slice(index, index + FILE_UPLOAD_BATCH_SIZE)
       try {
@@ -245,6 +249,7 @@ export class UploadQueue {
     }
     const waiting = this.#jobs.filter((job) => job.phase === 'queued' && !this.#active.has(job.id))
     for (const job of waiting) {
+      if (!isRunnerWorkbenchEnabled(job.runnerId)) continue
       const active = counts.get(job.runnerId) ?? 0
       if (active >= FILE_UPLOAD_CONCURRENCY) continue
       const controller = new AbortController()
@@ -376,6 +381,7 @@ export class UploadQueue {
   }
 
   resume(job: UploadJob, file?: File) {
+    if (!isRunnerWorkbenchEnabled(job.runnerId)) return
     if (file) {
       if (
         file.name !== job.relativePath.split('/').at(-1) ||
@@ -395,6 +401,24 @@ export class UploadQueue {
   pause(job: UploadJob) {
     this.#active.get(job.id)?.abort()
     this.#change(job.id, { phase: 'paused', speed: undefined })
+  }
+
+  #pauseUnavailableRunners() {
+    for (const [scope, transport] of this.#transports) {
+      if (isRunnerWorkbenchEnabled(scope)) continue
+      transport.close()
+      this.#transports.delete(scope)
+    }
+    const paused = new Set<string>()
+    for (const job of this.#jobs) {
+      if (isRunnerWorkbenchEnabled(job.runnerId)) continue
+      if (!['checking', 'queued', 'sending', 'retrying', 'saving'].includes(job.phase)) continue
+      this.#active.get(job.id)?.abort()
+      paused.add(job.id)
+    }
+    if (paused.size) {
+      this.#set(this.#jobs.map((job) => (paused.has(job.id) ? { ...job, phase: 'paused', speed: undefined } : job)))
+    }
   }
 
   choose(jobs: UploadJob[], policy: Exclude<FileUploadPolicy, 'ask'>) {
@@ -429,6 +453,7 @@ export class UploadQueue {
   }
 
   close() {
+    this.#unsubscribe()
     this.#inactive.abort()
     for (const controller of this.#active.values()) controller.abort()
     for (const transport of this.#transports.values()) transport.close()
@@ -456,7 +481,9 @@ export function fileUploadQueue() {
 
 export function useFileUploads() {
   const queue = fileUploadQueue()
-  return useSyncExternalStore(queue.subscribe, queue.snapshot, () => EMPTY)
+  useRunnerSnapshot()
+  const jobs = useSyncExternalStore(queue.subscribe, queue.snapshot, () => EMPTY)
+  return jobs.filter((job) => isRunnerWorkbenchEnabled(job.runnerId))
 }
 
 export function onFileUploaded(listener: (job: UploadJob) => void) {

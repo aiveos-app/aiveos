@@ -43,7 +43,8 @@ export interface WorkbenchRuntime {
     }): string
   }
   transport?: {
-    request(scope: string, path: string, init: RequestInit): Promise<Response>
+    request(scope: string, path: string, init: RequestInit, management?: boolean): Promise<Response>
+    setRunnerWorkbenchEnabled?(scope: string, enabled: boolean): void
     trySendOnUploadPeer?<T>(
       scope: string,
       send: (peer: RTCPeerConnection, disconnected: AbortSignal) => Promise<T> | undefined,
@@ -58,6 +59,51 @@ export interface WorkbenchRuntime {
 
 let runtime: WorkbenchRuntime = {}
 let namespace = ''
+const runnerRequests = new Map<string, AbortController>()
+let unavailableRunners = new Set<string>()
+let knownRunners = new Set<string>()
+const disabledRunnerSignal = AbortSignal.abort(new DOMException('Runner is disabled in the workbench', 'AbortError'))
+
+export function isRunnerWorkbenchEnabled(scope: string): boolean {
+  return !unavailableRunners.has(scope)
+}
+
+export function runnerWorkbenchSignal(scope: string): AbortSignal | undefined {
+  if (!scope) return undefined
+  if (unavailableRunners.has(scope)) return disabledRunnerSignal
+  let controller = runnerRequests.get(scope)
+  if (!controller) {
+    controller = new AbortController()
+    runnerRequests.set(scope, controller)
+  }
+  return controller.signal
+}
+
+export function syncRunnerWorkbench(runners: RunnerInfo[] | undefined) {
+  const previous = unavailableRunners
+  const current = new Set(runners?.map((runner) => runner.id))
+  unavailableRunners = new Set(
+    runners?.filter((runner) => runner.workbenchEnabled === false).map((runner) => runner.id),
+  )
+  if (runners) {
+    for (const scope of [...previous, ...knownRunners]) {
+      if (!current.has(scope)) unavailableRunners.add(scope)
+    }
+  } else {
+    for (const controller of runnerRequests.values()) controller.abort()
+    runnerRequests.clear()
+  }
+  knownRunners = current
+  for (const scope of unavailableRunners) {
+    if (previous.has(scope)) continue
+    runnerRequests.get(scope)?.abort(disabledRunnerSignal.reason)
+    runnerRequests.delete(scope)
+    runtime.transport?.setRunnerWorkbenchEnabled?.(scope, false)
+  }
+  for (const scope of previous) {
+    if (!unavailableRunners.has(scope)) runtime.transport?.setRunnerWorkbenchEnabled?.(scope, true)
+  }
+}
 
 export function configureWorkbench(options: WorkbenchRuntime) {
   runtime = options
@@ -81,10 +127,39 @@ export function mediaUrl(scope: string, path: string) {
   return runtime.transport?.mediaUrl(scope, path) ?? runnerPath(path, scope)
 }
 
-export function openRunnerSocket(scope: string, path: string): RunnerSocket {
-  if (runtime.transport) return runtime.transport.openSocket(scope, path)
+export function openRunnerSocket(scope: string, path: string): RunnerSocket | undefined {
+  const signal = runnerWorkbenchSignal(scope)
+  if (signal?.aborted) return undefined
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return new WebSocket(`${protocol}//${location.host}${runnerPath(path, scope)}`)
+  const connection = runtime.transport
+    ? runtime.transport.openSocket(scope, path)
+    : new WebSocket(`${protocol}//${location.host}${runnerPath(path, scope)}`)
+  const socket: RunnerSocket = {
+    get readyState() {
+      return connection.readyState
+    },
+    onclose: null,
+    onmessage: null,
+    onerror: null,
+    send(message) {
+      if (!signal?.aborted) connection.send(message)
+    },
+    close() {
+      signal?.removeEventListener('abort', close)
+      connection.close()
+    },
+  }
+  const close = () => socket.close()
+  connection.onclose = (event) => {
+    signal?.removeEventListener('abort', close)
+    socket.onclose?.(event)
+  }
+  connection.onmessage = (event) => {
+    if (!signal?.aborted) socket.onmessage?.(event)
+  }
+  connection.onerror = (event) => socket.onerror?.(event)
+  signal?.addEventListener('abort', close, { once: true })
+  return socket
 }
 
 const subscribeEmpty = () => () => {}

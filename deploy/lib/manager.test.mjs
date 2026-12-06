@@ -32,6 +32,8 @@ if (process.argv[2]==='ci') {
   fs.writeFileSync('node_modules/@openai/codex/package.json','{}')
   fs.mkdirSync('apps/server/node_modules/toml-eslint-parser',{recursive:true})
   fs.writeFileSync('apps/server/node_modules/toml-eslint-parser/index.js','module.exports={}')
+  fs.mkdirSync('node_modules/@aiveos',{recursive:true})
+  fs.symlinkSync(path.resolve('packages/protocol'), 'node_modules/@aiveos/protocol', process.platform === 'win32' ? 'junction' : 'dir')
 }
 `,
   )
@@ -72,7 +74,7 @@ if (process.argv[2]==='ci') {
     sha256: sha256(path.join(assets, file)),
     bytes: fs.statSync(path.join(assets, file)).size,
   })
-  function release(channel, commit) {
+  function release(channel, commit, chunkBytes = 1024 * 1024) {
     const app = path.join(directory, commit)
     const tag = channel === 'stable' ? 'v1.0.0-1.0.0' : 'latest'
     const metadata = { format: 2, commit, dirty: false, serverVersion: '1.0.0', webVersion: '1.0.0' }
@@ -81,6 +83,9 @@ if (process.argv[2]==='ci') {
     }
     for (const rel of ['', 'apps/server', 'apps/web', 'packages/protocol'])
       fs.writeFileSync(path.join(app, rel, 'package.json'), '{"name":"fixture","version":"1.0.0"}')
+    const protocol = path.join(app, 'packages/protocol/src')
+    fs.mkdirSync(protocol)
+    fs.writeFileSync(path.join(protocol, 'fileUpload.mjs'), `export const FILE_UPLOAD_CHUNK_BYTES = ${chunkBytes}\n`)
     fs.writeFileSync(path.join(app, 'package-lock.json'), '{"packages":{}}')
     fs.writeFileSync(path.join(app, 'RELEASE.json'), JSON.stringify(metadata))
     fs.writeFileSync(
@@ -185,6 +190,17 @@ test('manager installs a compiled app once and reuses its dependency cache for s
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'update-job.json'), 'utf8')).status, 'succeeded')
   assert.equal(fs.readFileSync(saved, 'utf8'), 'persistent')
   assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\n')
+
+  const chunkBytes = 512 * 1024
+  const updatedProtocol = f.release('latest', '333333333333', chunkBytes)
+  assert.equal(updatedProtocol.dependencyFingerprint, second.dependencyFingerprint)
+  const refreshProtocol = await f.run(launcher, ['update', `--target=${f.target}`, '--no-start', '--yes'])
+  assert.equal(refreshProtocol.code, 0, refreshProtocol.output)
+  assert.equal(readActive().commit, updatedProtocol.commit)
+  const runtimeModule = path.join(readActive().active, 'node_modules/@aiveos/protocol/src/fileUpload.mjs')
+  assert.equal((await import(pathToFileURL(runtimeModule).href)).FILE_UPLOAD_CHUNK_BYTES, chunkBytes)
+  assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\nci\n')
+
   // A process may stop after replacing the config or active-release files but
   // before committing the transaction. Recover before starting another update.
   const files = ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json']
@@ -197,12 +213,12 @@ test('manager installs a compiled app once and reuses its dependency cache for s
     path.join(f.target, 'aiveos.env'),
     snapshot['aiveos.env'].replace('UPDATE_CHANNEL=latest', 'UPDATE_CHANNEL=stable'),
   )
-  const bad = f.release('latest', '333333333333')
+  const bad = f.release('latest', '444444444444')
   bad.artifacts.app.sha256 = crypto.randomBytes(32).toString('hex')
   const failure = await f.run(launcher, ['update', `--target=${f.target}`, '--no-start', '--yes'])
   assert.notEqual(failure.code, 0)
   assert.match(failure.output, /update_checksum_mismatch/)
-  assert.equal(readActive().commit, second.commit)
+  assert.equal(readActive().commit, updatedProtocol.commit)
   assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'latest')
   assert.equal(fs.existsSync(journal), false)
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'update-job.json'), 'utf8')).status, 'failed')

@@ -7,7 +7,7 @@ import {
   unpackFileUploadChunk,
   type FileUploadChunk,
   type FileUploadReceipt,
-} from '@aiveos/protocol'
+} from '@aiveos/protocol/file-upload'
 import { rawBuffer, TIMEOUT } from './wire.js'
 import type { BridgeOptions } from './bridge.js'
 

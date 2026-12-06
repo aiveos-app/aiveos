@@ -1,19 +1,19 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import type { FileEntry } from '@aiveos/protocol'
 import {
   FILE_UPLOAD_BATCH_SIZE,
   FILE_UPLOAD_CHUNK_BYTES,
   FILE_UPLOAD_CONCURRENCY,
   FILE_UPLOAD_ID,
   FILE_UPLOAD_PART_NAME,
-  type FileEntry,
   type FileUploadConflict,
   type FileUploadPolicy,
   type FileUploadRequest,
   type FileUploadSource,
   type FileUploadStatus,
-} from '@aiveos/protocol'
+} from '@aiveos/protocol/file-upload'
 import { resolveDirectory, resolveInside, validateNewEntryName, WorkspaceError } from './workspace.js'
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000

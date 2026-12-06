@@ -1,5 +1,5 @@
 import { HOSTED_CHANNEL, HOSTED_VERSION, connectFramedChannel, type HostedPairing } from '@aiveos/protocol/hosted'
-import { FILE_UPLOAD_CHANNEL } from '@aiveos/protocol'
+import { FILE_UPLOAD_CHANNEL } from '@aiveos/protocol/file-upload'
 import { type RTCIceCandidateInit, RTCPeerConnection } from 'werift'
 import { WebSocket } from 'ws'
 import { acceptUploadChannels } from '../files/uploadPeer.js'

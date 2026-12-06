@@ -447,6 +447,7 @@ function ensureBuildTools() {
 }
 
 const WORKSPACES = ['apps/server', 'apps/web', 'packages/protocol']
+const PROTOCOL_SOURCE = 'packages/protocol/src'
 
 function linkDirectory(source, link) {
   fs.mkdirSync(path.dirname(link), { recursive: true })
@@ -460,8 +461,24 @@ function existingEntries(root, prefix) {
     .map((entry) => path.join(root, entry.name))
 }
 
+function protocolRuntimeFingerprint(directory) {
+  if (!fs.existsSync(directory)) return '[]'
+  const modules = fs
+    .readdirSync(directory, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile() && /\.[cm]?js$/.test(entry.name))
+    .map((entry) => path.relative(directory, path.join(entry.parentPath, entry.name)))
+    .sort()
+  return JSON.stringify(modules.map((file) => [file, sha256(path.join(directory, file))]))
+}
+
 function probeDependencies(dir) {
   if (!fs.existsSync(path.join(dir, 'apps', 'server'))) return false
+  // The installed workspace link must resolve to the runtime modules shipped with this release.
+  if (
+    protocolRuntimeFingerprint(path.join(dir, PROTOCOL_SOURCE)) !==
+    protocolRuntimeFingerprint(path.join(dir, 'node_modules/@aiveos/protocol/src'))
+  )
+    return false
   return (
     run(
       process.execPath,
@@ -490,8 +507,16 @@ async function prepareDependencies(target, app, manifest, temp, note) {
   const cacheRoot = path.join(target, 'dependencies')
   ensureDir(cacheRoot)
   const entries = existingEntries(cacheRoot, fingerprint)
+  // Published dependency fingerprints cover package manifests. Workspace modules can change between builds.
+  const protocol = path.join(app, PROTOCOL_SOURCE)
+  const runtimeFingerprint = protocolRuntimeFingerprint(protocol)
   for (const entry of entries) {
-    if (readJson(path.join(entry, 'ready.json'))?.fingerprint === fingerprint && probeDependencies(entry)) return entry
+    if (
+      readJson(path.join(entry, 'ready.json'))?.fingerprint === fingerprint &&
+      protocolRuntimeFingerprint(path.join(entry, PROTOCOL_SOURCE)) === runtimeFingerprint &&
+      probeDependencies(entry)
+    )
+      return entry
   }
   // Damaged caches may be referenced by an active or previous release. Build a fresh copy.
   const cache = path.join(cacheRoot, entries.length ? `${fingerprint}-${crypto.randomUUID()}` : fingerprint)
@@ -512,8 +537,7 @@ async function prepareDependencies(target, app, manifest, temp, note) {
       fs.mkdirSync(path.dirname(destination), { recursive: true })
       fs.copyFileSync(path.join(app, rel), destination)
     }
-    const protocol = path.join(app, 'packages/protocol/src')
-    if (fs.existsSync(protocol)) fs.cpSync(protocol, path.join(stage, 'packages/protocol/src'), { recursive: true })
+    if (fs.existsSync(protocol)) fs.cpSync(protocol, path.join(stage, PROTOCOL_SOURCE), { recursive: true })
     const native = manifest.artifacts.native?.[`${process.platform}-${process.arch}`]
     const lock = readJson(path.join(stage, 'package-lock.json'))
     const canUsePrebuilt =

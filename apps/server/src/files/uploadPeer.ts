@@ -7,7 +7,7 @@ import {
   type FileUploadChunk,
   type FileUploadReceipt,
   unpackFileUploadChunk,
-} from '@aiveos/protocol'
+} from '@aiveos/protocol/file-upload'
 import { type FileUploadStore, uploadFailure } from './uploads.js'
 import { WorkspaceError } from './workspace.js'
 

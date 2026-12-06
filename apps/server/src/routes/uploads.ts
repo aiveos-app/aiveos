@@ -5,7 +5,7 @@ import {
   type FileUploadPolicy,
   type FileUploadRequest,
   type FileUploadSource,
-} from '@aiveos/protocol'
+} from '@aiveos/protocol/file-upload'
 import type { Config } from '../config.js'
 import { FileUploadStore, uploadFailure } from '../files/uploads.js'
 import { UploadPeers } from '../files/uploadPeer.js'

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { FILE_UPLOAD_CHUNK_BYTES, type FileUploadRequest } from '@aiveos/protocol'
+import { FILE_UPLOAD_CHUNK_BYTES, type FileUploadRequest } from '@aiveos/protocol/file-upload'
 import type { Config } from '../config.js'
 import { registerFileRoutes } from './files.js'
 

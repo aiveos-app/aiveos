@@ -6,12 +6,8 @@ import websocket from '@fastify/websocket'
 import fastifyStatic from '@fastify/static'
 import type { Config } from '../config.js'
 import { build } from '../buildInfo.js'
-import {
-  FILE_UPLOAD_CHUNK_BYTES,
-  FILE_UPLOAD_ID,
-  type CreateRunnerRequest,
-  type RenameRunnerRequest,
-} from '@aiveos/protocol'
+import type { CreateRunnerRequest, RenameRunnerRequest } from '@aiveos/protocol'
+import { FILE_UPLOAD_CHUNK_BYTES, FILE_UPLOAD_ID } from '@aiveos/protocol/file-upload'
 import { COOKIE_NAME, verifySession } from '../auth/jwt.js'
 import { registerAuthRoutes } from '../routes/auth.js'
 import { registerSystemRoutes } from '../routes/system.js'

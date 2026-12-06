@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./file-upload": "./src/fileUpload.mjs",
     "./hosted": "./src/hosted.mjs",
     "./generated/*": "./src/generated/*"
   }

@@ -39,6 +39,9 @@ jobs:
       - name: Build both workspaces
         run: npm run build:all
 
+      - name: Check compiled server imports under Node.js
+        run: node --input-type=module -e "await Promise.all([import('./apps/server/dist/distributed/hubApp.js'), import('./apps/server/dist/routes/files.js')])"
+
       - name: Upload compiled application
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

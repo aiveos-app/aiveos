@@ -6,7 +6,8 @@ import crypto from 'node:crypto'
 import { existsSync, lstatSync, realpathSync, renameSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { FILE_UPLOAD_PART_NAME, type FileContent, type FileEntry } from '@aiveos/protocol'
+import type { FileContent, FileEntry } from '@aiveos/protocol'
+import { FILE_UPLOAD_PART_NAME } from '@aiveos/protocol/file-upload'
 import { applyEol, detectEol, toLf } from './eol.js'
 
 export class WorkspaceError extends Error {

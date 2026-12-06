@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.84` / `web 0.1.161`。
+当前 workspace 版本：`server 0.1.85` / `web 0.1.162`。
 
 ### Added
 
@@ -62,6 +62,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ### Changed
 
+- 对话点击发送后立即显示进度，Antigravity 启动回合超过一秒时显示等待提示。断线或超时后保留草稿并提示核对对话，Runner 记录 Antigravity 回合的会话加载和配置耗时。
 - 自动折叠模式将失败的文件修改与相邻过程步骤一起折叠，摘要只展示包含失败步骤在内的各类调用总次数。
 - Antigravity 已完成的任务管理调用随命令及其他工具调用一起自动折叠，展开后可查看任务详情。
 - 更新 Codex 至 `0.174.0`、Claude Code 至 `2.1.336`、OpenCode 至 `2.4.4`，并更新 Antigravity 的 ACP SDK 至 `2.12.1`。OpenCode 继续兼容已有的 `2.3.x` 服务，首次加载时会短暂等待模型目录就绪。

@@ -161,6 +161,10 @@ const antigravity = agyBin
       workspaceRoots: config.workspaceRoots,
       workspaceMountedAccess: config.workspaceMountedAccess,
       stateDir: config.stateDir,
+      onTurnTiming: (timing) => {
+        if (timing.totalMs >= 1_000) app.log.info(timing, 'Antigravity turn startup')
+        else app.log.debug(timing, 'Antigravity turn startup')
+      },
     })
   : undefined
 if (antigravity) registry.register(antigravity)

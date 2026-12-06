@@ -32,6 +32,7 @@ let models: string[]
 let launchUrls: (string | undefined)[]
 let launchUnattended: boolean[]
 let launchWorkerMode: boolean[]
+const onTurnTiming = vi.fn()
 const configOptions = [
   {
     type: 'select',
@@ -69,6 +70,7 @@ beforeEach(() => {
   launchUrls = []
   launchUnattended = []
   launchWorkerMode = []
+  onTurnTiming.mockClear()
   cwd = mkdtempSync(path.join(os.tmpdir(), 'vibe-agy-acp-'))
   agent = mockAgent()
   nextAgent = () => agent
@@ -82,6 +84,7 @@ beforeEach(() => {
         : undefined,
     nativeConnection: () => nativeConnection,
     historyRevision: (id) => nativeHistoryRevision(id, cwd),
+    onTurnTiming,
     connect: async (client, _cwd, _bin, key, url, _gateway, unattended, workerMode) => {
       launchKeys.push(key)
       launchUrls.push(url)
@@ -195,7 +198,19 @@ describe('supplier catalogues larger than the ACP limit', () => {
     await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
     expect(prompts).toHaveLength(chats.length)
     for (const chat of chats) expect(prompts).toContainEqual({ sessionId: chat.id.slice(4), model: chat.model })
-    await provider.startTurn(a.id, [{ type: 'text', text: 'second' }], { model: 'gemini-4-neon', effort: 'low' })
+    const { turnId } = await provider.startTurn(a.id, [{ type: 'text', text: 'second' }], {
+      model: 'gemini-4-neon',
+      effort: 'low',
+    })
+    expect(onTurnTiming).toHaveBeenLastCalledWith({
+      threadId: a.id,
+      turnId,
+      loadMs: expect.any(Number),
+      configureMs: expect.any(Number),
+      totalMs: expect.any(Number),
+      reusedSession: true,
+      switchedProcess: true,
+    })
     await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
     expect(launchKeys).toHaveLength(4)
     expect(closed).toEqual([a.id.slice(4)])

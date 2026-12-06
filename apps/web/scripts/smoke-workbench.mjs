@@ -515,6 +515,125 @@ async function checkTurnFork(browser, origin, width) {
   }
 }
 
+async function checkChatSend(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' })
+  const session = {
+    ...summary(runners[1]),
+    id: 'agy:send-smoke',
+    provider: 'antigravity',
+    title: 'Antigravity 发送测试',
+    model: 'gemini-mock',
+  }
+  const endpoint = `/r/build/api/sessions/${encodeURIComponent(session.id)}`
+  const history = []
+  const commands = []
+  const transport = new EventEmitter()
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname === `${endpoint}/open`) return route.fulfill({ json: session })
+      if (pathname === endpoint) return route.fulfill({ json: { session, turns: history } })
+      if (pathname === '/r/build/api/providers/antigravity/models') return route.fulfill({ json: { data: [] } })
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/build\/ws$/, (route) => {
+      route.onMessage((raw) => {
+        const message = JSON.parse(raw)
+        if (message.type === 'ping') route.send(JSON.stringify({ type: 'pong' }))
+        if (message.type === 'subscribe' && message.threadId === session.id) transport.emit('subscribed')
+        if (message.type !== 'startTurn') return
+        commands.push(message)
+        transport.emit('send', {
+          route,
+          reply: (response) => route.send(JSON.stringify({ ...response, requestId: message.clientRequestId })),
+        })
+      })
+      route.send(JSON.stringify({ type: 'hello' }))
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.clock.install()
+    await Promise.all([
+      once(transport, 'subscribed', { signal: AbortSignal.timeout(8000) }),
+      page.goto(`${origin}/r/build/chat/${encodeURIComponent(session.id)}`),
+    ])
+    const draft = page.getByRole('textbox', { name: '输入任务' })
+    const sendButton = page.getByRole('button', { name: '发送', exact: true })
+    async function send(text) {
+      await draft.fill(text)
+      const [[command]] = await Promise.all([
+        once(transport, 'send', { signal: AbortSignal.timeout(8000) }),
+        sendButton.click(),
+      ])
+      return command
+    }
+
+    const sentText = '延迟确认的指令'
+    const confirmed = await send(sentText)
+    const sending = page.getByRole('button', { name: '发送中…', exact: true })
+    await sending.waitFor()
+    assert.equal(await sending.isDisabled(), true)
+    await draft.press('Control+Enter')
+    await page.getByText('正在等待 AGY 启动回合…', { exact: true }).waitFor()
+    assert.equal(commands.length, 1)
+    assert.equal(await draft.inputValue(), sentText)
+    const turnId = 'agy:send-smoke:turn:0'
+    const prompt = item('accepted-prompt', 'user', sentText)
+    const event = { threadId: session.id, turnId }
+    history.push({ id: turnId, status: 'completed', items: [prompt] })
+    sendEvent(confirmed.route, { ...event, kind: 'turn.started' })
+    sendEvent(confirmed.route, { ...event, kind: 'item.completed', item: prompt })
+    confirmed.reply({ type: 'ack', ok: true, data: { turnId } })
+    sendEvent(confirmed.route, { ...event, kind: 'turn.completed', status: 'completed' })
+    await page.getByText(sentText, { exact: true }).waitFor()
+    await page.waitForFunction(() => document.querySelector('textarea')?.value === '')
+    assert.equal(await sending.count(), 0)
+
+    await page
+      .locator('input[type=file]')
+      .setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: imageBytes })
+    const attachment = page.getByRole('img', { name: '待发送图片 1' })
+    await attachment.waitFor()
+    const rejected = await send('被 AGY 拒绝的指令')
+    rejected.reply({ type: 'nack', error: '模拟 AGY 拒绝发送' })
+    await page.getByRole('alert').filter({ hasText: '模拟 AGY 拒绝发送' }).waitFor()
+    assert.equal(await draft.inputValue(), '被 AGY 拒绝的指令')
+    assert.equal(await attachment.isVisible(), true)
+    assert.equal(await sendButton.isEnabled(), true)
+
+    const disconnectedText = '确认丢失的指令'
+    const disconnected = await send(disconnectedText)
+    history.push({
+      id: 'agy:send-smoke:turn:1',
+      status: 'completed',
+      items: [item('missed-prompt', 'user', disconnectedText)],
+    })
+    const reconnected = once(transport, 'subscribed', { signal: AbortSignal.timeout(8000) })
+    await disconnected.route.close({ code: 1011, reason: 'fixture disconnect' })
+    const unconfirmed = page.getByRole('status').filter({ hasText: '发送状态待确认' })
+    await unconfirmed.waitFor()
+    await reconnected
+    await page.getByText(disconnectedText, { exact: true }).waitFor()
+    assert.equal(await draft.inputValue(), disconnectedText)
+    assert.equal(commands.length, 3)
+
+    const timedOutText = '等待确认超时的指令'
+    await send(timedOutText)
+    await sending.waitFor()
+    await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === endpoint),
+      page.clock.fastForward(120_000),
+    ])
+    await unconfirmed.waitFor()
+    assert.equal(await draft.inputValue(), timedOutText)
+    assert.equal(commands.length, 4)
+    console.log('Mock AGY send feedback and reconnect smoke passed.')
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkMobileChatPresentation(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 320, height: 720 }, serviceWorkers: 'block' })
   const session = {
@@ -1288,6 +1407,7 @@ try {
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
+  await checkChatSend(browser, origin)
   await checkAdaptedFeatures(browser, origin)
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route))

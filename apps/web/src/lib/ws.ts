@@ -14,6 +14,8 @@ import { receiveApprovals } from './approvals'
 
 export type ConnectionState = 'connecting' | 'open' | 'closed'
 
+export class CommandOutcomeUnknownError extends Error {}
+
 type EventListener = (event: AgentEvent) => void
 type StateListener = (state: ConnectionState) => void
 type LatencyListener = (latency: number | undefined) => void
@@ -231,7 +233,7 @@ class AgentSocket {
   #failPending(reason: string) {
     for (const waiter of this.#pending.values()) {
       clearTimeout(waiter.timer)
-      waiter.reject(new Error(reason))
+      waiter.reject(new CommandOutcomeUnknownError(reason))
     }
     this.#pending.clear()
   }
@@ -263,7 +265,7 @@ class AgentSocket {
       }
       const timer = window.setTimeout(() => {
         if (this.#pending.delete(clientRequestId)) {
-          reject(new Error('request timed out — the server did not respond'))
+          reject(new CommandOutcomeUnknownError('request timed out — the server did not respond'))
         }
       }, 120_000)
       this.#pending.set(clientRequestId, { resolve, reject, timer })

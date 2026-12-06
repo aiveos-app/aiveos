@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useStore } from 'zustand'
 import type { AgentInput, AgentItem, ModelInfo, SessionStatus, SessionSummary, Transcript } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
-import { useRunnerSocket } from '../lib/ws'
+import { CommandOutcomeUnknownError, useRunnerSocket } from '../lib/ws'
 import { useApprovalStore } from '../lib/approvals'
 import { notifySessionCreated, onSessionRenamed } from '../lib/sessionLists'
 import { createChatStore, registerChatStore } from '../lib/store'
@@ -32,8 +32,10 @@ import { useRunnerId } from '../lib/runnerScope'
 import type { FileRef } from '../lib/fileLink'
 
 const PAGE_ITEMS = 60
+const AGY_SEND_NOTICE_DELAY_MS = 1000
 
 type SessionRename = { threadId: string; title: string }
+type SendNotice = { kind: 'error' | 'unconfirmed'; message: string }
 
 type ExportChoice =
   | { kind: 'session' }
@@ -134,7 +136,8 @@ function ChatView({
   )
   const selectedPermission = permissionCards.includes(turnPermission) ? turnPermission : 'ask'
   const [models, setModels] = useState<ModelInfo[]>([])
-  const [sendError, setSendError] = useState<string | null>(null)
+  const [sendStatus, setSendStatus] = useState<string>()
+  const [sendNotice, setSendNotice] = useState<SendNotice | null>(null)
   const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [readOnly, setReadOnly] = useState(false)
@@ -425,6 +428,17 @@ function ChatView({
     [chatStore, setLoadedSession, threadId],
   )
 
+  const refreshLatestTranscript = useCallback(
+    async (cancelled?: () => boolean) => {
+      if (!threadId || loadedThread.current !== threadId) return
+      const before = new Set(chatStore.getState().items.map((item) => item.id))
+      const renameAtStart = latestRename.current
+      const transcript = await api.session(threadId, { items: PAGE_ITEMS })
+      if (!cancelled?.()) mergeLatestTranscript(transcript, before, renameAtStart)
+    },
+    [api, chatStore, mergeLatestTranscript, threadId],
+  )
+
   useEffect(() => {
     const resumed = visible && !wasVisible.current
     wasVisible.current = visible
@@ -483,25 +497,16 @@ function ChatView({
         return
       }
 
-      const before = new Set(chatStore.getState().items.map((item) => item.id))
-      const renameAtStart = latestRename.current
-      void api
-        .session(threadId, { items: PAGE_ITEMS })
-        .then((transcript) => {
-          if (!cancelled) mergeLatestTranscript(transcript, before, renameAtStart)
-        })
-        .catch(() => {
-          // Best effort. The socket is back and live events are flowing again,
-          // so a failed catch-up read is not worth an error banner — the next
-          // reconnect tries again.
-        })
+      void refreshLatestTranscript(() => cancelled).catch(() => {
+        // Best effort. Live events are flowing again, and the next reconnect retries this read.
+      })
     })
 
     return () => {
       cancelled = true
       unsubscribe()
     }
-  }, [api, chatStore, loadError, loadErrorCode, mergeLatestTranscript, socket, threadId, readOnly])
+  }, [loadError, loadErrorCode, refreshLatestTranscript, socket, threadId, readOnly])
 
   // -------------------------------------------------------- older history
 
@@ -681,19 +686,37 @@ function ChatView({
 
   // -------------------------------------------------------------- actions
 
+  const showSendFailure = useCallback(
+    (error: unknown) => {
+      if (error instanceof CommandOutcomeUnknownError) {
+        setSendNotice({ kind: 'unconfirmed', message: '发送状态待确认。草稿已保留，请核对对话后再发送。' })
+        // A command can time out while the connection is still up. A closed socket refreshes on reconnect.
+        if (socket.state === 'open') void refreshLatestTranscript().catch(() => undefined)
+        return
+      }
+      setSendNotice({
+        kind: 'error',
+        message: socket.state === 'open' ? (error as Error).message : '连接已断开，草稿已保留。',
+      })
+    },
+    [refreshLatestTranscript, socket],
+  )
+
   const send = useCallback(
     async (input: AgentInput[], opts?: TurnOptions) => {
       if (!threadId || readOnly || busy.current) return false
-      // Held across the round trip, not just the render: two taps land in the
-      // same event-loop turn well before React has re-rendered the composer
-      // with its box emptied, so the button's own disabled state is too late to
-      // stop the second message from starting a second turn.
+      // Two taps can land before React has disabled the button.
       busy.current = true
-      setSendError(null)
+      setSendNotice(null)
+      setSendStatus('发送中…')
+      const steerTurnId = running ? turnId : null
+      const noticeTimer =
+        !steerTurnId && session?.provider === 'antigravity'
+          ? window.setTimeout(() => setSendStatus('正在等待 AGY 启动回合…'), AGY_SEND_NOTICE_DELAY_MS)
+          : undefined
       try {
-        if (running && turnId) {
-          // Mid-turn input goes through `steer`, not a new turn.
-          await socket.steer(threadId, turnId, input)
+        if (steerTurnId) {
+          await socket.steer(threadId, steerTurnId, input)
         } else {
           await socket.startTurn(threadId, input, {
             ...opts,
@@ -702,21 +725,23 @@ function ChatView({
           })
         }
         return true
-      } catch (err) {
-        setSendError(socket.state === 'open' ? (err as Error).message : '连接已断开，草稿已保留。')
+      } catch (error) {
+        showSendFailure(error)
         return false
       } finally {
+        window.clearTimeout(noticeTimer)
+        setSendStatus(undefined)
         busy.current = false
       }
     },
-    [socket, threadId, readOnly, running, turnId, turnModel, turnEffort],
+    [socket, threadId, readOnly, running, turnId, turnModel, turnEffort, session?.provider, showSendFailure],
   )
 
   const retryLastPrompt = useCallback(async () => {
     if (!threadId || readOnly || running || busy.current || !lastPrompt) return
     busy.current = true
     setRetrying(true)
-    setSendError(null)
+    setSendNotice(null)
     try {
       const input = await retryInput(lastPrompt, async (token) => {
         const response = await fetch(api.imageUrl(token), { credentials: 'include' })
@@ -736,13 +761,13 @@ function ChatView({
         sandbox: permission.sandbox,
         approvalPolicy: permission.approvalPolicy,
       })
-    } catch (err) {
-      setSendError((err as Error).message)
+    } catch (error) {
+      showSendFailure(error)
     } finally {
       busy.current = false
       setRetrying(false)
     }
-  }, [api, socket, threadId, readOnly, running, lastPrompt, selectedPermission, turnModel, turnEffort])
+  }, [api, socket, threadId, readOnly, running, lastPrompt, selectedPermission, turnModel, turnEffort, showSendFailure])
 
   const stop = useCallback(async () => {
     if (readOnly || !threadId) return
@@ -752,7 +777,7 @@ function ChatView({
       // window (a reconnect before the re-sync lands) where the server says
       // `working` and we have no id to send. Saying so beats a button that
       // looks live and silently does nothing.
-      setSendError('还不知道当前回合的编号，稍等一下再试。')
+      setSendNotice({ kind: 'error', message: '还不知道当前回合的编号，稍等一下再试。' })
       return
     }
     if (busy.current) return
@@ -760,7 +785,7 @@ function ChatView({
     try {
       await socket.interrupt(threadId, turnId)
     } catch (err) {
-      setSendError((err as Error).message)
+      setSendNotice({ kind: 'error', message: (err as Error).message })
     } finally {
       busy.current = false
     }
@@ -1057,16 +1082,19 @@ function ChatView({
           <Button
             variant="outline"
             className={compact ? 'h-7 shrink-0 text-xs' : 'min-h-11 shrink-0'}
-            disabled={retrying}
+            disabled={retrying || Boolean(sendStatus)}
             onClick={() => void retryLastPrompt()}
           >
             {retrying ? '正在提交…' : '重试上一条'}
           </Button>
         </div>
       )}
-      {sendError && (
-        <div className="shrink-0 bg-destructive/15 px-3 py-1.5 text-center text-[11px] text-destructive">
-          {sendError}
+      {sendNotice && (
+        <div
+          role={sendNotice.kind === 'unconfirmed' ? 'status' : 'alert'}
+          className={`shrink-0 px-3 py-1.5 text-center text-[11px] ${sendNotice.kind === 'unconfirmed' ? 'bg-warning/10 text-warning' : 'bg-destructive/15 text-destructive'}`}
+        >
+          {sendNotice.message}
         </div>
       )}
 
@@ -1083,6 +1111,7 @@ function ChatView({
         onSend={send}
         onStop={stop}
         running={running}
+        sendStatus={sendStatus}
         disabled={readOnly}
         sessionId={threadId}
         visible={visible}

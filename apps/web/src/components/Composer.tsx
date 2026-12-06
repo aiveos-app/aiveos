@@ -4,6 +4,7 @@ import {
   Eye,
   GitFork,
   Image as ImageIcon,
+  LoaderCircle,
   Mic,
   Plus,
   RefreshCw,
@@ -33,6 +34,7 @@ interface Props {
   onSend: (input: AgentInput[], opts?: TurnOptions) => Promise<boolean>
   onStop: () => void
   running: boolean
+  sendStatus?: string
   disabled?: boolean
   sessionId?: string
   visible?: boolean
@@ -126,6 +128,7 @@ const Composer = memo(function Composer({
   onSend,
   onStop,
   running,
+  sendStatus,
   disabled,
   sessionId,
   visible = true,
@@ -166,9 +169,9 @@ const Composer = memo(function Composer({
   const selectedModel = models.find((item) => item.id === model) ?? models[0]
   const modelLabel = model ? models.find((item) => item.id === model)?.displayName || model : '默认模型'
   const effortOptions = selectedModel?.efforts ?? []
-  const canSend = !disabled && (text.trim().length > 0 || images.length > 0)
+  const canSend = !disabled && !sendStatus && (text.trim().length > 0 || images.length > 0)
   const triggerClass = desktop ? DESKTOP_TRIGGER : BARE_TRIGGER
-  const sendLabel = running ? '追加指令' : '发送'
+  const sendLabel = sendStatus ? '发送中…' : running ? '追加指令' : '发送'
   const sendShortcut = /Mac/i.test(globalThis.navigator?.platform ?? '') ? '⌘ ↵' : 'Ctrl ↵'
 
   // The command menu is derived from the text, not held as its own open flag:
@@ -186,7 +189,7 @@ const Composer = memo(function Composer({
   // button steers the running turn instead (which is what send() does mid-turn).
   // Two side-by-side buttons -- a red stop next to a send -- made the row read
   // as two equally likely actions when one of them is almost always the answer.
-  const showStop = running && !canSend
+  const showStop = running && !sendStatus && !canSend
 
   // Two levels warn, each for its own reason, and they do not share a glyph.
   // 完全访问 removes the sandbox; 自动判断 removes the approval loop and puts
@@ -568,6 +571,12 @@ const Composer = memo(function Composer({
           className={`scroll-y max-h-[140px] w-full resize-none bg-transparent leading-relaxed text-foreground outline-none placeholder:text-muted-foreground ${desktop ? 'block min-h-13 px-3 py-3 text-sm' : 'min-h-[38px] px-2 py-1.5 text-[16px]'}`}
         />
 
+        {sendStatus && (
+          <div role="status" className={`pb-1 text-xs text-muted-foreground ${desktop ? 'px-3' : 'px-2'}`}>
+            {sendStatus}
+          </div>
+        )}
+
         <div
           className={
             desktop
@@ -764,10 +773,14 @@ const Composer = memo(function Composer({
                   ? 'ml-auto size-7 shrink-0 rounded-md disabled:opacity-35'
                   : 'tap shrink-0 rounded-full disabled:opacity-25'
               }
-              title={desktop ? `${sendLabel} (${sendShortcut})` : undefined}
+              title={desktop ? (sendStatus ? sendStatus : `${sendLabel} (${sendShortcut})`) : undefined}
               aria-label={sendLabel}
             >
-              <ArrowUp className="size-5" />
+              {sendStatus ? (
+                <LoaderCircle className="size-4 motion-safe:animate-spin" />
+              ) : (
+                <ArrowUp className="size-5" />
+              )}
             </Button>
           )}
         </div>

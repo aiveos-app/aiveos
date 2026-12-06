@@ -83,6 +83,15 @@ interface ProviderOptions {
   proxyEnv?: () => NodeJS.ProcessEnv | undefined
   historyRevision?: (nativeId: string) => string | undefined
   connect?: typeof connectCli
+  onTurnTiming?: (timing: {
+    threadId: string
+    turnId: string
+    loadMs: number
+    configureMs: number
+    totalMs: number
+    reusedSession: boolean
+    switchedProcess: boolean
+  }) => void
 }
 
 // agy 1.5.17 only exposes the first 32 gateway models to session/set_config_option.
@@ -1082,13 +1091,18 @@ export class AntigravityProvider implements AgentProvider {
   async startTurn(id: string, input: AgentInput[], opts: TurnOptions = {}) {
     if (this.#stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
     permissionFor(opts)
+    const startedAt = performance.now()
+    const previousSession = this.#opened.get(id)
     const session = await this.#load(id)
     if (session.starting || session.history.live) throw clientError('此 Antigravity 会话正在运行。', 409)
     if (this.#recovering || this.#closing.has(id) || this.#loading.has(id) || this.#opened.get(id) !== session)
       throw clientError('此 Antigravity 会话正在重新连接，请重试。', 409)
     session.starting = true
     try {
+      const configurationStartedAt = performance.now()
+      const previousClient = session.client
       await this.#selectForTurn(session, opts)
+      const configuredAt = performance.now()
       const prompt = promptBlocks(input, Boolean(session.client.info.agentCapabilities?.promptCapabilities?.image))
       const { connection } = session.client
       if (this.#opened.get(id) !== session || connection.signal.aborted) throw new Error('Antigravity CLI 已断开连接。')
@@ -1104,6 +1118,15 @@ export class AntigravityProvider implements AgentProvider {
       if (!session.summary.title) session.summary.title = session.summary.preview.slice(0, 80)
       this.#status(id)
       this.#submitPrompt(session, turn, prompt)
+      this.opts.onTurnTiming?.({
+        threadId: id,
+        turnId,
+        loadMs: Math.round(configurationStartedAt - startedAt),
+        configureMs: Math.round(configuredAt - configurationStartedAt),
+        totalMs: Math.round(performance.now() - startedAt),
+        reusedSession: session === previousSession,
+        switchedProcess: session.client !== previousClient,
+      })
       return { turnId }
     } finally {
       session.starting = false

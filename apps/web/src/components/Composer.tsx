@@ -42,6 +42,8 @@ interface Props {
   models: ModelInfo[]
   model: string
   effort: string
+  modelStatus?: 'loading' | 'unavailable'
+  onRetryModels?: () => void
   onModelChange: (model: string) => void
   onEffortChange: (effort: string) => void
   /**
@@ -136,6 +138,8 @@ const Composer = memo(function Composer({
   models,
   model,
   effort,
+  modelStatus,
+  onRetryModels,
   onModelChange,
   onEffortChange,
   permission,
@@ -701,6 +705,23 @@ const Composer = memo(function Composer({
                 ))}
               </SelectContent>
             </Select>
+            {modelStatus === 'loading' && !models.length && (
+              <span role="status" aria-label="正在加载模型" title="正在加载模型" className="px-1 text-muted-foreground">
+                <LoaderCircle className="size-3.5 animate-spin" />
+              </span>
+            )}
+            {modelStatus === 'unavailable' && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="重新获取模型与思考强度"
+                title="模型列表暂不可用，点击重试"
+                onClick={onRetryModels}
+              >
+                <RefreshCw className="size-3.5" />
+              </Button>
+            )}
             {(desktop || effortOptions.length > 0) && (
               <Select
                 open={visible && openSelect === 'effort'}

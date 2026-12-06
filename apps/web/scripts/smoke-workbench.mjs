@@ -523,17 +523,26 @@ async function checkChatSend(browser, origin) {
     provider: 'antigravity',
     title: 'Antigravity 发送测试',
     model: 'gemini-mock',
+    reasoningEffort: 'low',
   }
   const endpoint = `/r/build/api/sessions/${encodeURIComponent(session.id)}`
   const history = []
   const commands = []
   const transport = new EventEmitter()
+  let modelRequests = 0
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname } = new URL(route.request().url())
       if (pathname === `${endpoint}/open`) return route.fulfill({ json: session })
       if (pathname === endpoint) return route.fulfill({ json: { session, turns: history } })
-      if (pathname === '/r/build/api/providers/antigravity/models') return route.fulfill({ json: { data: [] } })
+      if (pathname === '/r/build/api/providers/antigravity/models') {
+        modelRequests++
+        const models = [
+          { id: 'gemini-mock', displayName: 'Gemini Mock', efforts: ['low', 'high'] },
+          { id: 'gemini-second', displayName: 'Gemini Second', efforts: ['low', 'high'] },
+        ]
+        return route.fulfill({ json: { data: modelRequests === 1 ? [] : models } })
+      }
       return routeHttp(route)
     })
     await context.routeWebSocket(/\/r\/build\/ws$/, (route) => {
@@ -560,6 +569,12 @@ async function checkChatSend(browser, origin) {
     ])
     const draft = page.getByRole('textbox', { name: '输入任务' })
     const sendButton = page.getByRole('button', { name: '发送', exact: true })
+    const modelPicker = page.getByRole('combobox', { name: '模型', exact: true })
+    const retryModels = page.getByRole('button', { name: '重新获取模型与思考强度' })
+    await retryModels.waitFor()
+    assert.equal(await modelPicker.isDisabled(), true)
+    await retryModels.click()
+    await modelPicker.getByText('Gemini Mock', { exact: true }).waitFor()
     async function send(text) {
       await draft.fill(text)
       const [[command]] = await Promise.all([
@@ -577,6 +592,8 @@ async function checkChatSend(browser, origin) {
     await draft.press('Control+Enter')
     await page.getByText('正在等待 AGY 启动回合…', { exact: true }).waitFor()
     assert.equal(commands.length, 1)
+    assert.equal(commands[0].model, undefined)
+    assert.equal(commands[0].effort, undefined)
     assert.equal(await draft.inputValue(), sentText)
     const turnId = 'agy:send-smoke:turn:0'
     const prompt = item('accepted-prompt', 'user', sentText)
@@ -595,7 +612,13 @@ async function checkChatSend(browser, origin) {
       .setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: imageBytes })
     const attachment = page.getByRole('img', { name: '待发送图片 1' })
     await attachment.waitFor()
+    await modelPicker.click()
+    await page.getByRole('option', { name: 'Gemini Second' }).click()
+    await page.getByRole('combobox', { name: '思考强度' }).click()
+    await page.getByRole('option', { name: '高', exact: true }).click()
     const rejected = await send('被 AGY 拒绝的指令')
+    assert.equal(commands[1].model, 'gemini-second')
+    assert.equal(commands[1].effort, 'high')
     rejected.reply({ type: 'nack', error: '模拟 AGY 拒绝发送' })
     await page.getByRole('alert').filter({ hasText: '模拟 AGY 拒绝发送' }).waitFor()
     assert.equal(await draft.inputValue(), '被 AGY 拒绝的指令')

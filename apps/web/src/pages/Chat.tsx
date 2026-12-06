@@ -127,8 +127,8 @@ function ChatView({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [showDiff, setShowDiff] = useState(false)
   const [openFile, setOpenFile] = useState<FileRef | null>(null)
-  const [turnModel, setTurnModel] = useState('')
-  const [turnEffort, setTurnEffort] = useState('')
+  const [turnModel, setTurnModel] = useState<string>()
+  const [turnEffort, setTurnEffort] = useState<string>()
   const [turnPermission, setTurnPermission] = useState<PermissionCard>('ask')
   const permissionCards = useMemo(
     () => permissionCardsFor(session?.provider, session?.permissionModes),
@@ -136,6 +136,17 @@ function ChatView({
   )
   const selectedPermission = permissionCards.includes(turnPermission) ? turnPermission : 'ask'
   const [models, setModels] = useState<ModelInfo[]>([])
+  const [modelStatus, setModelStatus] = useState<'loading' | 'unavailable'>()
+  const [modelAttempt, setModelAttempt] = useState(0)
+  const agy = session?.provider === 'antigravity'
+  // Keep the native session's reported values as display defaults. Only user
+  // selections are overrides for AGY, since a new worker can advertise different models.
+  const nativeModel = agy && models.some(({ id }) => id === session?.model) ? session?.model : undefined
+  const model = turnModel ?? nativeModel ?? ''
+  const effortOptions = models.find(({ id }) => id === model)?.efforts
+  const nativeEffort =
+    agy && effortOptions?.includes(session?.reasoningEffort ?? '') ? session?.reasoningEffort : undefined
+  const effort = turnEffort ?? nativeEffort ?? ''
   const [sendStatus, setSendStatus] = useState<string>()
   const [sendNotice, setSendNotice] = useState<SendNotice | null>(null)
   const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null)
@@ -247,6 +258,8 @@ function ChatView({
     setLoading(true)
     setLoadError(null)
     setLoadErrorCode(null)
+    setModels([])
+    setModelStatus(undefined)
     setReadOnly(false)
     setReadOnlyMessage(null)
     setForking(false)
@@ -306,8 +319,9 @@ function ChatView({
         setOlderCursor(olderCursorRef.current)
         setLoadedSession(transcript.session, renameAtStart)
         setCanForkFromTurn(Boolean(transcript.canForkFromTurn))
-        setTurnModel(transcript.session.model ?? '')
-        setTurnEffort(transcript.session.reasoningEffort ?? '')
+        const nativeControls = transcript.session.provider === 'antigravity'
+        setTurnModel(nativeControls ? undefined : (transcript.session.model ?? ''))
+        setTurnEffort(nativeControls ? undefined : (transcript.session.reasoningEffort ?? ''))
         // Alongside model and effort, and for the same reason: this is what the
         // session is running. A session created with 完全访问 used to open with
         // the picker on 按需确认, and the first message then sent that --
@@ -324,7 +338,7 @@ function ChatView({
             permissionCardsFor(transcript.session.provider, transcript.session.permissionModes),
           ),
         )
-        if (!viewingReadOnly) {
+        if (!viewingReadOnly && !nativeControls) {
           void api
             .models(transcript.session.provider)
             .then(({ data }) => {
@@ -368,6 +382,27 @@ function ChatView({
       if (loadedThread.current === threadId) loadedThread.current = null
     }
   }, [api, chatStore, threadId, loadAttempt, setLoadedSession])
+
+  const retryModels = useCallback(() => setModelAttempt((attempt) => attempt + 1), [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry starts a new request for the same session.
+  useEffect(() => {
+    if (!agy || loading || loadError || readOnly || !visible || session?.id !== threadId) return
+    let cancelled = false
+    setModelStatus('loading')
+    void api
+      .models('antigravity')
+      .then(({ data }) => {
+        if (cancelled) return
+        setModels(data)
+        setModelStatus(data.length ? undefined : 'unavailable')
+      })
+      .catch(() => {
+        if (!cancelled) setModelStatus('unavailable')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [agy, api, loading, loadError, readOnly, visible, session?.id, threadId, modelAttempt])
 
   // -------------------------------------------------------------- events
 
@@ -466,6 +501,7 @@ function ChatView({
         if (!writable) return
         setReadOnly(false)
         setReadOnlyMessage(null)
+        if (transcript.session.provider === 'antigravity') return
         void api
           .models(transcript.session.provider)
           .then(({ data }) => {
@@ -688,6 +724,7 @@ function ChatView({
 
   const showSendFailure = useCallback(
     (error: unknown) => {
+      if (agy) retryModels()
       if (error instanceof CommandOutcomeUnknownError) {
         setSendNotice({ kind: 'unconfirmed', message: '发送状态待确认。草稿已保留，请核对对话后再发送。' })
         // A command can time out while the connection is still up. A closed socket refreshes on reconnect.
@@ -699,7 +736,7 @@ function ChatView({
         message: socket.state === 'open' ? (error as Error).message : '连接已断开，草稿已保留。',
       })
     },
-    [refreshLatestTranscript, socket],
+    [agy, refreshLatestTranscript, retryModels, socket],
   )
 
   const send = useCallback(
@@ -861,9 +898,9 @@ function ChatView({
     (nextModel: string) => {
       setTurnModel(nextModel)
       const selected = models.find((item) => item.id === nextModel) ?? models[0]
-      setTurnEffort(selected?.defaultEffort ?? selected?.efforts?.[0] ?? '')
+      setTurnEffort(agy ? '' : (selected?.defaultEffort ?? selected?.efforts?.[0] ?? ''))
     },
-    [models],
+    [agy, models],
   )
 
   useEffect(() => {
@@ -1117,8 +1154,10 @@ function ChatView({
         visible={visible}
         desktopSessionId={compact ? threadId : undefined}
         models={models}
-        model={turnModel}
-        effort={turnEffort}
+        model={model}
+        effort={effort}
+        modelStatus={agy ? modelStatus : undefined}
+        onRetryModels={retryModels}
         onModelChange={changeModel}
         onEffortChange={setTurnEffort}
         permission={selectedPermission}

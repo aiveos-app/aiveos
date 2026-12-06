@@ -46,7 +46,7 @@ const configOptions = [
     ],
   },
 ] satisfies SessionConfigOption[]
-function mockAgent(canDelete = false) {
+function mockAgent(canDelete = false, canResume = false) {
   return new AgentApp().onRequest('initialize', () => ({
     protocolVersion: PROTOCOL_VERSION,
     agentInfo: { name: 'Antigravity ACP Server', version: '1.5.16' },
@@ -56,7 +56,12 @@ function mockAgent(canDelete = false) {
     ],
     agentCapabilities: {
       loadSession: true,
-      sessionCapabilities: { list: {}, close: {}, ...(canDelete ? { delete: {} } : {}) },
+      sessionCapabilities: {
+        list: {},
+        close: {},
+        ...(canDelete ? { delete: {} } : {}),
+        ...(canResume ? { resume: {} } : {}),
+      },
       promptCapabilities: { image: true },
     },
   }))
@@ -273,6 +278,73 @@ describe('supplier catalogues larger than the ACP limit', () => {
 })
 
 describe('Antigravity ACP session lifecycle', () => {
+  it('discovers models before a chat is opened and keeps the choices through a partial update', async () => {
+    const effort = {
+      type: 'select',
+      category: 'model_config',
+      id: 'effort',
+      name: 'Thinking effort',
+      currentValue: 'low',
+      options: [
+        { value: 'low', name: 'Low' },
+        { value: 'high', name: 'High' },
+      ],
+    } satisfies SessionConfigOption
+    const modes = {
+      type: 'select',
+      category: 'mode',
+      id: 'mode',
+      name: 'Mode',
+      currentValue: 'default',
+      options: [{ value: 'default', name: 'Default' }],
+    } satisfies SessionConfigOption
+    const choices = [...configOptions, effort, modes]
+    const create = vi.fn(() => ({ sessionId: 'models', configOptions: choices }))
+    const close = vi.fn(() => ({}))
+    const configure = vi.fn(({ params }: { params: { configId: string; value: unknown } }) => ({
+      configOptions: [{ ...effort, currentValue: String(params.value) }],
+    }))
+    agent
+      .onRequest('session/new', create)
+      .onRequest('session/close', close)
+      .onRequest('session/set_config_option', configure)
+      .onRequest('session/prompt', () => ({ stopReason: 'end_turn' }))
+    const [catalogue, concurrent] = await Promise.all([provider.listModels(), provider.listModels()])
+    expect(catalogue).toEqual([
+      { id: 'gemini-a', displayName: 'Gemini A', efforts: ['low', 'high'] },
+      { id: 'gemini-b', displayName: 'Gemini B', efforts: ['low', 'high'] },
+    ])
+    expect(concurrent).toEqual(catalogue)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    const session = await provider.createSession({ cwd })
+    await provider.startTurn(session.id, [{ type: 'text', text: 'apply effort' }], { effort: 'high' })
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    expect(configure).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { sessionId: 'models', configId: 'effort', value: 'high' } }),
+    )
+    expect((await provider.getSession(session.id))?.reasoningEffort).toBe('high')
+    expect(await provider.listModels()).toEqual(catalogue)
+  })
+
+  it('uses the legacy native model picker when AGY sends no model config option', async () => {
+    const models = {
+      currentModelId: 'gemini-a',
+      availableModels: configOptions[0].options.map(({ value, name }) => ({ modelId: value, name })),
+    }
+    const select = vi.fn(() => ({}))
+    agent
+      .onRequest('session/new', () => ({ sessionId: 'legacy', models }))
+      .onRequest('session/set_model', { parse: (value) => value }, select)
+      .onRequest('session/prompt', () => ({ stopReason: 'end_turn' }))
+    const session = await provider.createSession({ cwd, model: 'gemini-b' })
+    expect((await provider.listModels()).map(({ id }) => id)).toEqual(['gemini-a', 'gemini-b'])
+    expect(session.model).toBe('gemini-b')
+    expect(select).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ params: { sessionId: 'legacy', modelId: 'gemini-b' } }),
+    )
+  })
+
   it('serializes interrupted-turn recovery before starting ordinary workers', async () => {
     apiKey = 'test-key'
     models = ['gemini-4-neon-high']
@@ -858,7 +930,11 @@ describe('Antigravity ACP session lifecycle', () => {
     const fresh = mockAgent()
     const load = vi.fn(() => ({ configOptions }))
     const prompt = vi.fn(() => ({ stopReason: 'end_turn' as const }))
-    fresh.onRequest('session/load', load).onRequest('session/prompt', prompt)
+    const configure = vi.fn(() => ({ configOptions }))
+    fresh
+      .onRequest('session/load', load)
+      .onRequest('session/set_config_option', configure)
+      .onRequest('session/prompt', prompt)
 
     const { id } = await provider.createSession({ cwd })
     nextAgent = () => fresh
@@ -885,6 +961,9 @@ describe('Antigravity ACP session lifecycle', () => {
       expect.objectContaining({ params: expect.objectContaining({ sessionId: 'missing-model' }) }),
     )
     expect(close.mock.invocationCallOrder[0]).toBeLessThan(load.mock.invocationCallOrder[0])
+    expect(configure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ params: { sessionId: 'missing-model', configId: 'model', value: 'gemini-a' } }),
+    )
     expect(prompt).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         params: {
@@ -894,6 +973,51 @@ describe('Antigravity ACP session lifecycle', () => {
       }),
     )
     expect((await provider.getTranscript(id))?.turns.map((turn) => turn.status)).toEqual(['failed', 'completed'])
+  })
+
+  it('continues with a usable native default after the remembered model disappears', async () => {
+    const freshOptions = [
+      {
+        ...configOptions[0],
+        currentValue: 'gemini-b',
+        options: [{ value: 'gemini-b', name: 'Gemini B' }],
+      },
+    ]
+    agent
+      .onRequest('session/new', () => ({ sessionId: 'rotated-model', configOptions }))
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/prompt', () => {
+        throw new RequestError(-32603, 'unknown model key MODEL_PLACEHOLDER_M532: model not found')
+      })
+    const resume = vi.fn(() => ({ configOptions: freshOptions }))
+    const prompt = vi.fn(() => ({ stopReason: 'end_turn' as const }))
+    const fresh = mockAgent(false, true)
+      .onRequest('session/resume', resume)
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/set_config_option', () => ({ configOptions: freshOptions }))
+      .onRequest('session/prompt', prompt)
+    const session = await provider.createSession({ cwd })
+    await provider.startTurn(session.id, [{ type: 'text', text: 'first' }])
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    nextAgent = () => fresh
+    await expect(
+      provider.startTurn(session.id, [{ type: 'text', text: 'preserve draft' }], { model: 'gemini-a' }),
+    ).rejects.toMatchObject({ statusCode: 400 })
+    expect(prompt).not.toHaveBeenCalled()
+    expect((await provider.getTranscript(session.id))?.turns).toHaveLength(1)
+
+    await provider.startTurn(session.id, [{ type: 'text', text: 'retry without a model override' }])
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    expect(resume).toHaveBeenCalledTimes(2)
+    expect(resume).toHaveBeenLastCalledWith(
+      expect.objectContaining({ params: { sessionId: 'rotated-model', cwd, mcpServers: [] } }),
+    )
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect((await provider.getSession(session.id))?.model).toBe('gemini-b')
+    expect((await provider.getTranscript(session.id))?.turns.map(({ status }) => status)).toEqual([
+      'failed',
+      'completed',
+    ])
   })
 
   it('replays newer native history when a user continues in the terminal between phone visits', async () => {
@@ -932,12 +1056,13 @@ describe('Antigravity ACP session lifecycle', () => {
     let nativeTurns = 1
     let loads = 0
     let finish: ((result: PromptResponse) => void) | undefined
+    const list = vi.fn(() => ({
+      sessions: [{ sessionId: 'shared', cwd, updatedAt: '2026-01-01T00:00:00Z' }],
+    }))
     nextAgent = () => {
       const snapshot = nativeTurns
       return mockAgent()
-        .onRequest('session/list', () => ({
-          sessions: [{ sessionId: 'shared', cwd, updatedAt: '2026-01-01T00:00:00Z' }],
-        }))
+        .onRequest('session/list', list)
         .onRequest('session/close', () => ({}))
         .onRequest('session/load', async ({ client }) => {
           loads++
@@ -966,6 +1091,7 @@ describe('Antigravity ACP session lifecycle', () => {
     await provider.refreshSession('agy:shared')
     expect((await provider.getTranscript('agy:shared'))?.turns).toHaveLength(3)
     expect(loads).toBe(3)
+    expect(list).toHaveBeenCalledTimes(1)
     const running = connection
     await provider.startTurn('agy:shared', [{ type: 'text', text: 'continue working' }])
     await vi.waitFor(() => expect(finish).toBeDefined())
@@ -1041,7 +1167,7 @@ describe('Antigravity ACP session lifecycle', () => {
       saved.push({ user: 'third question', assistant: 'third answer' })
       revision += 1_000
       clock += 6_000
-      await provider.resumeSession('agy:shared')
+      await provider.refreshSession('agy:shared')
       expect((await provider.getTranscript('agy:shared'))?.turns.at(-1)?.items.at(-1)).toMatchObject({
         text: 'third answer',
       })

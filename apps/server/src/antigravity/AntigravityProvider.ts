@@ -47,7 +47,15 @@ type AcpClient = {
   gateway?: Awaited<ReturnType<typeof startModelGateway>>
   unattended: boolean
 }
-type Controls = { configOptions?: SessionConfigOption[] | null; modes?: SessionModeState | null }
+type LegacyModels = {
+  currentModelId: string
+  availableModels: { modelId: string; name: string }[]
+}
+type Controls = {
+  configOptions?: SessionConfigOption[] | null
+  modes?: SessionModeState | null
+  models?: LegacyModels | null
+}
 type TurnOptions = NonNullable<Parameters<AgentProvider['startTurn']>[2]>
 type PageOptions = NonNullable<Parameters<AgentProvider['getTranscript']>[1]>
 type PromptOutcome = { status: 'completed' | 'interrupted' | 'failed'; error?: string; reported?: boolean }
@@ -65,6 +73,7 @@ interface OpenSession {
   history: AgyTranscript
   options: SessionConfigOption[]
   mode?: SessionModeState | null
+  legacyModels?: LegacyModels | null
   commands: string[]
   starting: boolean
   activeTurn?: ActiveTurn
@@ -104,12 +113,31 @@ const loginHint = '请在设置的 Antigravity 页面保存 Gemini API Key，或
 const authRequired = (err: unknown) => err instanceof RequestError && err.code === -32000
 const unknownModelKey = /\bunknown model key [^:\s]+:\s*model not found\b/i
 const unknownModelWarning =
-  /(?:^|\n)[ \t]*⚠\uFE0F?[ \t]*(?:failed to construct executor|generating and executing):[ \t]*unknown model key [^:\s]+:[ \t]*model not found\.?[ \t]*(?:\r?\n[ \t]*Error ID:[^\r\n]*)?\s*$/i
+  /(?:^|\n)[ \t]*⚠\uFE0F?[ \t]*(?:failed to construct executor|generating and executing|failed to resolve cascade config):[ \t]*unknown model key [^:\s]+:[ \t]*model not found\.?[ \t]*(?:\r?\n[ \t]*Error ID:[^\r\n]*)?\s*$/i
 const clientError = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode })
 const selectOption = (options: SessionConfigOption[], category: string) =>
-  options.find((opt) => opt.type === 'select' && (opt.category === category || opt.id === category))
+  options.find(
+    (opt) =>
+      opt.type === 'select' &&
+      (opt.category === category ||
+        opt.id === category ||
+        (category === 'thought_level' && ['effort', 'thinking_level', 'reasoning_effort'].includes(opt.id))),
+  )
 const values = (option: ReturnType<typeof selectOption>) =>
   option?.type === 'select' ? option.options.flatMap((v) => ('options' in v ? v.options : [v])) : []
+
+function modelControl(options: SessionConfigOption[], legacy?: LegacyModels | null) {
+  const config = selectOption(options, 'model')
+  const choices = values(config)
+  if (config?.type === 'select' && (choices.length || !legacy?.availableModels?.length))
+    return { configId: config.id, current: config.currentValue, choices }
+  if (legacy && Array.isArray(legacy.availableModels))
+    return {
+      configId: undefined,
+      current: legacy.currentModelId,
+      choices: legacy.availableModels.map(({ modelId, name }) => ({ value: modelId, name })),
+    }
+}
 
 function permissionFor(opts: TurnOptions): ApprovalPolicy {
   const policy = opts.approvalPolicy ?? 'on-request'
@@ -149,6 +177,7 @@ export class AntigravityProvider implements AgentProvider {
   #startingIsolated = new Set<Promise<AcpClient>>()
   #isolated = new Set<AcpClient>()
   #permissionModes: ApprovalPolicy[] | undefined
+  #controlProbe?: Promise<void>
   #known = new Map<string, SessionSummary>()
   #revisions = new Map<string, string>()
   #opened = new Map<string, OpenSession>()
@@ -308,7 +337,6 @@ export class AntigravityProvider implements AgentProvider {
           if (this.#opened.get(session.summary.id) === session && session.client.connection === connection)
             this.#opened.delete(session.summary.id)
         }
-        if (!gateway && !isolated && !this.#isolated.size) this.#models = []
       })
       return { connection, info, gateway, unattended }
     } catch (err) {
@@ -429,21 +457,7 @@ export class AntigravityProvider implements AgentProvider {
         if (!this.#opened.size) await closeCli(connection) // Next probe picks up a login completed in a terminal.
         return { ...base, version, available: true, authenticated: false, detail: loginHint }
       }
-      // ACP reports execution modes in session/new, not initialize. A closed
-      // empty session has no history and does not appear in agy's session list.
-      if (!this.#permissionModes && info.agentCapabilities?.sessionCapabilities?.close) {
-        try {
-          const result = await connection.agent.request(
-            'session/new',
-            { cwd: this.opts.workspaceRoots[0], mcpServers: [] },
-            deadline(),
-          )
-          await connection.agent.request('session/close', { sessionId: result.sessionId }, deadline())
-          this.#permissionModes = permissionModes(result, client)
-        } catch {
-          // Opening a real session can still discover supported modes later.
-        }
-      }
+      if (!this.#permissionModes) await this.#probeControls(client)
       return {
         ...base,
         version,
@@ -456,11 +470,38 @@ export class AntigravityProvider implements AgentProvider {
     }
   }
 
+  #probeControls(client: AcpClient) {
+    if (!client.info.agentCapabilities?.sessionCapabilities?.close) return
+    // An empty probe session is closed immediately. Share it between status and model requests.
+    this.#controlProbe ??= (async () => {
+      const { connection } = client
+      const catalogue = this.#models
+      const result = await connection.agent.request(
+        'session/new',
+        { cwd: this.opts.workspaceRoots[0], mcpServers: [] },
+        deadline(),
+      )
+      await connection.agent.request('session/close', { sessionId: result.sessionId }, deadline())
+      if (connection.signal.aborted || this.#stopping) return
+      this.#permissionModes ??= permissionModes(result, client)
+      if (!client.gateway && catalogue === this.#models) this.#rememberModels(result)
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        this.#controlProbe = undefined
+      })
+    return this.#controlProbe
+  }
+
   async listModels() {
     const profile = this.opts.profile?.()
     const models = supplierModels(profile)
     if (models.length)
       return models.map((id) => ({ id, displayName: id, contextWindow: profile?.modelContextWindows?.[id] }))
+    if (!this.#models.length) {
+      const client = await this.#client()
+      if (!this.#models.length) await this.#probeControls(client)
+    }
     return this.#models
   }
   async listProjects() {
@@ -596,57 +637,96 @@ export class AntigravityProvider implements AgentProvider {
     return (this.opts.historyRevision ?? nativeHistoryRevision)(nativeId)
   }
 
+  #rememberModels(data: Controls) {
+    const choices = modelControl(data.configOptions ?? [], data.models)?.choices
+    if (!choices?.length) return
+    const efforts = values(selectOption(data.configOptions ?? [], 'thought_level')).map((entry) => entry.value)
+    this.#models = choices.map(({ value, name }) => ({ id: value, displayName: name, efforts }))
+  }
+
   #controls(session: OpenSession, data: Controls) {
     if (data.modes) session.mode = data.modes
-    if (data.configOptions) session.options = data.configOptions
+    const options = data.configOptions
+    if (options) {
+      const reportsModel = selectOption(options, 'model') || data.models !== undefined
+      const hasModel = modelControl(session.options, session.legacyModels)
+      session.options =
+        hasModel && !reportsModel
+          ? [...options, ...session.options.filter((option) => !options.some(({ id }) => id === option.id))]
+          : options
+    }
+    if (data.models !== undefined) session.legacyModels = data.models
+    else if (selectOption(data.configOptions ?? [], 'model')) session.legacyModels = undefined
     session.summary.permissionModes = permissionModes(
       { modes: session.mode, configOptions: session.options },
       session.client,
     )
     if (!session.client.unattended) this.#permissionModes = session.summary.permissionModes
-    if (!data.configOptions) return
-    const model = selectOption(session.options, 'model')
+    const model = modelControl(session.options, session.legacyModels)
     const effort = selectOption(session.options, 'thought_level')
-    if (model?.type === 'select') {
-      const { gateway } = session.client
-      session.summary.model = gateway ? gateway.byAcpId.get(model.currentValue) : model.currentValue
-    }
+    const current = model?.choices.some(({ value }) => value === model.current) ? model.current : undefined
+    const { gateway } = session.client
+    session.summary.model = current && gateway ? gateway.byAcpId.get(current) : current
     session.summary.reasoningEffort =
       !session.client.gateway && effort?.type === 'select' ? effort.currentValue : undefined
-    if (session.client.gateway) return
-    this.#models = values(model).map((v) => ({
-      id: v.value,
-      displayName: v.name,
-      efforts: values(effort).map((e) => e.value),
-    }))
+    if (!gateway) this.#rememberModels(data)
   }
 
-  async #configure(session: OpenSession, opts: TurnOptions) {
+  async #configure(session: OpenSession, opts: TurnOptions, forceModel = false) {
     const { connection, gateway } = session.client
     const modelId = opts.model && gateway ? acpModelId(opts.model) : opts.model
-    for (const [category, value] of [
-      ['model', modelId],
-      ['thought_level', opts.effort],
-    ] as const) {
-      if (!value) continue
-      const option = selectOption(session.options, category)
-      if (option?.type !== 'select' || !values(option).some((entry) => entry.value === value))
-        throw clientError('Antigravity 不支持选定的模型或思考强度。', 400)
-      if (value !== option.currentValue)
+    if (modelId) {
+      const model = modelControl(session.options, session.legacyModels)
+      if (!model?.choices.some((entry) => entry.value === modelId))
+        throw clientError('Antigravity 当前不提供选定的模型，请重新选择。', 400)
+      if (forceModel || modelId !== model.current) {
+        if (model.configId !== undefined) {
+          this.#controls(
+            session,
+            await connection.agent.request(
+              'session/set_config_option',
+              { sessionId: session.nativeId, configId: model.configId, value: modelId },
+              deadline(),
+            ),
+          )
+        } else if (session.legacyModels) {
+          await connection.agent.request('session/set_model', { sessionId: session.nativeId, modelId }, deadline())
+          this.#controls(session, { models: { ...session.legacyModels, currentModelId: modelId } })
+        }
+      }
+    }
+    if (opts.effort) {
+      const option = selectOption(session.options, 'thought_level')
+      if (option?.type !== 'select' || !values(option).some((entry) => entry.value === opts.effort))
+        throw clientError('Antigravity 当前不支持选定的思考强度，请重新选择。', 400)
+      if (opts.effort !== option.currentValue)
         this.#controls(
           session,
           await connection.agent.request(
             'session/set_config_option',
-            { sessionId: session.nativeId, configId: option.id, value },
+            { sessionId: session.nativeId, configId: option.id, value: opts.effort },
             deadline(),
           ),
         )
     }
-    const appliedModel = selectOption(session.options, 'model')
-    if (gateway && modelId && (appliedModel?.type !== 'select' || appliedModel.currentValue !== modelId)) {
-      session.stale = true
-      throw clientError('Antigravity CLI 未应用选定的供应商模型。', 502)
+    if (modelId && session.summary.model !== opts.model) {
+      if (gateway) session.stale = true
+      else session.modelLookupFailed = true
+      throw clientError(
+        gateway ? 'Antigravity CLI 未应用选定的供应商模型。' : 'Antigravity CLI 未应用选定的模型。',
+        502,
+      )
     }
+  }
+
+  async #configureNativeTurn(session: OpenSession, opts: TurnOptions, previous?: string | null) {
+    const control = modelControl(session.options, session.legacyModels)
+    const available = control?.choices ?? []
+    if (!available.length && (control || session.modelLookupFailed))
+      throw clientError('Antigravity 未能获取可用模型。请检查执行机的 Antigravity 登录和网络连接后重试。', 503)
+    const remembered = available.find(({ value }) => value === previous)?.value
+    const model = opts.model || remembered || session.summary.model || available[0]?.value
+    await this.#configure(session, { ...opts, model }, session.modelLookupFailed)
   }
 
   async #configurePermission(session: OpenSession, policy: ApprovalPolicy) {
@@ -874,6 +954,13 @@ export class AntigravityProvider implements AgentProvider {
   }
 
   async resumeSession(id: string) {
+    if (!(await this.getSession(id))) return null
+    const session = await this.#load(id)
+    this.#emit({ kind: 'commands.updated', threadId: id, commands: session.commands })
+    return session.summary
+  }
+
+  async refreshSession(id: string) {
     const summary = await this.getSession(id)
     if (!summary) return null
     const open = this.#opened.get(id)
@@ -883,22 +970,17 @@ export class AntigravityProvider implements AgentProvider {
       !open.history.live &&
       !this.#loading.has(id) &&
       !this.#closing.has(id) &&
+      !this.#historyRevision(open.nativeId) &&
       (open.history.turns.length || this.#revisions.has(id))
     ) {
-      // An ordinary tab open only validates the cached trajectory. Native
-      // close/load is needed when session/list confirms an external change.
+      // The trajectory revision is checked in #load. Installations without a
+      // readable native revision fall back to the ACP list's timestamp.
       try {
         await this.#discover(summary.cwd, (candidate) => candidate.id === id)
       } catch {
         // A transient metadata error must not prevent reading a cached chat.
       }
     }
-    const session = await this.#load(id)
-    this.#emit({ kind: 'commands.updated', threadId: id, commands: session.commands })
-    return session.summary
-  }
-
-  async refreshSession(id: string) {
     return this.resumeSession(id)
   }
 
@@ -1056,14 +1138,16 @@ export class AntigravityProvider implements AgentProvider {
       if (supplierModels(this.opts.profile?.()).includes(variant)) model = variant
       else if (!model?.endsWith(`-${opts.effort}`)) throw clientError('请选择供应商提供的完整模型 ID。', 400)
     }
-    const settings = session.client.gateway ? { model } : opts
     const unattended = policy === 'never'
+    const nativeModel = modelControl(session.options, session.legacyModels)
     if (
       !session.modelLookupFailed &&
+      (session.client.gateway || !nativeModel || nativeModel.choices.length) &&
       session.client.unattended === unattended &&
       (!session.client.gateway || !model || session.client.gateway.byAcpId.has(acpModelId(model)))
     ) {
-      await this.#configure(session, settings)
+      if (session.client.gateway) await this.#configure(session, { model })
+      else await this.#configureNativeTurn(session, opts)
       await this.#configurePermission(session, policy)
       return
     }
@@ -1075,17 +1159,25 @@ export class AntigravityProvider implements AgentProvider {
     // Do not bring up another front until the old worker has acknowledged close.
     await this.#closeNative(session)
     let next: AcpClient | undefined
+    let attached = false
     try {
       next = await this.#client(model, unattended, true)
       if (this.#opened.get(session.summary.id) !== session) throw new Error('Antigravity CLI 已断开连接。')
       session.client = next
       session.options = []
       session.mode = undefined
+      session.legacyModels = undefined
       await this.#attach(session, false)
-      await this.#configure(session, { ...settings, model })
+      attached = true
+      if (next.gateway) await this.#configure(session, { model })
+      else await this.#configureNativeTurn(session, opts, previous)
       await this.#configurePermission(session, policy)
       session.modelLookupFailed = false
     } catch (err) {
+      // A fresh worker can attach successfully while its model catalogue is
+      // empty or a requested model is unavailable. Keep the loaded history
+      // and let the next send retry configuration or reattach without replay.
+      if (attached && next && !next.gateway && !session.stale && !next.connection.signal.aborted) throw err
       if (this.#opened.get(session.summary.id) === session) {
         session.summary.model = previous
         if (next && session.client === next) {

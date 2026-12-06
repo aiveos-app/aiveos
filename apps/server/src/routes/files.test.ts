@@ -99,6 +99,60 @@ describe('file transfer and management', () => {
     expect(fs.existsSync(renamed)).toBe(false)
   })
 
+  it('creates a directory and an empty editable file with exclusive names', async () => {
+    const create = (directory: string, name: string, type: 'file' | 'directory') =>
+      app.inject({ method: 'POST', url: '/api/files', payload: { path: directory, name, type } })
+    const directory = path.join(dir, '代码')
+    const folder = await create(dir, '代码', 'directory')
+    expect(folder.statusCode).toBe(201)
+    expect(folder.json()).toEqual({ path: directory, type: 'directory', name: '代码' })
+    expect(fs.statSync(directory).isDirectory()).toBe(true)
+    const name = 'read me.md'
+    const file = path.join(directory, name)
+    const outcomes = await Promise.all([create(directory, name, 'file'), create(directory, name, 'file')])
+    expect(outcomes.map((result) => result.statusCode).sort()).toEqual([201, 409])
+    expect(outcomes.find((result) => result.statusCode === 201)?.json()).toEqual({
+      path: file,
+      type: 'file',
+      name,
+      size: 0,
+    })
+    const content = await app.inject({ url: '/api/files/content?path=' + encodeURIComponent(file) })
+    expect(content.json()).toMatchObject({ text: '', bytes: 0, truncated: false, rev: expect.any(String) })
+    fs.writeFileSync(file, 'existing')
+    expect((await create(directory, name, 'file')).statusCode).toBe(409)
+    expect((await create(directory, name, 'directory')).statusCode).toBe(409)
+    expect((await create(dir, '代码', 'file')).statusCode).toBe(409)
+    expect(fs.readFileSync(file, 'utf8')).toBe('existing')
+  })
+
+  it('requires a valid new entry name, an accessible parent and authentication', async () => {
+    const request = (parent: string, name: string) => ({
+      method: 'POST' as const,
+      url: '/api/files',
+      payload: { path: parent, name, type: 'directory' },
+    })
+    for (const name of ['', '.', '..', '../escaped', 'nested/file', 'nested\\file']) {
+      const result = await app.inject(request(dir, name))
+      expect(result.statusCode).toBe(400)
+      expect(result.json().code).toBe('file_name_invalid')
+    }
+    expect((await app.inject(request(path.dirname(dir), 'escaped'))).statusCode).toBe(403)
+    expect((await app.inject(request(path.join(dir, 'missing'), 'child'))).statusCode).toBe(404)
+
+    const protectedApp = Fastify()
+    await protectedApp.register(cookie)
+    const config = loadConfig({ authDisabled: false, stateDir: dir, workspaceRoots: [dir] })
+    registerFileRoutes(protectedApp, config)
+    try {
+      const result = await protectedApp.inject(request(dir, 'restricted'))
+      expect(result.statusCode).toBe(401)
+      expect(fs.existsSync(path.join(dir, 'restricted'))).toBe(false)
+    } finally {
+      await protectedApp.close()
+    }
+  })
+
   it('renames and deletes folders with their contents, without replacing existing entries', async () => {
     const folder = path.join(dir, 'original')
     const existing = path.join(dir, 'existing')

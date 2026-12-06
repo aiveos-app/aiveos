@@ -1354,6 +1354,8 @@ async function checkAdaptedFeatures(browser, origin) {
   const sessionRoots = { local: cwd + '/worktree-a', build: cwd + '/worktree-b' }
   const folders = { local: 'scratch', build: 'scratch' }
   const projectNames = { local: [], build: [] }
+  const createdEntries = { local: new Map(), build: new Map() }
+  const createRequests = []
   const task = (id, output) => ({
     id,
     kind: 'tool',
@@ -1412,6 +1414,19 @@ async function checkAdaptedFeatures(browser, origin) {
         return route.fulfill({ json: { session, turns: [{ id: 'adapted', status: 'completed', items: tasks }] } })
       if (endpoint === '/api/files') {
         const method = route.request().method()
+        if (method === 'POST') {
+          const { path, name, type } = route.request().postDataJSON()
+          createRequests.push({ runner, path, name, type })
+          const entries = createdEntries[runner].get(path) ?? []
+          if (
+            (path === sessionRoots[runner] && name === folders[runner]) ||
+            entries.some((entry) => entry.name === name)
+          )
+            return route.fulfill({ status: 409, json: { error: 'file name already exists' } })
+          const entry = { name, path: path + '/' + name, type, ...(type === 'file' ? { size: 0 } : {}) }
+          createdEntries[runner].set(path, [...entries, entry])
+          return route.fulfill({ status: 201, json: entry })
+        }
         if (method === 'PATCH' || method === 'DELETE') {
           const body = route.request().postDataJSON()
           assert.equal(body.type, 'directory')
@@ -1427,18 +1442,22 @@ async function checkAdaptedFeatures(browser, origin) {
           return route.fulfill({ json: { ok: true } })
         }
         const path = searchParams.get('path')
+        const added = createdEntries[runner].get(path) ?? []
         if (path === sessionRoots[runner]) {
           return route.fulfill({
             json: {
-              data: folders[runner]
-                ? [{ name: folders[runner], path: path + '/' + folders[runner], type: 'directory' }]
-                : [],
+              data: [
+                ...(folders[runner]
+                  ? [{ name: folders[runner], path: path + '/' + folders[runner], type: 'directory' }]
+                  : []),
+                ...added,
+              ],
             },
           })
         }
         if (path === sessionRoots[runner] + '/' + folders[runner])
           return route.fulfill({ json: { data: [{ name: 'child.txt', path: path + '/child.txt', type: 'file' }] } })
-        return route.fulfill({ json: { data: [] } })
+        return route.fulfill({ json: { data: added } })
       }
       if (endpoint === '/api/files/content')
         return route.fulfill({
@@ -1541,6 +1560,37 @@ async function checkAdaptedFeatures(browser, origin) {
     await diffRequest
     await page.getByRole('button', { name: '关闭 改动 · worktree-b' }).click()
     await root(sessionRoots.build).waitFor()
+
+    await sidebar.getByRole('button', { name: '新建文件', exact: true }).click()
+    const fileName = sidebar.getByRole('textbox', { name: '文件名', exact: true })
+    await fileName.fill('取消.txt')
+    await fileName.press('Escape')
+    await fileName.waitFor({ state: 'hidden' })
+    assert.equal(createRequests.length, 0)
+
+    await sidebar.getByRole('button', { name: '新建文件夹', exact: true }).click()
+    const folderName = sidebar.getByRole('textbox', { name: '文件夹名', exact: true })
+    await folderName.fill('scratch')
+    await folderName.press('Enter')
+    await sidebar.getByRole('alert').getByText('同名文件或文件夹已存在。', { exact: true }).waitFor()
+    assert.equal(await folderName.inputValue(), 'scratch')
+    await folderName.fill('scripts')
+    await folderName.press('Enter')
+    await row('scripts').waitFor()
+    await row('scripts').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '新建文件', exact: true }).click()
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '文件名')
+    assert.equal(await row('scripts').getAttribute('aria-expanded'), 'true')
+    await fileName.fill('说明.md')
+    await fileName.press('Enter')
+    await row('说明.md').waitFor()
+    await page.getByRole('region', { name: '说明.md · 构建机', exact: true }).waitFor()
+    assert.deepEqual(createRequests.slice(1), [
+      { runner: 'build', path: sessionRoots.build, name: 'scripts', type: 'directory' },
+      { runner: 'build', path: sessionRoots.build + '/scripts', name: '说明.md', type: 'file' },
+    ])
+    await page.getByRole('button', { name: '关闭 说明.md', exact: true }).click()
+
     await row('scratch').click({ button: 'right' })
     const copy = page.getByRole('menuitem', { name: '复制相对路径', exact: true })
     const box = await copy.boundingBox()
@@ -1568,6 +1618,17 @@ async function checkAdaptedFeatures(browser, origin) {
     await page.getByRole('tab').filter({ hasText: '会话 · 构建机' }).click({ button: 'right' })
     await page.getByRole('menuitem', { name: '关闭其他标签页', exact: true }).click()
     await page.getByRole('tab').filter({ hasText: '会话 · 本机' }).waitFor({ state: 'hidden' })
+
+    await page.setViewportSize({ width: 390, height: 820 })
+    await page.goto(origin + '/r/build/files')
+    await page.getByRole('button', { name: '文件操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '新建文件夹', exact: true }).click()
+    const mobileCreate = page.getByRole('dialog', { name: '新建文件夹', exact: true })
+    await mobileCreate.getByRole('textbox', { name: '文件夹名', exact: true }).fill('手机目录')
+    await mobileCreate.getByRole('button', { name: '创建', exact: true }).click()
+    await page.getByRole('button', { name: '手机目录', exact: true }).waitFor()
+    assert.deepEqual(createRequests.at(-1), { runner: 'build', path: cwd, name: '手机目录', type: 'directory' })
+
     console.log('Adapted editor, explorer, Git and AGY presentation smoke passed.')
   } finally {
     await context.close()

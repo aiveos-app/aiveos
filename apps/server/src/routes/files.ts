@@ -11,6 +11,7 @@ import {
   readFileImage,
   readFileText,
   writeFileText,
+  createWorkspaceEntry,
   renameWorkspaceFile,
   deleteWorkspaceFile,
   WorkspaceError,
@@ -94,6 +95,18 @@ export function registerFileRoutes(app: FastifyInstance, config: Config): void {
       },
     })
   }
+
+  app.post<{ Body: { path?: string; name?: string; type?: FileEntry['type'] } }>(
+    '/api/files',
+    auth,
+    async (req, reply) => {
+      const { path, name, type } = req.body ?? {}
+      if (typeof path !== 'string' || typeof name !== 'string' || (type !== 'file' && type !== 'directory'))
+        return reply.code(400).send({ error: 'directory path, name and entry type are required' })
+      const entry = await wrap(() => createWorkspaceEntry(accessRoots(), path, name, type), reply)
+      if (entry) return reply.code(201).send(entry)
+    },
+  )
 
   app.patch<{ Body: { path?: string; name?: string; type?: FileEntry['type'] } }>(
     '/api/files',

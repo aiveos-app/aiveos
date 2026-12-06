@@ -6,20 +6,25 @@ import {
   EyeOff,
   FileCode2,
   FileImage,
+  FilePlus2,
   FileVideo,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   RefreshCw,
 } from 'lucide-react'
+import { ContextMenu } from 'radix-ui'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
 import type { FileEntry } from '@aiveos/protocol'
 import { useRunnerApi } from '../../lib/api'
 import { filePathKey as pathKey, matchesFilePath } from '../../lib/fileLink'
 import { useRunnerId } from '../../lib/runnerScope'
 import FileActions from '../FileActions'
+import FileCreateForm from '../FileCreateForm'
 import { useWorkspaceStore } from '../../lib/workspace'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
+import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
 
 interface SidebarProps {
   activeFilePath: string | null
@@ -46,6 +51,12 @@ interface TreeRow {
 
 const toolbarButton =
   'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline focus-visible:outline-primary disabled:opacity-40'
+
+function sortEntries(entries: FileEntry[]) {
+  return entries.sort(
+    (a, b) => Number(b.type === 'directory') - Number(a.type === 'directory') || a.name.localeCompare(b.name, 'zh-CN'),
+  )
+}
 
 function rowsInDirectory(
   directories: Record<string, Directory>,
@@ -103,6 +114,9 @@ function WorkspaceFileTree({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [showHidden, setShowHidden] = useState(false)
   const [focusedPath, setFocusedPath] = useState<string | null>(null)
+  const [creation, setCreation] = useState<{ directory: string; type: FileEntry['type'] } | null>(null)
+  const createAfterMenu = useRef<FileEntry['type'] | null>(null)
+  const newFileButton = useRef<HTMLButtonElement>(null)
   const pending = useRef(new Map<string, object>())
   const rowElements = useRef(new Map<string, HTMLDivElement>())
   const reveal = useRef<{ path: string | null; completed: boolean }>({ path: null, completed: false })
@@ -119,10 +133,7 @@ function WorkspaceFileTree({
       try {
         const { data } = await api.files(path, hidden)
         if (pending.current.get(path) !== request) return
-        const entries = data.sort(
-          (a, b) =>
-            Number(b.type === 'directory') - Number(a.type === 'directory') || a.name.localeCompare(b.name, 'zh-CN'),
-        )
+        const entries = sortEntries(data)
         setDirectories((previous) => ({ ...previous, [path]: { entries } }))
       } catch (error) {
         if (pending.current.get(path) !== request) return
@@ -139,6 +150,7 @@ function WorkspaceFileTree({
 
   useEffect(() => {
     if (visible) void loadDirectory(rootPath)
+    else setCreation(null)
   }, [rootPath, loadDirectory, visible])
 
   const activeKey = activeFilePath ? pathKey(activeFilePath) : null
@@ -194,7 +206,10 @@ function WorkspaceFileTree({
       return next
     })
     if (open) void loadDirectory(path)
-    else if (activeKey?.startsWith(`${pathKey(path)}/`)) reveal.current = { path: activeKey, completed: true }
+    else {
+      if (creation && matchesFilePath(creation.directory, path, true)) setCreation(null)
+      if (activeKey?.startsWith(`${pathKey(path)}/`)) reveal.current = { path: activeKey, completed: true }
+    }
   }
 
   function activateRow(entry: FileEntry, split = false) {
@@ -254,6 +269,7 @@ function WorkspaceFileTree({
     const next = !showHidden
     pending.current.clear()
     setDirectories({})
+    setCreation(null)
     setShowHidden(next)
     reveal.current.completed = false
     void loadDirectory(rootPath, next)
@@ -265,6 +281,7 @@ function WorkspaceFileTree({
       const path = row.entry.path
       const affected = (candidate: string) =>
         matchesFilePath(candidate, path, true) || (replacement && matchesFilePath(candidate, replacement.path, true))
+      if (creation && affected(creation.directory)) setCreation(null)
       for (const candidate of pending.current.keys()) {
         if (affected(candidate)) pending.current.delete(candidate)
       }
@@ -282,6 +299,54 @@ function WorkspaceFileTree({
     void loadDirectory(row.parent)
   }
 
+  function startCreation(directory: string, type: FileEntry['type']) {
+    if (creation) return
+    if (directory !== rootPath) setDirectoryOpen(directory, true)
+    setCreation({ directory, type })
+  }
+
+  function closeCreation() {
+    if (!creation) return
+    setCreation(null)
+    requestAnimationFrame(() => {
+      const target = rowElements.current.get(creation.directory) ?? newFileButton.current
+      target?.focus({ preventScroll: true })
+    })
+  }
+
+  function handleCreated(directory: string, entry: FileEntry) {
+    if (entry.type === 'file') setCreation(null)
+    else closeCreation()
+    if (showHidden || !entry.name.startsWith('.')) {
+      setDirectories((previous) => {
+        const entries = previous[directory]?.entries
+        if (!entries) return previous
+        return {
+          ...previous,
+          [directory]: { entries: sortEntries([...entries.filter((item) => item.path !== entry.path), entry]) },
+        }
+      })
+    }
+    pending.current.delete(directory)
+    void loadDirectory(directory)
+    if (entry.type === 'file') onOpenFile(entry.path, entry.name)
+  }
+
+  function creationRow(directory: string, level: number) {
+    if (creation?.directory !== directory) return null
+    return (
+      <div role="none" className="py-0.5" style={{ paddingLeft: `min(${level * 12 + 28}px, 40%)` }}>
+        <FileCreateForm
+          inline
+          directory={directory}
+          type={creation.type}
+          onCreated={(entry) => handleCreated(directory, entry)}
+          onCancel={closeCreation}
+        />
+      </div>
+    )
+  }
+
   const root = directories[rootPath]
   const focusedRow = rows.find(({ entry }) => entry.path === focusedPath)
   const diffDirectory =
@@ -297,6 +362,27 @@ function WorkspaceFileTree({
         <span title={rootPath} className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
           {workspaceName}
         </span>
+        <button
+          ref={newFileButton}
+          type="button"
+          onClick={() => startCreation(diffDirectory, 'file')}
+          title={`新建文件 · ${diffDirectory}`}
+          aria-label="新建文件"
+          disabled={creation !== null}
+          className={toolbarButton}
+        >
+          <FilePlus2 className="size-3.5" strokeWidth={1.6} />
+        </button>
+        <button
+          type="button"
+          onClick={() => startCreation(diffDirectory, 'directory')}
+          title={`新建文件夹 · ${diffDirectory}`}
+          aria-label="新建文件夹"
+          disabled={creation !== null}
+          className={toolbarButton}
+        >
+          <FolderPlus className="size-3.5" strokeWidth={1.6} />
+        </button>
         <button
           type="button"
           onClick={onChooseDirectory}
@@ -336,13 +422,14 @@ function WorkspaceFileTree({
         </button>
       </div>
 
-      <div className="scroll-y min-h-0 flex-1 px-1.5 pb-3">
-        {(!root?.entries?.length || root.error) && (
+      <div className="scroll-y flex min-h-0 flex-1 flex-col px-1.5 pb-3">
+        {((!root?.entries?.length && creation?.directory !== rootPath) || root?.error) && (
           <div className="px-2 py-1 text-xs text-muted-foreground">
             <DirectoryFeedback root directory={root} onRetry={() => void loadDirectory(rootPath)} />
           </div>
         )}
         <div role="tree" aria-label="工作区文件">
+          {creationRow(rootPath, 0)}
           {rows.map((row, index) => {
             const { entry, level, position, siblings } = row
             const directory = directories[entry.path]
@@ -435,22 +522,55 @@ function WorkspaceFileTree({
                   entry={entry}
                   root={rootPath}
                   onChanged={(replacement) => handleEntryChanged(row, replacement)}
+                  onCreate={!creation && isDirectory ? (type) => startCreation(entry.path, type) : undefined}
                 >
                   {rowElement}
                 </FileActions>
-                {isOpen && (!directory?.entries?.length || directory.error) && (
-                  <div
-                    role="none"
-                    style={{ paddingLeft: `min(${level * 12 + 26}px, 50%)` }}
-                    className="py-1 text-[11px] text-muted-foreground"
-                  >
-                    <DirectoryFeedback directory={directory} onRetry={() => void loadDirectory(entry.path)} />
-                  </div>
-                )}
+                {isOpen && creationRow(entry.path, level)}
+                {isOpen &&
+                  ((!directory?.entries?.length && creation?.directory !== entry.path) || directory?.error) && (
+                    <div
+                      role="none"
+                      style={{ paddingLeft: `min(${level * 12 + 26}px, 50%)` }}
+                      className="py-1 text-[11px] text-muted-foreground"
+                    >
+                      <DirectoryFeedback directory={directory} onRetry={() => void loadDirectory(entry.path)} />
+                    </div>
+                  )}
               </div>
             )
           })}
         </div>
+        <WorkbenchContextMenu
+          label="工作区操作"
+          container={null}
+          trigger={<div className="min-h-4 flex-1" />}
+          onCloseAutoFocus={(event) => {
+            const type = createAfterMenu.current
+            createAfterMenu.current = null
+            if (type) {
+              event.preventDefault()
+              startCreation(rootPath, type)
+            }
+          }}
+        >
+          <ContextMenu.Item
+            className={MENU_ITEM}
+            disabled={creation !== null}
+            onSelect={() => (createAfterMenu.current = 'file')}
+          >
+            <FilePlus2 className="size-3.5" />
+            新建文件
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            className={MENU_ITEM}
+            disabled={creation !== null}
+            onSelect={() => (createAfterMenu.current = 'directory')}
+          >
+            <FolderPlus className="size-3.5" />
+            新建文件夹
+          </ContextMenu.Item>
+        </WorkbenchContextMenu>
       </div>
     </div>
   )

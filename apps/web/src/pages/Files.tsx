@@ -12,10 +12,12 @@ import {
   FileImage,
   FileVideo,
   FileCode2,
+  FilePlus2,
   FileText,
   ChevronRight,
   ChevronLeft,
   Folder,
+  FolderPlus,
   LoaderCircle,
   FileWarning,
   WrapText,
@@ -52,6 +54,7 @@ import { UnifiedDiff } from '../components/DiffView'
 import FileBody, { isRenderable } from '../components/FileBody'
 import MediaFilePreview from '../components/MediaFilePreview'
 import FileActions from '../components/FileActions'
+import FileCreateForm from '../components/FileCreateForm'
 import { isImageFile, isNativeMedia, isVideoFile } from '../lib/fileImage'
 import { fileReadError } from '../lib/fileErrors'
 import FileEditor, { MAX_EDIT_LINES } from '../components/FileEditor'
@@ -156,6 +159,8 @@ export default function Files({
   const [wrap, setWrap] = useState(true)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [pickingDirectory, setPickingDirectory] = useState(false)
+  const [creating, setCreating] = useState<FileEntry['type'] | null>(null)
+  const createAfterMenu = useRef<FileEntry['type'] | null>(null)
 
   const [loading, setLoading] = useState(() =>
     view.kind === 'list' ? !cache.getDirectorySnapshot(view.path) : !content && !nativeMedia,
@@ -636,7 +641,35 @@ export default function Files({
                     <Ellipsis aria-hidden="true" className="size-5" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-44 rounded-xl border-border p-1 shadow-xl">
+                <DropdownMenuContent
+                  align="end"
+                  className="min-w-44 rounded-xl border-border p-1 shadow-xl"
+                  onCloseAutoFocus={(event) => {
+                    const type = createAfterMenu.current
+                    createAfterMenu.current = null
+                    if (type) {
+                      event.preventDefault()
+                      setCreating(type)
+                    }
+                  }}
+                >
+                  {view.kind === 'list' && view.path && (
+                    <>
+                      <DropdownMenuItem
+                        onSelect={() => (createAfterMenu.current = 'file')}
+                        className="min-h-11 rounded-lg"
+                      >
+                        <FilePlus2 /> 新建文件
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => (createAfterMenu.current = 'directory')}
+                        className="min-h-11 rounded-lg"
+                      >
+                        <FolderPlus /> 新建文件夹
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
                   {view.kind === 'file' && (
                     <DropdownMenuItem asChild className="min-h-11 rounded-lg">
                       <a href={api.fileDownloadUrl(view.path)} download>
@@ -804,6 +837,22 @@ export default function Files({
         )}
       </div>
       {discardDialog}
+      {creating && visible && view.kind === 'list' && (
+        <FileCreateForm
+          key={key}
+          directory={view.path}
+          type={creating}
+          onCancel={() => setCreating(null)}
+          onCreated={(entry) => {
+            setCreating(null)
+            if (entry.type === 'file') openEntry(entry)
+            else {
+              closeSearch()
+              refresh()
+            }
+          }}
+        />
+      )}
       {pickingDirectory && (
         <DirectoryPickerSheet
           projects={projects}

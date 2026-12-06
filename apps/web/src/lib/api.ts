@@ -298,6 +298,11 @@ function createRunnerApi(scope: string) {
       request<{ data: FileEntry[]; path?: string }>(`/api/files${qs({ path, hidden })}`),
     fileLocations: () => request<{ data: string[] }>('/api/files/locations'),
     fileContent: (path: string) => request<FileContent>(`/api/files/content${qs({ path })}`),
+    createFile: (directory: string, name: string, type: FileEntry['type']) =>
+      request<FileEntry>('/api/files', {
+        method: 'POST',
+        body: JSON.stringify({ path: directory, name, type }),
+      }),
     renameFile: (path: string, name: string, type: FileEntry['type'] = 'file') =>
       request<FileEntry>('/api/files', {
         method: 'PATCH',

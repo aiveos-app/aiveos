@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
-import { Copy, Download, Ellipsis, Pencil, Trash2 } from 'lucide-react'
+import { Copy, Download, Ellipsis, FilePlus2, FolderPlus, Pencil, Trash2 } from 'lucide-react'
 import type { FileEntry } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
@@ -49,6 +49,7 @@ export default function FileActions({
   root,
   onChanged,
   onFileChanged,
+  onCreate,
   children,
   mobile = false,
 }: {
@@ -56,6 +57,7 @@ export default function FileActions({
   root: string
   onChanged: (entry?: FileEntry) => void
   onFileChanged?: (path: string, replacement?: FileEntry) => void
+  onCreate?: (type: FileEntry['type']) => void
   children?: ReactElement
   mobile?: boolean
 }) {
@@ -70,6 +72,7 @@ export default function FileActions({
   const [notice, setNotice] = useState<{ text: string; x: number; y: number } | null>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
   const copyRequest = useRef(0)
+  const createAfterMenu = useRef<FileEntry['type'] | null>(null)
   const isDirectory = entry.type === 'directory'
   const entryLabel = isDirectory ? '文件夹' : '文件'
   const Menu = mobile ? DropdownMenu : ContextMenu
@@ -163,7 +166,32 @@ export default function FileActions({
           )}
         </Menu.Trigger>
         <Menu.Portal>
-          <Menu.Content collisionPadding={8} className={menuClass} aria-label={`${entryLabel}操作`}>
+          <Menu.Content
+            collisionPadding={8}
+            className={menuClass}
+            aria-label={`${entryLabel}操作`}
+            onCloseAutoFocus={(event) => {
+              const type = createAfterMenu.current
+              createAfterMenu.current = null
+              if (type && onCreate) {
+                event.preventDefault()
+                onCreate(type)
+              }
+            }}
+          >
+            {onCreate && isDirectory && (
+              <>
+                <Menu.Item className={itemClass} onSelect={() => (createAfterMenu.current = 'file')}>
+                  <FilePlus2 className="size-3.5" />
+                  新建文件
+                </Menu.Item>
+                <Menu.Item className={itemClass} onSelect={() => (createAfterMenu.current = 'directory')}>
+                  <FolderPlus className="size-3.5" />
+                  新建文件夹
+                </Menu.Item>
+                <Menu.Separator className="my-1 h-px bg-border" />
+              </>
+            )}
             {!isDirectory && (
               <Menu.Item asChild className={itemClass}>
                 <a href={api.fileDownloadUrl(entry.path)} download>

@@ -8,11 +8,13 @@ export default function WorkbenchContextMenu({
   trigger,
   label,
   container,
+  onCloseAutoFocus,
   children,
 }: {
   trigger: ReactElement
   label: string
   container: HTMLElement | null
+  onCloseAutoFocus?: (event: Event) => void
   children: ReactNode
 }) {
   return (
@@ -23,6 +25,7 @@ export default function WorkbenchContextMenu({
       <ContextMenu.Portal container={container}>
         <ContextMenu.Content
           aria-label={label}
+          onCloseAutoFocus={onCloseAutoFocus}
           collisionPadding={8}
           className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
         >

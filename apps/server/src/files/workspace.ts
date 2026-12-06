@@ -341,7 +341,47 @@ export async function writeFileText(
   return readFileText(roots, file)
 }
 
-// --------------------------------------------------------------------- git
+// --------------------------------------------------------------------- file management
+
+function validEntryName(name: string): boolean {
+  return (
+    typeof name === 'string' &&
+    Boolean(name.trim()) &&
+    name !== '.' &&
+    name !== '..' &&
+    !/[<>:"/\\|?*]/.test(name) &&
+    ![...name].some((character) => character.charCodeAt(0) < 32) &&
+    !(process.platform === 'win32' && /[. ]$/.test(name))
+  )
+}
+
+export async function createWorkspaceEntry(
+  roots: string[],
+  directory: string,
+  name: string,
+  type: FileEntry['type'],
+): Promise<FileEntry> {
+  const reservedDevice = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i
+  if (!validEntryName(name) || (process.platform === 'win32' && reservedDevice.test(name))) {
+    throw new WorkspaceError('invalid file name', 400, 'file_name_invalid')
+  }
+  const parent = await resolveDirectory(roots, directory)
+  const target = resolveInside(roots, path.join(parent, name))
+  try {
+    if (type === 'directory') await fs.mkdir(target)
+    else await fs.writeFile(target, '', { flag: 'wx' })
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'EEXIST' || code === 'EISDIR') throw new WorkspaceError('file name already exists', 409)
+    if (code === 'ENOENT' || code === 'ENOTDIR') throw new WorkspaceError('not a directory', 404)
+    if (code === 'ENAMETOOLONG') throw new WorkspaceError('invalid file name', 400, 'file_name_invalid')
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+      throw new WorkspaceError('directory is not writable', 403, 'file_create_forbidden')
+    }
+    throw new WorkspaceError('cannot create file or directory', 500)
+  }
+  return type === 'directory' ? { name, path: target, type } : { name, path: target, type, size: 0 }
+}
 
 async function workspaceEntry(roots: string[], candidate: string, type: FileEntry['type']) {
   const file = resolveInside(roots, candidate)
@@ -365,17 +405,7 @@ export async function renameWorkspaceFile(
   type: FileEntry['type'] = 'file',
 ): Promise<FileEntry> {
   const source = await workspaceEntry(roots, candidate, type)
-  if (
-    typeof name !== 'string' ||
-    !name.trim() ||
-    name === '.' ||
-    name === '..' ||
-    /[<>:"/\\|?*]/.test(name) ||
-    [...name].some((character) => character.charCodeAt(0) < 32) ||
-    (process.platform === 'win32' && /[. ]$/.test(name))
-  ) {
-    throw new WorkspaceError('invalid file name')
-  }
+  if (!validEntryName(name)) throw new WorkspaceError('invalid file name')
   const target = resolveInside(roots, path.join(path.dirname(source), name))
   if (type === 'directory') {
     if (source !== target) {
@@ -425,6 +455,8 @@ export async function deleteWorkspaceFile(
     throw new WorkspaceError(type === 'directory' ? 'cannot delete directory' : 'cannot delete file', 400)
   }
 }
+
+// --------------------------------------------------------------------- git
 
 function git(args: string[], cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {

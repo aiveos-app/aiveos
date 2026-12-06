@@ -128,7 +128,25 @@ async function startFixture(runner) {
     return file()
   })
   app.get('/api/features', () => ({ terminal: true, terminalReason: null, terminalShells: [shell] }))
-  app.get('/api/system/update', () => ({ supported: false, sharedInstall: runner.id === 'local' }))
+  const selection = { channel: 'stable', commit: 'a'.repeat(40), tag: 'v0.2.0' }
+  const latest = { ...selection, serverVersion: '0.2.0', webVersion: '0.2.0' }
+  let updateJob
+  app.get('/api/system/update', () => ({
+    supported: Boolean(runner.updatesSupported),
+    sharedInstall: runner.id === 'local',
+    channel: selection.channel,
+    current: updateJob ? latest : { channel: selection.channel, serverVersion: '0.1.0', webVersion: '0.1.0' },
+    latest,
+    updateAvailable: Boolean(runner.updatesSupported && !updateJob),
+    activeTasks: false,
+    job: updateJob ? { ...updateJob, status: 'succeeded', phase: 'done' } : null,
+  }))
+  app.post('/api/system/update', (request, reply) => {
+    assert.equal(runner.updatesSupported, true)
+    assert.deepEqual(request.body, { ...selection, requireIdle: true })
+    updateJob = { id: 'fixture-update', status: 'running', phase: 'restarting', target: selection }
+    return reply.code(202).send({ job: updateJob })
+  })
   app.get('/ws', { websocket: true }, (socket) => {
     runner.sockets.add(socket)
     socket.on('close', () => runner.sockets.delete(socket))
@@ -473,17 +491,35 @@ async function verify() {
     assert.equal(runners[1].sockets.size, 0)
     await disabledLink.close()
 
-    await buildSwitch.locator('..').getByRole('button', { name: '检查更新' }).click()
+    const machineSettings = page.getByRole('region', { name: '执行机器', exact: true })
+    assert.equal(await machineSettings.getByRole('button', { name: '检查更新' }).count(), 0)
+    await page.getByRole('tab', { name: '更新', exact: true }).click()
+    assert.deepEqual(buildTraffic, [])
+    await page.getByRole('button', { name: '批量更新', exact: true }).click()
     const updater = page.getByRole('dialog', { name: '更新执行机' })
-    await updater.getByText('不支持在线更新', { exact: true }).waitFor()
+    const buildUpdate = updater.getByRole('listitem').filter({ has: page.getByText('构建机', { exact: true }) })
+    await buildUpdate.getByText('不支持在线更新', { exact: true }).waitFor()
     assert.deepEqual(buildTraffic, ['/r/build/api/system/update'])
     await page.keyboard.press('Escape')
 
+    await page.getByRole('tab', { name: '执行机器', exact: true }).click()
     await localSwitch.click()
     await until(() => runners[0].sockets.size === 0, 'local workbench disconnected')
+    runners[1].updatesSupported = true
     await page.goto(`${url}/workbench?runner=build&thread=${threadId}`)
     await page.getByRole('heading', { name: '工作台没有已启用的执行机' }).waitFor()
     await page.getByRole('button', { name: '管理执行机' }).click()
+    await page.getByRole('region', { name: '更新', exact: true }).getByRole('button', { name: '批量更新' }).click()
+    await buildUpdate.getByText('空闲', { exact: true }).waitFor()
+    await updater.getByRole('button', { name: '重新检查', exact: true }).click()
+    await updater.getByRole('button', { name: '更新所选 (1)', exact: true }).click()
+    const confirmation = page.getByRole('dialog', { name: '确认更新所选 Runner', exact: true })
+    await confirmation.getByText('构建机', { exact: true }).waitFor()
+    await confirmation.getByRole('button', { name: '确认更新', exact: true }).click()
+    await buildUpdate.getByText('更新成功', { exact: true }).waitFor()
+    assert.equal(runners[1].sockets.size, 0)
+    assert.ok(buildTraffic.every((pathname) => pathname === '/r/build/api/system/update'))
+    await page.keyboard.press('Escape')
     await buildStatus.waitFor()
     await buildSwitch.click()
     await until(() => runners[1].sockets.size > 0, 'build workbench reconnected after switching on')

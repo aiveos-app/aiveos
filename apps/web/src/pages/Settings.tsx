@@ -205,7 +205,6 @@ function RunnerSettings({
   const snapshot = useRunnerSnapshot()
   const hub = Boolean(snapshot)
   const runners = target?.runners ?? snapshot?.data ?? []
-  const [updateRunner, setUpdateRunner] = useState<RunnerInfo>()
   const [runnerSheet, setRunnerSheet] = useState<RunnerSheet | null>(null)
   const [runnerSelectOpen, setRunnerSelectOpen] = useState(false)
   const [runnerName, setRunnerName] = useState('')
@@ -214,7 +213,7 @@ function RunnerSettings({
   const selectedRunner = runners.find((runner) => runner.id === runnerId)
   const runnerOnline = selectedRunner?.online
   const canUseRunner = !runnersOnly && selectedRunner?.workbenchEnabled !== false
-  const showUpdates = canUseRunner || workbenchRuntime().hubUpdates !== false
+  const showUpdates = canUseRunner || workbenchRuntime().hubUpdates !== false || runners.length > 0
   const hiddenSections: SettingsSectionId[] = canUseRunner ? [] : ['agents', 'workspace', 'system']
   if (!showUpdates) hiddenSections.push('updates')
   const section = hiddenSections.includes(requestedSection) ? 'runners' : requestedSection
@@ -382,7 +381,9 @@ function RunnerSettings({
               onOpenChange={setRunnerSelectOpen}
               value={runnerId}
               onValueChange={(id) => {
-                if (runners.find((runner) => runner.id === id)?.workbenchEnabled === false) setSection('runners')
+                if (section !== 'updates' && runners.find((runner) => runner.id === id)?.workbenchEnabled === false) {
+                  setSection('runners')
+                }
                 target.onSelectRunner(id)
               }}
             >
@@ -421,9 +422,9 @@ function RunnerSettings({
           {showUpdates && (
             <SystemUpdateSection
               active={showingUpdates}
-              hubOnly={!canUseRunner}
+              showCurrent={canUseRunner}
               runnerName={selectedRunner?.name}
-              runners={runners.filter((runner) => runner.workbenchEnabled !== false)}
+              runners={runners}
               unified={unified}
             />
           )}
@@ -524,20 +525,6 @@ function RunnerSettings({
                       {runner.name}
                     </span>
                     {runner.workbenchEnabled !== undefined && <RunnerWorkbenchSwitch runner={runner} />}
-                    {runner.online && runner.workbenchEnabled !== undefined && (
-                      <Hint content="检查更新">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size={embedded ? 'icon-sm' : 'icon'}
-                          aria-label="检查更新"
-                          className="text-muted-foreground"
-                          onClick={() => setUpdateRunner(runner)}
-                        >
-                          <ArrowUpCircle aria-hidden="true" />
-                        </Button>
-                      </Hint>
-                    )}
                     {runner.managed && (
                       <Hint content="更多操作">
                         <Button
@@ -648,14 +635,6 @@ function RunnerSettings({
 
           {!embedded && logoutButton}
         </Layout>
-
-        {updateRunner && (
-          <RunnerUpdateSheet
-            initialRunners={[updateRunner]}
-            onlyRunnerId={updateRunner.id}
-            onClose={() => setUpdateRunner(undefined)}
-          />
-        )}
 
         {canUseRunner && pickingDirectory && (
           <DirectoryPickerSheet
@@ -883,19 +862,20 @@ const UPDATE_REASONS: Record<string, string> = {
 
 function SystemUpdateSection({
   active,
-  hubOnly = false,
+  showCurrent,
   runnerName,
   runners,
   unified = false,
 }: {
   active: boolean
-  hubOnly?: boolean
+  showCurrent: boolean
   runnerName?: string
   runners: readonly RunnerInfo[]
   unified?: boolean
 }) {
   const runnerId = useRunnerId()
-  const canUpdateBatch = !hubOnly && runners.length > 1 && Boolean(runnerId)
+  const inRunner = Boolean(runnerId)
+  const canUpdateRunners = runners.some((runner) => !showCurrent || runner.id !== runnerId)
   const {
     current,
     hub,
@@ -907,21 +887,20 @@ function SystemUpdateSection({
     hubError,
     load,
     start,
-  } = useSystemStore({ reloadRunner: !unified && !canUpdateBatch })
+  } = useSystemStore({ reloadRunner: !unified && !canUpdateRunners })
   const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
   const [batch, setBatch] = useState<{ channel?: UpdateChannel }>()
   const submitting = confirming?.which === 'hub' ? hubSubmitting : currentSubmitting
-  const inRunner = Boolean(runnerId)
-  const showHubUpdate = (inRunner || hubOnly) && workbenchRuntime().hubUpdates !== false
+  const showHubUpdate = (inRunner || !showCurrent) && workbenchRuntime().hubUpdates !== false
   const currentLabel = inRunner ? `Runner · ${runnerName || runnerId}` : 'AiveOS 灵舵'
-  const runnerRunning = !hubOnly && jobRunning(current?.job)
+  const runnerRunning = showCurrent && jobRunning(current?.job)
   const hubRunning = showHubUpdate && jobRunning(hub?.job)
 
   useEffect(() => {
     if (!active) return
-    if (!hubOnly) void load()
+    if (showCurrent) void load()
     if (showHubUpdate) void load({ hub: true })
-  }, [active, hubOnly, load, showHubUpdate])
+  }, [active, load, showCurrent, showHubUpdate])
 
   useEffect(() => {
     if (!runnerRunning && !hubRunning) return
@@ -942,27 +921,28 @@ function SystemUpdateSection({
     }
   }
 
+  const showVersionRows = showCurrent || showHubUpdate
+  const runnerUpdateAction = canUpdateRunners && (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-haspopup="dialog"
+      className={`tap gap-1.5 text-xs text-muted-foreground hover:text-foreground ${
+        showVersionRows ? 'px-2' : 'min-h-11 w-full justify-start rounded-none px-4'
+      }`}
+      onClick={() => setBatch({ channel: showCurrent ? current?.channel : undefined })}
+    >
+      <ArrowUpCircle aria-hidden="true" className="size-4" strokeWidth={1.7} />
+      {runners.length > 1 ? '批量更新' : '更新执行机'}
+    </Button>
+  )
+
   return (
     <>
-      <Section
-        section="updates"
-        action={
-          canUpdateBatch && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-haspopup="dialog"
-              className="tap gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => setBatch({ channel: current?.channel })}
-            >
-              <ArrowUpCircle aria-hidden="true" className="size-4" strokeWidth={1.7} />
-              批量更新
-            </Button>
-          )
-        }
-      >
-        {!hubOnly && (
+      <Section section="updates" action={showVersionRows ? runnerUpdateAction : undefined}>
+        {!showVersionRows && runnerUpdateAction}
+        {showCurrent && (
           <UpdateRow
             status={current}
             label={currentLabel}
@@ -973,7 +953,7 @@ function SystemUpdateSection({
             onCheck={() => void load({ force: true })}
             onChannel={(channel) => void load({ force: true, channel })}
             onUpgrade={(selection) => {
-              if (canUpdateBatch) setBatch({ channel: selection.channel })
+              if (canUpdateRunners) setBatch({ channel: selection.channel })
               else setConfirming({ which: 'current', selection })
             }}
           />
@@ -996,10 +976,11 @@ function SystemUpdateSection({
       {batch && (
         <RunnerUpdateSheet
           initialRunners={runners}
+          includeDisabled
           preferred={batch.channel ? { id: runnerId, channel: batch.channel } : undefined}
           onClose={() => {
             setBatch(undefined)
-            void load()
+            if (showCurrent) void load()
           }}
         />
       )}

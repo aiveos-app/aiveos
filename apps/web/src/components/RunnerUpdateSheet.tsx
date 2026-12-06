@@ -88,12 +88,12 @@ export default function RunnerUpdateSheet({
   initialRunners,
   onClose,
   preferred,
-  onlyRunnerId,
+  includeDisabled = false,
 }: {
   initialRunners: readonly RunnerInfo[]
   onClose: () => void
   preferred?: { id: string; channel: UpdateChannel }
-  onlyRunnerId?: string
+  includeDisabled?: boolean
 }) {
   const [runnersAtOpen] = useState(initialRunners)
   const [rows, setRows] = useState(() => runnersAtOpen.map(initialRow))
@@ -122,7 +122,7 @@ export default function RunnerUpdateSheet({
         } else {
           const channel = runner.id === preferredId ? preferredChannel : undefined
           const status = await checkWithTimeout(signal, (requestSignal) =>
-            getRunnerApi(runner.id).systemUpdate(channel, requestSignal, Boolean(onlyRunnerId)),
+            getRunnerApi(runner.id).systemUpdate(channel, requestSignal, includeDisabled),
           )
           result = { runner, status, error: jobRunning(status.job) ? undefined : (submissionError ?? undefined) }
         }
@@ -131,7 +131,7 @@ export default function RunnerUpdateSheet({
       }
       if (!signal.aborted) setRows((current) => current.map((row) => (row.runner.id === runner.id ? result : row)))
     },
-    [onlyRunnerId, preferredId, preferredChannel],
+    [includeDisabled, preferredId, preferredChannel],
   )
 
   useEffect(() => {
@@ -154,9 +154,7 @@ export default function RunnerUpdateSheet({
         getRunnerApi('').runners(requestSignal),
       )
       if (signal.aborted) return
-      const data = runners.filter((runner) =>
-        onlyRunnerId ? runner.id === onlyRunnerId : runner.workbenchEnabled !== false,
-      )
+      const data = runners.filter((runner) => includeDisabled || runner.workbenchEnabled !== false)
       setRows(data.map(initialRow))
       for (const runner of data) {
         runnerUpdateStore(runner.id).setState({ submissionError: null })
@@ -374,7 +372,7 @@ export default function RunnerUpdateSheet({
                           <RunnerUpdatePoll
                             id={runner.id}
                             job={status.job}
-                            management={Boolean(onlyRunnerId)}
+                            management={includeDisabled}
                             onStatus={onStatus}
                           />
                         )}

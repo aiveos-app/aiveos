@@ -791,7 +791,7 @@ async function checkRunnerUpdates(browser, origin, width) {
     { ...runners[0], sharedInstall: true },
     { ...runners[1], activeTasks: false },
     ...[
-      { id: 'idle', name: '空闲执行机', activeTasks: false },
+      { id: 'idle', name: '空闲执行机', activeTasks: false, workbenchEnabled: false },
       { id: 'busy', name: '繁忙执行机', activeTasks: true },
       { id: 'legacy', name: '旧版执行机' },
       { id: 'offline', name: '离线执行机', online: false },

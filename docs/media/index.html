@@ -1,8 +1,53 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AiveOS · 功能演示</title>
-    <style>*{box-sizing:border-box}body{margin:0;color:#f2f5f4;background:#101918;font-family:"Segoe UI","Microsoft YaHei",sans-serif}img{display:block} .mint{color:#9ae8c1}.muted{color:#a3b4b0}.brand{font-weight:650;letter-spacing:-1px}.mark{display:inline-block;width:12px;height:12px;background:#9ae8c1;border-radius:4px;margin-right:12px}.eyebrow{font-size:14px;letter-spacing:2px}.phone{border:1px solid #4a5b55;border-radius:25px;padding:7px;background:#202a27;box-shadow:0 24px 60px #0005;overflow:hidden}.phone img{width:100%;border-radius:18px}.badge{border:1px solid #4a5b55;border-radius:20px;padding:7px 14px;font-size:13px;color:#bdcec7} .foot{position:absolute;bottom:28px;left:44px;right:44px;display:flex;justify-content:space-between;font-size:12px;color:#9bafa7}body{max-width:1400px;padding:36px 24px;margin:auto}h1{font-size:28px}p{color:#a3b4b0;line-height:1.8}a{color:#9ae8c1}img{max-width:100%;height:auto;border-radius:14px}#motion{max-width:1000px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px}.grid img{max-width:390px;width:100%}h2{margin-top:40px}button{color:#101918;background:#9ae8c1;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;margin:8px 0 16px}</style>
-    <h1>AiveOS · AI 原生，移动优先</h1><p>手机负责提出需求、审批与验收，AI Coding Agent 负责执行。</p>
-    <img src="webp/overview.webp" alt="AiveOS 核心功能：会话、授权、代码改动和 Provider 设置"><h2>完整流程</h2><p>查看会话 → 发送任务 → 实时输出 → 允许测试 → 查看 Diff → 打开源码 → 终端 → Provider 设置。GIF 按需播放，可切回静态图。</p>
-    <button type="button" id="toggle">播放演示 GIF</button><img id="motion" src="webp/workflow-poster.webp" alt="购物车修复的操作流程">
-    <h2>逐屏查看</h2><div class="grid"><article><h3>01 / AI 移动入口</h3><p>提出需求、查看进度、处理授权。<br>随时决定下一步怎么走。</p><a href="webp/sessions.webp"><img src="webp/sessions.webp" alt="01 / AI 移动入口"></a></article><article><h3>02 / 实时跟进</h3><p>消息逐步出现，计划同步更新。<br>随时了解代理正在做什么。</p><a href="webp/streaming.webp"><img src="webp/streaming.webp" alt="02 / 实时跟进"></a></article><article><h3>03 / 手机授权</h3><p>先看清命令、目录和原因，<br>再决定允许、拒绝或中断。</p><a href="webp/approval.webp"><img src="webp/approval.webp" alt="03 / 手机授权"></a></article><article><h3>04 / 检查结果</h3><p>检查文件 Diff 与测试结果，<br>点击文件引用继续查看源码。</p><a href="webp/diff.webp"><img src="webp/diff.webp" alt="04 / 检查结果"></a></article><article><h3>05 / 查看源码</h3><p>文件引用在当前界面打开，<br>带着上下文检查具体实现。</p><a href="webp/source.webp"><img src="webp/source.webp" alt="05 / 查看源码"></a></article><article><h3>06 / 持续执行</h3><p>手机直连持久终端。<br>查看测试结果，接着处理下一步。</p><a href="webp/terminal.webp"><img src="webp/terminal.webp" alt="06 / 持续执行"></a></article><article><h3>07 / 多 Provider</h3><p>在设置中管理 Codex、Claude Code、OpenCode。<br>按项目选择合适的模型与连接。</p><a href="webp/settings.webp"><img src="webp/settings.webp" alt="07 / 多 Provider"></a></article></div>
-    <p><a href="../demo.md">复现与迭代说明</a> · <a href="manifest.json">素材清单</a></p>
-    <script>document.querySelector('#toggle').onclick = function () { const image = document.querySelector('#motion'); const play = this.textContent.includes('播放'); image.src = play ? 'workflow.gif' : 'webp/workflow-poster.webp'; this.textContent = play ? '停止动画' : '播放演示 GIF' }</script></html>
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AiveOS · 跨设备演示</title>
+<style>
+
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    color: #edf2f4;
+    background: #11181c;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  h1, p, figure { margin: 0 }
+  img { display: block; max-width: 100%; height: auto }
+  a { color: #a8ead6 }
+
+  main { max-width: 1248px; margin: auto; padding: 36px 24px 56px }
+  h1 { font-size: clamp(26px, 4vw, 38px) }
+  h2 { margin: 40px 0 12px; font-size: 22px }
+  p { margin: 12px 0 16px; color: #bbc9ce; line-height: 1.65 }
+  figure { margin-top: 18px }
+  img { border: 1px solid #3d5157; border-radius: 12px }
+  button {
+    padding: 8px 14px; border: 0; border-radius: 8px; background: #a8ead6; color: #152820;
+    font: inherit; font-weight: 650; cursor: pointer;
+  }
+</style>
+<main>
+  <h1>AiveOS 跨设备演示</h1>
+  <p>桌面同时跟进工作站和构建机，用手机确认购物车任务的测试，再回到桌面审查改动。</p>
+  <button type="button" id="toggle" aria-controls="motion">播放演示</button>
+  <figure><img id="motion" src="webp/workflow-poster.webp" alt="桌面分屏跟进任务、手机审批与桌面验收"></figure>
+  <h2>桌面工作台</h2>
+  <img src="webp/overview.webp" alt="分屏显示购物车会话与代码改动，右侧检查器显示构建机任务">
+  <h2>手机审批</h2>
+  <img src="webp/approval.webp" width="360" alt="手机上核对购物车测试的命令和原因">
+  <h2>桌面媒体和终端</h2>
+  <img src="webp/terminal.webp" alt="预览空购物车截图，终端显示三项测试通过">
+  <p><a href="../demo.md">复现演示</a> · <a href="manifest.json">素材清单</a></p>
+</main>
+<script>
+  const button = document.getElementById('toggle')
+  const image = document.getElementById('motion')
+  let playing = false
+  button.addEventListener('click', () => {
+    playing = !playing
+    image.src = playing ? 'workflow.gif' : 'webp/workflow-poster.webp'
+    button.textContent = playing ? '停止动画' : '播放演示'
+  })
+</script>
+</html>

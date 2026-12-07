@@ -1,141 +1,87 @@
 {
-  "reproducible": true,
-  "fixtureSha256": "d500c4d1fd0b96b1779e59f37e2f8abdbc4f22aec0dcb7eb1f1d3b29385cc2ac",
   "fixedTime": "2026-01-15T02:00:00.000Z",
-  "viewport": {
-    "width": 390,
-    "height": 760
+  "fixtureSha256": "1695591949fdc5a5236ec490b85d0bea11516f52c5865668f1a79d169297769b",
+  "viewports": {
+    "desktop": {
+      "width": 1440,
+      "height": 840
+    },
+    "mobile": {
+      "width": 390,
+      "height": 760
+    }
   },
-  "durationMs": 24100,
+  "durationMs": 18600,
   "timeline": [
     {
-      "chapter": "01 / AI 移动入口",
+      "title": "在桌面并行跟进两台执行机",
       "delayMs": 2400
     },
     {
-      "chapter": "02 / 实时跟进",
-      "delayMs": 900
+      "title": "在桌面并行跟进两台执行机",
+      "delayMs": 1300
     },
     {
-      "chapter": "02 / 实时跟进",
-      "delayMs": 650
+      "title": "检查器提醒这项任务在等审批",
+      "delayMs": 2500
     },
     {
-      "chapter": "02 / 实时跟进",
-      "delayMs": 650
-    },
-    {
-      "chapter": "02 / 实时跟进",
-      "delayMs": 650
-    },
-    {
-      "chapter": "02 / 实时跟进",
-      "delayMs": 650
-    },
-    {
-      "chapter": "02 / 实时跟进",
-      "delayMs": 1600
-    },
-    {
-      "chapter": "03 / 手机授权",
+      "title": "在手机上打开同一会话",
       "delayMs": 3200
     },
     {
-      "chapter": "04 / 检查结果",
+      "title": "同一会话收到测试结果",
       "delayMs": 2000
     },
     {
-      "chapter": "04 / 检查结果",
-      "delayMs": 3200
+      "title": "回到桌面分屏审查改动",
+      "delayMs": 3400
     },
     {
-      "chapter": "05 / 查看源码",
-      "delayMs": 2600
-    },
-    {
-      "chapter": "06 / 持续执行",
-      "delayMs": 2600
-    },
-    {
-      "chapter": "07 / 多 Provider",
-      "delayMs": 3000
+      "title": "预览产物并核对终端结果",
+      "delayMs": 3800
     }
   ],
   "artifacts": [
     {
-      "file": "webp/sessions.webp",
-      "bytes": 18608,
-      "sha256": "401a54a9a8c8cbbfd0c86f4fa2c2e9be4ebce8184e59d980a4f05cce4d51a0af",
-      "width": 390,
-      "height": 760
-    },
-    {
       "file": "webp/workflow-poster.webp",
-      "bytes": 45048,
-      "sha256": "13cdc7791fea342ffa473af2a1afa5fb7b2bdf331b6127d45918e4560f81d2eb",
-      "width": 1000,
-      "height": 820
-    },
-    {
-      "file": "webp/streaming.webp",
-      "bytes": 17848,
-      "sha256": "b5a4704d0ad0bcfad47cc54ed39d4c0e85646edfce86ab6a16522672bec0aa31",
-      "width": 390,
+      "bytes": 86370,
+      "sha256": "e481a3c57e028baf7fb386336264085e4a526b0d0af01162e63a6a1efc65d1f5",
+      "width": 1200,
       "height": 760
     },
     {
       "file": "webp/approval.webp",
-      "bytes": 25698,
-      "sha256": "ac62751fca585db1a7c965f0efcb44765ba1e534a449d055976a3d5faab0f61a",
+      "bytes": 26314,
+      "sha256": "e67c4a74ea140e6f144068f58d5c36053374fea36f2581735237136183622713",
       "width": 390,
       "height": 760
-    },
-    {
-      "file": "webp/diff.webp",
-      "bytes": 23348,
-      "sha256": "fb5c421e6f6e5221af1648f8f373c4d2011884691838226a06763e440f83537e",
-      "width": 390,
-      "height": 760
-    },
-    {
-      "file": "webp/source.webp",
-      "bytes": 15140,
-      "sha256": "32d914bfccd9c9c4b6a02a9b5a97b3ddb146552c096dd7231a45e4d6b5a70ace",
-      "width": 390,
-      "height": 760
-    },
-    {
-      "file": "webp/terminal.webp",
-      "bytes": 17760,
-      "sha256": "58f68938a1e7251c764ad7b11aef6621580e7cad72004de63e38fc02a7bde9e2",
-      "width": 390,
-      "height": 760
-    },
-    {
-      "file": "webp/settings.webp",
-      "bytes": 13558,
-      "sha256": "372d30c68c6a1e8fbd45428fbe4c3dd350ebfce7696c2e041d8a1ab9780fb2a1",
-      "width": 390,
-      "height": 760
-    },
-    {
-      "file": "workflow.gif",
-      "bytes": 649337,
-      "sha256": "588fd134b0ef187a43c7d28354b0cf09cea56db6fe519a9a6be1798eff17e08c",
-      "width": 1000,
-      "height": 820
     },
     {
       "file": "webp/overview.webp",
-      "bytes": 82206,
-      "sha256": "3808361a17101d95bc98bed9ab48ade84339433c0bfd5bf513541ddd02349364",
-      "width": 1600,
-      "height": 1000
+      "bytes": 113830,
+      "sha256": "fb220ea46ed5c4fc1d74e746b228c142d15c56399a9c7a80d99ca2db83c76bfa",
+      "width": 1440,
+      "height": 840
+    },
+    {
+      "file": "webp/terminal.webp",
+      "bytes": 104256,
+      "sha256": "9506c70af3fa1d3c75cfddbc206f1274726f1a8d8f6a5f419a170272d402ebfe",
+      "width": 1440,
+      "height": 840
+    },
+    {
+      "file": "workflow.gif",
+      "bytes": 485886,
+      "sha256": "3de54d477cb09be71bbad75a84d7094194dd037dad027ceaf62c08f9d7ec5880",
+      "width": 1200,
+      "height": 760
     },
     {
       "file": "index.html",
-      "bytes": 3997,
-      "sha256": "3bf7a4a9bd7e02748efe7ea33f40d07c3349ef0141e9f61e0fce8707867a3787"
+      "bytes": 2164,
+      "sha256": "d01cbc77a47af9362d1c5e4df5da30b0f74d18cdcb2c6f938cb3ad1309799837"
     }
   ]
 }

@@ -10,7 +10,7 @@ Hub 提供统一的浏览器入口并自带本机 Runner。需要管理多台开
 
 ## 安装前准备
 
-- 在各台机器的终端中切换到希望管理的项目目录，该目录默认为首次安装的工作区。
+- 新安装的本机和远程 Runner 默认使用运行账户的主目录。可传入 `--workspace=<目录>` 指定项目目录。
 - 使用实际运行服务的普通用户账户。Linux/macOS 需要 `curl`、`sh`、`tar` 和 `sha256sum` 或 `shasum`，Windows 需要 PowerShell、`curl.exe` 和 `tar.exe`。
 - 安装器复用本机的 Node.js 22+ 和 npm，缺少兼容版本时自动下载与发布包对应的 Node.js 24。安装需要访问 GitHub Releases、npm registry，自动下载 Node.js 时还需访问 nodejs.org。安装器会准备 PM2 和锁定版本的运行依赖，并根据实际运行环境使用预编译的原生依赖或在本机编译。
 - 按需使用运行服务的用户登录 Codex、Claude Code 等代理 CLI。
@@ -37,14 +37,14 @@ curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/hub-ins
 
 1. 登录 Hub，在「设置 → 执行机器 → 添加执行机」填写名称，点击「添加并生成安装命令」。
 2. 选择 Windows 或 Linux/macOS，确认 Hub 地址可从目标机器访问。有私有 CA 时，在「安装选项」填写目标机器上的 CA 公钥证书路径。
-3. 点击「复制安装命令」，在目标机器的项目目录打开 PowerShell 或终端，粘贴并运行。也可下载脚本。命令和脚本包含连接令牌，令牌只在本次对话框中显示。
+3. 点击「复制安装命令」，在目标机器打开 PowerShell 或终端，粘贴并运行。也可下载脚本。命令和脚本包含连接令牌，令牌只在本次对话框中显示。
 4. 安装器自动启动 Runner。回到 Hub 执行机器列表，确认新执行机显示「在线」。Runner 主动连接 Hub，默认私有服务端口为 `24780`，无需为远程 Runner 开放入站端口。
 
 生成的命令默认使用 Hub 当前的发布渠道，可在「安装选项」切换。无人值守 HTTPS 首装需要支持 `--non-interactive` 的安装器。使用旧版安装器时，公开 CA 的路径提示可直接按 Enter。
 
 ### 交互安装
 
-展开「Docker / 手动配置」并复制连接令牌，在目标机器的项目目录运行对应平台的命令。
+展开「Docker / 手动配置」并复制连接令牌，在目标机器运行对应平台的命令。
 
 **Linux / macOS**
 
@@ -89,6 +89,7 @@ curl -LsSf https://github.com/aiveos-app/aiveos/releases/latest/download/runner-
 
 在原安装用户的终端再次运行对应安装命令。出现 `Upgrade this installation? [y/N]` 时输入 `y` 确认，或直接按 Enter 保留当前安装。升级保留配置、凭据、数据和端口。管理器核验新版本的健康状态，失败时回滚。
 
+- 升级会沿用 `aiveos.env` 中已有的 `AIVEOS_WORKDIR`。如需使用主目录，将该行改为 `AIVEOS_WORKDIR=`，再用对应实例的 PM2 执行 `restart "<安装目录>/ecosystem.config.cjs" --update-env`。工作台已经保存的目录仍优先。 [PM2 服务管理](pm2-release.md#管理服务)
 - 自定义安装目录时，传入原有的 `--target=<安装根目录>`。
 - 切回正式版时，运行对应角色的正式版命令并确认。
 - 无人值守升级使用 `--yes`。
@@ -110,7 +111,7 @@ Runner 示例使用包含 `ID:token` 的令牌文件。若只有独立 token，�
 | 参数 | 用途 |
 | --- | --- |
 | `--target` | 安装根目录 |
-| `--workspace` | 首次安装的初始工作目录 |
+| `--workspace` | 首次安装的初始工作目录，省略时使用运行账户的主目录 |
 | `--pm2-name` | 自定义 PM2 应用名称 |
 | `--port` | Hub 浏览器端口，默认 `24770` |
 | `--runner-port` / `--codex-port` / `--opencode-port` | 私有端口，Hub 默认 `24771` / `24772` / `24773`，远程 Runner 默认 `24780` / `24781` / `24782` |

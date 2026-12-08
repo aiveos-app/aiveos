@@ -197,7 +197,7 @@ export default function RunnerInstallSheet({
           )}
         </details>
         <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">在目标机器的项目目录中打开{terminal}，粘贴完整命令并运行。</p>
+          <p className="text-xs text-muted-foreground">在目标机器上打开{terminal}，粘贴完整命令并运行。</p>
           <textarea
             aria-label="安装命令"
             className="block h-32 w-full resize-y whitespace-pre rounded-lg border border-border bg-secondary/60 p-3 font-mono text-xs"

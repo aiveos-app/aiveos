@@ -167,7 +167,7 @@ docker compose logs -f      # 看自动生成的 PIN（若未在 .env 指定）
 |---|---|---|
 | `AIVEOS_PIN` | 自动生成 | 登录 PIN。设了就用它 |
 | `AIVEOS_NO_AUTH` | — | ⚠️ 真值则完全关闭鉴权，任何能访问端口的人都能操作机器 |
-| `AIVEOS_WORKDIR` | 安装目录 | 初始工作目录，用户在界面选择的目录优先。已认证的执行机支持浏览已挂载磁盘。 |
+| `AIVEOS_WORKDIR` | Runner 使用运行账户的主目录，独立 `npm start` 使用应用目录 | 初始工作目录。Docker Compose 通过此变量指向 `/app/workspace`。用户在界面选择的目录优先。已认证的执行机支持浏览已挂载磁盘。 |
 | `AIVEOS_HOST` / `PORT` | `0.0.0.0` / 手动启动 `3000` | 监听地址，一键安装写入实际选择的 Hub 端口 |
 | `AIVEOS_STATE_DIR` | `./.aiveos` | 密钥 / PIN / 会话存档目录 |
 | `AIVEOS_SESSION_TTL_MS` | 7 天 | 登录态有效期；支持多设备同时登录；修改 PIN 或「登出所有设备」会让旧 token 立即失效 |

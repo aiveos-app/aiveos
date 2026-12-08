@@ -85,7 +85,7 @@ Hub 使用已构建的前端。若使用 Vite，设置 `AIVEOS_BACKEND=http://12
 ## 添加远程 runner
 
 **在设置页添加（推荐）。** 用浏览器登录 Hub → 设置 → 执行机器 → 添加执行机，
-填写名称后选择 Windows 或 Linux/macOS，确认 Hub 地址，再点击「复制安装命令」。在 Runner 机器的项目目录粘贴运行，也可下载脚本。Docker 或手动部署可展开环境变量配置并复制连接令牌或环境变量。详见 [一键安装说明](quick-install.md)。
+填写名称后选择 Windows 或 Linux/macOS，确认 Hub 地址，再点击「复制安装命令」。在 Runner 机器的终端粘贴运行，也可下载脚本。Docker 或手动部署可展开环境变量配置并复制连接令牌或环境变量。 [一键安装说明](quick-install.md)
 关闭面板后令牌无法再次查看，丢失时在列表里「刷新令牌」重新生成（旧令牌立即失效、
 在线连接会断开）。删除执行机同样立即吊销令牌并断开连接。
 
@@ -110,7 +110,7 @@ runner 机器上构建相同版本，设置：
 export AIVEOS_HUB_URL="wss://vibe.example.com"
 export AIVEOS_RUNNER_ID="runner-b"
 export AIVEOS_RUNNER_TOKEN="<生成的独立 token>"
-export AIVEOS_WORKDIR="/srv/projects"
+export AIVEOS_WORKDIR="/srv/projects" # 可选，默认使用运行账户的主目录
 npm run start:runner
 ```
 
@@ -136,6 +136,7 @@ npm run start:runner
 | `AIVEOS_DEFAULT_RUNNER_STATE_DIR` | Hub 托管默认 runner 的状态路径 |
 | `AIVEOS_DEFAULT_RUNNER` | 默认启用；`off` 表示只运行 Hub |
 | `AIVEOS_DEFAULT_RUNNER_ID` / `_NAME` | `local` / 本机 |
+| `AIVEOS_WORKDIR` | 本机和远程 Runner 的初始工作目录，默认使用各自运行账户的主目录 |
 | `AIVEOS_RUNNERS_FILE` | 远程名单 JSON 文件 |
 | `AIVEOS_HUB_URL` | runner 连接地址，`ws://` 或 `wss://` |
 | `AIVEOS_PUBLIC_ORIGIN` | 可选，浏览器入口 Origin 的逗号分隔允许列表，不带尾部 `/`。未配置时按请求协议与 `Host` 推导，反向代理设置见 [Hub TLS 部署](hub-tls.md) |

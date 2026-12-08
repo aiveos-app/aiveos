@@ -28,7 +28,7 @@
   服务运行账户，默认当前登录用户。应使用已经登录过 Codex / Claude 的账户。
 
 .PARAMETER WorkspaceRoot
-  初始工作目录，默认仓库根目录。
+  初始工作目录，默认服务运行账户的主目录。
 
 .PARAMETER HubCaFile
   私有 CA 时指向 PEM 文件；公共证书不用传。
@@ -181,8 +181,8 @@ if (-not (Test-Path $entry) -and $SkipBuild) {
 
 if (-not $RunAsUser) { $RunAsUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
 Write-Ok "运行账户：$RunAsUser"
-if (-not $WorkspaceRoot) { $WorkspaceRoot = $repoRoot }
-Write-Ok "初始工作目录：$WorkspaceRoot"
+if ($WorkspaceRoot) { Write-Ok "初始工作目录：$WorkspaceRoot" }
+else { Write-Ok '初始工作目录：运行账户的主目录' }
 
 $stateDir = Join-Path $repoRoot ('.multi-runner\runners\' + $RunnerId)
 $logDir = Join-Path $repoRoot '.multi-runner\runner-logs'
@@ -242,9 +242,9 @@ try {
     "AIVEOS_HUB_URL=$HubUrl",
     "AIVEOS_RUNNER_ID=$RunnerId",
     "AIVEOS_RUNNER_TOKEN=$Token",
-    "AIVEOS_WORKDIR=$WorkspaceRoot",
     "AIVEOS_STATE_DIR=$stateDir"
   )
+  if ($WorkspaceRoot) { $envPairs += "AIVEOS_WORKDIR=$WorkspaceRoot" }
   if ($HubCaFile) { $envPairs += "AIVEOS_HUB_CA_FILE=$HubCaFile" }
   Invoke-Nssm -Nssm $nssm -Arguments (@('set', $ServiceName, 'AppEnvironmentExtra') + $envPairs)
   foreach ($pair in $envPairs) {

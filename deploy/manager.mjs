@@ -689,8 +689,6 @@ async function question(prompt, secret = false) {
 async function initialEnv(target, role, source, channel) {
   if (role === 'hub' && process.getuid?.() === 0 && !flag('allowRoot'))
     fail('Install as a normal user, or pass --allow-root')
-  const workdir = path.resolve(String(option('workspace') ?? process.cwd()))
-  if (!fs.statSync(workdir).isDirectory()) fail('Invalid workspace')
   const data = path.join(target, 'data')
   const stateDir = path.join(data, role === 'hub' ? 'hub' : 'state')
   const env = {
@@ -700,7 +698,6 @@ async function initialEnv(target, role, source, channel) {
       option('pm2Name') ?? (role === 'hub' ? 'aiveos' : option('hostedUrl') ? 'aiveos-hosted-runner' : 'aiveos-runner'),
     ),
     AIVEOS_STATE_DIR: stateDir,
-    AIVEOS_WORKDIR: workdir,
     AIVEOS_TERMINAL: flag('noTerminal') ? 'off' : 'on',
     AIVEOS_LOG: 'info',
     AIVEOS_MANAGER: path.join(target, 'manager', 'manager.mjs'),
@@ -710,6 +707,12 @@ async function initialEnv(target, role, source, channel) {
     ...(HTTP_TEST ? { AIVEOS_UPDATE_ALLOW_HTTP_TEST: '1' } : {}),
     NODE_USE_ENV_PROXY: '1',
     PM2_HOME: isWindows ? process.env.PM2_HOME || path.join(os.homedir(), '.pm2') : path.join(target, 'manager', 'pm2'),
+  }
+  const workspace = option('workspace')
+  if (workspace !== undefined) {
+    const directory = path.resolve(String(workspace))
+    if (!fs.statSync(directory).isDirectory()) fail('Invalid workspace')
+    env.AIVEOS_WORKDIR = directory
   }
   if (!/^[A-Za-z0-9_-]+$/.test(env.AIVEOS_PM2_NAME)) fail('Invalid PM2 name')
   Object.assign(env, await selectPorts(role))

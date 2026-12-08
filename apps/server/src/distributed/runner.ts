@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import { connectRunner, parseHubUrl } from './bridge.js'
 import { assertFree, port, statePath } from './runtime.js'
 import { loadRunnerCa } from './tls.js'
@@ -30,6 +31,7 @@ Object.assign(process.env, {
   AIVEOS_RUNNER_SERVICE_TOKEN: serviceToken,
   AIVEOS_STATE_DIR: process.env.AIVEOS_STATE_DIR ?? statePath('runners', runnerId),
   AIVEOS_WEB_DIST: statePath('no-web-assets'),
+  AIVEOS_WORKDIR: process.env.AIVEOS_WORKDIR?.trim() || os.homedir(),
 })
 // Register before startup: parent IPC can disappear while a provider is starting.
 let shutdownRequested = false

@@ -14,7 +14,7 @@ if ($args.Count -gt 0 -and $args[0] -eq '--help') {
     Write-Output @"
 AiveOS $role installer
   --target=<directory>       Installation directory
-  --workspace=<directory>    Workspace (default: current directory)
+  --workspace=<directory>    Workspace (default: service user's home directory)
   --yes                      Approve upgrades without prompting
   --non-interactive          Install without prompts; use --hub-ca for a private CA
   --pm2-name=<name>          PM2 application name

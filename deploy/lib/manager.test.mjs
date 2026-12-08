@@ -153,6 +153,7 @@ test('manager installs a compiled app once and reuses its dependency cache for s
   const before = readActive()
   assert.equal(before.commit, first.commit)
   assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'stable')
+  assert.equal(readEnv().AIVEOS_WORKDIR, undefined)
   assert.equal(readEnv().NO_PROXY, readEnv().no_proxy)
   for (const exclusion of ['initial.internal', 'localhost', '127.0.0.1', '::1', '[::1]']) {
     assert.ok(readEnv().NO_PROXY.split(',').includes(exclusion))
@@ -162,7 +163,8 @@ test('manager installs a compiled app once and reuses its dependency cache for s
   assert.equal(new Set(initialPorts).size, 4)
   assert.ok(initialPorts.every((port) => Number(port) >= 24770 && Number(port) <= 24999))
   const oldEnv = readEnv()
-  // Emulate an installation created before the loopback exclusions were mandatory.
+  // Emulate an installation with a saved workspace and older proxy settings.
+  oldEnv.AIVEOS_WORKDIR = f.directory
   oldEnv.NO_PROXY = 'old.internal'
   oldEnv.no_proxy = 'old.internal'
   writeEnvFile(path.join(f.target, 'aiveos.env'), oldEnv)
@@ -182,6 +184,7 @@ test('manager installs a compiled app once and reuses its dependency cache for s
   assert.equal(readActive().commit, second.commit)
   assert.equal(readActive().previous, before.active)
   assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'latest')
+  assert.equal(readEnv().AIVEOS_WORKDIR, f.directory)
   assert.deepEqual(ports(readEnv()), initialPorts)
   assert.equal(readEnv().NO_PROXY, readEnv().no_proxy)
   for (const exclusion of ['old.internal', 'new.internal', 'localhost', '127.0.0.1', '::1', '[::1]']) {
@@ -281,7 +284,9 @@ test('runner installs credentials and the independent manager handles a selected
   const installed = f.release('stable', '111111111111')
   const token = 'x'.repeat(48)
   const credential = path.join(f.directory, 'token')
+  const workspace = path.join(f.directory, 'my projects')
   fs.writeFileSync(credential, `remote:${token}`)
+  fs.mkdirSync(workspace)
   const result = await f.run(manager, [
     'install',
     '--role=runner',
@@ -290,6 +295,7 @@ test('runner installs credentials and the independent manager handles a selected
     '--no-start',
     '--hub-url=https://hub.example.com:3000',
     `--runner-token-file=${credential}`,
+    '--workspace=my projects',
     '--non-interactive',
   ])
   assert.equal(result.code, 0, result.output)
@@ -297,6 +303,7 @@ test('runner installs credentials and the independent manager handles a selected
   assert.equal(env.AIVEOS_HUB_URL, 'wss://hub.example.com:3000')
   assert.equal(env.AIVEOS_RUNNER_ID, 'remote')
   assert.equal(env.AIVEOS_RUNNER_TOKEN, token)
+  assert.equal(env.AIVEOS_WORKDIR, workspace)
   assert.ok(
     [env.AIVEOS_RUNNER_PORT, env.CODEX_PORT, env.OPENCODE_PORT].every(
       (port) => Number(port) >= 24770 && Number(port) <= 24999,
@@ -359,7 +366,9 @@ test('runner installs credentials and the independent manager handles a selected
   assert.equal(job.id, id)
   assert.equal(job.status, 'succeeded')
   assert.equal(JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8')).commit, commit)
-  assert.equal(readEnvFile(path.join(f.target, 'aiveos.env')).AIVEOS_RUNNER_TOKEN, token)
+  const updatedEnv = readEnvFile(path.join(f.target, 'aiveos.env'))
+  assert.equal(updatedEnv.AIVEOS_RUNNER_TOKEN, token)
+  assert.equal(updatedEnv.AIVEOS_WORKDIR, workspace)
   assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\n')
 })
 

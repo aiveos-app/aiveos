@@ -624,6 +624,7 @@ export type CodexHooksChange =
 // --------------------------------------------------------------- runners
 
 export interface RunnerInfo {
+  workbenchP2p?: boolean
   id: string
   name: string
   online: boolean

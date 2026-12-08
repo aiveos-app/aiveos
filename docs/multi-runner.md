@@ -17,6 +17,10 @@ Hub，其他机器运行 runner 并主动连接 Hub。runner 不需要公网 IP�
 Hub 提供登录、静态 Web、Runner 名单和转发。代理、文件、图片和 PTY 都留在各自的
 Runner。统一工作台仍通过 `/r/<runnerId>/...` 请求资源，会话和审批以所属 Runner 区分。
 
+浏览器先通过 Hub 打开工作台，同时尝试与 Runner 建立 WebRTC 直连。浏览器和 Runner
+可以直接连通时，工作台会在直连稳定后切换会话、终端和常用 API。直连中断或网络阻止
+直连时，工作台继续使用 Hub 转发，并在后台重试。现有 Hub 地址和 Runner 接入方式可继续使用。
+
 ## 统一工作台
 
 Hub 配置了多台 Runner 时，桌面端可从 `/workbench` 进入。原有会话侧栏按 Runner 和工作目录分组，

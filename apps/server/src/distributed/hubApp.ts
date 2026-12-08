@@ -13,7 +13,17 @@ import { registerAuthRoutes } from '../routes/auth.js'
 import { registerSystemRoutes } from '../routes/system.js'
 import { requireAuth } from '../routes/guards.js'
 import { RunnerTunnel, RunnerOfflineError } from './tunnel.js'
-import { allowedPath, MAX_BODY, MAX_FRAME, PROTOCOL, RESPONSE_HEADERS } from './wire.js'
+import {
+  allowedPath,
+  MAX_BODY,
+  MAX_FRAME,
+  PROTOCOL,
+  RESPONSE_HEADERS,
+  validWorkbenchOffer,
+  WORKBENCH_P2P_HEADER,
+  WORKBENCH_PEER_BODY_LIMIT,
+  WORKBENCH_PEER_PATH,
+} from './wire.js'
 import { relayFileTransfer } from './fileTransfer.js'
 import type { HubHttpsOptions } from './tls.js'
 import type { RunnerStore } from './runnerStore.js'
@@ -105,6 +115,18 @@ export async function createHub(
   const localEntry = remoteIds.has(defaultRunner) ? undefined : entries.get(defaultRunner)
   const localSettings = localEntry && runnerStore?.localSettings(defaultRunner)
   if (localEntry && localSettings) localEntry.spec = { ...localEntry.spec, ...localSettings }
+  const workbenchPeers = new Map<string, { tunnel: RunnerTunnel; session: string | undefined }>()
+  function closeWorkbenchPeers(match: (peer: { tunnel: RunnerTunnel; session: string | undefined }) => boolean) {
+    for (const [id, peer] of workbenchPeers) {
+      if (!match(peer)) continue
+      workbenchPeers.delete(id)
+      peer.tunnel.closeWorkbenchPeer(id)
+    }
+  }
+  const peerSessions = setInterval(() => {
+    if (!config.authDisabled) closeWorkbenchPeers((peer) => !verifySession(config, peer.session))
+  }, 5000).unref()
+  app.addHook('onClose', async () => clearInterval(peerSessions))
   const sameOrigin = (origin: string | undefined, protocol: string, host: string | undefined) =>
     !origin ||
     (publicOrigins.length ? publicOrigins.includes(origin.toLowerCase()) : origin === `${protocol}://${host}`)
@@ -112,7 +134,7 @@ export async function createHub(
     if (!sameOrigin(req.headers.origin, req.protocol, req.headers.host))
       return reply.code(403).send({ error: 'origin_not_allowed' })
   })
-  registerAuthRoutes(app, config)
+  registerAuthRoutes(app, config, (session, all) => closeWorkbenchPeers((peer) => all || peer.session === session))
   registerSystemRoutes(app, config)
   const auth = { preHandler: requireAuth(config) }
   app.get('/api/hub', (_req, reply) => {
@@ -136,6 +158,7 @@ export async function createHub(
           name: spec.name,
           online: tunnel?.socket.readyState === 1,
           lastSeen,
+          ...(tunnel?.socket.readyState === 1 && tunnel.workbenchP2p ? { workbenchP2p: true } : {}),
           ...(managed ? { managed: true } : {}),
           ...(runnerStore && (managed || entry === localEntry)
             ? { workbenchEnabled: spec.workbenchEnabled !== false }
@@ -221,6 +244,7 @@ export async function createHub(
             ? store.setLocalWorkbenchEnabled(entry.spec, workbenchEnabled)
             : store.setWorkbenchEnabled(id, workbenchEnabled),
         )
+        if (!workbenchEnabled && entry.tunnel) closeWorkbenchPeers((peer) => peer.tunnel === entry.tunnel)
         return { workbenchEnabled }
       },
     )
@@ -274,7 +298,13 @@ export async function createHub(
         }
         if (uploading) entry.uploads = new RunnerUploadTunnel(socket)
         else {
-          entry.tunnel = new RunnerTunnel(socket)
+          const tunnel = new RunnerTunnel(socket, req.headers[WORKBENCH_P2P_HEADER] === '1', (id) => {
+            if (workbenchPeers.get(id)?.tunnel === tunnel) workbenchPeers.delete(id)
+          })
+          entry.tunnel = tunnel
+          socket.on('close', () => {
+            for (const [id, peer] of workbenchPeers) if (peer.tunnel === tunnel) workbenchPeers.delete(id)
+          })
           entry.lastSeen = Date.now()
         }
         let alive = true
@@ -304,6 +334,58 @@ export async function createHub(
     if (!entry.tunnel || entry.tunnel.socket.readyState !== 1) throw new RunnerOfflineError()
     return entry.tunnel
   }
+  app.post<{ Params: { runner: string }; Body: { sdp?: unknown } }>(
+    `/r/:runner${WORKBENCH_PEER_PATH}`,
+    { ...auth, bodyLimit: WORKBENCH_PEER_BODY_LIMIT },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store')
+      const { runner } = req.params
+      const tunnel = tunnelFor(runner)
+      if (!tunnel.workbenchP2p) return reply.code(404).send({ error: 'workbench_webrtc_unavailable' })
+      if (entries.get(runner)?.spec.workbenchEnabled === false)
+        return reply.code(403).send({ error: 'runner_workbench_disabled' })
+      const sdp = req.body?.sdp
+      if (!validWorkbenchOffer(sdp)) return reply.code(400).send({ error: 'workbench_bad_offer' })
+      const id = crypto.randomUUID()
+      const peer = { tunnel, session: req.cookies[COOKIE_NAME] }
+      workbenchPeers.set(id, peer)
+      const cancel = () => {
+        if (workbenchPeers.delete(id)) tunnel.closeWorkbenchPeer(id)
+      }
+      const onResponseClose = () => {
+        if (!reply.raw.writableFinished) cancel()
+      }
+      reply.raw.once('close', onResponseClose)
+      try {
+        const response = await tunnel.openWorkbenchPeer(id, sdp)
+        const body = Buffer.from(response.body, 'base64')
+        if (response.status >= 400) {
+          cancel()
+          return reply.code(response.status).type('application/json').send(body)
+        }
+        if (workbenchPeers.get(id) !== peer) return reply.code(410).send({ error: 'workbench_peer_closed' })
+        const answer: { sdp?: unknown } | null = JSON.parse(body.toString())
+        if (typeof answer?.sdp !== 'string') throw new Error('invalid workbench answer')
+        return reply.code(201).send({ id, sdp: answer.sdp })
+      } catch (error) {
+        cancel()
+        throw error
+      }
+    },
+  )
+  app.delete<{ Params: { runner: string; id: string } }>(
+    `/r/:runner${WORKBENCH_PEER_PATH}/:id`,
+    auth,
+    async (req, reply) => {
+      const { runner, id } = req.params
+      const peer = workbenchPeers.get(id)
+      if (peer && entries.get(runner)?.tunnel === peer.tunnel && req.cookies[COOKIE_NAME] === peer.session) {
+        workbenchPeers.delete(id)
+        peer.tunnel.closeWorkbenchPeer(id)
+      }
+      return reply.header('cache-control', 'no-store').code(204).send()
+    },
+  )
   await app.register(async (relay) => {
     relay.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) =>
       done(null, body),

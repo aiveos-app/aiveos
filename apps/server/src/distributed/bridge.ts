@@ -1,4 +1,7 @@
 import { WebSocket } from 'ws'
+import { HOSTED_CHANNEL, connectFramedChannel } from '@aiveos/protocol/hosted'
+import { FILE_UPLOAD_CHANNEL } from '@aiveos/protocol/file-upload'
+import type { RTCPeerConnection } from 'werift'
 import {
   allowedPath,
   MAX_BODY,
@@ -13,10 +16,14 @@ import {
   rawBuffer,
   sendData,
   sendFrame,
+  WORKBENCH_P2P_HEADER,
+  WORKBENCH_PEER_PATH,
   type Frame,
 } from './wire.js'
 import { isFileTransferPath } from '../files/transfer.js'
-import { bindUploadBridge } from './uploadTunnel.js'
+import { acceptUploadChannels } from '../files/uploadPeer.js'
+import { bindUploadBridge, forwardUploadChunk } from './uploadTunnel.js'
+import { WorkbenchPeers } from './workbenchPeers.js'
 
 export interface BridgeOptions {
   hubUrl: string
@@ -64,23 +71,38 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
     const channel = new WebSocket(hub, PROTOCOL, {
       ...(options.ca ? { ca: options.ca } : {}),
       rejectUnauthorized: true,
-      headers: { authorization: `Bearer ${options.token}`, 'x-runner-id': options.runnerId },
+      headers: {
+        authorization: `Bearer ${options.token}`,
+        'x-runner-id': options.runnerId,
+        ...(!uploading ? { [WORKBENCH_P2P_HEADER]: '1' } : {}),
+      },
       maxPayload: MAX_FRAME,
       handshakeTimeout: 10_000,
     })
     socket = channel
     if (uploading) bindUploadBridge(options, channel)
     else {
+      const workbenchPeers = new WorkbenchPeers((peer, onOpen, onClose) =>
+        bindWorkbenchPeer(options, peer, onOpen, onClose),
+      )
+      channel.on('close', () => workbenchPeers.close())
+      const send = (frame: Frame) => sendFrame(channel, frame)
       const receive = bindExecutionBridge(
         { ...options, allowUploadPeer: true },
         {
-          send: (frame) => sendFrame(channel, frame),
+          send,
           onClose: (cleanup) => channel.on('close', cleanup),
         },
       )
       channel.on('message', (raw) => {
         try {
-          void receive(parseFrame(raw)).catch(() => channel.close(1011, 'bridge failure'))
+          const frame = parseFrame(raw)
+          if (frame.type === 'close' && workbenchPeers.closePeer(frame.id)) return
+          const pending =
+            frame.type === 'http' && frame.path === WORKBENCH_PEER_PATH
+              ? workbenchPeers.answer(frame, send)
+              : receive(frame)
+          void pending.catch(() => channel.close(1011, 'bridge failure'))
         } catch {
           channel.close(1008, 'invalid hub message')
         }
@@ -115,6 +137,77 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
     clearTimeout(timer)
     socket?.terminate()
   }
+}
+
+export function bindWorkbenchPeer(
+  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'>,
+  peer: RTCPeerConnection,
+  onOpen: () => void,
+  onClose: () => void,
+): () => void {
+  let bound = false
+  let cleanup: (() => void) | undefined
+  const acceptUpload = acceptUploadChannels((chunk, signal) => forwardUploadChunk(options, chunk, signal))
+  peer.onDataChannel.subscribe((channel) => {
+    if (channel.label === FILE_UPLOAD_CHANNEL) {
+      acceptUpload(channel)
+      return
+    }
+    if (bound || channel.label !== HOSTED_CHANNEL || !channel.ordered) {
+      channel.close()
+      return
+    }
+    bound = true
+    const transport = connectFramedChannel(
+      {
+        get readyState() {
+          return channel.readyState
+        },
+        get bufferedAmount() {
+          return channel.bufferedAmount
+        },
+        set bufferedAmountLowThreshold(value: number) {
+          channel.bufferedAmountLowThreshold = value
+        },
+        send: (bytes) => channel.send(Buffer.from(bytes)),
+        close: () => channel.close(),
+        onOpen: (fn) => {
+          channel.stateChange.subscribe((state) => {
+            if (state === 'open') fn()
+          })
+        },
+        onClose: (fn) => {
+          channel.stateChange.subscribe((state) => {
+            if (state === 'closed') fn()
+          })
+        },
+        onDrain: (fn) => {
+          channel.bufferedAmountLow.subscribe(fn)
+        },
+        onMessage: (fn) => {
+          channel.onMessage.subscribe((data) => {
+            if (typeof data === 'string') onClose()
+            else fn(data)
+          })
+        },
+      },
+      (frame) => {
+        void receive(parseFrame(Buffer.from(frame))).catch(onClose)
+      },
+      onClose,
+    )
+    const receive = bindExecutionBridge(options, {
+      send: transport.send,
+      onClose: (handler) => {
+        cleanup = handler
+      },
+    })
+    channel.stateChange.subscribe((state) => {
+      if (state === 'open') onOpen()
+    })
+    if (channel.readyState === 'open') onOpen()
+  })
+  return () => cleanup?.()
 }
 
 export function bindExecutionBridge(

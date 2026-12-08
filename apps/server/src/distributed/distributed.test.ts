@@ -12,7 +12,16 @@ import { hashPin } from '../config.js'
 import { signSession, COOKIE_NAME } from '../auth/jwt.js'
 import { createHub, parsePublicOrigins, tokenHash } from './hubApp.js'
 import { bindExecutionBridge, connectRunner, parseHubUrl } from './bridge.js'
-import { allowedPath, MAX_BODY, PROTOCOL, TIMEOUT, requestTimeout } from './wire.js'
+import {
+  allowedPath,
+  MAX_BODY,
+  PROTOCOL,
+  TIMEOUT,
+  requestTimeout,
+  WORKBENCH_P2P_HEADER,
+  WORKBENCH_PEER_PATH,
+  type Frame,
+} from './wire.js'
 import { assertFree, port } from './runtime.js'
 import { AgentProfileStore } from '../agents/profiles.js'
 import { AgentNetworkProxyStore } from '../agents/networkProxy.js'
@@ -575,6 +584,71 @@ describe('distributed Hub and two reverse runners', () => {
         }),
       )
       expect(actual).toBe(status)
+    }
+  })
+
+  it('negotiates workbench peers only for supported runners and closes the signed-out session', async () => {
+    const signalingHub = await createHub(
+      config,
+      tokens.map((token, index) => ({ id: `r${index}`, name: `Runner ${index}`, tokenHash: tokenHash(token) })),
+      'r0',
+    )
+    const address = await signalingHub.listen({ host: '127.0.0.1', port: 0 })
+    const createRunner = (index: number, supportsP2p: boolean) =>
+      new WebSocket(address.replace('http:', 'ws:') + '/runner/connect', PROTOCOL, {
+        headers: {
+          authorization: `Bearer ${tokens[index]}`,
+          'x-runner-id': `r${index}`,
+          ...(supportsP2p ? { [WORKBENCH_P2P_HEADER]: '1' } : {}),
+        },
+      })
+    const modern = createRunner(0, true)
+    const legacy = createRunner(1, false)
+    const closed: string[] = []
+    modern.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString()) as Frame
+      if (frame.type === 'close') closed.push(frame.id)
+      else if (frame.type === 'http' && frame.path === WORKBENCH_PEER_PATH) {
+        modern.send(
+          JSON.stringify({
+            type: 'response',
+            id: frame.id,
+            status: 201,
+            headers: {},
+            body: Buffer.from(JSON.stringify({ sdp: 'answer' })).toString('base64'),
+          } satisfies Frame),
+        )
+      }
+    })
+    try {
+      await until(async () => modern.readyState === WebSocket.OPEN && legacy.readyState === WebSocket.OPEN)
+      const runners = await signalingHub.inject({ url: '/api/runners', headers: { cookie } })
+      expect(runners.json().data).toMatchObject([{ id: 'r0', workbenchP2p: true }, { id: 'r1' }])
+      expect(runners.json().data[1]).not.toHaveProperty('workbenchP2p')
+      const offer = (runner: string, headers: Record<string, string>) =>
+        signalingHub.inject({
+          url: `/r/${runner}${WORKBENCH_PEER_PATH}`,
+          method: 'POST',
+          headers,
+          payload: { sdp: 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n' },
+        })
+      expect((await offer('r0', {})).statusCode).toBe(401)
+      expect((await offer('r0', { cookie, origin: 'https://foreign.example' })).statusCode).toBe(403)
+      expect((await offer('r1', { cookie })).statusCode).toBe(404)
+      const answer = await offer('r0', { cookie })
+      expect(answer.statusCode).toBe(201)
+      const { id, sdp } = answer.json()
+      expect(sdp).toBe('answer')
+      await signalingHub.inject({ method: 'DELETE', url: `/r/r1${WORKBENCH_PEER_PATH}/${id}`, headers: { cookie } })
+      expect(closed).toEqual([])
+      expect(
+        (await signalingHub.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie } })).statusCode,
+      ).toBe(200)
+      await until(async () => closed.includes(id))
+    } finally {
+      modern.terminate()
+      legacy.terminate()
+      await signalingHub.close()
     }
   })
 

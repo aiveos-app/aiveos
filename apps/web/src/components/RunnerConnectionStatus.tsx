@@ -11,7 +11,11 @@ export default function RunnerConnectionStatus({
   const connectionLabel = useRunnerConnectionLabel()
   if (!runner.online) return '离线'
   if (runner.workbenchEnabled === false) return '在线'
-  if (workbenchRuntime().transport) return connectionLabel(runner.id) ?? '在线'
+  if (workbenchRuntime().transport) {
+    const label = connectionLabel(runner.id)
+    if (label === '转发') return <RunnerLatency scope={runner.id} />
+    return label ?? '在线'
+  }
   return <RunnerLatency scope={runner.id} />
 }
 
@@ -28,18 +32,21 @@ function formatLatency(latency: number | undefined) {
 export function RunnerConnectionDetails({ scope }: { scope: string }) {
   const connection = useRunnerConnectionLabel()(scope)
   const method = connection?.split(' · ', 1)[0]
-  const mode = method === 'P2P' ? 'P2P' : method === '转发' || method === '中继' ? '中继' : undefined
+  const mode = method === 'P2P' || method === '转发' || method === '中继' ? method : undefined
   const reportedLatency = connection?.match(/(?:^| · )((?:<1|\d+(?:\.\d+)?) ms)$/)?.[1]
   const sampleNeeded = !reportedLatency
   const [sample, setSample] = useState<number>()
   useEffect(() => {
     if (sampleNeeded) return getRunnerSocket(scope).onLatency(setSample)
   }, [scope, sampleNeeded])
-  const label = [mode, reportedLatency ?? formatLatency(sample)].filter(Boolean).join(' · ')
+  const latency = reportedLatency ?? formatLatency(sample)
+  const label = [mode, latency].filter(Boolean).join(' · ')
   if (!label) return null
   return (
     <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums" title={label}>
-      {label}
+      {mode && <span>{mode}</span>}
+      {mode && latency && ' · '}
+      {latency && <span>{latency}</span>}
     </span>
   )
 }

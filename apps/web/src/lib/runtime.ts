@@ -44,7 +44,9 @@ export interface WorkbenchRuntime {
   }
   transport?: {
     request(scope: string, path: string, init: RequestInit, management?: boolean): Promise<Response>
+    syncRunners?(runners: RunnerInfo[] | undefined): void
     setRunnerWorkbenchEnabled?(scope: string, enabled: boolean): void
+    uploadChunkFallback?: 'http' | 'json'
     trySendOnUploadPeer?<T>(
       scope: string,
       send: (peer: RTCPeerConnection, disconnected: AbortSignal) => Promise<T> | undefined,
@@ -103,6 +105,7 @@ export function syncRunnerWorkbench(runners: RunnerInfo[] | undefined) {
   for (const scope of previous) {
     if (!unavailableRunners.has(scope)) runtime.transport?.setRunnerWorkbenchEnabled?.(scope, true)
   }
+  runtime.transport?.syncRunners?.(runners)
 }
 
 export function configureWorkbench(options: WorkbenchRuntime) {
@@ -130,10 +133,7 @@ export function mediaUrl(scope: string, path: string) {
 export function openRunnerSocket(scope: string, path: string): RunnerSocket | undefined {
   const signal = runnerWorkbenchSignal(scope)
   if (signal?.aborted) return undefined
-  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const connection = runtime.transport
-    ? runtime.transport.openSocket(scope, path)
-    : new WebSocket(`${protocol}//${location.host}${runnerPath(path, scope)}`)
+  const connection = runtime.transport ? runtime.transport.openSocket(scope, path) : openRunnerWebSocket(scope, path)
   const socket: RunnerSocket = {
     get readyState() {
       return connection.readyState
@@ -160,6 +160,11 @@ export function openRunnerSocket(scope: string, path: string): RunnerSocket | un
   connection.onerror = (event) => socket.onerror?.(event)
   signal?.addEventListener('abort', close, { once: true })
   return socket
+}
+
+export function openRunnerWebSocket(scope: string, path: string) {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return new WebSocket(`${protocol}//${location.host}${runnerPath(path, scope)}`)
 }
 
 const subscribeEmpty = () => () => {}

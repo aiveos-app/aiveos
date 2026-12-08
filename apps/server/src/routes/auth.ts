@@ -6,7 +6,11 @@ import { cookieOptions, COOKIE_NAME, signSession, verifySession } from '../auth/
 import { RateLimiter } from '../auth/rateLimit.js'
 import { requireAuth } from './guards.js'
 
-export function registerAuthRoutes(app: FastifyInstance, config: Config): void {
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  config: Config,
+  onLogout?: (session: string | undefined, all: boolean) => void,
+): void {
   // A PIN chosen via AIVEOS_PIN can be short, so it is only safe behind a throttle.
   const limiter = new RateLimiter({ max: 5, windowMs: 60_000, blockMs: 5 * 60_000 })
   const sweep = setInterval(() => limiter.sweep(), 60_000)
@@ -46,7 +50,8 @@ export function registerAuthRoutes(app: FastifyInstance, config: Config): void {
     return { ok: true, expiresAt } satisfies LoginResponse
   })
 
-  app.post('/api/auth/logout', async (_req, reply) => {
+  app.post('/api/auth/logout', async (req, reply) => {
+    onLogout?.(req.cookies[COOKIE_NAME], false)
     reply.clearCookie(COOKIE_NAME, { path: '/' })
     return { ok: true }
   })
@@ -55,6 +60,7 @@ export function registerAuthRoutes(app: FastifyInstance, config: Config): void {
   // unauthenticated request cannot log the owner out at will.
   app.post('/api/auth/logout-all', { preHandler: requireAuth(config) }, async (_req, reply) => {
     bumpSessionVersion(config)
+    onLogout?.(undefined, true)
     reply.clearCookie(COOKIE_NAME, { path: '/' })
     return { ok: true }
   })

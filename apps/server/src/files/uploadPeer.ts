@@ -16,7 +16,7 @@ const IDLE_MS = 90_000
 const MAX_PEERS = 8
 let implementation: Promise<typeof import('werift') | null> | undefined
 
-function loadWebRtc() {
+export function loadWebRtc() {
   implementation ??= import('werift').catch(() => null)
   return implementation
 }

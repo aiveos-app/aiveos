@@ -8,6 +8,7 @@ import {
   rawBuffer,
   sendData,
   sendFrame,
+  WORKBENCH_PEER_PATH,
   type Frame,
 } from './wire.js'
 
@@ -27,7 +28,11 @@ export class RunnerTunnel {
   >()
   private streams = new Map<string, WebSocket>()
 
-  constructor(readonly socket: WebSocket) {
+  constructor(
+    readonly socket: WebSocket,
+    readonly workbenchP2p = false,
+    private readonly onWorkbenchPeerClose?: (id: string) => void,
+  ) {
     socket.on('message', (raw) => {
       try {
         this.receive(parseFrame(raw))
@@ -40,10 +45,27 @@ export class RunnerTunnel {
   }
 
   request(method: string, path: string, body?: string, range?: string): Promise<Response> {
+    return this.sendRequest(crypto.randomUUID(), method, path, body, range)
+  }
+
+  openWorkbenchPeer(id: string, sdp: string): Promise<Response> {
+    return this.sendRequest(id, 'POST', WORKBENCH_PEER_PATH, Buffer.from(JSON.stringify({ sdp })).toString('base64'))
+  }
+
+  closeWorkbenchPeer(id: string): void {
+    const pending = this.pending.get(id)
+    if (pending) {
+      this.pending.delete(id)
+      clearTimeout(pending.timer)
+      pending.reject(Object.assign(new Error('workbench_peer_closed'), { statusCode: 410 }))
+    }
+    sendFrame(this.socket, { type: 'close', id })
+  }
+
+  private sendRequest(id: string, method: string, path: string, body?: string, range?: string): Promise<Response> {
     if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new RunnerOfflineError())
     if (this.pending.size >= MAX_CHANNELS)
       return Promise.reject(Object.assign(new Error('runner_busy'), { statusCode: 429 }))
-    const id = crypto.randomUUID()
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
@@ -105,6 +127,7 @@ export class RunnerTunnel {
       const client = this.streams.get(frame.id)
       if (client) sendData(client, Buffer.from(frame.body, 'base64'), frame.binary)
     } else if (frame.type === 'close' || frame.type === 'failure') {
+      if (frame.type === 'close') this.onWorkbenchPeerClose?.(frame.id)
       const client = this.streams.get(frame.id)
       this.streams.delete(frame.id)
       client?.close(1012, 'runner stream closed; reconnect to restore state')

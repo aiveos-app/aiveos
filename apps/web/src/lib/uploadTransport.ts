@@ -16,11 +16,15 @@ const JSON_CHUNK_BYTES = 512 * 1024
 const HANDSHAKE_MS = 16_000
 const BUFFER_BYTES = 128 * 1024
 
+function usesJsonChunkFallback(transport = workbenchRuntime().transport) {
+  return transport !== undefined && transport.uploadChunkFallback !== 'http'
+}
+
 export function newUploadId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function waitForCandidates(peer: RTCPeerConnection, signal: AbortSignal) {
+export function waitForCandidates(peer: RTCPeerConnection, signal: AbortSignal) {
   if (peer.iceGatheringState === 'complete' || signal.aborted) return Promise.resolve()
   return new Promise<void>((resolve) => {
     const finish = () => {
@@ -186,7 +190,7 @@ export class UploadTransport {
   #connectPeer() {
     if (
       this.#closed ||
-      workbenchRuntime().transport ||
+      usesJsonChunkFallback() ||
       !this.#capabilities?.webRtc ||
       this.#peer ||
       typeof RTCPeerConnection !== 'function' ||
@@ -206,7 +210,7 @@ export class UploadTransport {
 
   get chunkBytes(): number {
     const bytes = Math.min(this.#capabilities?.chunkBytes || FILE_UPLOAD_CHUNK_BYTES, FILE_UPLOAD_CHUNK_BYTES)
-    return workbenchRuntime().transport ? Math.min(bytes, JSON_CHUNK_BYTES) : bytes
+    return usesJsonChunkFallback() ? Math.min(bytes, JSON_CHUNK_BYTES) : bytes
   }
 
   send(
@@ -216,21 +220,20 @@ export class UploadTransport {
     signal: AbortSignal,
   ): { link?: UploadLink; result: Promise<FileUploadStatus> } {
     const transport = workbenchRuntime().transport
-    if (transport) {
-      const result = transport.trySendOnUploadPeer?.(this.runnerId, (peer, disconnected) => {
-        let channels = managedChannels.get(peer)
-        if (!channels) {
-          try {
-            channels = new UploadChannels(peer)
-            managedChannels.set(peer, channels)
-          } catch {
-            return
-          }
+    const result = transport?.trySendOnUploadPeer?.(this.runnerId, (peer, disconnected) => {
+      let channels = managedChannels.get(peer)
+      if (!channels) {
+        try {
+          channels = new UploadChannels(peer)
+          managedChannels.set(peer, channels)
+        } catch {
+          return
         }
-        return channels.trySend(id, offset, data, AbortSignal.any([signal, disconnected]))
-      })
-      return result ? { link: 'webrtc', result } : { result: this.#sendJsonChunk(id, offset, data, signal) }
-    }
+      }
+      return channels.trySend(id, offset, data, AbortSignal.any([signal, disconnected]))
+    })
+    if (result) return { link: 'webrtc', result }
+    if (usesJsonChunkFallback(transport)) return { result: this.#sendJsonChunk(id, offset, data, signal) }
     this.#connectPeer()
     const direct = this.#peer?.channels.trySend(id, offset, data, signal)
     if (direct) return { link: 'webrtc', result: direct }

@@ -6,6 +6,14 @@ import { runnerBase } from './lib/runner'
 import { configureWorkbench, type WorkbenchRuntime } from './lib/runtime'
 
 export type { RunnerSocket, WorkbenchRunnerSnapshot, WorkbenchRuntime } from './lib/runtime'
+export {
+  bindWorkbenchPeer,
+  getWorkbenchPeerStats,
+  openWorkbenchPeerSocket,
+  requestWorkbenchPeer,
+  waitForWorkbenchPeerStability,
+  type WorkbenchPeer,
+} from './lib/workbenchPeer'
 export { api, ApiError, requestHub } from './lib/api'
 export { runnerInstallScript } from './lib/runnerInstall'
 export { default as RunnerInstallSheet } from './components/RunnerInstallSheet'

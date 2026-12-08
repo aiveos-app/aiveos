@@ -11,9 +11,20 @@ export const MAX_FRAME = 4 * Math.ceil(MAX_BODY / 3) + MIB
 export const MAX_BUFFER = 2 * MAX_FRAME
 export const MAX_CHANNELS = 64
 export const TIMEOUT = 120_000
+export const WORKBENCH_PEER_PATH = '/api/workbench/peer'
+export const WORKBENCH_P2P_HEADER = 'x-aiveos-workbench-p2p'
+export const WORKBENCH_PEER_BODY_LIMIT = 128 * 1024
+const WORKBENCH_SDP_LIMIT = 64 * 1024
+
+export function validWorkbenchOffer(sdp: unknown): sdp is string {
+  if (typeof sdp !== 'string' || sdp.length > WORKBENCH_SDP_LIMIT) return false
+  const media = sdp.match(/^m=.*$/gm)
+  return media?.length === 1 && media[0].startsWith('m=application ')
+}
 
 export function requestTimeout(path: string): number {
   const pathname = path.split('?')[0]
+  if (pathname === WORKBENCH_PEER_PATH) return 30_000
   // The manager's signed manifest lookup can take up to 100 seconds. Starting
   // an update may additionally require two PM2 calls with 30-second deadlines.
   return pathname === '/api/system/update' || pathname === '/api/system/update/check' ? 180_000 : TIMEOUT

@@ -1,11 +1,7 @@
-import { HOSTED_CHANNEL, HOSTED_VERSION, connectFramedChannel, type HostedPairing } from '@aiveos/protocol/hosted'
-import { FILE_UPLOAD_CHANNEL } from '@aiveos/protocol/file-upload'
+import { HOSTED_VERSION, type HostedPairing } from '@aiveos/protocol/hosted'
 import { type RTCIceCandidateInit, RTCPeerConnection } from 'werift'
 import { WebSocket } from 'ws'
-import { acceptUploadChannels } from '../files/uploadPeer.js'
-import { bindExecutionBridge, type BridgeOptions } from './bridge.js'
-import { forwardUploadChunk } from './uploadTunnel.js'
-import { parseFrame } from './wire.js'
+import { bindWorkbenchPeer, type BridgeOptions } from './bridge.js'
 
 type ConnectionError = 'runner_negotiation_failed' | 'runner_ice_failed' | 'runner_connection_timeout'
 type HostedPeer = {
@@ -151,67 +147,7 @@ export function connectHostedRunner(
             }
             if (state === 'closed') stop()
           })
-          let bound = false
-          const acceptUpload = acceptUploadChannels((chunk, signal) => forwardUploadChunk(options, chunk, signal))
-          peer.onDataChannel.subscribe((channel) => {
-            if (channel.label === FILE_UPLOAD_CHANNEL) {
-              acceptUpload(channel)
-              return
-            }
-            if (bound || channel.label !== HOSTED_CHANNEL || !channel.ordered) {
-              channel.close()
-              return
-            }
-            bound = true
-            const transport = connectFramedChannel(
-              {
-                get readyState() {
-                  return channel.readyState
-                },
-                get bufferedAmount() {
-                  return channel.bufferedAmount
-                },
-                set bufferedAmountLowThreshold(value: number) {
-                  channel.bufferedAmountLowThreshold = value
-                },
-                send: (bytes) => channel.send(Buffer.from(bytes)),
-                close: () => channel.close(),
-                onOpen: (fn) => {
-                  channel.stateChange.subscribe((state) => {
-                    if (state === 'open') fn()
-                  })
-                },
-                onClose: (fn) => {
-                  channel.stateChange.subscribe((state) => {
-                    if (state === 'closed') fn()
-                  })
-                },
-                onDrain: (fn) => {
-                  channel.bufferedAmountLow.subscribe(fn)
-                },
-                onMessage: (fn) => {
-                  channel.onMessage.subscribe((data) => {
-                    if (typeof data === 'string') stop()
-                    else fn(data)
-                  })
-                },
-              },
-              (frame) => {
-                void receive(parseFrame(Buffer.from(frame))).catch(() => stop())
-              },
-              stop,
-            )
-            channel.stateChange.subscribe((state) => {
-              if (state === 'open') clearTimeout(deadline)
-            })
-            if (channel.readyState === 'open') clearTimeout(deadline)
-            const receive = bindExecutionBridge(options, {
-              send: transport.send,
-              onClose: (handler) => {
-                cleanup = handler
-              },
-            })
-          })
+          cleanup = bindWorkbenchPeer(options, peer, () => clearTimeout(deadline), stop)
           void (async () => {
             await peer.setRemoteDescription({ type: 'offer', sdp: value.sdp })
             const answer = await peer.createAnswer()

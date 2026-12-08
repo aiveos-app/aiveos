@@ -61,6 +61,15 @@ export class ApiError extends Error {
 
 type RequestOptions = { hub?: boolean; management?: boolean }
 
+export function requestRunnerHttp(scope: string, path: string, init: RequestInit = {}) {
+  return fetch(runnerPath(path, scope), {
+    // The session lives in an httpOnly cookie.
+    credentials: 'include',
+    headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
+    ...init,
+  })
+}
+
 async function requestForRunner<T>(
   scope: string,
   path: string,
@@ -76,7 +85,6 @@ async function requestForRunner<T>(
     path === '/api/hub' ||
     path === '/api/runners' ||
     path.startsWith('/api/runners/')
-  const scoped = hubLevel ? path : runnerPath(path, scope)
   const availability = hubLevel || options.management ? undefined : runnerWorkbenchSignal(scope)
   availability?.throwIfAborted()
   if (availability) {
@@ -86,12 +94,7 @@ async function requestForRunner<T>(
   const res =
     transport && scope && !hubLevel
       ? await transport.request(scope, path, init, options.management)
-      : await fetch(scoped, {
-          // The session lives in an httpOnly cookie.
-          credentials: 'include',
-          headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
-          ...init,
-        })
+      : await requestRunnerHttp(hubLevel ? '' : scope, path, init)
 
   if (res.status === 401) {
     throw new ApiError('unauthorized', 401, 'unauthorized')

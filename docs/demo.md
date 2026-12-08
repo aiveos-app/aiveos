@@ -1,61 +1,36 @@
-# 功能演示与素材复现
+# 从桌面跟进任务，到手机审批，再回到桌面验收
 
-- [本地素材预览](media/index.html)：总览图、按需播放 GIF、七张原始界面截图。
-- [流程 GIF](media/workflow.gif)：会话 → 发任务 → 流式输出 → 授权 → Diff → 源码 → 终端 → Provider 设置。
-- 真实 React 前端，390 × 760 手机视口；流程、文案与时间固定，可重复生成。
+工作站上的 Codex 在修复购物车总价，构建机上的 Claude Code 正在排查一项构建告警。两台机器的会话可在一个工作台里打开。购物车任务等待测试审批时，可以换到手机查看命令并允许一次，回到桌面分屏核对改动及测试结果。
 
-## 场景与素材
+[![播放跨设备演示](media/webp/workflow-poster.webp)](media/workflow.gif)
 
-| 素材 | 展示价值 |
-|---|---|
-| [总览](media/webp/overview.webp) | 用手机指挥 AI，持续推进编码任务 |
-| [会话](media/webp/sessions.webp) | 统一查看 Codex、Claude Code、OpenCode 会话 |
-| [流式输出](media/webp/streaming.webp) | 发送任务、查看输出与执行计划 |
-| [授权](media/webp/approval.webp) | 看清命令、工作目录、原因，再允许或拒绝 |
-| [Diff](media/webp/diff.webp) | 检查修改与新增测试 |
-| [源码](media/webp/source.webp) | 从回答中的文件引用定位到源码 |
-| [终端](media/webp/terminal.webp) | 持久终端的界面与接续提示 |
-| [设置](media/webp/settings.webp) | 在 Codex、Claude Code、OpenCode 之间切换，并管理模型 |
+[播放 GIF](media/workflow.gif) · [本地素材预览](media/index.html)
+
+## 查看实际界面
+
+**桌面工作台**可以并排打开会话和代码改动。左侧是执行机及项目，右侧检查器里仍能看到构建机正在运行的任务。
+
+![桌面端分屏查看购物车会话与代码改动，检查器显示构建机任务](media/webp/overview.webp)
+
+**手机审批**会显示同一购物车会话的待确认命令、工作目录和原因。
+
+<img src="media/webp/approval.webp" width="360" alt="手机打开购物车任务，审核测试命令并选择允许执行这一次" />
+
+**桌面文件和终端**可以与会话一起留在工作台。下面的画面预览购物车的空列表状态，终端显示同一执行机上的测试结果。
+
+![桌面分屏预览购物车截图，底部终端显示三个测试通过](media/webp/terminal.webp)
 
 ## 重新生成
 
-- 要求：Node.js 20+、npm；Windows 默认使用已安装的 Edge。
-- 其他系统先运行 `npx playwright install chromium`。
-- Windows 无 Edge：设置 `AIVEOS_DEMO_BROWSER` 为 Chromium / Chrome 可执行文件路径。
+使用仓库 `.nvmrc` 指定的 Node.js 24。Windows 默认使用已安装的 Edge，其他平台先执行 `npx playwright install chromium`。可用 `AIVEOS_DEMO_BROWSER` 指定浏览器，用 `AIVEOS_FFMPEG` 指定 ffmpeg。
 
-```bash
+```sh
 npm ci
 npm run docs:media
 npm run docs:media:webp
 ```
 
-- 输出：`docs/media/webp/`；覆盖同名素材并清理代码生成的 PNG；手工提供的理念配图和架构图也会转换到该目录，缺失的 PNG 自动忽略；不修改业务源码、生产 `dist/`、本机服务或 Git 暂存区。
-- `docs:media:webp` 默认调用 PATH 中的 `ffmpeg`，使用 `-quality 95`；未加入 PATH 时，将 `AIVEOS_FFMPEG` 设置为 ffmpeg 可执行文件路径。
-- [manifest.json](media/manifest.json)：固定时间、视口、分镜时长、fixture 哈希、产物尺寸与 SHA-256。
-- 流程、文字、数据固定；浏览器 / 系统字体版本不同可能改变像素与文件哈希，不保证跨平台逐字节相同。
-
-## 调整第一版
-
-| 修改内容 | 位置 |
-|---|---|
-| 对话、项目名、路径、Diff、测试输出、分镜文案 | `scripts/docs-media/fixtures.mjs` |
-| 总览 / GIF 排版、颜色、本地预览 | `scripts/docs-media/layout.mjs` |
-| 操作顺序、停留时间、截图断点 | `scripts/docs-media/generate.mjs` |
-| REST / WS、状态恢复、终端回放 | `scripts/docs-media/mock.mjs` |
-
-```bash
-npm run docs:demo
-```
-
-- 打开命令打印的本地地址；只监听回环接口；`Ctrl+C` 关闭并清理临时构建。
-- 可设 `AIVEOS_DEMO_PORT`（0–65535，默认 0 自动分配端口）。
-- 支持：打开“修复购物车总价” → 发任务 → 授权 → Diff → 源码 → 终端 → 设置页切换 Provider。
-- 设置页展示 Codex、Claude Code、OpenCode 及 GPT-6.1-Sol；模型和连接配置可按项目调整。
-
-## 数据边界
-
-- 路径 `/demo/aurora-shop`、机器名、会话、时间、模型选择、测试结果均由本脚本固定；不读取真实工作区、用户目录、代理历史、配置或密钥。
-- 独立浏览器上下文，无本机用户 Cookie / 存储；禁用 Service Worker；录制只允许访问本次演示服务，HTTP / WS 外部请求会使生成失败。
-- 演示服务不连接代理 / PTY，不解释终端输入；源码内容与终端输出由流程文件提供；静态文件仅从本次临时前端构建读取。
-- 构建戳使用固定演示版本；只截取网页内容，不录制桌面、地址栏、操作系统通知。
-- 每个录制断点检查浏览器异常、未知 API、外部请求和可见文本中的常见本机路径 / 地址；生成后仍应目视检查图片再发布。
+- `npm run docs:demo` 启动仅监听回环地址的交互演示。按终端输出打开桌面或移动会话，使用 `Ctrl+C` 关闭。
+- `scripts/docs-media/fixtures.mjs` 提供固定的机器名、工作区、会话、源码、审批、测试输出和预览图片。桌面和手机使用独立浏览器上下文，连接同一个模拟服务。
+- 截图使用实际 React 前端。浏览器请求只允许本次演示服务，模拟服务从临时构建提供网页，Agent 事件、文件与终端输出均来自演示数据。
+- [素材清单](media/manifest.json)记录视口、分镜时长、数据哈希和产物 SHA-256。浏览器和系统字体版本会影响像素。

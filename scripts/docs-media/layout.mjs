@@ -1,43 +1,97 @@
-import { chapters } from './fixtures.mjs'
-
 const escapeHtml = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
-const lines = (value) => escapeHtml(value).replaceAll('\n', '<br>')
-const base = `*{box-sizing:border-box}body{margin:0;color:#f2f5f4;background:#101918;font-family:"Segoe UI","Microsoft YaHei",sans-serif}img{display:block} .mint{color:#9ae8c1}.muted{color:#a3b4b0}.brand{font-weight:650;letter-spacing:-1px}.mark{display:inline-block;width:12px;height:12px;background:#9ae8c1;border-radius:4px;margin-right:12px}.eyebrow{font-size:14px;letter-spacing:2px}.phone{border:1px solid #4a5b55;border-radius:25px;padding:7px;background:#202a27;box-shadow:0 24px 60px #0005;overflow:hidden}.phone img{width:100%;border-radius:18px}.badge{border:1px solid #4a5b55;border-radius:20px;padding:7px 14px;font-size:13px;color:#bdcec7} .foot{position:absolute;bottom:28px;left:44px;right:44px;display:flex;justify-content:space-between;font-size:12px;color:#9bafa7}`
-const document = (style, body) =>
-  `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>${base}${style}</style><body>${body}</body></html>`
 
-export function chapterLayout(png, index) {
-  const chapter = chapters[index]
-  return document(
-    `body{width:1000px;height:820px;background:radial-gradient(ellipse at 85% 12%,#223e32,transparent 60%),#101918}.brand{position:absolute;top:44px;left:44px;font-size:22px}.badge{position:absolute;right:44px;top:42px}.copy{position:absolute;top:245px;left:44px;width:465px}h1{font-size:51px;line-height:1.25;letter-spacing:-2px;font-weight:650;margin:22px 0}p{font-size:19px;line-height:1.9;color:#a3b4b0}.phone{position:absolute;top:88px;left:572px;width:364px}.progress{display:flex;gap:8px;margin-top:42px}.progress i{width:34px;height:3px;background:#34463e;border-radius:3px}.progress i.active{background:#9ae8c1}`,
-    `
-    <div class="brand"><span class="mark"></span>AiveOS 灵舵</div><span class="badge">真实界面 · 工作场景</span>
-    <div class="copy"><span class="eyebrow mint">${chapter.tag}</span><h1>${lines(chapter.title)}</h1><p>${lines(chapter.text)}</p>
-    <div class="progress">${chapters.map((_, i) => `<i class="${i === index ? 'active' : ''}"></i>`).join('')}</div></div>
-    <div class="phone"><img alt="${escapeHtml(chapter.tag)}" src="${png}"></div>
-    <div class="foot"><span>手机远程驱动自己的编码代理</span><span>Aurora Shop · 购物车修复</span></div>`,
-  )
-}
+const base = `
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    color: #edf2f4;
+    background: #11181c;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  h1, p, figure { margin: 0 }
+  img { display: block; max-width: 100%; height: auto }
+  a { color: #a8ead6 }
+`
 
-export function overviewLayout(images) {
-  return document(
-    `body{width:1600px;height:1000px;background:radial-gradient(ellipse at 80% 20%,#243f33,transparent 65%),#101918}.brand{position:absolute;top:58px;left:64px;font-size:28px}.badge{position:absolute;right:64px;top:58px}.copy{position:absolute;left:64px;top:263px;width:410px}h1{font-size:72px;line-height:1.17;letter-spacing:-4px;margin:22px 0 28px;font-weight:650}.copy p{font-size:22px;line-height:1.8;color:#a3b4b0}.agents{margin-top:42px;line-height:2;font-size:15px;color:#c7dbd0}.screens{position:absolute;left:560px;right:72px;top:130px;display:flex;gap:34px;align-items:flex-start}.screen{width:420px}.caption{margin:18px 0 0 8px;font-size:17px;font-weight:600}.number{color:#9ae8c1;margin-right:7px;font-size:12px}.foot{left:64px;right:64px;bottom:40px;font-size:14px}`,
-    `
-    <div class="brand"><span class="mark"></span>AiveOS 灵舵</div><span class="badge">真实界面 · 工作场景</span>
-    <div class="copy"><span class="eyebrow mint">AI 原生 · 移动优先</span><h1>随时指挥 AI，<br>持续构建。</h1><p>你提出意图，<br>AI 负责执行。<br>开发入口随身携带。</p><div class="agents">Codex &nbsp; / &nbsp; Claude Code &nbsp; / &nbsp; OpenCode</div></div>
-    <div class="screens">${images.map((png, i) => `<div class="screen"><div class="phone"><img src="${png}" alt="${['统一查看会话', '切换多 Provider'][i]}"></div><div class="caption"><span class="number">0${i + 1}</span>${['统一查看会话', '切换多 Provider'][i]}</div></div>`).join('')}</div>
-    <div class="foot"><span>手机负责控制与反馈，电脑或服务器负责代码与执行。</span><span>演示场景：Aurora Shop · 购物车修复</span></div>`,
-  )
+export function workflowLayout(image, { title, note, isMobile }) {
+  const copy = `<div class="copy"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(note)}</p></div>`
+  return `<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<style>
+${base}
+  body {
+    width: 1200px;
+    height: 760px;
+    padding: 14px 26px 20px;
+    background: radial-gradient(ellipse at 74% 12%, #24433f, transparent 67%), #11181c;
+  }
+  h1 { font-size: 26px; line-height: 1.25; letter-spacing: -.02em }
+  p { color: #becec9; font-size: 15px; line-height: 1.55; margin-top: 4px }
+  .desktop .copy {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 20px; min-height: 55px;
+  }
+  .capture { overflow: hidden; border: 1px solid #60817a; border-radius: 12px; background: #15191b }
+  .desktop img { width: 100% }
+  .mobile {
+    height: 100%; display: grid; grid-template-columns: 430px 340px; gap: 72px;
+    align-items: center; justify-content: center;
+  }
+  .mobile h1 { max-width: 350px; font-size: 53px; line-height: 1.2; letter-spacing: -.04em }
+  .mobile p { max-width: 335px; margin-top: 20px; font-size: 21px }
+  .mobile .capture { border-radius: 24px; padding: 5px }
+  .mobile img { width: 100%; border-radius: 18px }
+</style>
+<main class="${isMobile ? 'mobile' : 'desktop'}">
+  ${copy}
+  <figure class="capture"><img src="${escapeHtml(image)}" alt=""></figure>
+</main>
+</html>
+`
 }
 
 export function galleryLayout() {
-  const names = ['sessions', 'streaming', 'approval', 'diff', 'source', 'terminal', 'settings']
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AiveOS · 功能演示</title>
-    <style>${base}body{max-width:1400px;padding:36px 24px;margin:auto}h1{font-size:28px}p{color:#a3b4b0;line-height:1.8}a{color:#9ae8c1}img{max-width:100%;height:auto;border-radius:14px}#motion{max-width:1000px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px}.grid img{max-width:390px;width:100%}h2{margin-top:40px}button{color:#101918;background:#9ae8c1;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;margin:8px 0 16px}</style>
-    <h1>AiveOS · AI 原生，移动优先</h1><p>手机负责提出需求、审批与验收，AI Coding Agent 负责执行。</p>
-    <img src="webp/overview.webp" alt="AiveOS 核心功能：会话、授权、代码改动和 Provider 设置"><h2>完整流程</h2><p>查看会话 → 发送任务 → 实时输出 → 允许测试 → 查看 Diff → 打开源码 → 终端 → Provider 设置。GIF 按需播放，可切回静态图。</p>
-    <button type="button" id="toggle">播放演示 GIF</button><img id="motion" src="webp/workflow-poster.webp" alt="购物车修复的操作流程">
-    <h2>逐屏查看</h2><div class="grid">${chapters.map((chapter, i) => `<article><h3>${chapter.tag}</h3><p>${lines(chapter.text)}</p><a href="webp/${names[i]}.webp"><img src="webp/${names[i]}.webp" alt="${escapeHtml(chapter.tag)}"></a></article>`).join('')}</div>
-    <p><a href="../demo.md">复现与迭代说明</a> · <a href="manifest.json">素材清单</a></p>
-    <script>document.querySelector('#toggle').onclick = function () { const image = document.querySelector('#motion'); const play = this.textContent.includes('播放'); image.src = play ? 'workflow.gif' : 'webp/workflow-poster.webp'; this.textContent = play ? '停止动画' : '播放演示 GIF' }</script></html>`
+  return `<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AiveOS · 跨设备演示</title>
+<style>
+${base}
+  main { max-width: 1248px; margin: auto; padding: 36px 24px 56px }
+  h1 { font-size: clamp(26px, 4vw, 38px) }
+  h2 { margin: 40px 0 12px; font-size: 22px }
+  p { margin: 12px 0 16px; color: #bbc9ce; line-height: 1.65 }
+  figure { margin-top: 18px }
+  img { border: 1px solid #3d5157; border-radius: 12px }
+  button {
+    padding: 8px 14px; border: 0; border-radius: 8px; background: #a8ead6; color: #152820;
+    font: inherit; font-weight: 650; cursor: pointer;
+  }
+</style>
+<main>
+  <h1>AiveOS 跨设备演示</h1>
+  <p>桌面同时跟进工作站和构建机，用手机确认购物车任务的测试，再回到桌面审查改动。</p>
+  <button type="button" id="toggle" aria-controls="motion">播放演示</button>
+  <figure><img id="motion" src="webp/workflow-poster.webp" alt="桌面分屏跟进任务、手机审批与桌面验收"></figure>
+  <h2>桌面工作台</h2>
+  <img src="webp/overview.webp" alt="分屏显示购物车会话与代码改动，右侧检查器显示构建机任务">
+  <h2>手机审批</h2>
+  <img src="webp/approval.webp" width="360" alt="手机上核对购物车测试的命令和原因">
+  <h2>桌面媒体和终端</h2>
+  <img src="webp/terminal.webp" alt="预览空购物车截图，终端显示三项测试通过">
+  <p><a href="../demo.md">复现演示</a> · <a href="manifest.json">素材清单</a></p>
+</main>
+<script>
+  const button = document.getElementById('toggle')
+  const image = document.getElementById('motion')
+  let playing = false
+  button.addEventListener('click', () => {
+    playing = !playing
+    image.src = playing ? 'workflow.gif' : 'webp/workflow-poster.webp'
+    button.textContent = playing ? '停止动画' : '播放演示'
+  })
+</script>
+</html>
+`
 }

@@ -7,21 +7,61 @@ import {
   ROOT,
   THREAD,
   TURN,
+  BUILD_ROOT,
+  BUILD_THREAD,
+  CHECKOUT_PREVIEW,
   INTRO,
   RESULT,
   SOURCE,
   DIFF,
   providers,
   sessions,
+  buildSession,
+  buildTurns,
   approval,
   steps,
   command,
   agentProfiles,
 } from './fixtures.mjs'
 
+const runners = [
+  { id: 'demo-studio', name: '工作站', root: ROOT, project: 'Aurora Shop', branch: 'demo/cart-fix' },
+  { id: 'demo-build', name: '构建机', root: BUILD_ROOT, project: 'Aurora Build', branch: 'main' },
+]
+
+function requestScope(raw) {
+  const url = new URL(raw, 'http://demo.invalid')
+  const [, id, suffix] = /^\/r\/([^/]+)(\/.*|$)/.exec(url.pathname) ?? []
+  return {
+    url,
+    runner: id ? runners.find((item) => item.id === id) : runners[0],
+    route: id ? suffix || '/' : url.pathname,
+  }
+}
+
+const files = new Map([
+  [
+    ROOT,
+    [
+      { name: 'assets', path: `${ROOT}/assets`, type: 'dir' },
+      { name: 'src', path: `${ROOT}/src`, type: 'dir' },
+    ],
+  ],
+  [`${ROOT}/assets`, [{ name: 'empty-cart.webp', path: CHECKOUT_PREVIEW, type: 'file' }]],
+  [
+    `${ROOT}/src`,
+    [
+      { name: 'cart.ts', path: `${ROOT}/src/cart.ts`, type: 'file' },
+      { name: 'cart.test.ts', path: `${ROOT}/src/cart.test.ts`, type: 'file' },
+    ],
+  ],
+  [BUILD_ROOT, []],
+])
+
 // This server has no agent, credentials, shell or workspace access. Unknown API
 // calls fail closed; static reads can only reach this run's temporary Vite build.
 export async function startMock(buildDir, { port = 0, manual = false } = {}) {
+  const preview = await readFile(new URL('./empty-cart.webp', import.meta.url))
   const faults = []
   const clients = new Set()
   const timers = new Set()
@@ -30,9 +70,12 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
   let streamed = ''
   const message = (id, role, text) => ({ kind: 'message', id, role, text })
   const event = (kind, data = {}) => ({ kind, threadId: THREAD, turnId: TURN, ...data })
+  const sendEvent = (client, event) => {
+    if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ type: 'event', event }))
+  }
   const emit = (e) => {
     for (const client of clients) {
-      if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ type: 'event', event: e }))
+      sendEvent(client, e)
     }
   }
   const later = (fn, ms) => {
@@ -92,14 +135,24 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
     },
   }
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://demo.invalid')
-    const route = url.pathname.replace(/^\/r\/demo-(?:studio|build)/, '')
+    const { url, runner, route } = requestScope(req.url)
     const reply = (body, code = 200) => {
       res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify(body))
     }
+    if (!runner) return reply({ error: 'runner_not_found' }, 404)
+    const build = runner.id === 'demo-build'
     if (route.startsWith('/api/')) {
-      if (req.method !== 'GET' && !(req.method === 'POST' && route === `/api/sessions/${THREAD}/open`)) {
+      const runnerSessions = build ? [buildSession] : [summary(), ...sessions.slice(1)]
+      const sessionRoute = /^\/api\/sessions\/([^/]+)(\/open)?$/.exec(route)
+      if (sessionRoute && (sessionRoute[2] ? req.method === 'POST' : req.method === 'GET')) {
+        const session = runnerSessions.find((entry) => entry.id === sessionRoute[1])
+        if (!session) return reply({ error: 'session_not_found' }, 404)
+        if (sessionRoute[2]) return reply(session)
+        if (session.id === BUILD_THREAD) return reply({ session, turns: buildTurns })
+        return reply(session.id === THREAD ? snapshot() : { session, turns: [] })
+      }
+      if (req.method !== 'GET') {
         faults.push(`Unsupported mock API: ${req.method} ${route}`)
         return reply({ error: 'demo_only', message: '演示不执行此操作。' }, 404)
       }
@@ -109,10 +162,7 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
       if (route === '/api/runners')
         return reply({
           default: 'demo-studio',
-          data: [
-            { id: 'demo-studio', name: '演示工作站', online: true, lastSeen: NOW },
-            { id: 'demo-build', name: '演示构建机', online: true, lastSeen: NOW },
-          ],
+          data: runners.map(({ id, name }) => ({ id, name, online: true, lastSeen: NOW })),
         })
       if (route === '/api/system/update')
         return reply({
@@ -139,7 +189,7 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
           build: { version: '0.1.64', commit: null, dirty: false, builtAt: NOW },
           buildOnDisk: null,
           providers: providers.map((provider) => ({ id: provider.id, ready: true })),
-          roots: [ROOT],
+          roots: [runner.root],
           terminal: { enabled: true },
         })
       if (route === '/api/agents') return reply({ data: [] })
@@ -148,7 +198,16 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
         return reply({ codexHome: '/demo/.codex', entries: [], warnings: [], memoryEnabled: true })
       if (route === '/api/projects')
         return reply({
-          data: [{ id: 'aurora-shop', name: 'Aurora Shop', path: ROOT, isGitRepo: true, gitBranch: 'demo/cart-fix' }],
+          data: [
+            {
+              id: runnerSessions[0].projectId,
+              name: runner.project,
+              path: runner.root,
+              isGitRepo: true,
+              gitBranch: runner.branch,
+            },
+          ],
+          defaultCwd: runner.root,
         })
       if (route === '/api/providers') return reply({ default: 'codex', data: providers })
       if (/^\/api\/providers\/[^/]+\/models$/.test(route)) {
@@ -166,20 +225,29 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
             : [],
         })
       }
-      if (route === '/api/features') return reply({ terminal: true, terminalReason: null })
+      if (route === '/api/features') return reply({ terminal: true, terminalReason: null, terminalShells: [] })
       if (route === '/api/sessions') {
         const filter = url.searchParams.get('provider')
         const search = url.searchParams.get('search') ?? ''
         return reply({
-          data: [summary(), ...sessions.slice(1)].filter(
+          data: runnerSessions.filter(
             (s) => (!filter || filter === 'all' || s.provider === filter) && s.title.includes(search),
           ),
         })
       }
-      if (route === `/api/sessions/${THREAD}/open`) return reply(summary())
-      if (route === `/api/sessions/${THREAD}`) return reply(snapshot())
-      if (route === '/api/files/diff') return reply({ diff: phase === 'done' ? DIFF : '' })
+      if (route === '/api/files') {
+        const directory = url.searchParams.get('path') ?? runner.root
+        const isInWorkspace = directory === runner.root || directory.startsWith(`${runner.root}/`)
+        return reply({ path: directory, data: isInWorkspace ? (files.get(directory) ?? []) : [] })
+      }
+      if (route === '/api/files/locations') return reply({ data: [runner.root] })
+      if (route === '/api/files/diff') return reply({ diff: !build && phase === 'done' ? DIFF : '' })
+      if (!build && route === '/api/files/image' && url.searchParams.get('path') === CHECKOUT_PREVIEW) {
+        res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store' })
+        return res.end(preview)
+      }
       if (
+        !build &&
         route === '/api/files/content' &&
         req.method === 'GET' &&
         url.searchParams.get('path') === `${ROOT}/src/cart.ts`
@@ -224,34 +292,43 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
   })
   const ws = new WebSocketServer({ server })
   ws.on('connection', (client, req) => {
-    if (req.url.includes('/ws/terminal')) {
+    const { runner, route } = requestScope(req.url)
+    if (!runner || (route !== '/ws' && route !== '/ws/terminal')) {
+      faults.push('Unsupported mock WebSocket')
+      return client.close()
+    }
+    const build = runner.id === 'demo-build'
+    if (route === '/ws/terminal') {
       client.send(
-        JSON.stringify({ type: 'ready', id: 'demo-terminal', shell: 'demo-shell', cwd: ROOT, attached: true }),
+        JSON.stringify({ type: 'ready', id: `${runner.id}-terminal`, shell: 'bash', cwd: runner.root, attached: true }),
       )
-      later(
-        () =>
-          client.send(
-            JSON.stringify({
-              type: 'output',
-              data: '\u001b[36mAurora Shop · terminal\u001b[0m\r\n\r\n$ npm test -- src/cart.test.ts\r\n\r\n\u001b[32mPASS\u001b[0m src/cart.test.ts\r\n  ✓ empty cart returns zero\r\n  ✓ adds item totals\r\n  ✓ supports multiple quantities\r\n\r\nTests  3 passed (3)\r\n\r\n$ ',
-            }),
-          ),
-        100,
-      )
+      const output = build
+        ? '$ npm run analyze\r\n\r\n正在比较 2 份构建报告…\r\n'
+        : phase === 'done'
+          ? [`$ ${approval.detail}`, '', command.output, '', '$ '].join('\n').replaceAll('\n', '\r\n')
+          : '$ '
+      client.send(JSON.stringify({ type: 'output', data: output }))
       return // Deliberately never interprets or executes terminal input.
     }
-    clients.add(client)
-    client.on('close', () => clients.delete(client))
+    if (!build) {
+      clients.add(client)
+      client.on('close', () => clients.delete(client))
+    }
+    const pendingApprovalIds = !build && phase === 'approval' ? [approval.requestId] : []
+    client.send(JSON.stringify({ type: 'hello', subscribed: [], pendingApprovalIds }))
+    if (pendingApprovalIds.length) sendEvent(client, { kind: 'approval.requested', approval })
     client.on('message', (raw) => {
       const msg = JSON.parse(String(raw))
-      if (msg.clientRequestId) client.send(JSON.stringify({ type: 'ack', requestId: msg.clientRequestId }))
-      if (msg.type === 'subscribe' && phase !== 'idle') {
-        emit(event('session.status', { status: status() }))
-        emit(event('plan.updated', { plan: plan(phase === 'done' ? 3 : phase === 'approval' ? 2 : 0) }))
-        if (phase === 'approval') emit({ kind: 'approval.requested', approval })
-        if (phase === 'done') emit(event('diff.updated', { diff: DIFF }))
+      if (msg.type === 'ping') return client.send(JSON.stringify({ type: 'pong' }))
+      if (msg.clientRequestId) client.send(JSON.stringify({ type: 'ack', requestId: msg.clientRequestId, ok: true }))
+      if (build) return
+      if (msg.type === 'subscribe' && msg.threadId === THREAD && phase !== 'idle') {
+        sendEvent(client, event('session.status', { status: status() }))
+        sendEvent(client, event('plan.updated', { plan: plan(phase === 'done' ? 3 : phase === 'approval' ? 2 : 0) }))
+        if (phase === 'approval') sendEvent(client, { kind: 'approval.requested', approval })
+        if (phase === 'done') sendEvent(client, event('diff.updated', { diff: DIFF }))
       }
-      if (msg.type === 'startTurn') {
+      if (msg.type === 'startTurn' && msg.threadId === THREAD && phase !== 'working' && phase !== 'approval') {
         prompt = msg.input
           .filter((i) => i.type === 'text')
           .map((i) => i.text)
@@ -270,7 +347,7 @@ export async function startMock(buildDir, { port = 0, manual = false } = {}) {
           later(() => control.approve(), 500 + INTRO.length * 45)
         }
       }
-      if (msg.type === 'answerApproval') {
+      if (msg.type === 'answerApproval' && msg.requestId === approval.requestId && phase === 'approval') {
         if (msg.decision === 'accept') control.complete()
         else {
           phase = 'interrupted'

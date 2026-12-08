@@ -2,10 +2,14 @@ export const NOW = Date.parse('2026-01-15T02:00:00Z')
 export const ROOT = '/demo/aurora-shop'
 export const THREAD = 'demo-checkout'
 export const TURN = 'demo-turn'
+export const BUILD_ROOT = '/demo/aurora-build'
+export const BUILD_THREAD = 'demo-build-warning'
+export const BUILD_TURN = 'demo-build-turn'
+export const CHECKOUT_PREVIEW = `${ROOT}/assets/empty-cart.webp`
 export const PROMPT = '修复购物车空列表时的总价显示，补上测试。'
 export const INTRO = '问题已定位：空购物车没有初始金额。接下来修复计算逻辑，再运行测试。'
 export const RESULT =
-  '已修复空购物车总价。\n\n- 空列表返回 `0`，正常订单保持原有计算。\n- 新增空购物车用例，**3 项测试通过**。\n\n可以查看本轮改动，或打开 [cart.ts](src/cart.ts:1) 检查源码。'
+  '已修复空购物车总价。\n\n- 空列表返回 `0`，正常订单保持原有计算。\n- 新增空购物车用例，**3 项测试通过**。\n\n[查看源码](src/cart.ts:6) · [预览空购物车](assets/empty-cart.webp)'
 export const SOURCE = [
   'export type CartItem = {',
   '  price: number',
@@ -50,9 +54,10 @@ export const DIFF = [
   " it('adds item totals', () => {",
 ].join('\n')
 export const providers = [
-  { id: 'codex', displayName: 'Codex', model: 'GPT-6.1-Sol' },
-  { id: 'claude', displayName: 'Claude Code', model: 'claude-sonnet-4-5' },
-  { id: 'opencode', displayName: 'OpenCode', model: 'GPT-6.1-Sol' },
+  { id: 'codex', displayName: 'Codex', model: 'codex-demo' },
+  { id: 'claude', displayName: 'Claude Code', model: 'claude-demo' },
+  { id: 'opencode', displayName: 'OpenCode', model: 'opencode-demo' },
+  { id: 'antigravity', displayName: 'Antigravity', model: 'antigravity-demo' },
 ].map((p) => ({ ...p, available: true, authenticated: true }))
 export const sessions = [
   { id: THREAD, provider: 'codex', title: '修复购物车总价', preview: '空列表显示异常，补上边界测试。', pinned: true },
@@ -61,7 +66,6 @@ export const sessions = [
     provider: 'claude',
     title: '优化商品页移动端布局',
     preview: '正在检查小屏幕下的按钮与间距。',
-    status: 'working',
   },
   { id: 'demo-search', provider: 'opencode', title: '为商品搜索补充测试', preview: '搜索与分页用例已整理。' },
 ].map((s, index) => ({
@@ -77,6 +81,38 @@ export const sessions = [
   reasoningEffort: 'medium',
   ...s,
 }))
+export const buildSession = {
+  ...sessions[1],
+  id: BUILD_THREAD,
+  cwd: BUILD_ROOT,
+  projectId: 'aurora-build',
+  title: '排查构建告警',
+  preview: '正在对照打包日志与上次构建。',
+  status: 'working',
+}
+export const buildTurns = [
+  {
+    id: BUILD_TURN,
+    status: 'inProgress',
+    items: [
+      { kind: 'message', id: 'build-prompt', role: 'user', text: '看看为什么产物变大了，先定位原因。' },
+      {
+        kind: 'message',
+        id: 'build-response',
+        role: 'assistant',
+        text: '我在对照本次和上次构建的日志。新增的依赖出现在首屏包里，接下来查看引入位置。',
+      },
+      {
+        kind: 'command',
+        id: 'build-analysis',
+        command: 'npm run analyze',
+        cwd: BUILD_ROOT,
+        status: 'running',
+        output: '正在比较 2 份构建报告…',
+      },
+    ],
+  },
+]
 export const approval = {
   requestId: 'demo-approval',
   threadId: THREAD,
@@ -101,50 +137,16 @@ export const command = {
   output:
     'PASS src/cart.test.ts\n  ✓ empty cart returns zero\n  ✓ adds item totals\n  ✓ supports multiple quantities\n\nTests  3 passed (3)',
 }
-export const chapters = [
-  {
-    tag: '01 / AI 移动入口',
-    title: '让 AI 执行，\n你掌控方向。',
-    text: '提出需求、查看进度、处理授权。\n随时决定下一步怎么走。',
-  },
-  {
-    tag: '02 / 实时跟进',
-    title: '发出指令，\n看见执行进展。',
-    text: '消息逐步出现，计划同步更新。\n随时了解代理正在做什么。',
-  },
-  {
-    tag: '03 / 手机授权',
-    title: '需要确认时，\n直接在手机决策。',
-    text: '先看清命令、目录和原因，\n再决定允许、拒绝或中断。',
-  },
-  {
-    tag: '04 / 检查结果',
-    title: '改了什么，\n在手机上看清。',
-    text: '检查文件 Diff 与测试结果，\n点击文件引用继续查看源码。',
-  },
-  {
-    tag: '05 / 查看源码',
-    title: '从回答，\n直接走到代码。',
-    text: '文件引用在当前界面打开，\n带着上下文检查具体实现。',
-  },
-  { tag: '06 / 持续执行', title: '终端也能\n随身接续。', text: '手机直连持久终端。\n查看测试结果，接着处理下一步。' },
-  {
-    tag: '07 / 多 Provider',
-    title: '切换供应商，\n保持工作流连续。',
-    text: '在设置中管理 Codex、Claude Code、OpenCode。\n按项目选择合适的模型与连接。',
-  },
-]
-
 export const agentProfiles = {
   data: {
     codex: [
       {
         id: 'openai-main',
-        name: 'OpenAI 主账号',
-        baseUrl: 'https://api.openai.com/v1',
-        model: 'GPT-6.1-Sol',
-        models: ['GPT-6.1-Sol', 'GPT-6.1-Sol-mini'],
-        modelContextWindows: { 'GPT-6.1-Sol': 256000 },
+        name: 'Codex 演示配置',
+        baseUrl: 'https://codex.example.invalid/v1',
+        model: 'codex-demo',
+        models: ['codex-demo'],
+        modelContextWindows: { 'codex-demo': 128000 },
         hasApiKey: true,
         active: true,
         updatedAt: NOW,
@@ -153,10 +155,10 @@ export const agentProfiles = {
     claude: [
       {
         id: 'anthropic-main',
-        name: 'Anthropic 工作账号',
-        baseUrl: 'https://api.anthropic.com',
-        model: 'claude-sonnet-4-5',
-        models: ['claude-sonnet-4-5'],
+        name: 'Claude 演示配置',
+        baseUrl: 'https://claude.example.invalid',
+        model: 'claude-demo',
+        models: ['claude-demo'],
         hasApiKey: true,
         active: true,
         updatedAt: NOW,
@@ -165,10 +167,10 @@ export const agentProfiles = {
     opencode: [
       {
         id: 'team-gateway',
-        name: '团队网关',
-        baseUrl: 'https://gateway.example.com/v1',
-        model: 'GPT-6.1-Sol',
-        models: ['GPT-6.1-Sol'],
+        name: 'OpenCode 演示配置',
+        baseUrl: 'https://opencode.example.invalid/v1',
+        model: 'opencode-demo',
+        models: ['opencode-demo'],
         hasApiKey: true,
         active: false,
         updatedAt: NOW,

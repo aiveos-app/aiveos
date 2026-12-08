@@ -2,7 +2,7 @@
 
 ## English summary
 
-Contributions are welcome. Use Node.js 20+ (22 recommended), run `npm ci`, then
+Contributions are welcome. Use Node.js 24 from `.nvmrc`, run `npm ci`, then
 `npm run dev`. Before opening a pull request run `npm run lint`,
 `npm run typecheck`, and `npm test`; `npm run build:all` must also succeed.
 Never run tests against a deployed service on port 3000 — start an isolated
@@ -14,7 +14,7 @@ CLI version is pinned deliberately; do not upgrade it in a drive-by change.
 
 ## 开始之前
 
-- **Node.js 20 或更高版本**（推荐 22，见 `.nvmrc`），npm，git。
+- **Node.js 24**（见 `.nvmrc`）、npm、Git。
 - 需要本机已登录至少一个代理：Codex（`codex login`）、Claude Code（`claude`）
   或 OpenCode（`opencode auth login`；免费模型无需登录）。没有登录态也能开发，
   只是对应会话无法真正执行回合。
@@ -57,6 +57,7 @@ node scripts/dev.mjs --server-port=5900 --codex-port=6901 --web-port=5902
 npm run lint           # Biome
 npm run typecheck      # 前后端 tsc（包含 server 的 scripts/）
 npm test               # vitest：server + web
+npm run test:deploy    # 安装、更新和打包脚本
 npm run build:all      # 前后端生产构建
 ```
 

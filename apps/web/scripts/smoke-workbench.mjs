@@ -1727,24 +1727,26 @@ async function checkAdaptedFeatures(browser, origin) {
     await page.getByRole('menuitem', { name: '关闭其他标签页', exact: true }).click()
     await page.getByRole('tab').filter({ hasText: '会话 · 本机' }).waitFor({ state: 'hidden' })
 
-    await page.setViewportSize({ width: 390, height: 820 })
-    await page.goto(origin + '/r/build/files')
-    await page.getByRole('button', { name: '文件操作', exact: true }).click()
-    await page.getByRole('menuitem', { name: '新建文件夹', exact: true }).click()
-    const mobileCreate = page.getByRole('dialog', { name: '新建文件夹', exact: true })
+    await page.close()
+    const mobile = await context.newPage()
+    await mobile.setViewportSize({ width: 390, height: 820 })
+    await mobile.goto(origin + '/r/build/files')
+    await mobile.getByRole('button', { name: '文件操作', exact: true }).click()
+    await mobile.getByRole('menuitem', { name: '新建文件夹', exact: true }).click()
+    const mobileCreate = mobile.getByRole('dialog', { name: '新建文件夹', exact: true })
     await mobileCreate.getByRole('textbox', { name: '文件夹名', exact: true }).fill('手机目录')
     await mobileCreate.getByRole('button', { name: '创建', exact: true }).click()
-    await page.getByRole('button', { name: '手机目录', exact: true }).waitFor()
+    await mobile.getByRole('button', { name: '手机目录', exact: true }).waitFor()
     assert.deepEqual(createRequests.at(-1), { runner: 'build', path: cwd, name: '手机目录', type: 'directory' })
-    await page.getByRole('button', { name: '文件操作', exact: true }).click()
-    const mobileChooser = page.waitForEvent('filechooser')
-    await page.getByRole('menuitem', { name: '上传文件', exact: true }).click()
+    await mobile.getByRole('button', { name: '文件操作', exact: true }).click()
+    const mobileChooser = mobile.waitForEvent('filechooser')
+    await mobile.getByRole('menuitem', { name: '上传文件', exact: true }).click()
     await (await mobileChooser).setFiles({
       name: '手机上传.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('mobile'),
     })
-    await page.getByRole('button', { name: '手机上传.txt 6 B', exact: true }).waitFor()
+    await mobile.getByRole('button', { name: '手机上传.txt 6 B', exact: true }).waitFor()
     assert.equal(uploadRequests.at(-1).directory, cwd)
 
     console.log('Adapted editor, explorer, Git and AGY presentation smoke passed.')

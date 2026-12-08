@@ -10,8 +10,9 @@ import type { WebSocket } from 'ws'
 import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '@aiveos/protocol'
 import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
 import type { Config } from '../config.js'
+import type { FirstTurnLessons } from '../memory/lessons.js'
 import { registry } from '../providers/registry.js'
-import { UnknownApprovalError, type AgentProvider } from '../providers/types.js'
+import { UnknownApprovalError, type AgentProvider, type TurnOptions } from '../providers/types.js'
 
 interface Client {
   socket: WebSocket
@@ -33,7 +34,7 @@ function isGlobal(event: AgentEvent): boolean {
   return event.kind === 'session.status' || event.kind === 'approval.requested' || event.kind === 'approval.resolved'
 }
 
-export function registerHub(app: FastifyInstance, config: Config): () => boolean {
+export function registerHub(app: FastifyInstance, config: Config, lessonRecall?: FirstTurnLessons): () => boolean {
   const clients = new Set<Client>()
   const activeSessions = new Set<string>()
   let startingTurns = 0
@@ -107,6 +108,7 @@ export function registerHub(app: FastifyInstance, config: Config): () => boolean
         // learns about sessions nobody has listed — a turn started from
         // another device, say.
         registry.bind(provider.id, threadIdOf(event))
+        if (event.kind === 'turn.started') lessonRecall?.forget(provider, event.threadId)
         if (event.kind === 'session.status') {
           const key = `${provider.id}:${event.threadId}`
           if (event.status === 'working' || event.status === 'waitingApproval' || event.status === 'waitingInput') {
@@ -194,7 +196,7 @@ export function registerHub(app: FastifyInstance, config: Config): () => boolean
       }
       const starting = msg?.type === 'startTurn'
       if (starting) startingTurns++
-      handleClientMessage(app, client, msg, send, approvals, discardApproval)
+      handleClientMessage(app, client, msg, send, approvals, discardApproval, lessonRecall)
         .catch((err) => {
           send(client, {
             type: 'nack',
@@ -224,6 +226,7 @@ async function handleClientMessage(
   send: (client: Client, message: ServerMessage) => void,
   approvals: { pending: Map<string, ApprovalRequest>; owner: Map<string, string> },
   discardApproval: (requestId: string) => void,
+  lessonRecall?: FirstTurnLessons,
 ): Promise<void> {
   // The id must be the one the client sent — echoing a literal command name
   // here would leave the client waiting on a reply it can never match. It is
@@ -260,12 +263,15 @@ async function handleClientMessage(
     case 'startTurn': {
       const provider = await registry.forSession(msg.threadId)
       if (!provider) throw new Error('no provider available')
-      const { turnId } = await provider.startTurn(msg.threadId, msg.input, {
+      const options: TurnOptions = {
         model: msg.model,
         effort: msg.effort,
         approvalPolicy: msg.approvalPolicy,
         sandbox: msg.sandbox,
-      })
+      }
+      const { turnId } = await (lessonRecall
+        ? lessonRecall.startTurn(provider, msg.threadId, msg.input, options)
+        : provider.startTurn(msg.threadId, msg.input, options))
       client.subscribed.add(msg.threadId)
       reply({ turnId })
       return

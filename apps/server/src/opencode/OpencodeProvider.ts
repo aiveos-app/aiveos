@@ -16,11 +16,9 @@ import type {
   AgentEvent,
   AgentInput,
   ApprovalDecision,
-  ApprovalPolicy,
   CodexMcpStatus,
   ModelInfo,
   Project,
-  SandboxMode,
   SessionSummary,
   Transcript,
 } from '@aiveos/protocol'
@@ -41,6 +39,7 @@ import {
   type CreateSessionOptions,
   type ListSessionsOptions,
   type ProviderProbe,
+  type TurnOptions,
 } from '../providers/types.js'
 import { OpencodeClient, OpencodeHttpError } from './client.js'
 import { OpencodeEventMapper } from './mapEvents.js'
@@ -61,6 +60,16 @@ import {
   type OpencodeSessionInfo,
   type OpencodeSessionList,
 } from './types.js'
+
+interface LessonEntry {
+  path: string
+  turnId?: string
+  completedTurnId?: string
+  cleanupPending?: boolean
+  removal?: Promise<void>
+}
+
+const LESSON_ENTRY_TIMEOUT_MS = 500
 
 export interface OpencodeProviderOptions {
   connection?: AgentConnection
@@ -136,6 +145,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   #active = new Set<string>()
   #activeAt = 0
   #noticed = new Set<string>()
+  #lessonEntries = new Map<string, LessonEntry>()
 
   constructor(opts: OpencodeProviderOptions) {
     super()
@@ -191,6 +201,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     this.#stopped = true
     this.#abort?.abort()
     this.#abort = undefined
+    await Promise.all(Array.from(this.#lessonEntries, ([id, entry]) => this.#clearLessonEntry(id, entry)))
     await this.#service.stop()
     this.#eventsConnected = false
   }
@@ -413,6 +424,10 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     return this.#opts.attachUrl || this.#service.mode === 'attach' ? 'agent_profile_external_service' : undefined
   }
 
+  get supportsLessonContext(): boolean {
+    return this.#service.mode === 'managed'
+  }
+
   async assertProfileManaged(): Promise<void> {
     await this.#service.ensure()
     if (this.profileLimitation) throw new AgentProfileError('agent_profile_external_service', 409)
@@ -441,13 +456,13 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
 
   // ------------------------------------------------------------------ turns
 
-  async startTurn(
-    sessionId: string,
-    input: AgentInput[],
-    opts: { model?: string; effort?: string; approvalPolicy?: ApprovalPolicy; sandbox?: SandboxMode } = {},
-  ): Promise<{ turnId: string }> {
+  async startTurn(sessionId: string, input: AgentInput[], opts: TurnOptions = {}): Promise<{ turnId: string }> {
     await this.#ensureService()
     await this.#waitConnected(2_000)
+    const previousEntry = this.#lessonEntries.get(sessionId)
+    if (previousEntry?.cleanupPending) {
+      await this.#clearLessonEntry(sessionId, previousEntry)
+    }
     this.#mapper.track(sessionId)
     const card = cardFromPair(opts.sandbox, opts.approvalPolicy)
     const model = this.#modelRef(opts.model)
@@ -485,12 +500,67 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
         name: `image-${index + 1}`,
       }))
 
-    const response = await this.#requireClient().post<{ data: OpencodeInboxUser }>(
-      `/api/session/${encodeURIComponent(sessionId)}/prompt`,
-      { text: joinText(input), ...(files.length > 0 ? { files } : {}), delivery: 'queue' },
-    )
-    const turnId = this.#mapper.beginTurn(sessionId, response.data)
-    return { turnId }
+    const entry =
+      opts.lessonContext && this.supportsLessonContext
+        ? await this.#attachLessonEntry(sessionId, opts.lessonContext)
+        : undefined
+    try {
+      const response = await this.#requireClient().post<{ data: OpencodeInboxUser }>(
+        `/api/session/${encodeURIComponent(sessionId)}/prompt`,
+        { text: joinText(input), ...(files.length > 0 ? { files } : {}), delivery: 'queue' },
+      )
+      const turnId = this.#mapper.beginTurn(sessionId, response.data)
+      if (entry) {
+        entry.turnId = turnId
+        if (entry.completedTurnId === turnId) void this.#clearLessonEntry(sessionId, entry)
+      }
+      return { turnId }
+    } catch (err) {
+      if (entry) await this.#clearLessonEntry(sessionId, entry)
+      throw err
+    }
+  }
+
+  async #attachLessonEntry(sessionId: string, context: string): Promise<LessonEntry | undefined> {
+    if (this.#lessonEntries.has(sessionId)) return
+    const entry = {
+      path: `/api/experimental/session/${encodeURIComponent(sessionId)}/instructions/entries/aiveos.lessons`,
+    }
+    this.#lessonEntries.set(sessionId, entry)
+    try {
+      await this.#requireClient().request(
+        'PUT',
+        entry.path,
+        { value: { reference: context } },
+        {
+          signal: AbortSignal.timeout(LESSON_ENTRY_TIMEOUT_MS),
+        },
+      )
+      return entry
+    } catch (err) {
+      if (err instanceof OpencodeHttpError && [404, 405].includes(err.status)) this.#lessonEntries.delete(sessionId)
+      else await this.#clearLessonEntry(sessionId, entry)
+      this.#log('OpenCode Lessons context is unavailable for this turn')
+    }
+  }
+
+  #clearLessonEntry(sessionId: string, entry: LessonEntry): Promise<void> {
+    entry.cleanupPending = true
+    if (entry.removal) return entry.removal
+    if (!this.#client || !this.supportsLessonContext) return Promise.resolve()
+    entry.removal = this.#client
+      .del(entry.path, { signal: AbortSignal.timeout(LESSON_ENTRY_TIMEOUT_MS) })
+      .then(() => {
+        this.#lessonEntries.delete(sessionId)
+      })
+      .catch((err) => {
+        if (err instanceof OpencodeHttpError && err.status === 404) this.#lessonEntries.delete(sessionId)
+        else this.#log('OpenCode Lessons context could not be removed')
+      })
+      .finally(() => {
+        entry.removal = undefined
+      })
+    return entry.removal
   }
 
   async steer(sessionId: string, _turnId: string, input: AgentInput[]): Promise<void> {
@@ -845,6 +915,13 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   }
 
   #emit(event: AgentEvent): void {
+    if (event.kind === 'turn.completed') {
+      const entry = this.#lessonEntries.get(event.threadId)
+      if (entry && (!entry.turnId || entry.turnId === event.turnId)) {
+        entry.completedTurnId = event.turnId
+        if (entry.turnId) void this.#clearLessonEntry(event.threadId, entry)
+      }
+    }
     this.emit('event', event)
   }
 

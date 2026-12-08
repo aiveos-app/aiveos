@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import type { ApprovalPolicy, SandboxMode, SessionSummary } from '@aiveos/protocol'
+import type { FirstTurnLessons } from '../memory/lessons.js'
 import type { Config } from '../config.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
@@ -60,7 +61,12 @@ function notFoundOr(err: unknown, reply: FastifyReply) {
   throw err
 }
 
-export function registerSessionRoutes(app: FastifyInstance, config: Config, profiles?: AgentProfileStore): void {
+export function registerSessionRoutes(
+  app: FastifyInstance,
+  config: Config,
+  profiles?: AgentProfileStore,
+  lessonRecall?: FirstTurnLessons,
+): void {
   const auth = { preHandler: requireAuth(config) }
 
   // ------------------------------------------------------------ providers
@@ -249,6 +255,7 @@ export function registerSessionRoutes(app: FastifyInstance, config: Config, prof
       approvalPolicy: req.body.approvalPolicy,
     })
     registry.bind(provider.id, session.id)
+    lessonRecall?.register(provider, session, cwd)
     return reply.code(201).send(session)
   })
 

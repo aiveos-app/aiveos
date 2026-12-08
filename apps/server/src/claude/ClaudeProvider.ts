@@ -55,18 +55,22 @@ import type {
   AgentInput,
   AgentItem,
   ApprovalDecision,
-  ApprovalPolicy,
   ApprovalRequest,
   ModelInfo,
   Project,
-  SandboxMode,
   SessionStatus,
   SessionSummary,
   Transcript,
   TranscriptTurn,
 } from '@aiveos/protocol'
 import { UnknownApprovalError } from '../providers/types.js'
-import type { AgentProvider, CreateSessionOptions, ListSessionsOptions, ProviderProbe } from '../providers/types.js'
+import type {
+  AgentProvider,
+  CreateSessionOptions,
+  ListSessionsOptions,
+  ProviderProbe,
+  TurnOptions,
+} from '../providers/types.js'
 import { liveReplayTail, transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
 import { readGitInfo } from '../providers/git.js'
 import { ClaudeEventMapper, resultEchoes } from './mapClaudeEvents.js'
@@ -159,6 +163,7 @@ interface PendingPush {
   commandUuid: string
   input: AgentInput[]
   turnInput: AgentInput[]
+  lessonContext?: string
 }
 
 interface LiveRun {
@@ -251,6 +256,7 @@ const ATTENTION: SessionStatus[] = ['waitingApproval', 'waitingInput']
 export class ClaudeProvider extends EventEmitter implements AgentProvider {
   readonly id = 'claude'
   readonly displayName = 'Claude Code'
+  readonly supportsLessonContext = true
 
   #roots: string[]
   #onLog?: (line: string) => void
@@ -1038,11 +1044,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
 
   // ----------------------------------------------------------------- turns
 
-  async startTurn(
-    sessionId: string,
-    rawInput: AgentInput[],
-    opts?: { model?: string; effort?: string; approvalPolicy?: ApprovalPolicy; sandbox?: SandboxMode },
-  ): Promise<{ turnId: string }> {
+  async startTurn(sessionId: string, rawInput: AgentInput[], opts?: TurnOptions): Promise<{ turnId: string }> {
     const session = this.#requireSession(sessionId)
     // Trimmed once, at the one point this provider's turns all funnel through,
     // so the CLI, the transcript's echo and the image store cannot disagree
@@ -1085,7 +1087,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     session.lastTurn = { turnId, commandUuid, status: 'inProgress', startedAt: Date.now(), completedAt: null }
     session.updatedAt = Date.now()
 
-    const push: PendingPush = { turnId, commandUuid, input, turnInput: input }
+    const push: PendingPush = { turnId, commandUuid, input, turnInput: input, lessonContext: opts?.lessonContext }
     if (started) {
       this.#spawnTurn(session, push)
     } else {
@@ -1182,7 +1184,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     const resolvedModel = this.#resolvedModels.get(session.model ?? 'default')
     const autoCompactWindow = autoCompactWindowFor(session.contextWindow ?? guessedContextWindowForModel(resolvedModel))
     const options: Options = {
-      ...this.#baseOptions(session.cwd),
+      ...this.#baseOptions(session.cwd, session.started ? undefined : push.lessonContext),
       // Keep auto-compaction explicitly on. The CLI's default is not reliable
       // for proxy models such as DeepSeek 1M: whether compaction is considered
       // enabled depends on the model catalogue the CLI has, and an unknown
@@ -1533,7 +1535,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     return this.#catalogueContextWindows.get(model)
   }
 
-  #baseOptions(cwd: string): Options {
+  #baseOptions(cwd: string, lessonContext?: string): Options {
     // Re-resolved per spawn: a runtime pack switched from the settings page
     // must be used by the very next turn. Null means the SDK's bundled CLI.
     const executable = resolveClaudeBin(this.#agentsDir)
@@ -1546,7 +1548,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       includePartialMessages: true,
       // Claude Code's real system prompt and tool set, so the phone drives the
       // same agent the desktop does.
-      systemPrompt: { type: 'preset', preset: 'claude_code' },
+      systemPrompt: { type: 'preset', preset: 'claude_code', ...(lessonContext ? { append: lessonContext } : {}) },
       permissionMode: 'default',
       stderr: (data: string) => this.#log(`[claude] ${data}`),
       // `env` is deliberately NOT set. That option REPLACES the subprocess

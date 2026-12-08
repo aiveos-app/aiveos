@@ -45,6 +45,7 @@ export function allowedPath(value: string, ws = false): boolean {
   const pathname = value.split('?')[0]
   if (ws) return pathname === '/ws' || pathname === '/ws/terminal'
   if (pathname === '/api/agent-profiles/antigravity/key') return true
+  if (/^\/api\/memory-source\/(?:locate|import|status|skill)$/.test(pathname)) return true
   if (
     /^\/api\/files\/uploads(?:\/(?:capabilities|check|peer|[a-f0-9]{32}(?:\/(?:complete|chunk-json))?))?$/.test(
       pathname,

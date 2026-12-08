@@ -1,11 +1,12 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Bot, CircleArrowUp, FolderOpen, Info, Monitor, PanelsTopLeft, Server, ShieldCheck } from 'lucide-react'
+import { Bot, Brain, CircleArrowUp, FolderOpen, Info, Monitor, PanelsTopLeft, Server, ShieldCheck } from 'lucide-react'
 import { Tabs } from 'radix-ui'
 
 export const settingsSections = {
   agents: { label: '代理', icon: Bot },
   workbench: { label: '工作台', icon: PanelsTopLeft },
   workspace: { label: '工作区', icon: FolderOpen },
+  memory: { label: '记忆中心', icon: Brain },
   runners: { label: '执行机器', icon: Monitor },
   updates: { label: '更新', icon: CircleArrowUp },
   system: { label: '系统', icon: Server },
@@ -119,7 +120,9 @@ export function DesktopSettingsSection({
       }}
       className="scroll-y @container h-full min-w-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
-      <div className="max-w-[46rem] px-4 py-5 @min-[500px]:px-8 @min-[500px]:py-7">
+      <div
+        className={`px-4 py-5 @min-[500px]:px-8 @min-[500px]:py-7 ${section === 'memory' ? 'max-w-[56rem]' : 'max-w-[46rem]'}`}
+      >
         <section aria-label={label}>
           <div className="mb-4 flex items-center justify-between gap-3 [&_.tap]:min-h-8">
             <h2 className="text-lg leading-tight font-semibold tracking-tight text-foreground @min-[500px]:text-xl">
@@ -127,9 +130,13 @@ export function DesktopSettingsSection({
             </h2>
             {action}
           </div>
-          <div className="overflow-hidden divide-y divide-border/70 rounded-lg border border-border bg-card/45">
-            {children}
-          </div>
+          {section === 'memory' ? (
+            children
+          ) : (
+            <div className="overflow-hidden divide-y divide-border/70 rounded-lg border border-border bg-card/45">
+              {children}
+            </div>
+          )}
         </section>
       </div>
     </Tabs.Content>

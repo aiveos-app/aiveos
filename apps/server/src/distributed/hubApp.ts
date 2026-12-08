@@ -12,6 +12,10 @@ import { COOKIE_NAME, verifySession } from '../auth/jwt.js'
 import { registerAuthRoutes } from '../routes/auth.js'
 import { registerSystemRoutes } from '../routes/system.js'
 import { requireAuth } from '../routes/guards.js'
+import { memoryClient, registerMemoryRoutes, registerRunnerMemory } from '../routes/memory.js'
+import { signSkillAction, type SkillInstallAction } from '../memory/skillInstall.js'
+import { startMemoryPack } from '../memory/pack.js'
+import { MemorySettings } from '../memory/settings.js'
 import { RunnerTunnel, RunnerOfflineError } from './tunnel.js'
 import {
   allowedPath,
@@ -136,6 +140,17 @@ export async function createHub(
   })
   registerAuthRoutes(app, config, (session, all) => closeWorkbenchPeers((peer) => all || peer.session === session))
   registerSystemRoutes(app, config)
+  const startupMemory = memoryClient(app)
+  const memorySettings = new MemorySettings(config.stateDir, startupMemory, !process.env.AIVEOS_MEMORY_BIN?.trim())
+  if (startupMemory) startMemoryPack(app, config)
+  const canUseMemoryWorkbench = (runner: string) => entries.get(runner)?.spec.workbenchEnabled !== false
+  registerRunnerMemory(
+    app,
+    memorySettings.client,
+    (runner) => entries.get(runner)?.spec.tokenHash,
+    process.env.AIVEOS_MEMORY_INJECT_LESSONS === '1' ? canUseMemoryWorkbench : undefined,
+    { settings: memorySettings, canUseWorkbench: canUseMemoryWorkbench },
+  )
   const auth = { preHandler: requireAuth(config) }
   app.get('/api/hub', (_req, reply) => {
     reply.header('cache-control', 'no-store')
@@ -334,6 +349,21 @@ export async function createHub(
     if (!entry.tunnel || entry.tunnel.socket.readyState !== 1) throw new RunnerOfflineError()
     return entry.tunnel
   }
+  registerMemoryRoutes(app, config, {
+    client: memorySettings.client,
+    settings: memorySettings,
+    defaultRunner,
+    runnerExists: (runner) => entries.has(runner),
+    source: async (runner, operation, input) => {
+      const body =
+        operation === 'skill'
+          ? signSkillAction(input as SkillInstallAction, entries.get(runner)!.spec.tokenHash)
+          : input
+      const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body)).toString('base64')
+      const result = await tunnelFor(runner).request('POST', '/api/memory-source/' + operation, payload)
+      return { status: result.status, body: JSON.parse(Buffer.from(result.body, 'base64').toString('utf8')) }
+    },
+  })
   app.post<{ Params: { runner: string }; Body: { sdp?: unknown } }>(
     `/r/:runner${WORKBENCH_PEER_PATH}`,
     { ...auth, bodyLimit: WORKBENCH_PEER_BODY_LIMIT },
@@ -451,7 +481,8 @@ export async function createHub(
     ...auth,
     handler: async (req, reply) => {
       const path = `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`
-      if (!allowedPath(path)) return reply.code(404).send({ error: 'path_not_allowed' })
+      if (path.startsWith('/api/memory-source/') || !allowedPath(path))
+        return reply.code(404).send({ error: 'path_not_allowed' })
       const body = req.body === undefined ? undefined : Buffer.from(JSON.stringify(req.body)).toString('base64')
       const response = await tunnelFor(req.params.runner).request(req.method, path, body)
       for (const name of RESPONSE_HEADERS) if (response.headers[name]) reply.header(name, response.headers[name])

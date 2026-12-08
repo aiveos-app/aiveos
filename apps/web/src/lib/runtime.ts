@@ -30,6 +30,7 @@ export interface WorkbenchRuntime {
   onSessionChange?: (namespace: string) => void
   preferUnifiedWorkbench?: boolean
   hubUpdates?: boolean
+  memoryCenter?: boolean
   offlineMessage?: string
   revokeSessionsMessage?: string
   runnerInstallation?: {

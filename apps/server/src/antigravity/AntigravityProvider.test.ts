@@ -46,7 +46,7 @@ const configOptions = [
     ],
   },
 ] satisfies SessionConfigOption[]
-function mockAgent(canDelete = false, canResume = false) {
+function mockAgent(canDelete = false, canResume = false, embeddedContext = false) {
   return new AgentApp().onRequest('initialize', () => ({
     protocolVersion: PROTOCOL_VERSION,
     agentInfo: { name: 'Antigravity ACP Server', version: '1.5.16' },
@@ -62,7 +62,7 @@ function mockAgent(canDelete = false, canResume = false) {
         ...(canDelete ? { delete: {} } : {}),
         ...(canResume ? { resume: {} } : {}),
       },
-      promptCapabilities: { image: true },
+      promptCapabilities: { image: true, embeddedContext },
     },
   }))
 }
@@ -106,6 +106,45 @@ afterEach(async () => {
   await provider.stop()
   rmSync(cwd, { recursive: true, force: true })
 })
+
+it.each([true, false])(
+  'sends first-turn Lessons only through negotiated ACP embedded context (%s)',
+  async (embedded) => {
+    const payloads: unknown[] = []
+    agent = mockAgent(false, false, embedded)
+      .onRequest('session/new', () => ({ sessionId: 'lessons' }))
+      .onRequest('session/prompt', ({ params }) => {
+        payloads.push(params.prompt)
+        return { stopReason: 'end_turn' }
+      })
+    const lessonContext = 'Reference only. Apply the existing acceptance criteria when relevant.'
+    const session = await provider.createSession({ cwd })
+    expect(provider.supportsLessonContext).toBe(embedded)
+    const launch = async (text: string) => {
+      const { turnId } = await provider.startTurn(session.id, [{ type: 'text', text }], { lessonContext })
+      await vi.waitFor(() =>
+        expect(events.some((event) => event.kind === 'turn.completed' && event.turnId === turnId)).toBe(true),
+      )
+    }
+    await launch('Begin the task')
+    await launch('Continue the task')
+    expect(payloads).toEqual([
+      [
+        { type: 'text', text: 'Begin the task' },
+        ...(embedded
+          ? [
+              {
+                type: 'resource',
+                resource: { uri: 'aivememory://context/lessons', mimeType: 'text/plain', text: lessonContext },
+              },
+            ]
+          : []),
+      ],
+      [{ type: 'text', text: 'Continue the task' }],
+    ])
+    expect(JSON.stringify(events)).not.toContain(lessonContext)
+  },
+)
 
 describe('supplier catalogues larger than the ACP limit', () => {
   let prompts: { sessionId: string; model: string }[]

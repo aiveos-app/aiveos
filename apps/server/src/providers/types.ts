@@ -57,6 +57,14 @@ export interface CreateSessionOptions {
   approvalPolicy?: ApprovalPolicy
 }
 
+export interface TurnOptions {
+  model?: string
+  effort?: string
+  approvalPolicy?: ApprovalPolicy
+  sandbox?: SandboxMode
+  lessonContext?: string
+}
+
 export class SessionInUseError extends Error {
   readonly code = 'session_in_use'
 
@@ -117,6 +125,7 @@ export class UnknownApprovalError extends Error {
 export interface AgentProvider {
   readonly id: string
   readonly displayName: string
+  readonly supportsLessonContext?: boolean
 
   /** Health, version and auth state. Must never throw. */
   probe(): Promise<ProviderProbe>
@@ -175,11 +184,7 @@ export interface AgentProvider {
    */
   pinSession?(sessionId: string, pinned: boolean): Promise<void>
 
-  startTurn(
-    sessionId: string,
-    input: AgentInput[],
-    opts?: { model?: string; effort?: string; approvalPolicy?: ApprovalPolicy; sandbox?: SandboxMode },
-  ): Promise<{ turnId: string }>
+  startTurn(sessionId: string, input: AgentInput[], opts?: TurnOptions): Promise<{ turnId: string }>
   steer(sessionId: string, turnId: string, input: AgentInput[]): Promise<void>
   interrupt(sessionId: string, turnId: string): Promise<void>
 

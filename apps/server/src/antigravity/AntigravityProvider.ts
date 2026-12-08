@@ -1071,24 +1071,35 @@ export class AntigravityProvider implements AgentProvider {
     this.#status(session.summary.id)
   }
 
-  #submitPrompt(session: OpenSession, turn: ActiveTurn, prompt: ContentBlock[]) {
+  #submitPrompt(session: OpenSession, turn: ActiveTurn, prompt: ContentBlock[], lessonContext?: string) {
     session.history.userInput(prompt)
+    const content: ContentBlock[] = lessonContext
+      ? [
+          ...prompt,
+          {
+            type: 'resource',
+            resource: { uri: 'aivememory://context/lessons', mimeType: 'text/plain', text: lessonContext },
+          },
+        ]
+      : prompt
     const sequence = ++turn.submitted
     turn.pending++
     // AGY steers via a concurrent session/prompt. An earlier request may
     // return end_turn or cancelled while the latest prompt is still running.
     // Keep the logical turn alive until every submitted prompt has settled.
-    void session.client.connection.agent.request('session/prompt', { sessionId: session.nativeId, prompt }).then(
-      ({ stopReason }) =>
-        this.#settlePrompt(session, turn, sequence, {
-          status: stopReason === 'cancelled' ? 'interrupted' : 'completed',
-        }),
-      (err: unknown) =>
-        this.#settlePrompt(session, turn, sequence, {
-          status: 'failed',
-          error: err instanceof Error ? err.message : String(err),
-        }),
-    )
+    void session.client.connection.agent
+      .request('session/prompt', { sessionId: session.nativeId, prompt: content })
+      .then(
+        ({ stopReason }) =>
+          this.#settlePrompt(session, turn, sequence, {
+            status: stopReason === 'cancelled' ? 'interrupted' : 'completed',
+          }),
+        (err: unknown) =>
+          this.#settlePrompt(session, turn, sequence, {
+            status: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+      )
   }
 
   #settlePrompt(session: OpenSession, turn: ActiveTurn, sequence: number, outcome: PromptOutcome) {
@@ -1198,6 +1209,13 @@ export class AntigravityProvider implements AgentProvider {
     }
   }
 
+  get supportsLessonContext(): boolean {
+    for (const session of this.#opened.values()) {
+      if (session.client.info.agentCapabilities?.promptCapabilities?.embeddedContext) return true
+    }
+    return false
+  }
+
   async startTurn(id: string, input: AgentInput[], opts: TurnOptions = {}) {
     if (this.#stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
     permissionFor(opts)
@@ -1213,7 +1231,10 @@ export class AntigravityProvider implements AgentProvider {
       const previousClient = session.client
       await this.#selectForTurn(session, opts)
       const configuredAt = performance.now()
-      const prompt = promptBlocks(input, Boolean(session.client.info.agentCapabilities?.promptCapabilities?.image))
+      const capabilities = session.client.info.agentCapabilities?.promptCapabilities
+      const prompt = promptBlocks(input, Boolean(capabilities?.image))
+      const lessonContext =
+        capabilities?.embeddedContext && session.history.turns.length === 0 ? opts.lessonContext : undefined
       const { connection } = session.client
       if (this.#opened.get(id) !== session || connection.signal.aborted) throw new Error('Antigravity CLI 已断开连接。')
       if (this.#stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
@@ -1227,7 +1248,7 @@ export class AntigravityProvider implements AgentProvider {
       session.summary.preview = input.find((p) => p.type === 'text')?.text.slice(0, 180) ?? ''
       if (!session.summary.title) session.summary.title = session.summary.preview.slice(0, 80)
       this.#status(id)
-      this.#submitPrompt(session, turn, prompt)
+      this.#submitPrompt(session, turn, prompt, lessonContext)
       this.opts.onTurnTiming?.({
         threadId: id,
         turnId,

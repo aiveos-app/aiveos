@@ -38,6 +38,10 @@ import { ClaudeExtensions } from './claude/extensions.js'
 import { OpencodeExtensions } from './opencode/extensions.js'
 import { AntigravityExtensions } from './antigravity/extensions.js'
 import { registerSystemRoutes } from './routes/system.js'
+import { callMemorySource, memoryClient, registerMemoryRoutes, registerMemorySource } from './routes/memory.js'
+import { createLessonRecall, createMemorySource } from './memory/runtime.js'
+import { startMemoryPack } from './memory/pack.js'
+import { MemorySettings } from './memory/settings.js'
 import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
 
@@ -178,6 +182,44 @@ const antigravity = agyBin
   : undefined
 if (antigravity) registry.register(antigravity)
 
+const startupMemory = serviceToken ? undefined : memoryClient(app)
+const memorySettings = serviceToken
+  ? undefined
+  : new MemorySettings(config.stateDir, startupMemory, !process.env.AIVEOS_MEMORY_BIN?.trim())
+if (startupMemory) startMemoryPack(app, config)
+const memoryMcpTokens = process.env.AIVEOS_MEMORY_MCP_TOKENS
+delete process.env.AIVEOS_MEMORY_TOKEN
+delete process.env.AIVEOS_MEMORY_MCP_TOKENS
+const memoryRunner = process.env.AIVEOS_RUNNER_ID ?? 'local'
+const legacyMemoryPreference = memorySettings ? () => memorySettings.preference(memoryRunner) : undefined
+const memoryOperationSignal = memorySettings?.operationSignal
+const memorySource = createMemorySource(
+  app,
+  config,
+  registry.list(),
+  memoryRunner,
+  memorySettings?.client,
+  legacyMemoryPreference,
+  memoryOperationSignal,
+)
+const lessonRecall = createLessonRecall(
+  memoryRunner,
+  memorySettings?.client,
+  legacyMemoryPreference,
+  memorySource.discoverDirectory,
+  memoryOperationSignal,
+)
+if (serviceToken) registerMemorySource(app, memorySource)
+else
+  registerMemoryRoutes(app, config, {
+    client: memorySettings?.client,
+    settings: memorySettings,
+    mcpTokens: memoryMcpTokens,
+    defaultRunner: memoryRunner,
+    runnerExists: (runner) => runner === memoryRunner,
+    source: (_runner, operation, input) => callMemorySource(memorySource, operation, input),
+  })
+
 const networkProxyAvailability = (id: AgentNetworkProxyId) =>
   id === 'codex'
     ? { managed: !config.codex.attachUrl, available: true }
@@ -227,7 +269,7 @@ registerAgentProfileRoutes(
   }),
   new NativeAgentConfigStore(config.stateDir),
 )
-const hasActiveTasks = registerHub(app, config)
+const hasActiveTasks = registerHub(app, config, lessonRecall)
 registerSystemRoutes(app, config, hasActiveTasks)
 const codexGlobal = new CodexGlobalStore({ skills: () => codex.listGlobalSkills() })
 registerCodexGlobalRoutes(
@@ -266,7 +308,7 @@ registerAgentGlobalRoutes(
     proxyEnv: () => agentNetworkProxies.env('antigravity'),
   }),
 )
-registerSessionRoutes(app, config, agentProfiles)
+registerSessionRoutes(app, config, agentProfiles, lessonRecall)
 registerFileRoutes(app, config)
 registerImageRoutes(app, config)
 registerTerminal(app, config)

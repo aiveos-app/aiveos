@@ -61,6 +61,10 @@ const generatedPin = getGeneratedPin(config.stateDir)
 app.log.info(generatedPin ? `Hub login PIN: ${generatedPin}` : 'Hub PIN: configured by environment')
 
 if (withDefault) {
+  const childEnv = { ...process.env }
+  delete childEnv.AIVEOS_MEMORY_TOKEN
+  delete childEnv.AIVEMEM_ADMIN_TOKEN
+  delete childEnv.AIVEOS_MEMORY_MCP_TOKENS
   const child = spawn(
     process.execPath,
     [
@@ -71,7 +75,7 @@ if (withDefault) {
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       windowsHide: true,
       env: {
-        ...process.env,
+        ...childEnv,
         AIVEOS_STATE_DIR: process.env.AIVEOS_DEFAULT_RUNNER_STATE_DIR?.trim() || statePath('runners', defaultId),
         ...defaultTransport,
         AIVEOS_RUNNER_ID: defaultId,

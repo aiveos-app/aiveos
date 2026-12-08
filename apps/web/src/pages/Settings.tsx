@@ -5,6 +5,7 @@ import RunnerUpdateSheet from '../components/RunnerUpdateSheet'
 import AgentProfilesSection from '../components/AgentProfilesSection'
 import AgentNetworkProxySection from '../components/AgentNetworkProxySection'
 import CodexGlobalSection from '../components/CodexGlobalSection'
+import MemoryCenter from '../components/MemoryCenter'
 import DesktopSettingsLayout, {
   DesktopSettingsSection,
   settingsSections,
@@ -216,6 +217,8 @@ function RunnerSettings({
   const showUpdates = canUseRunner || workbenchRuntime().hubUpdates !== false || runners.length > 0
   const hiddenSections: SettingsSectionId[] = canUseRunner ? [] : ['agents', 'workspace', 'system']
   if (!showUpdates) hiddenSections.push('updates')
+  const memorySupported = workbenchRuntime().memoryCenter === true && !runnersOnly
+  if (!memorySupported) hiddenSections.push('memory')
   const section = hiddenSections.includes(requestedSection) ? 'runners' : requestedSection
 
   const showingSystem = canUseRunner && (!embedded || section === 'system')
@@ -428,6 +431,14 @@ function RunnerSettings({
               unified={unified}
             />
           )}
+
+          <Section section="memory" enabled={memorySupported}>
+            <MemoryCenter
+              runnerId={runnerId}
+              runnerName={selectedRunner?.name}
+              active={!embedded || section === 'memory'}
+            />
+          </Section>
 
           <Section section="workspace" enabled={canUseRunner}>
             <div className={`flex min-w-0 items-center ${embedded ? 'px-3' : 'pl-4 pr-1'}`}>
@@ -1491,7 +1502,11 @@ function Section({
       ) : (
         <h2 className="px-1 pb-2 text-[13px] font-medium text-muted-foreground">{label}</h2>
       )}
-      <div className="surface-list overflow-hidden divide-y divide-border/70 shadow-sm">{children}</div>
+      {section === 'memory' ? (
+        children
+      ) : (
+        <div className="surface-list overflow-hidden divide-y divide-border/70 shadow-sm">{children}</div>
+      )}
     </section>
   )
 }

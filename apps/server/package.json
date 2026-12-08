@@ -1,6 +1,6 @@
 {
   "name": "@aiveos/server",
-  "version": "0.1.98",
+  "version": "0.1.103",
   "private": true,
   "license": "MIT",
   "type": "module",

@@ -3,7 +3,7 @@ import { mountWorkbench } from './embedded'
 import { communityTransport } from './lib/communityTransport'
 
 const root = document.getElementById('root')
-if (root) mountWorkbench(root, { transport: communityTransport })
+if (root) mountWorkbench(root, { transport: communityTransport, memoryCenter: true })
 
 // Registering the service worker is what makes "add to home screen" produce a
 // standalone app rather than a bookmark. Skipped in dev: a worker caching

@@ -56,6 +56,7 @@ import {
   SessionProviderMismatchError,
   UnknownApprovalError,
   type ListSessionsOptions,
+  type TurnOptions,
 } from '../providers/types.js'
 import { readGitInfo } from '../providers/git.js'
 import { codexItemPage, turnTime, type HistoryTurn } from './itemPage.js'
@@ -470,6 +471,13 @@ export class CodexProvider extends EventEmitter {
 
   get ready(): boolean {
     return this.#client.isReady
+  }
+
+  get supportsLessonContext(): boolean {
+    // The pinned app-server version is the first version verified by AiveOS
+    // to render additionalContext marked untrusted as native tool output.
+    const version = /^aiveos\/(\d+)\.(\d+)\.\d+(?:\s|$)/.exec(this.#userAgent ?? '')
+    return this.ready && !!version && (Number(version[1]) > 0 || Number(version[2]) >= 174)
   }
 
   // --------------------------------------------------------------- probing
@@ -1043,11 +1051,7 @@ export class CodexProvider extends EventEmitter {
 
   // ----------------------------------------------------------------- turns
 
-  async startTurn(
-    threadId: string,
-    rawInput: AgentInput[],
-    opts?: { model?: string; effort?: string; approvalPolicy?: ApprovalPolicy; sandbox?: SandboxMode },
-  ): Promise<{ turnId: string }> {
+  async startTurn(threadId: string, rawInput: AgentInput[], opts?: TurnOptions): Promise<{ turnId: string }> {
     // A profile/model switch can leave an old saved thread readable but not
     // loaded after its first resume was rejected. Re-resume only when the
     // caller selected a model (to apply that choice) or when this app-server
@@ -1072,6 +1076,11 @@ export class CodexProvider extends EventEmitter {
       // Request a displayable reasoning summary. Without this override Codex
       // may emit an empty reasoning item, leaving the UI with a blank card.
       summary: 'detailed',
+    }
+    if (opts?.lessonContext && this.supportsLessonContext) {
+      payload.additionalContext = {
+        'aiveos.lessons': { kind: 'untrusted', name: 'aiveos_lessons', value: opts.lessonContext },
+      }
     }
     if (opts?.model) payload.model = opts.model
     if (opts?.effort) payload.effort = opts.effort

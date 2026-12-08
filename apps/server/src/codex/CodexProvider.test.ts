@@ -242,6 +242,51 @@ describe('CodexProvider session listing', () => {
     await provider.stop()
   })
 
+  it.each([
+    ['aiveos/0.174.0 (Windows)', true],
+    ['aiveos/0.173.0 (Windows)', false],
+    ['unknown app-server', false],
+  ])('uses untrusted native lesson context only on a supported Codex app-server (%s)', async (userAgent, supported) => {
+    vi.spyOn(AppServerSupervisor.prototype, 'start').mockResolvedValue()
+    vi.spyOn(AppServerClient.prototype, 'start').mockImplementation(async function (this: AppServerClient) {
+      this.emit('ready', { userAgent, platformOs: 'windows' })
+    })
+    vi.spyOn(AppServerClient.prototype, 'isReady', 'get').mockReturnValue(true)
+    const request = vi
+      .spyOn(AppServerClient.prototype, 'request')
+      .mockResolvedValueOnce({ thread: { id: 'thread-1', status: 'idle', cwd: 'C:/workspace' } })
+      .mockResolvedValueOnce({ turn: { id: 'turn-1' } })
+      .mockResolvedValueOnce({ turn: { id: 'turn-2' } })
+    const provider = new CodexProvider({ workspaceRoots: ['C:/workspace'] })
+    await provider.start()
+    expect(provider.supportsLessonContext).toBe(supported)
+    const lessonContext = 'Project reminder: verify behavior with the existing tests.'
+    await expect(
+      provider.startTurn('thread-1', [{ type: 'text', text: 'first prompt' }], { lessonContext }),
+    ).resolves.toEqual({
+      turnId: 'turn-1',
+    })
+    expect(request).toHaveBeenNthCalledWith(2, 'turn/start', {
+      threadId: 'thread-1',
+      input: [{ type: 'text', text: 'first prompt', text_elements: [] }],
+      summary: 'detailed',
+      ...(supported
+        ? {
+            additionalContext: {
+              'aiveos.lessons': { kind: 'untrusted', name: 'aiveos_lessons', value: lessonContext },
+            },
+          }
+        : {}),
+    })
+    await provider.startTurn('thread-1', [{ type: 'text', text: 'follow-up' }])
+    expect(request).toHaveBeenNthCalledWith(3, 'turn/start', {
+      threadId: 'thread-1',
+      input: [{ type: 'text', text: 'follow-up', text_elements: [] }],
+      summary: 'detailed',
+    })
+    await provider.stop()
+  })
+
   it('preserves the resume failure when only durable metadata can be recovered', async () => {
     const request = vi
       .spyOn(AppServerClient.prototype, 'request')

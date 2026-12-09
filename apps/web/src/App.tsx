@@ -48,7 +48,9 @@ function PageFallback({ full = false }: { full?: boolean }) {
 const MAX_MOBILE_CHATS = 2
 
 function MobilePages({ onLogout }: { onLogout: () => void }) {
-  const pathname = useLocation().pathname.replace(/\/+$/, '').toLowerCase() || '/'
+  const location = useLocation()
+  const pathname = location.pathname.replace(/\/+$/, '').toLowerCase() || '/'
+  const viewingUpdates = pathname === '/settings' && new URLSearchParams(location.search).get('section') === 'updates'
   const navigate = useNavigate()
   const threadId = useMatch('/chat/:threadId')?.params.threadId
   const navigateRef = useRef(navigate)
@@ -82,7 +84,7 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
 
   return (
     <div className="app-height flex flex-col overflow-hidden">
-      {workbenchRuntime().hubUpdates !== false && <UpdateBanner />}
+      {workbenchRuntime().hubUpdates !== false && !viewingUpdates && <UpdateBanner />}
       <main className="relative min-h-0 flex-1">
         {pathname === '/' && <Sessions />}
         {chatIds.map((id) => (
@@ -204,7 +206,9 @@ export default function App() {
             const fallback = preferredRunner(runners)
             if (fallback) {
               window.location.replace(
-                runnerId ? runnerSwitchUrl(fallback.id) : `/r/${encodeURIComponent(fallback.id)}/`,
+                runnerId || window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/settings'
+                  ? runnerSwitchUrl(fallback.id)
+                  : `/r/${encodeURIComponent(fallback.id)}/`,
               )
               return
             }
@@ -277,7 +281,9 @@ export default function App() {
     const thread = requestedRunner && params.get('thread')
     const followsRunner =
       ['/files', '/terminal', '/settings'].includes(routePath) || (requestedRunner && routePath.startsWith('/chat/'))
-    const page = !runnerId && followsRunner ? pathAfterScope(location.pathname) : '/'
+    const settingsSection = routePath === '/settings' && params.get('section')
+    const settingsSearch = settingsSection ? `?${new URLSearchParams({ section: settingsSection })}` : ''
+    const page = !runnerId && followsRunner ? pathAfterScope(location.pathname, settingsSearch) : '/'
     window.location.replace(`/r/${encodeURIComponent(scope)}${thread ? `/chat/${encodeURIComponent(thread)}` : page}`)
   }, [
     auth,
@@ -398,7 +404,7 @@ export default function App() {
     return (
       <main className="app-height flex flex-col items-center justify-center gap-4 px-6 text-center">
         <h1 className="text-lg font-semibold">工作台没有已启用的执行机</h1>
-        <Button onClick={() => navigate('/settings')}>管理执行机</Button>
+        <Button onClick={() => navigate('/settings?section=runners')}>管理执行机</Button>
       </main>
     )
   }

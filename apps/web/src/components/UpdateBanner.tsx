@@ -122,7 +122,7 @@ export default function UpdateBanner({
 
   function viewDetails() {
     if (onViewDetails) onViewDetails()
-    else navigate('/settings')
+    else navigate('/settings?section=updates')
   }
 
   return (

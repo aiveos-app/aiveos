@@ -8,9 +8,11 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectValu
 export default function RunnerSelector({
   compact = false,
   workbench = false,
+  showName = false,
 }: {
   compact?: boolean
   workbench?: boolean
+  showName?: boolean
 }) {
   const snapshot = useRunnerSnapshot()
   const runners = snapshot?.data.filter((runner) => runner.workbenchEnabled !== false) ?? []
@@ -21,12 +23,16 @@ export default function RunnerSelector({
   const choices = runners.length ? runners : [{ id: runnerId, name: runnerId, online: false, lastSeen: null }]
   const status = !selected ? '连接中' : selected.online ? '在线' : '离线'
   const dot = !selected ? 'bg-warning' : selected.online ? 'bg-success' : 'bg-muted-foreground'
+  const namedCompact = compact && showName
+  const iconOnly = compact && !showName
   return (
     <div
       className={
-        compact
-          ? 'flex shrink-0 items-center'
-          : 'safe-top flex shrink-0 items-center gap-3 border-b border-border bg-background px-4 py-2 text-sm'
+        namedCompact
+          ? 'flex min-w-0 items-center'
+          : compact
+            ? 'flex shrink-0 items-center'
+            : 'safe-top flex shrink-0 items-center gap-3 border-b border-border bg-background px-4 py-2 text-sm'
       }
     >
       {!compact && <span className="shrink-0 text-muted-foreground">执行机器</span>}
@@ -45,21 +51,21 @@ export default function RunnerSelector({
           className={
             workbench
               ? 'h-[29px] max-w-[135px] min-w-0 gap-1.5 rounded-md border border-border bg-transparent px-2 text-[11px] text-muted-foreground shadow-none data-[size=default]:h-[29px] dark:bg-transparent dark:hover:bg-secondary'
-              : `${compact ? 'min-w-11 shrink-0 justify-center border-0 bg-transparent text-muted-foreground dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden' : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary'} h-11 gap-1.5 rounded-xl px-2 text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11`
+              : `${iconOnly ? 'min-w-11 shrink-0 justify-center border-0 bg-transparent text-muted-foreground dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden' : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary'} ${namedCompact ? 'min-w-11 max-w-full px-2.5 [&>[data-slot=select-value]]:min-w-0' : 'px-2'} h-11 gap-1.5 rounded-xl text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11`
           }
         >
           <SelectValue>
             <span className="relative flex min-w-0 items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className={`${compact ? 'absolute top-0 right-0 ring-2 ring-background' : 'shrink-0'} size-1.5 rounded-full ${dot}`}
+                className={`${iconOnly ? 'absolute top-0 right-0 ring-2 ring-background' : 'shrink-0'} size-1.5 rounded-full ${dot}`}
               />
               {workbench ? (
                 <>
                   <Monitor aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.8} />
                   <span className="truncate">{selected?.name ?? runnerId}</span>
                 </>
-              ) : compact ? (
+              ) : iconOnly ? (
                 <Monitor aria-hidden="true" className="mr-1 size-[18px]" strokeWidth={1.8} />
               ) : (
                 <span className="truncate">{selected?.name ?? runnerId}</span>
@@ -70,7 +76,7 @@ export default function RunnerSelector({
         </SelectTrigger>
         <SelectContent
           position="popper"
-          align="start"
+          align={namedCompact ? 'end' : 'start'}
           className="min-w-56 max-w-[calc(100vw-24px)] rounded-xl border-border bg-popover p-1 shadow-xl"
         >
           <SelectGroup>
@@ -80,15 +86,18 @@ export default function RunnerSelector({
                 key={runner.id}
                 value={runner.id}
                 textValue={runner.name}
-                className="min-h-11 rounded-lg py-2"
+                className={`min-h-11 rounded-lg py-2 ${namedCompact ? '*:[span]:last:min-w-0' : ''}`}
               >
                 <span
                   className={`size-1.5 shrink-0 rounded-full ${runner.online ? 'bg-success' : 'bg-muted-foreground'}`}
                 />
-                <span className="max-w-40 truncate" title={runner.name}>
+                <span
+                  className={namedCompact ? 'min-w-0 wrap-anywhere whitespace-normal' : 'max-w-40 truncate'}
+                  title={runner.name}
+                >
                   {runner.name}
                 </span>
-                <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                   {open && (selected ? <RunnerConnectionStatus runner={runner} /> : '连接中')}
                 </span>
               </SelectItem>

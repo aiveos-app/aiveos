@@ -209,7 +209,7 @@ try {
   for (const [route, marker] of [
     ['/files', '文件'],
     ['/terminal', 'Ctrl'],
-    ['/settings', '访问范围'],
+    ['/settings', '工作区'],
   ]) {
     await send('Page.navigate', { url: `${BASE}${route}` })
     await new Promise((r) => setTimeout(r, 1200))

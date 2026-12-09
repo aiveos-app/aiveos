@@ -1,5 +1,4 @@
-import ToolbarRow from '../components/ToolbarRow'
-import RunnerSelector from '../components/RunnerSelector'
+import MobileSettingsLayout, { MobileSettingsSection } from '../components/MobileSettingsLayout'
 import RunnerConnectionStatus from '../components/RunnerConnectionStatus'
 import RunnerUpdateSheet from '../components/RunnerUpdateSheet'
 import AgentProfilesSection from '../components/AgentProfilesSection'
@@ -12,7 +11,8 @@ import DesktopSettingsLayout, {
   useDesktopSettings,
   type SettingsSectionId,
 } from '../components/desktop/DesktopSettingsLayout'
-import { useCallback, useEffect, useId, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useState } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpCircle,
   ChevronRight,
@@ -23,7 +23,6 @@ import {
   MoreVertical,
   Plus,
   RefreshCw,
-  Settings as SettingsIcon,
 } from 'lucide-react'
 import type {
   AgentRuntimeId,
@@ -115,25 +114,6 @@ type RunnerSheet =
 
 type RunnerInstall = { id: string; name: string; token: string; rotated: boolean }
 
-function MobileSettingsLayout({ children }: { children: React.ReactNode; hub: boolean }) {
-  return (
-    <>
-      <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
-        <ToolbarRow>
-          <h1 className="flex min-w-0 flex-1 items-center gap-2.5 pl-2 text-base font-semibold tracking-tight">
-            <SettingsIcon aria-hidden="true" className="size-5 text-muted-foreground" strokeWidth={1.8} />
-            设置
-          </h1>
-          <RunnerSelector compact />
-        </ToolbarRow>
-      </header>
-      <div className="scroll-y min-h-0 flex-1 px-3.5 pb-6">
-        <div className="mx-auto max-w-2xl">{children}</div>
-      </div>
-    </>
-  )
-}
-
 export interface SettingsRunnerTarget {
   runners: readonly RunnerInfo[]
   section: SettingsSectionId
@@ -183,8 +163,11 @@ function RunnerSettings({
   const socket = useRunnerSocket()
   const connectionLabel = useRunnerConnectionLabel()
   const { SecuritySettings, revokeSessionsMessage } = workbenchRuntime()
+  const { state: navigationState } = useLocation()
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [localSection, setLocalSection] = useState<SettingsSectionId>('agents')
-  const requestedSection = target?.section ?? localSection
+  const requestedDesktopSection = target?.section ?? localSection
   const setSection = target?.onSectionChange ?? setLocalSection
   const unified = Boolean(target)
   const projects = useWorkspaceStore((state) => state.projects)
@@ -219,10 +202,42 @@ function RunnerSettings({
   if (!showUpdates) hiddenSections.push('updates')
   const memorySupported = workbenchRuntime().memoryCenter === true && !runnersOnly
   if (!memorySupported) hiddenSections.push('memory')
-  const section = hiddenSections.includes(requestedSection) ? 'runners' : requestedSection
+  const desktopSection = hiddenSections.includes(requestedDesktopSection) ? 'runners' : requestedDesktopSection
+  const mobileHiddenSections = [...hiddenSections, 'workbench' as const]
+  if (!hub) mobileHiddenSections.push('runners')
+  const requestedMobileSection = searchParams.get('section')
+  const mobileSection =
+    requestedMobileSection &&
+    Object.hasOwn(settingsSections, requestedMobileSection) &&
+    !mobileHiddenSections.includes(requestedMobileSection as SettingsSectionId)
+      ? (requestedMobileSection as SettingsSectionId)
+      : null
+  const section = embedded ? desktopSection : mobileSection
+  const showSection = (id: SettingsSectionId) => embedded || section === id
+  const showingSystem = canUseRunner && section === 'system'
 
-  const showingSystem = canUseRunner && (!embedded || section === 'system')
-  const showingUpdates = !embedded || section === 'updates'
+  function openMobileSection(id: SettingsSectionId) {
+    const next = new URLSearchParams(searchParams)
+    next.set('section', id)
+    setSearchParams(next, { state: { fromSettingsOverview: true } })
+  }
+
+  function backToMobileOverview() {
+    if (navigationState?.fromSettingsOverview === true) {
+      navigate(-1)
+      return
+    }
+    const next = new URLSearchParams(searchParams)
+    next.delete('section')
+    setSearchParams(next, { replace: true })
+  }
+
+  useEffect(() => {
+    if (embedded) return
+    if (mobileSection !== 'workspace') setPickingDirectory(false)
+    if (mobileSection !== 'security') setLogoutAllOpen(false)
+    if (mobileSection !== 'runners') setRunnerSheet(null)
+  }, [embedded, mobileSection])
 
   useEffect(() => {
     if (showingSystem) return socket.onState(setConn)
@@ -356,7 +371,6 @@ function RunnerSettings({
         .filter(Boolean)
         .join(' · ')
   const configurableRunners = runners.filter((runner) => runner.workbenchEnabled !== undefined || runner.managed)
-  const Layout = embedded ? DesktopSettingsLayout : MobileSettingsLayout
   const logoutButton = (
     <button
       type="button"
@@ -365,12 +379,244 @@ function RunnerSettings({
       className={
         embedded
           ? 'flex min-h-10 w-full items-center gap-2 px-3 text-left text-[13px] text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50'
-          : 'tap mt-8 min-h-12 w-full gap-2 rounded-2xl border border-border text-sm text-destructive active:bg-destructive/10 disabled:opacity-50'
+          : 'flex min-h-14 w-full items-center gap-2.5 px-4 text-left text-sm text-destructive active:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50'
       }
     >
       <LogOut aria-hidden="true" className="size-4" />
       {busy ? '退出中…' : '退出登录'}
     </button>
+  )
+
+  const content = (
+    <>
+      {canUseRunner && showSection('agents') && (
+        <AgentsSection runnerName={selectedRunner?.name || runnerId || '本机'} />
+      )}
+      {embedded && <WorkbenchSection />}
+
+      {showUpdates && showSection('updates') && (
+        <SystemUpdateSection
+          active={section === 'updates'}
+          showCurrent={canUseRunner}
+          runnerName={selectedRunner?.name}
+          runners={runners}
+          unified={unified}
+        />
+      )}
+
+      <Section section="memory" enabled={memorySupported && showSection('memory')}>
+        <MemoryCenter runnerId={runnerId} runnerName={selectedRunner?.name} active={section === 'memory'} />
+      </Section>
+
+      <Section section="workspace" enabled={canUseRunner && showSection('workspace')}>
+        <div className={`flex min-w-0 items-center ${embedded ? 'px-3' : 'pl-4 pr-1'}`}>
+          <button
+            type="button"
+            onClick={() => (projects.length ? setPickingDirectory(true) : void loadWorkspace())}
+            disabled={workspaceLoading}
+            aria-label="选择工作目录"
+            className={`flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-60 ${embedded ? 'min-h-12 py-1.5 hover:text-primary' : 'min-h-16 py-3'}`}
+          >
+            <FolderOpen className="size-5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-foreground">
+                {projects.length
+                  ? defaultCwd.split(/[\\/]/).filter(Boolean).pop() || defaultCwd
+                  : workspaceLoading
+                    ? '读取中…'
+                    : '未配置目录'}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {projects.length ? '默认工作目录' : '点击重试'}
+              </span>
+            </span>
+            <ChevronRight className="mr-2 size-4 shrink-0 text-muted-foreground" />
+          </button>
+        </div>
+        <InfoRow
+          label={mountedAccess ? '常用目录' : '访问范围'}
+          value={<span className="tabular-nums">{projects.length} 个目录</span>}
+        >
+          {defaultCwd && (
+            <Detail label="当前目录">
+              <code>{defaultCwd}</code>
+            </Detail>
+          )}
+          {workspaceError && <p className="text-warning">{workspaceError}</p>}
+          {projects.map((project) => (
+            <Detail key={project.id} label={project.isGitRepo ? `Git · ${project.gitBranch || '未命名分支'}` : '目录'}>
+              <code>{project.path}</code>
+            </Detail>
+          ))}
+          <p>{mountedAccess ? '选择默认工作目录时可浏览执行机的已挂载磁盘。' : '当前执行机仅提供工作区目录访问。'}</p>
+        </InfoRow>
+      </Section>
+
+      {(target || hub) && showSection('runners') && (
+        <Section
+          section="runners"
+          action={
+            <Hint content="添加执行机">
+              <Button
+                type="button"
+                variant="ghost"
+                size={embedded ? 'icon-sm' : 'sm'}
+                aria-label="添加执行机"
+                className={embedded ? 'text-primary' : 'min-h-11 gap-2 px-3 text-primary'}
+                onClick={() => {
+                  setRunnerName('')
+                  setRunnerSheetError(null)
+                  setRunnerSheet({ kind: 'create' })
+                }}
+              >
+                <Plus aria-hidden="true" />
+                {!embedded && '添加执行机'}
+              </Button>
+            </Hint>
+          }
+        >
+          {!embedded && configurableRunners.length === 0 && (
+            <p className="px-4 py-4 text-sm text-muted-foreground">暂无可管理的执行机</p>
+          )}
+          {configurableRunners.map((runner) => {
+            const status = runner.online ? '在线' : '离线'
+            const connection =
+              runner.online && runner.workbenchEnabled !== false ? connectionLabel(runner.id) : undefined
+            const statusHint = connection && connection !== status ? `${status} · ${connection}` : status
+            return (
+              <div
+                key={runner.id}
+                className={`flex min-w-0 flex-wrap items-center gap-1.5 ${embedded ? 'min-h-10 px-3 py-1' : 'min-h-14 px-3 py-2'}`}
+              >
+                <Hint content={statusHint}>
+                  <span role="img" aria-label={status} className="grid size-4 shrink-0 place-items-center">
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 rounded-full ${runner.online ? 'bg-success' : 'bg-muted-foreground'}`}
+                    />
+                  </span>
+                </Hint>
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-foreground/90" title={runner.name}>
+                    {runner.name}
+                  </span>
+                  {!embedded && (
+                    <span className="block text-xs text-muted-foreground">
+                      {status}
+                      {runner.workbenchEnabled !== undefined &&
+                        (runner.workbenchEnabled ? ' · 工作台已启用' : ' · 工作台已停用')}
+                    </span>
+                  )}
+                </div>
+                {runner.workbenchEnabled !== undefined && <RunnerWorkbenchSwitch runner={runner} compact={embedded} />}
+                {runner.managed && (
+                  <Hint content="更多操作">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size={embedded ? 'icon-sm' : 'icon'}
+                      aria-label={`${runner.name} 的操作`}
+                      className={embedded ? 'text-muted-foreground' : 'size-11 text-muted-foreground'}
+                      onClick={() => {
+                        setRunnerSheetError(null)
+                        setRunnerSheet({ kind: 'menu', runner })
+                      }}
+                    >
+                      <MoreVertical aria-hidden="true" />
+                    </Button>
+                  </Hint>
+                )}
+              </div>
+            )
+          })}
+        </Section>
+      )}
+
+      <Section section="system" enabled={canUseRunner && showSection('system')}>
+        <InfoRow label="连接" value={<span className={CONN_TEXT[conn].tone}>{CONN_TEXT[conn].label}</span>}>
+          <Detail label="访问地址">
+            <code>{location.host}</code>
+          </Detail>
+          <Detail label="页面协议">
+            <code>{location.protocol.replace(':', '').toUpperCase()}</code>
+          </Detail>
+          <Detail label="实时通道">{CONN_TEXT[conn].label}</Detail>
+        </InfoRow>
+        <InfoRow label="版本信息" value={WEB_BUILD.version}>
+          <Detail label="前端版本">{WEB_BUILD.version}</Detail>
+          <Detail label="前端构建">
+            <code>{buildLabel(WEB_BUILD)}</code>
+          </Detail>
+          <p>{builtAtLabel(WEB_BUILD) ? `构建于 ${builtAtLabel(WEB_BUILD)}` : '开发模式'}</p>
+          <Detail label="服务端版本">{server?.version ?? healthError ?? '读取中…'}</Detail>
+          {server && (
+            <Detail label="服务端构建">
+              <code>{buildLabel(server)}</code>
+            </Detail>
+          )}
+          {serverNote && <p>{serverNote}</p>}
+        </InfoRow>
+        {healthError && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs text-warning">
+            <span role="status">{healthError}</span>
+            <Button variant="ghost" size="sm" type="button" onClick={() => setHealthAttempt((attempt) => attempt + 1)}>
+              重试读取系统信息
+            </Button>
+          </div>
+        )}
+        {restartPending && (
+          <p role="status" className="px-4 py-3 text-xs text-warning">
+            服务端有新构建，待重启生效。
+          </p>
+        )}
+        {diverged && (
+          <p role="status" className="px-4 py-3 text-xs text-warning">
+            前后端构建提交不一致。
+          </p>
+        )}
+      </Section>
+
+      <Section section="security" enabled={showSection('security')}>
+        {SecuritySettings && section === 'security' && (
+          <Suspense fallback={<p className="px-4 py-3 text-sm text-muted-foreground">加载中…</p>}>
+            <SecuritySettings />
+          </Suspense>
+        )}
+        <InfoRow label="连接保护" value={location.protocol === 'https:' ? 'HTTPS' : 'HTTP'}>
+          <p>登录凭据通过 httpOnly Cookie 保存。公网访问应使用 HTTPS 反向代理。</p>
+        </InfoRow>
+        <button
+          type="button"
+          onClick={() => {
+            setLogoutAllError(null)
+            setLogoutAllOpen(true)
+          }}
+          className={`flex w-full items-center justify-between gap-3 text-left text-destructive transition-colors active:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px] hover:bg-destructive/10' : 'min-h-14 px-4 text-sm'}`}
+        >
+          登出所有设备
+          <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground/60" />
+        </button>
+        {logoutButton}
+      </Section>
+
+      <Section section="about" enabled={showSection('about')}>
+        <div
+          className={`flex items-center font-medium text-foreground/90 ${embedded ? 'min-h-10 px-3 text-[13px]' : 'min-h-14 px-4 py-3 text-sm'}`}
+        >
+          {embedded ? 'dyb出品，必属精品！' : 'AiveOS 灵舵'}
+          {!embedded && <span className="ml-auto pl-3 text-xs text-muted-foreground">{WEB_BUILD.version}</span>}
+        </div>
+        <a
+          href="https://github.com/aiveos-app/aiveos"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`flex w-full items-center justify-between gap-3 text-primary transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px]' : 'min-h-14 px-4 py-2 text-sm'}`}
+        >
+          GitHub 仓库
+          <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
+        </a>
+      </Section>
+    </>
   )
 
   return (
@@ -413,241 +659,28 @@ function RunnerSettings({
             </span>
           </div>
         )}
-        <Layout hub={unified || hub} section={section} onSectionChange={setSection} hiddenSections={hiddenSections}>
-          {onBack && (
-            <Button variant="ghost" size="sm" className="mt-3" onClick={onBack}>
-              返回工作台
-            </Button>
-          )}
-          {canUseRunner && <AgentsSection runnerName={selectedRunner?.name || runnerId || '本机'} />}
-          {embedded && <WorkbenchSection />}
+        {embedded ? (
+          <DesktopSettingsLayout
+            hub={unified || hub}
+            section={desktopSection}
+            onSectionChange={setSection}
+            hiddenSections={hiddenSections}
+          >
+            {content}
+          </DesktopSettingsLayout>
+        ) : (
+          <MobileSettingsLayout
+            section={mobileSection}
+            onSectionChange={openMobileSection}
+            onBackToOverview={backToMobileOverview}
+            hiddenSections={mobileHiddenSections}
+            onBack={onBack}
+          >
+            {content}
+          </MobileSettingsLayout>
+        )}
 
-          {showUpdates && (
-            <SystemUpdateSection
-              active={showingUpdates}
-              showCurrent={canUseRunner}
-              runnerName={selectedRunner?.name}
-              runners={runners}
-              unified={unified}
-            />
-          )}
-
-          <Section section="memory" enabled={memorySupported}>
-            <MemoryCenter
-              runnerId={runnerId}
-              runnerName={selectedRunner?.name}
-              active={!embedded || section === 'memory'}
-            />
-          </Section>
-
-          <Section section="workspace" enabled={canUseRunner}>
-            <div className={`flex min-w-0 items-center ${embedded ? 'px-3' : 'pl-4 pr-1'}`}>
-              <button
-                type="button"
-                onClick={() => (projects.length ? setPickingDirectory(true) : void loadWorkspace())}
-                disabled={workspaceLoading}
-                aria-label="选择工作目录"
-                className={`flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-60 ${embedded ? 'min-h-12 py-1.5 hover:text-primary' : 'min-h-16 py-3'}`}
-              >
-                <FolderOpen className="size-5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-foreground">
-                    {projects.length
-                      ? defaultCwd.split(/[\\/]/).filter(Boolean).pop() || defaultCwd
-                      : workspaceLoading
-                        ? '读取中…'
-                        : '未配置目录'}
-                  </span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    {projects.length ? '默认工作目录' : '点击重试'}
-                  </span>
-                </span>
-                <ChevronRight className="mr-2 size-4 shrink-0 text-muted-foreground" />
-              </button>
-            </div>
-            <InfoRow
-              label={mountedAccess ? '常用目录' : '访问范围'}
-              value={<span className="tabular-nums">{projects.length} 个目录</span>}
-            >
-              {defaultCwd && (
-                <Detail label="当前目录">
-                  <code>{defaultCwd}</code>
-                </Detail>
-              )}
-              {workspaceError && <p className="text-warning">{workspaceError}</p>}
-              {projects.map((project) => (
-                <Detail
-                  key={project.id}
-                  label={project.isGitRepo ? `Git · ${project.gitBranch || '未命名分支'}` : '目录'}
-                >
-                  <code>{project.path}</code>
-                </Detail>
-              ))}
-              <p>
-                {mountedAccess ? '选择默认工作目录时可浏览执行机的已挂载磁盘。' : '当前执行机仅提供工作区目录访问。'}
-              </p>
-            </InfoRow>
-          </Section>
-
-          {(target || hub) && (
-            <Section
-              section="runners"
-              action={
-                <Hint content="添加执行机">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="添加执行机"
-                    className="text-primary"
-                    onClick={() => {
-                      setRunnerName('')
-                      setRunnerSheetError(null)
-                      setRunnerSheet({ kind: 'create' })
-                    }}
-                  >
-                    <Plus aria-hidden="true" />
-                  </Button>
-                </Hint>
-              }
-            >
-              {configurableRunners.map((runner) => {
-                const status = runner.online ? '在线' : '离线'
-                const connection =
-                  runner.online && runner.workbenchEnabled !== false ? connectionLabel(runner.id) : undefined
-                const statusHint = connection && connection !== status ? `${status} · ${connection}` : status
-                return (
-                  <div
-                    key={runner.id}
-                    className={`flex min-w-0 flex-wrap items-center gap-1.5 ${embedded ? 'min-h-10 px-3 py-1' : 'min-h-14 px-3 py-2'}`}
-                  >
-                    <Hint content={statusHint}>
-                      <span role="img" aria-label={status} className="grid size-4 shrink-0 place-items-center">
-                        <span
-                          aria-hidden="true"
-                          className={`size-1.5 rounded-full ${runner.online ? 'bg-success' : 'bg-muted-foreground'}`}
-                        />
-                      </span>
-                    </Hint>
-                    <span
-                      className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/90"
-                      title={runner.name}
-                    >
-                      {runner.name}
-                    </span>
-                    {runner.workbenchEnabled !== undefined && <RunnerWorkbenchSwitch runner={runner} />}
-                    {runner.managed && (
-                      <Hint content="更多操作">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size={embedded ? 'icon-sm' : 'icon'}
-                          aria-label={`${runner.name} 的操作`}
-                          className="text-muted-foreground"
-                          onClick={() => {
-                            setRunnerSheetError(null)
-                            setRunnerSheet({ kind: 'menu', runner })
-                          }}
-                        >
-                          <MoreVertical aria-hidden="true" />
-                        </Button>
-                      </Hint>
-                    )}
-                  </div>
-                )
-              })}
-            </Section>
-          )}
-
-          <Section section="system" enabled={canUseRunner}>
-            <InfoRow label="连接" value={<span className={CONN_TEXT[conn].tone}>{CONN_TEXT[conn].label}</span>}>
-              <Detail label="访问地址">
-                <code>{location.host}</code>
-              </Detail>
-              <Detail label="页面协议">
-                <code>{location.protocol.replace(':', '').toUpperCase()}</code>
-              </Detail>
-              <Detail label="实时通道">{CONN_TEXT[conn].label}</Detail>
-            </InfoRow>
-            <InfoRow label="版本信息" value={WEB_BUILD.version}>
-              <Detail label="前端版本">{WEB_BUILD.version}</Detail>
-              <Detail label="前端构建">
-                <code>{buildLabel(WEB_BUILD)}</code>
-              </Detail>
-              <p>{builtAtLabel(WEB_BUILD) ? `构建于 ${builtAtLabel(WEB_BUILD)}` : '开发模式'}</p>
-              <Detail label="服务端版本">{server?.version ?? healthError ?? '读取中…'}</Detail>
-              {server && (
-                <Detail label="服务端构建">
-                  <code>{buildLabel(server)}</code>
-                </Detail>
-              )}
-              {serverNote && <p>{serverNote}</p>}
-            </InfoRow>
-            {healthError && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs text-warning">
-                <span role="status">{healthError}</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  type="button"
-                  onClick={() => setHealthAttempt((attempt) => attempt + 1)}
-                >
-                  重试读取系统信息
-                </Button>
-              </div>
-            )}
-            {restartPending && (
-              <p role="status" className="px-4 py-3 text-xs text-warning">
-                服务端有新构建，待重启生效。
-              </p>
-            )}
-            {diverged && (
-              <p role="status" className="px-4 py-3 text-xs text-warning">
-                前后端构建提交不一致。
-              </p>
-            )}
-          </Section>
-
-          <Section section="security">
-            {SecuritySettings && section === 'security' && <SecuritySettings />}
-            <InfoRow label="连接保护" value={location.protocol === 'https:' ? 'HTTPS' : 'HTTP'}>
-              <p>登录凭据通过 httpOnly Cookie 保存。公网访问应使用 HTTPS 反向代理。</p>
-            </InfoRow>
-            <button
-              type="button"
-              onClick={() => {
-                setLogoutAllError(null)
-                setLogoutAllOpen(true)
-              }}
-              className={`flex w-full items-center justify-between gap-3 text-left text-destructive transition-colors active:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px] hover:bg-destructive/10' : 'min-h-14 px-4 text-sm'}`}
-            >
-              登出所有设备
-              <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground/60" />
-            </button>
-            {embedded && logoutButton}
-          </Section>
-
-          <Section section="about">
-            <div
-              className={`flex items-center font-medium text-foreground/90 ${embedded ? 'min-h-10 px-3 text-[13px]' : 'min-h-14 px-4 py-3 text-sm'}`}
-            >
-              dyb出品，必属精品！
-            </div>
-            <a
-              href="https://github.com/aiveos-app/aiveos"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`flex w-full items-center justify-between gap-3 text-primary transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px]' : 'min-h-14 px-4 py-2 text-sm'}`}
-            >
-              GitHub 仓库
-              <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
-            </a>
-          </Section>
-
-          {!embedded && logoutButton}
-        </Layout>
-
-        {canUseRunner && pickingDirectory && (
+        {canUseRunner && showSection('workspace') && pickingDirectory && (
           <DirectoryPickerSheet
             projects={projects}
             initialPath={defaultCwd}
@@ -660,7 +693,7 @@ function RunnerSettings({
           />
         )}
 
-        {logoutAllOpen && (
+        {showSection('security') && logoutAllOpen && (
           <Sheet title="登出所有设备" onClose={() => setLogoutAllOpen(false)} dismissable={!logoutAllBusy}>
             <div className="space-y-4 px-4 pt-2 pb-4">
               <p className="text-[13px] text-foreground/85">
@@ -689,7 +722,7 @@ function RunnerSettings({
           </Sheet>
         )}
 
-        {runnerSheet?.kind === 'create' && (
+        {showSection('runners') && runnerSheet?.kind === 'create' && (
           <Sheet title="添加执行机" onClose={closeRunnerSheet}>
             <form
               onSubmit={(event) => {
@@ -721,7 +754,7 @@ function RunnerSettings({
 
         {runnerInstall && <RunnerInstallSheet {...runnerInstall} onClose={() => setRunnerInstall(undefined)} />}
 
-        {runnerSheet?.kind === 'menu' && (
+        {showSection('runners') && runnerSheet?.kind === 'menu' && (
           <Sheet title={runnerSheet.runner.name} label="执行机操作" onClose={closeRunnerSheet}>
             <div className="space-y-2 px-4 pt-2 pb-4">
               <Button
@@ -752,7 +785,7 @@ function RunnerSettings({
           </Sheet>
         )}
 
-        {runnerSheet?.kind === 'rotate' && (
+        {showSection('runners') && runnerSheet?.kind === 'rotate' && (
           <Sheet title="刷新令牌" onClose={closeRunnerSheet}>
             <div className="space-y-4 px-4 pt-2 pb-4">
               <p className="text-[13px] text-foreground/85">
@@ -781,7 +814,7 @@ function RunnerSettings({
           </Sheet>
         )}
 
-        {runnerSheet?.kind === 'delete' && (
+        {showSection('runners') && runnerSheet?.kind === 'delete' && (
           <Sheet title="删除执行机" onClose={closeRunnerSheet} dismissable={false}>
             <div className="space-y-4 px-4 pt-2 pb-4">
               <p className="text-[13px] text-foreground/85">
@@ -813,7 +846,7 @@ function RunnerSettings({
   )
 }
 
-function RunnerWorkbenchSwitch({ runner }: { runner: RunnerInfo }) {
+function RunnerWorkbenchSwitch({ runner, compact }: { runner: RunnerInfo; compact: boolean }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
   const enabled = runner.workbenchEnabled !== false
@@ -840,7 +873,7 @@ function RunnerWorkbenchSwitch({ runner }: { runner: RunnerInfo }) {
           aria-checked={enabled}
           disabled={saving}
           onClick={() => void toggle()}
-          className="grid h-8 shrink-0 place-items-center rounded-md px-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+          className={`grid shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${compact ? 'h-8 px-1.5' : 'size-11'}`}
         >
           <span
             aria-hidden="true"
@@ -1491,23 +1524,10 @@ function Section({
       </DesktopSettingsSection>
     )
 
-  const { label } = settingsSections[section]
   return (
-    <section className="mt-6 first:mt-4" aria-label={label}>
-      {action ? (
-        <div className="flex items-center justify-between gap-3 pl-1">
-          <h2 className="text-[13px] font-medium text-muted-foreground">{label}</h2>
-          {action}
-        </div>
-      ) : (
-        <h2 className="px-1 pb-2 text-[13px] font-medium text-muted-foreground">{label}</h2>
-      )}
-      {section === 'memory' ? (
-        children
-      ) : (
-        <div className="surface-list overflow-hidden divide-y divide-border/70 shadow-sm">{children}</div>
-      )}
-    </section>
+    <MobileSettingsSection section={section} action={action}>
+      {children}
+    </MobileSettingsSection>
   )
 }
 

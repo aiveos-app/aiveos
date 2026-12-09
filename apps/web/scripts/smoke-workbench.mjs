@@ -361,6 +361,10 @@ async function checkLegacyBoot(browser, origin, mode, base) {
     await page.getByText('.github', { exact: true }).waitFor()
     await navigation.getByRole('link', { name: '会话', exact: true }).click()
 
+    const openSettings = navigation.getByRole('link', { name: '设置', exact: true })
+    const openAgents = page.getByRole('button', { name: /^代理(?:\s|$)/ })
+    const openSecurity = page.getByRole('button', { name: /^安全(?:\s|$)/ })
+    const backToSettings = page.getByRole('button', { name: '返回设置', exact: true })
     if (mode === 'single') {
       await page.getByText('会话 · 本机', { exact: true }).waitFor()
       const selector = page.getByRole('combobox', { name: `执行机器：${singleRunnerName}，在线`, exact: true })
@@ -372,14 +376,34 @@ async function checkLegacyBoot(browser, origin, mode, base) {
       await runner.getByText(/^(?:<1|\d+) ms$/).waitFor()
       assert.equal(await runner.getByText('自建 Hub', { exact: true }).count(), 0)
       await page.keyboard.press('Escape')
-      await navigation.getByRole('link', { name: '设置', exact: true }).click()
+      await openSettings.click()
+      await openAgents.waitFor()
+      const agentTarget = await openAgents.boundingBox()
+      assert.ok(agentTarget.height >= 44 && agentTarget.width >= 44, 'mobile settings touch target')
+      assert.equal(requests.has(`${base}/api/agents`), false)
+      assert.equal(await page.getByRole('button', { name: '登出所有设备', exact: true }).isVisible(), false)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
+      await openAgents.click()
+      await page.waitForURL(`${origin}${base}/settings?section=agents`)
+      await page.reload()
       await page.getByText('OpenCode', { exact: true }).waitFor()
       await page.getByText('不可用', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'OpenCode详情', exact: true }).click()
       const agent = page.getByRole('dialog', { name: `OpenCode | ${singleRunnerName}`, exact: true })
       await agent.getByRole('button', { name: '关闭', exact: true }).click()
-      await navigation.getByRole('link', { name: '会话', exact: true }).click()
+      await backToSettings.click()
+      await openAgents.waitFor()
+      await openSecurity.click()
+      await page.waitForURL(`${origin}${base}/settings?section=security`)
+      await page.getByRole('button', { name: '登出所有设备', exact: true }).waitFor()
+      await page.goBack()
+      await openSecurity.waitFor()
+    } else {
+      await openSettings.click()
+      await openAgents.waitFor()
+      assert.equal(await page.getByRole('button', { name: /^管理执行机(?:\s|$)/ }).isVisible(), false)
     }
+    await navigation.getByRole('link', { name: '会话', exact: true }).click()
 
     await page.setViewportSize({ width: 1440, height: 850 })
     const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
@@ -900,6 +924,9 @@ async function checkRunnerUpdates(browser, origin, width) {
     await page.goto(`${origin}${width < 600 ? '/r/build/settings' : '/settings?runner=build'}`)
     if (width >= 600) {
       await page.getByRole('tab', { name: '更新', exact: true }).click()
+    } else {
+      await page.getByRole('button', { name: /^更新(?:\s|$)/ }).click()
+      await page.waitForURL(`${origin}/r/build/settings?section=updates`)
     }
     const section = page.getByRole('region', { name: '更新', exact: true })
     const openBatch = section.getByRole('button', { name: '批量更新', exact: true })

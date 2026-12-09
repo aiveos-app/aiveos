@@ -134,7 +134,7 @@ export class MemoryClient {
 
   async kickoffLessons(
     runner: string,
-    { provider, cwd, query }: LessonQuery,
+    { provider, cwd, query, applicability }: LessonQuery,
     signal: AbortSignal,
     legacyEnabled = true,
   ) {
@@ -147,6 +147,7 @@ export class MemoryClient {
       {
         project_id: target.project_id,
         query,
+        ...(applicability ? { applicability } : {}),
         ...(target.directory_id ? { directory_id: target.directory_id, runner_id: runner, provider_id: provider } : {}),
       },
       undefined,
@@ -175,6 +176,7 @@ export class MemoryClient {
         kind: signal.kind,
         title: signalTitle(signal.kind),
         summary: signal.summary,
+        ...(signal.environment ? { environment: signal.environment } : {}),
         reference: direct.length <= 512 ? direct : `${source}#${key}`,
         ...(signal.exitCode === undefined ? {} : { exit_code: signal.exitCode }),
       },
@@ -264,7 +266,7 @@ export function hubDirectoryDiscovery(address: string, runner: string, token: st
         (response) => {
           if (response.statusCode !== 200) {
             response.destroy()
-            resolve(undefined)
+            resolve([401, 403, 409].includes(response.statusCode ?? 0) ? false : undefined)
             return
           }
           response.setEncoding('utf8')

@@ -10,6 +10,7 @@ import { MemoryOutbox } from './outbox.js'
 import crypto from 'node:crypto'
 import { pollRunnerMemoryPreference } from './runnerPreferences.js'
 import { openSkillAction, runSkillAction, type SkillInstallAction } from './skillInstall.js'
+import { workspaceMemoryEnvironment } from './environment.js'
 
 type Uplink = { hubUrl: string; runnerId: string; token: string; ca?: Buffer }
 type ClientSource = MemoryClient | (() => MemoryClient | undefined)
@@ -46,11 +47,14 @@ export function createLessonRecall(
     const operation = operationSignal?.()
     if (operationSignal && (!operation || operation.aborted)) return []
     const requestSignal = operation ? AbortSignal.any([signal, operation]) : signal
+    const applicability = await workspaceMemoryEnvironment(query.cwd)
+    if (requestSignal.aborted) return []
+    const inquiry = { ...query, applicability }
     const items = remoteLookup
-      ? await remoteLookup(query, requestSignal)
+      ? await remoteLookup(inquiry, requestSignal)
       : await getClient(local)?.kickoffLessons(
           runner,
-          query,
+          inquiry,
           requestSignal,
           legacyMemoryEnabled(preference, process.env.AIVEOS_MEMORY_INJECT_LESSONS),
         )
@@ -103,6 +107,31 @@ export function createMemorySource(
   }
   const discovering = new Map<string, Promise<boolean>>()
   const recent = new Map<string, number>()
+  const allowed = new Map<string, number>()
+  const checking = new Map<string, Promise<boolean>>()
+  const rememberDirectory = (key: string, enabled: boolean) => {
+    allowed.delete(key)
+    if (!enabled) return
+    const oldest = allowed.keys().next().value
+    if (allowed.size >= 128 && oldest !== undefined) allowed.delete(oldest)
+    allowed.set(key, Date.now() + 10 * 60_000)
+  }
+  const allowsCapture = (provider: string, cwd: string): Promise<boolean> => {
+    if (!collectionEnabled()) return Promise.resolve(false)
+    const key = JSON.stringify([provider, cwd])
+    const active = checking.get(key)
+    if (active) return active
+    const check = checkDirectory(provider, cwd)
+      .then((enabled) => {
+        if (!collectionEnabled()) return false
+        if (enabled === undefined) return (allowed.get(key) ?? 0) > Date.now()
+        rememberDirectory(key, enabled)
+        return enabled
+      })
+      .finally(() => checking.delete(key))
+    checking.set(key, check)
+    return check
+  }
   const discover: DirectoryDiscovery = (provider, input) => {
     const cwd = workspacePath(input)
     if (!cwd || !collectionEnabled()) return false
@@ -115,6 +144,7 @@ export function createMemorySource(
       .then((registered) => {
         // False means the directory exists with its own switch off.
         if (registered === undefined || lifetime.signal.aborted || !collectionEnabled()) return false
+        rememberDirectory(key, registered)
         recent.delete(key)
         const oldest = recent.keys().next().value
         if (recent.size >= 128 && oldest !== undefined) recent.delete(oldest)
@@ -145,7 +175,7 @@ export function createMemorySource(
   )
   const collector = new MemoryCollector(providers, (signals) => outbox.enqueue(signals), report, collectionEnabled, {
     discover,
-    allowsCapture: async (provider, cwd) => (await checkDirectory(provider, cwd)) === true,
+    allowsCapture,
   })
   app.addHook('onClose', async () => {
     lifetime.abort()

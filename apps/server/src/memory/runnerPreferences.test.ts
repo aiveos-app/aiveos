@@ -38,9 +38,10 @@ describe('web memory preferences on the Runner', () => {
       getSession: async (id: string) => ({ cwd: id === 'external-session' ? externalCwd : cwd }),
       startTurn,
     } as unknown as AgentProvider
-    const ingest = vi.fn(async () => 'accepted' as const)
+    let online = true
+    const ingest = vi.fn(async () => (online ? 'accepted' : 'retry'))
     let enabled = true
-    const directoryTarget = vi.fn(async () => ({ status: 200, target: { enabled } }))
+    const directoryTarget = vi.fn(async () => (online ? { status: 200, target: { enabled } } : { status: 503 }))
     const kickoffLessons = vi.fn(async () => (enabled ? [reference] : []))
     const client = { ingest, kickoffLessons, directoryTarget } as unknown as MemoryClient
     let attached: MemoryClient | undefined
@@ -109,7 +110,7 @@ describe('web memory preferences on the Runner', () => {
         input,
         expect.objectContaining({ lessonContext: expect.stringContaining(reference.summary) }),
       )
-      await vi.waitFor(() => expect(ingest).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(ingest).toHaveBeenCalledTimes(2))
       expect(ingest).toHaveBeenCalledWith(
         runner,
         expect.objectContaining({ turn: 'enabled-turn' }),
@@ -117,14 +118,20 @@ describe('web memory preferences on the Runner', () => {
         expect.any(AbortSignal),
       )
 
+      assert(source.outbox)
+      online = false
+      emitExperience('offline-turn')
+      await vi.waitFor(() => expect(source.outbox?.status().queued).toBe(2))
+      online = true
+      await vi.waitFor(() => expect(source.outbox?.status().queued).toBe(0), { timeout: 3_000 })
+      const callsBeforePause = ingest.mock.calls.length
       enabled = false
       const checksBeforePause = directoryTarget.mock.calls.length
-      assert(source.outbox)
       const enqueue = vi.spyOn(source.outbox, 'enqueue')
       emitExperience('paused-turn')
       await start('paused-session')
       await vi.waitFor(() => expect(directoryTarget.mock.calls.length).toBeGreaterThan(checksBeforePause))
-      expect(ingest).toHaveBeenCalledOnce()
+      expect(ingest).toHaveBeenCalledTimes(callsBeforePause)
       expect(enqueue).not.toHaveBeenCalled()
       expect(kickoffLessons).toHaveBeenCalledTimes(2)
       expect(startTurn).toHaveBeenLastCalledWith('paused-session', input, {})
@@ -135,7 +142,7 @@ describe('web memory preferences on the Runner', () => {
       })
       kickoffLessons.mockImplementationOnce(() => lookup)
       const pendingTurn = start('ending-operation')
-      expect(kickoffLessons).toHaveBeenCalledTimes(3)
+      await vi.waitFor(() => expect(kickoffLessons).toHaveBeenCalledTimes(3))
       operation.abort()
       operation = new AbortController()
       finishLookup([reference])

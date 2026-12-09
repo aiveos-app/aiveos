@@ -89,6 +89,8 @@ export type AgentItem =
       id: string
       role: 'assistant' | 'user'
       text: string
+      /** Optional provider phase for assistant messages. */
+      phase?: 'commentary' | 'partial_answer' | 'final_answer'
       /**
        * Images the user attached to this message, as opaque tokens to be
        * fetched from `/api/images/<token>`.

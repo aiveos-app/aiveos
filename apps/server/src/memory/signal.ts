@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import type { AgentItem, MemorySignal, MemorySignalKind } from '@aiveos/protocol'
 import { hasControl, memoryProvider, sourceId, workspacePath } from './scope.js'
+import { memoryEnvironment } from './environment.js'
 
 const labels: Record<MemorySignalKind, string> = {
   correction: 'Explicit user correction',
@@ -8,34 +9,121 @@ const labels: Record<MemorySignalKind, string> = {
   test_result: 'Test exit status',
   failure: 'Turn failed',
   compaction: 'Session compacted',
+  user_prompt: 'User prompt',
+  tool_activity: 'Tool activity',
+  assistant_reply: 'Assistant reply',
+  turn_status: 'Turn status',
 }
+const summaryLimit = 600
 const testCommand =
-  /^\s*(?:go\s+test|cargo\s+test|npm\s+(?:test|run\s+test)|pnpm\s+(?:test|run\s+test)|yarn\s+test|pytest|uv\s+run\s+pytest|dotnet\s+test|mvn\s+test|gradle\s+test)(?:\s|$)/
+  /^\s*(?:go\s+test|cargo\s+test|(?:npm|pnpm|bun)\s+(?:test|run\s+test)|yarn\s+test|pytest|uv\s+run\s+pytest|dotnet\s+test|mvn\s+test|gradle\s+test)(?:\s|$)/
 const sensitive =
   /(?:\b(?:api[_ -]?key|access[_ -]?token|bearer|secret|password|credentials?|authorization)\b\s*(?:[:=]|\s)|(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|AKIA|AIza)[\w-]{12,}|-----BEGIN|(?:密码|密钥|凭据|令牌)[：:]|[^\s:@]+:[^\s/@]+@|https?:\/\/\S+|[A-Za-z0-9_+/=-]{32}|(?:\b\d{1,3}\.){3}\d{1,3}\b|[\w.+-]+@[\w-]+\.\w+)/i
 const operational =
   /(?:exploit|reverse\s+shell|payload|weapon|credential\s+theft|bypass\s+(?:security|screening)|漏洞利用|反弹\s*shell|攻击载荷|绕过.{0,12}(?:认证|审查)|武器化)/i
+const privateValues = /(?:https?:\/\/\S+|[\w.+-]+@[\w.+-]+\.\w+|(?:\b\d{1,3}\.){3}\d{1,3}\b|[A-Za-z0-9_+/=-]{32,})/gi
+const credentialAssignment =
+  /\b(?:[a-z\d_-]+[_-])?(?:api[_ -]?key|(?:access|auth|refresh)[_ -]?token|client[_ -]?secret|private[_ -]?key|secret|password|credentials?|authorization)["']?\s*[:=]/i
 export const failureSummary = 'Provider reported an unsuccessful turn.'
 
 export function cleanSignalText(value: string): string | undefined {
   const text = value.trim()
-  if (!text || Buffer.byteLength(text) > 600 || hasControl(text) || sensitive.test(text) || operational.test(text))
+  if (
+    !text ||
+    Buffer.byteLength(text) > summaryLimit ||
+    hasControl(text) ||
+    sensitive.test(text) ||
+    operational.test(text)
+  )
     return
   return text
 }
 
 export type ItemSignal = Pick<MemorySignal, 'item' | 'kind' | 'summary' | 'exitCode'>
 
-export function itemSignal(item: AgentItem): ItemSignal | undefined {
-  if (!sourceId.test(item.id)) return
-  if (item.kind === 'message' && item.role === 'user' && !item.images?.length) {
-    const detail = cleanSignalText(item.text)
-    if (!detail) return
-    const correction = /^(?:更正|纠正|用户纠正|correction|corrected)\s*[:：]\s*(.+)$/iu.exec(detail)
-    if (correction) return { item: item.id, kind: 'correction', summary: correction[1] }
-    const decision = /^(?:决定|决策|项目决定|decision|decided)\s*[:：]\s*(.+)$/iu.exec(detail)
-    if (decision) return { item: item.id, kind: 'decision', summary: decision[1] }
+function omitPrivateBlocks(value: string): string {
+  let depth = 0
+  let offset = 0
+  let output = ''
+  for (const match of value.matchAll(/<\/?private(?=[\s>]|$)[^>]*(?:>|$)/gi)) {
+    if (depth === 0) output += `${value.slice(offset, match.index)} `
+    if (match[0].startsWith('</')) depth = Math.max(0, depth - 1)
+    else depth++
+    offset = match.index + match[0].length
   }
+  return depth === 0 ? output + value.slice(offset) : output
+}
+
+function captureText(value: string): string | undefined {
+  const visible = omitPrivateBlocks(value).replace(/[\t\r\n]+/g, ' ')
+  if (
+    hasControl(visible) ||
+    /-----BEGIN/i.test(visible) ||
+    operational.test(visible) ||
+    credentialAssignment.test(visible)
+  )
+    return
+  const redacted = visible.replace(privateValues, '[redacted]').trim().replace(/\s+/gu, ' ')
+  if (sensitive.test(redacted) || !redacted.replaceAll('[redacted]', '').trim()) return
+  if (Buffer.byteLength(redacted) <= summaryLimit) return cleanSignalText(redacted)
+  let result = ''
+  let bytes = Buffer.byteLength('…')
+  for (const character of redacted) {
+    bytes += Buffer.byteLength(character)
+    if (bytes > summaryLimit) break
+    result += character
+  }
+  return cleanSignalText(`${result.trimEnd()}…`)
+}
+
+function toolActivity(item: AgentItem): ItemSignal | undefined {
+  if (!('status' in item) || item.status === 'running') return
+  let name: string
+  switch (item.kind) {
+    case 'command': {
+      const executable = /^\s*([a-z][\w.-]{0,31})(?=\s|$)/i.exec(item.command)?.[1]
+      name = executable && cleanSignalText(executable) ? `Shell command (${executable})` : 'Shell command'
+      break
+    }
+    case 'fileChange':
+      name = `File changes (${item.changes.length} files)`
+      break
+    case 'mcpTool':
+    case 'tool': {
+      const identifier = item.kind === 'mcpTool' ? `${item.server}/${item.tool}` : item.name
+      name =
+        /^[\p{L}\p{N}_.:/-]{1,80}$/u.test(identifier) && cleanSignalText(identifier)
+          ? `Tool (${identifier})`
+          : 'Tool call'
+      break
+    }
+    case 'webSearch':
+      name = 'Web search'
+      break
+    default:
+      return
+  }
+  return {
+    item: item.id,
+    kind: 'tool_activity',
+    summary: `${name} was ${item.status === 'done' ? 'completed' : item.status}.`,
+  }
+}
+
+export function itemSignals(item: AgentItem): ItemSignal[] {
+  if (!sourceId.test(item.id)) return []
+  if (item.kind === 'message') {
+    if (item.phase === 'commentary' || item.phase === 'partial_answer') return []
+    const summary = captureText(item.text)
+    if (!summary) return []
+    if (item.role === 'assistant') return [{ item: item.id, kind: 'assistant_reply', summary }]
+    const correction = /^(?:更正|纠正|用户纠正|correction|corrected)\s*[:：]\s*(.+)$/iu.exec(summary)
+    if (correction) return [{ item: item.id, kind: 'correction', summary: correction[1] }]
+    const decision = /^(?:决定|决策|项目决定|decision|decided)\s*[:：]\s*(.+)$/iu.exec(summary)
+    if (decision) return [{ item: item.id, kind: 'decision', summary: decision[1] }]
+    return [{ item: item.id, kind: 'user_prompt', summary }]
+  }
+  const activity = toolActivity(item)
   if (item.kind === 'command' && (item.status === 'done' || item.status === 'failed')) {
     const command = item.command.match(testCommand)?.[0].trim()
     const { exitCode } = item
@@ -46,17 +134,25 @@ export function itemSignal(item: AgentItem): ItemSignal | undefined {
       typeof exitCode === 'number' &&
       Number.isInteger(exitCode) &&
       Math.abs(exitCode) <= 65_535
-    )
-      return { item: item.id, kind: 'test_result', summary: `${command} returned exit code ${exitCode}`, exitCode }
+    ) {
+      const test: ItemSignal = {
+        item: item.id,
+        kind: 'test_result',
+        summary: `${command} returned exit code ${exitCode}`,
+        exitCode,
+      }
+      return activity ? [test, activity] : [test]
+    }
   }
   if (item.kind === 'compaction' && item.status === 'done')
-    return { item: item.id, kind: 'compaction', summary: 'Provider reported a session compaction boundary.' }
+    return [{ item: item.id, kind: 'compaction', summary: 'Provider reported a session compaction boundary.' }]
+  return activity ? [activity] : []
 }
 
 // The Hub checks the complete shape again before assigning its authenticated runner ID.
 export function validateSignal(value: unknown): MemorySignal | undefined {
   if (!value || typeof value !== 'object') return
-  const { provider, session, turn, item, cwd, kind, summary, exitCode } = value as Partial<MemorySignal>
+  const { provider, session, turn, item, cwd, kind, summary, exitCode, environment } = value as Partial<MemorySignal>
   const path = workspacePath(cwd)
   if (
     !path ||
@@ -87,14 +183,27 @@ export function validateSignal(value: unknown): MemorySignal | undefined {
   } else if (exitCode !== undefined) return
   if (kind === 'compaction' && summary !== 'Provider reported a session compaction boundary.') return
   if (kind === 'failure' && summary !== failureSummary) return
-  return { provider, session, turn, item, cwd: path, kind, summary: summary.trim(), exitCode }
+  if (kind === 'turn_status' && summary !== 'Turn completed.' && summary !== 'Turn interrupted.') return
+  if (['user_prompt', 'assistant_reply', 'tool_activity'].includes(kind) && captureText(summary) !== summary) return
+  const sanitizedEnvironment = memoryEnvironment(environment)
+  return {
+    provider,
+    session,
+    turn,
+    item,
+    cwd: path,
+    kind,
+    summary: summary.trim(),
+    exitCode,
+    ...(sanitizedEnvironment ? { environment: sanitizedEnvironment } : {}),
+  }
 }
 
 export function signalKey(signal: MemorySignal, runner = '') {
-  const { provider, session, turn, item, kind, summary, exitCode } = signal
+  const { provider, session, turn, item, kind } = signal
   return crypto
     .createHash('sha256')
-    .update(JSON.stringify([runner, provider, session, turn, item, kind, summary, exitCode]))
+    .update(JSON.stringify([runner, provider, session, turn, item, kind]))
     .digest('hex')
 }
 

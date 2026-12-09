@@ -1,7 +1,8 @@
-import type { AgentInput, SessionSummary } from '@aiveos/protocol'
+import type { AgentInput, MemoryEnvironment, SessionSummary } from '@aiveos/protocol'
 import type { AgentProvider, TurnOptions } from '../providers/types.js'
 import { memoryProvider, sourceId, workspacePath } from './scope.js'
 import { cleanSignalText } from './signal.js'
+import { memoryEnvironment } from './environment.js'
 
 export const lessonLookupTimeoutMs = 650
 const maxPendingSessions = 512
@@ -9,7 +10,7 @@ const maxQueryBytes = 600
 const maxContextBytes = 2_048
 const maxLessons = 3
 
-export type LessonQuery = { provider: string; cwd: string; query: string }
+export type LessonQuery = { provider: string; cwd: string; query: string; applicability?: MemoryEnvironment }
 export type LessonExcerpt = { id: string; revision: number; title: string; summary: string }
 export type LessonLookup = (inquiry: LessonQuery, signal: AbortSignal) => Promise<LessonExcerpt[]>
 export type DirectoryDiscovery = (provider: string, cwd: string) => boolean | Promise<boolean>
@@ -19,11 +20,12 @@ type LessonProvider = Pick<AgentProvider, 'id' | 'supportsLessonContext' | 'star
 
 export function lessonQuery(value: unknown): LessonQuery | undefined {
   if (!value || typeof value !== 'object') return
-  const { provider, cwd, query } = value as Partial<LessonQuery>
+  const { provider, cwd, query, applicability } = value as Partial<LessonQuery>
   const folder = workspacePath(cwd)
   const text = typeof query === 'string' ? cleanSignalText(query) : undefined
   if (!folder || !text || typeof provider !== 'string' || !memoryProvider.test(provider)) return
-  return { provider, cwd: folder, query: text }
+  const labels = memoryEnvironment(applicability)
+  return { provider, cwd: folder, query: text, ...(labels ? { applicability: labels } : {}) }
 }
 
 export function lessonExcerpts(value: unknown): LessonExcerpt[] {

@@ -1,4 +1,15 @@
-export type MemorySignalKind = 'correction' | 'decision' | 'test_result' | 'failure' | 'compaction'
+export type MemorySignalKind =
+  | 'correction'
+  | 'decision'
+  | 'test_result'
+  | 'failure'
+  | 'compaction'
+  | 'user_prompt'
+  | 'tool_activity'
+  | 'assistant_reply'
+  | 'turn_status'
+
+export type MemoryEnvironment = { os?: string; language?: string; package_manager?: string }
 
 export interface MemorySignal {
   provider: string
@@ -9,6 +20,7 @@ export interface MemorySignal {
   kind: MemorySignalKind
   summary: string
   exitCode?: number
+  environment?: MemoryEnvironment
 }
 
 export interface MemoryProject {

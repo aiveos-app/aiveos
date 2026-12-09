@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { BookOpen, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { runnerPath } from '../lib/runner'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
 
@@ -18,10 +19,30 @@ const eventTitles: Record<string, string> = {
   'Test exit status': '测试结果',
   'Turn failed': '任务失败',
   'Session compacted': '会话摘要',
+  'User prompt': '用户消息',
+  'Tool activity': '工具操作',
+  'Assistant reply': 'Agent 回复',
 }
 
 export const memoryTypeLabel = (type: string) => memoryTypes[type] ?? type
 export const memoryTitle = (title: string) => eventTitles[title] ?? title
+
+export function memorySessionHref(runnerId: string, sessionId: string) {
+  const path = `/chat/${encodeURIComponent(sessionId)}`
+  return runnerId === 'local'
+    ? `${path}?${new URLSearchParams({ runner: runnerId, thread: sessionId })}`
+    : runnerPath(path, runnerId)
+}
+
+export function memoryReferenceHref(reference: string) {
+  const match = /^aiveos:\/\/runner\/([a-zA-Z0-9_-]{1,64})\/[^/]+\/([^/#]+)(?:[/#]|$)/.exec(reference)
+  if (!match) return
+  try {
+    return memorySessionHref(match[1], decodeURIComponent(match[2]))
+  } catch {
+    return
+  }
+}
 
 const statusStyle: Record<string, string> = {
   active: 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300',

@@ -168,8 +168,16 @@ export function normalizeItem(item: any, opts?: MapItemOptions): AgentItem {
   }
 
   switch (item.type) {
-    case 'agentMessage':
-      return { kind: 'message', id: item.id, role: 'assistant', text: item.text ?? '' }
+    case 'agentMessage': {
+      const { phase } = item
+      return {
+        kind: 'message',
+        id: item.id,
+        role: 'assistant',
+        text: item.text ?? '',
+        ...(phase === 'commentary' || phase === 'partial_answer' || phase === 'final_answer' ? { phase } : {}),
+      }
+    }
 
     case 'userMessage': {
       // User messages echo back what we sent. Text is rendered; images are

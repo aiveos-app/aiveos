@@ -5,6 +5,7 @@ import {
   Brain,
   ChevronRight,
   CircleAlert,
+  List,
   PanelTopOpen,
   Plus,
   RefreshCw,
@@ -16,6 +17,7 @@ import {
 import type { MemoryDirectory, MemoryImportResult, MemoryProject } from '@aiveos/protocol'
 import { Tabs } from 'radix-ui'
 import { ApiError, requestHub } from '../lib/api'
+import MemoryObservations from './MemoryObservations'
 import {
   MemoryDetailTitle,
   MemoryDisclosure,
@@ -24,6 +26,7 @@ import {
   MemoryReview,
   MemoryStatus,
   memoryTitle,
+  memoryReferenceHref,
   memoryTypeLabel,
 } from './MemoryRecordUI'
 import {
@@ -43,6 +46,8 @@ type Summary = {
   summary: string
   type: string
   status?: string
+  scope?: { kind: string; project_id?: string }
+  confidence?: number
 }
 type Memory = Summary & {
   status: string
@@ -70,9 +75,11 @@ type Outbox = {
 }
 type Availability = { enabled: boolean; defaultRunner: string; setup?: boolean }
 type MasterSetting = { enabled: boolean }
-type Page = 'memories' | 'skills' | 'settings'
+type Page = 'observations' | 'memories' | 'skills' | 'settings'
+type KnowledgeScope = 'project' | 'user'
 const pages = [
-  { id: 'memories', label: '项目记忆', icon: BookOpen },
+  { id: 'observations', label: '会话记录', icon: List },
+  { id: 'memories', label: '经验', icon: BookOpen },
   { id: 'skills', label: '技能', icon: Sparkles },
   { id: 'settings', label: '设置', icon: Settings2 },
 ] as const
@@ -121,16 +128,30 @@ async function readAll<T extends { id: string }>(
   }
 }
 const pageSize = 20
-const listRoute = (name: string, project: string, index: number, status?: string) =>
+const listRoute = (name: string, project: string, index: number, status?: string, kind: KnowledgeScope = 'project') =>
   `${name}?${new URLSearchParams({
-    kind: 'project',
-    project_id: project,
+    kind,
+    ...(kind === 'project' ? { project_id: project } : {}),
     limit: String(pageSize + 1),
     offset: String(index * pageSize),
     ...(status ? { status } : {}),
   })}`
 const scope = (project_id: string) => ({ kind: 'project', project_id })
 const input = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
+
+function knowledgeState(status: string) {
+  return status === 'candidate' ? '继续学习' : (states[status] ?? status)
+}
+
+function confidenceLabel(confidence?: number) {
+  if (confidence === undefined || !Number.isFinite(confidence) || confidence <= 0) return ''
+  return `置信度 ${Math.round(confidence * 100)}%`
+}
+
+function knowledgeScopeLabel(item: Summary, fallback: KnowledgeScope) {
+  if ((item.scope?.kind ?? fallback) === 'project') return '项目'
+  return item.type === 'preference' ? '个人偏好' : '跨项目'
+}
 
 const memoryErrors: Record<string, string> = {
   memory_disabled: '请开启记忆总开关后再试。',
@@ -211,7 +232,8 @@ export default function MemoryCenter({
   const [masterLoadError, setMasterLoadError] = useState('')
   const [masterSaveError, setMasterSaveError] = useState('')
   const [savingMaster, setSavingMaster] = useState(false)
-  const [page, setPage] = useState<Page>('memories')
+  const [page, setPage] = useState<Page>('observations')
+  const [knowledgeScope, setKnowledgeScope] = useState<KnowledgeScope>('project')
   const [projectList, setProjectList] = useState<MemoryProject[]>()
   const projects = projectList ?? []
   const [project, setProject] = useState('')
@@ -230,15 +252,17 @@ export default function MemoryCenter({
   const [revision, setRevision] = useState<Revision[]>([])
   const [selectedSkill, setSelectedSkill] = useState<{ skill: Skill; current: SkillVersion; baseline?: SkillVersion }>()
   const [searchResult, setSearchResult] = useState<{
-    project: string
+    selection: string
     query: string
     index: number
     hits: Summary[]
     hasNext: boolean
   }>()
-  const activeSearch = searchResult?.project === project ? searchResult : undefined
+  const knowledgeSelection = knowledgeScope === 'user' ? 'user' : `project:${project}`
+  const currentKnowledgeScope = knowledgeScope === 'user' ? { kind: 'user' } : scope(project)
+  const activeSearch = searchResult?.selection === knowledgeSelection ? searchResult : undefined
   const [recall, setRecall] = useState<Recall>()
-  const [state, setState] = useState('')
+  const [state, setState] = useState('active')
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -249,9 +273,10 @@ export default function MemoryCenter({
   const outbox = runnerOutbox?.runner === runner ? runnerOutbox.status : undefined
   const directories = directoryList?.runner === runner ? directoryList : undefined
   const listEnabled = active && enabled && project
+  const knowledgeAvailable = knowledgeScope === 'user' || Boolean(project)
   const memoryList = useMemoryList<Summary>(
-    listEnabled && page === 'memories' && !activeSearch
-      ? listRoute('memories', project, memoryIndex, state)
+    active && enabled && knowledgeAvailable && page === 'memories' && !activeSearch
+      ? listRoute('memories', project, memoryIndex, state, knowledgeScope)
       : undefined,
     refresh,
   )
@@ -428,21 +453,25 @@ export default function MemoryCenter({
     }
   }
 
+  function resetKnowledgeList() {
+    setMemory(undefined)
+    setMemoryIndex(0)
+    setSearchResult(undefined)
+    setRecall(undefined)
+    setQuery('')
+    setState('active')
+    setError('')
+    setNotice('')
+  }
+
   function changeProject(id: string) {
     setProject(id)
-    setMemory(undefined)
+    resetKnowledgeList()
     setSelectedSkill(undefined)
-    setMemoryIndex(0)
     setSkillIndex(0)
     setJobIndex(0)
     setSkillTargetsOpen(false)
     setSkillTargets(undefined)
-    setSearchResult(undefined)
-    setRecall(undefined)
-    setQuery('')
-    setState('')
-    setError('')
-    setNotice('')
   }
 
   function changePage(next: Page) {
@@ -455,11 +484,17 @@ export default function MemoryCenter({
     run(async () => {
       const result = await mutate<{ hits: Summary[] | null; degraded?: string[]; has_more?: boolean }>('search', {
         query: term,
-        scope: scope(project),
+        scope: currentKnowledgeScope,
         limit: pageSize,
         ...(index > 0 ? { offset: index * pageSize } : {}),
       })
-      setSearchResult({ project, query: term, index, hits: result.hits ?? [], hasNext: result.has_more === true })
+      setSearchResult({
+        selection: knowledgeSelection,
+        query: term,
+        index,
+        hits: result.hits ?? [],
+        hasNext: result.has_more === true,
+      })
       if (result.degraded?.length) setNotice(result.degraded.join(' · '))
     })
   }
@@ -593,7 +628,7 @@ export default function MemoryCenter({
     <div className="@container/memory min-w-0 text-sm">
       <Tabs.Root value={page} onValueChange={(id) => changePage(id as Page)} className="grid min-w-0 gap-4">
         <div className="flex min-w-0 items-center justify-between gap-2 border-b border-border">
-          <Tabs.List aria-label="记忆中心分类" className="flex min-w-0 gap-1">
+          <Tabs.List aria-label="记忆中心分类" className="flex min-w-0 gap-1 overflow-x-auto">
             {pages.map(({ id, label, icon: Icon }) => (
               <Tabs.Trigger
                 key={id}
@@ -632,7 +667,39 @@ export default function MemoryCenter({
           </p>
         )}
         <Tabs.Content value={page} className="grid min-w-0 gap-4 focus-visible:outline-2 focus-visible:outline-ring">
-          {page !== 'settings' &&
+          {page === 'observations' && (
+            <MemoryObservations
+              key={runner}
+              runner={runner}
+              projects={projects}
+              enabled={masterEnabled}
+              enabling={savingMaster}
+              enableError={masterSaveError}
+              refresh={refresh}
+              onEnable={() => void toggleMaster()}
+            />
+          )}
+          {page === 'memories' && (
+            <div className="grid min-w-0 gap-1.5 @min-[440px]/memory:max-w-80">
+              <Select
+                value={knowledgeScope}
+                disabled={busy}
+                onValueChange={(value) => {
+                  setKnowledgeScope(value as KnowledgeScope)
+                  resetKnowledgeList()
+                }}
+              >
+                <SelectTrigger aria-label="经验范围" className="w-full bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper" align="start">
+                  <SelectItem value="project">项目经验</SelectItem>
+                  <SelectItem value="user">个人与跨项目经验</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {(page === 'skills' || (page === 'memories' && knowledgeScope === 'project')) &&
             (project ? (
               projectPicker
             ) : (
@@ -658,7 +725,7 @@ export default function MemoryCenter({
                 )}
               </div>
             ))}
-          {page === 'memories' && project && (
+          {page === 'memories' && knowledgeAvailable && (
             <div className="grid min-w-0 gap-4">
               <Form
                 action={() => {
@@ -681,7 +748,7 @@ export default function MemoryCenter({
                       aria-label="搜索记忆"
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
-                      placeholder="搜索项目记忆"
+                      placeholder="搜索经验"
                       maxLength={500}
                       className="pl-9"
                     />
@@ -708,7 +775,7 @@ export default function MemoryCenter({
                         <SelectItem value="all">全部状态</SelectItem>
                         {['active', 'candidate', 'stale', 'superseded', 'archived', 'rejected'].map((id) => (
                           <SelectItem key={id} value={id}>
-                            {states[id]}
+                            {knowledgeState(id)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -738,7 +805,7 @@ export default function MemoryCenter({
                       disabled={busy || !query.trim()}
                       onClick={() =>
                         run(async () => {
-                          setRecall(await mutate<Recall>('context', { query, scope: scope(project) }))
+                          setRecall(await mutate<Recall>('context', { query, scope: currentKnowledgeScope }))
                         })
                       }
                     >
@@ -793,12 +860,12 @@ export default function MemoryCenter({
               )}
               {!memory && (
                 <ul
-                  aria-label="项目记忆列表"
+                  aria-label="经验列表"
                   className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70"
                 >
                   {!activeSearch && (!memoryList || memoryList.error) ? (
                     <li>
-                      <MemoryListStatus text={memoryList?.error ?? '正在读取项目记忆…'} />
+                      <MemoryListStatus text={memoryList?.error ?? '正在读取经验…'} />
                     </li>
                   ) : (
                     !visibleRecords.length && (
@@ -807,16 +874,16 @@ export default function MemoryCenter({
                           title={
                             visibleIndex > 0
                               ? '这一页没有记忆'
-                              : state || activeSearch
-                                ? '没有匹配的记忆'
-                                : '还没有项目记忆'
+                              : (state && state !== 'active') || activeSearch
+                                ? '没有匹配的经验'
+                                : '还没有生效的经验'
                           }
                           description={
                             visibleIndex > 0
                               ? '可以返回上一页继续查看。'
-                              : state || activeSearch
+                              : (state && state !== 'active') || activeSearch
                                 ? '调整搜索词或状态筛选，再试一次。'
-                                : 'Agent 记录的候选记忆会出现在这里，你也可以手动添加。'
+                                : '在会话中照常工作，系统会根据观察和验证结果自动学习。'
                           }
                         />
                       </li>
@@ -835,9 +902,9 @@ export default function MemoryCenter({
                           <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                             <BookOpen aria-hidden="true" className="size-3.5" />
                             {memoryTitle(item.title)}
-                            {item.status && (
-                              <MemoryStatus status={item.status} label={states[item.status] ?? item.status} />
-                            )}
+                            {item.status && <MemoryStatus status={item.status} label={knowledgeState(item.status)} />}
+                            <span>{knowledgeScopeLabel(item, knowledgeScope)}</span>
+                            {confidenceLabel(item.confidence) && <span>{confidenceLabel(item.confidence)}</span>}
                           </span>
                           <span className="line-clamp-2 font-medium break-words">
                             {item.summary || memoryTitle(item.title)}
@@ -851,7 +918,7 @@ export default function MemoryCenter({
               )}
               {!memory && (visibleIndex > 0 || hasMoreRecords) && (
                 <MemoryPagination
-                  label={activeSearch ? '搜索结果分页' : '项目记忆分页'}
+                  label={activeSearch ? '搜索结果分页' : '经验分页'}
                   index={visibleIndex}
                   hasNext={hasMoreRecords}
                   disabled={busy || (!activeSearch && !memoryList)}
@@ -876,28 +943,82 @@ export default function MemoryCenter({
                       <ArrowRight aria-hidden="true" className="rotate-180" />
                       返回记忆列表
                     </Button>
-                    <MemoryStatus status={memory.status} label={states[memory.status] ?? memory.status} />
+                    <MemoryStatus status={memory.status} label={knowledgeState(memory.status)} />
                   </div>
                   <div className="grid gap-2">
                     <MemoryDetailTitle key={memory.id}>{memoryTitle(memory.title)}</MemoryDetailTitle>
                     <p className="leading-relaxed whitespace-pre-wrap break-words">{memory.content}</p>
                     <p className="text-xs text-muted-foreground">
-                      {memoryTypeLabel(memory.type)} · v{memory.version}
+                      {[
+                        memoryTypeLabel(memory.type),
+                        knowledgeScopeLabel(memory, knowledgeScope),
+                        confidenceLabel(memory.confidence),
+                        memory.evidence?.length ? `${memory.evidence.length} 条来源` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </p>
                   </div>
                   {memory.status === 'candidate' && (
-                    <MemoryReview
-                      key={`${memory.id}:${memory.version}`}
-                      busy={busy}
-                      onDecision={(decision, reason) =>
-                        run(async () => {
-                          await mutate(`memories/${memory.id}/review`, { version: memory.version, decision, reason })
-                          await selectMemory(memory.id)
-                          setSearchResult(undefined)
-                          setNotice(decision === 'approve' ? '记忆已通过审核。' : '记忆已拒绝。')
-                        }, true)
-                      }
-                    />
+                    <MemoryDisclosure title="手动确认经验">
+                      <MemoryReview
+                        key={`${memory.id}:${memory.version}`}
+                        busy={busy}
+                        onDecision={(decision, reason) =>
+                          run(async () => {
+                            await mutate(`memories/${memory.id}/review`, { version: memory.version, decision, reason })
+                            await selectMemory(memory.id)
+                            setSearchResult(undefined)
+                            setNotice(decision === 'approve' ? '经验已生效。' : '经验已拒绝。')
+                          }, true)
+                        }
+                      />
+                    </MemoryDisclosure>
+                  )}
+                  {memory.status === 'active' && (
+                    <MemoryDisclosure key={`${memory.id}:${memory.version}`} title="更正经验">
+                      <Form
+                        action={(data) =>
+                          run(async () => {
+                            const content = input(data, 'content')
+                            await mutate(
+                              `memories/${memory.id}`,
+                              {
+                                version: memory.version,
+                                title: input(data, 'title'),
+                                summary: content.length > 240 ? `${content.slice(0, 239)}…` : content,
+                                content,
+                                reason: '用户更正经验',
+                                evidence: [{ kind: 'user_confirmation', reference: '记忆中心手动更正' }],
+                              },
+                              'PATCH',
+                            )
+                            await selectMemory(memory.id)
+                            setSearchResult(undefined)
+                            setNotice('已更正经验。')
+                          }, true)
+                        }
+                      >
+                        <Input
+                          required
+                          name="title"
+                          aria-label="经验标题"
+                          defaultValue={memory.title}
+                          maxLength={120}
+                        />
+                        <textarea
+                          className={multiline}
+                          required
+                          name="content"
+                          aria-label="更正后的经验"
+                          defaultValue={memory.content}
+                          maxLength={4000}
+                        />
+                        <Button className="justify-self-start" type="submit" size="sm" disabled={busy}>
+                          保存更正
+                        </Button>
+                      </Form>
+                    </MemoryDisclosure>
                   )}
                   {['active', 'stale', 'superseded'].includes(memory.status) && (
                     <Button
@@ -909,7 +1030,7 @@ export default function MemoryCenter({
                         run(async () => {
                           await mutate(
                             `memories/${memory.id}`,
-                            { version: memory.version, status: 'archived', reason: 'Archived from Memory Center' },
+                            { version: memory.version, status: 'archived', reason: '用户停止使用这条经验' },
                             'PATCH',
                           )
                           await selectMemory(memory.id)
@@ -917,7 +1038,7 @@ export default function MemoryCenter({
                         }, true)
                       }
                     >
-                      归档记忆
+                      停止使用
                     </Button>
                   )}
                   {memory.status === 'archived' && (
@@ -947,11 +1068,21 @@ export default function MemoryCenter({
                         {key} · {value}
                       </p>
                     ))}
-                    {memory.evidence?.map((entry) => (
-                      <p key={entry.id} className="text-xs break-words">
-                        {entry.kind} · {entry.reference} {entry.summary}
-                      </p>
-                    ))}
+                    {memory.evidence?.map((entry) => {
+                      const href = memoryReferenceHref(entry.reference)
+                      return (
+                        <p key={entry.id} className="text-xs break-words">
+                          {entry.summary || memoryTitle(entry.kind)}{' '}
+                          {href ? (
+                            <a href={href} className="text-primary underline underline-offset-2">
+                              查看来源会话
+                            </a>
+                          ) : (
+                            <span className="text-muted-foreground">{entry.reference}</span>
+                          )}
+                        </p>
+                      )
+                    })}
                     {memory.relations?.map((entry) => (
                       <p key={entry.kind + entry.target_id} className="text-xs break-words">
                         {entry.kind} · {entry.target_id}
@@ -984,14 +1115,18 @@ export default function MemoryCenter({
                           }, true)
                         }}
                       >
-                        <Select name="destination" defaultValue="user">
+                        <Select
+                          name="destination"
+                          defaultValue={memory.scope?.kind === 'user' ? projects[0]?.id : 'user'}
+                          required
+                        >
                           <SelectTrigger aria-label="共享目标范围" className="w-full">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent position="popper">
-                            <SelectItem value="user">用户范围</SelectItem>
+                            {memory.scope?.kind !== 'user' && <SelectItem value="user">个人与跨项目范围</SelectItem>}
                             {projects
-                              .filter((entry) => entry.id !== project)
+                              .filter((entry) => entry.id !== memory.scope?.project_id)
                               .map((entry) => (
                                 <SelectItem key={entry.id} value={entry.id}>
                                   {entry.name}
@@ -1006,8 +1141,13 @@ export default function MemoryCenter({
                           placeholder="填写共享理由"
                           maxLength={500}
                         />
-                        <Button className="justify-self-start" type="submit" size="sm" disabled={busy}>
-                          审核并共享
+                        <Button
+                          className="justify-self-start"
+                          type="submit"
+                          size="sm"
+                          disabled={busy || (memory.scope?.kind === 'user' && !projects.length)}
+                        >
+                          共享
                         </Button>
                       </Form>
                     </MemoryDisclosure>
@@ -1057,12 +1197,14 @@ export default function MemoryCenter({
                     action={(data) =>
                       run(async () => {
                         await mutate('memories', {
-                          scope: scope(project),
+                          scope: currentKnowledgeScope,
                           type: input(data, 'type'),
                           title: input(data, 'title'),
                           content: input(data, 'content'),
+                          activate: true,
+                          evidence: [{ kind: 'user_confirmation', reference: '记忆中心手动添加' }],
                         })
-                        setNotice('已添加记忆，等待审核。')
+                        setNotice('已保存经验。')
                       }, true)
                     }
                   >
@@ -1088,7 +1230,7 @@ export default function MemoryCenter({
                       maxLength={4000}
                     />
                     <Button className="justify-self-start" type="submit" size="sm" disabled={busy}>
-                      保存待审核记忆
+                      保存经验
                     </Button>
                   </Form>
                 </MemoryDisclosure>

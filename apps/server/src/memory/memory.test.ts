@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { AgentEvent, MemorySignal } from '@aiveos/protocol'
+import type { AgentEvent, AgentItem, MemorySignal } from '@aiveos/protocol'
 import { type Config, loadConfig } from '../config.js'
 import { createHub } from '../distributed/hubApp.js'
 import type { AgentProvider } from '../providers/types.js'
@@ -14,7 +14,7 @@ import { registerRunnerMemory } from '../routes/memory.js'
 import type { MemoryClient } from './client.js'
 import { MemoryCollector } from './collector.js'
 import { MemoryOutbox } from './outbox.js'
-import { itemSignal } from './signal.js'
+import { itemSignals } from './signal.js'
 import { openSkillAction, runSkillAction, signSkillAction, type SkillInstallAction } from './skillInstall.js'
 import { workspacePath } from './scope.js'
 import { memoryPackOptions } from './pack.js'
@@ -111,7 +111,14 @@ describe('AiveMemory integration', () => {
     emit({ ...turn, kind: 'turn.completed', status: 'completed' })
     await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(1))
     expect(queue).toHaveBeenCalledWith([
-      { ...signal, item: 'message-final', kind: 'correction', summary: '编译产物保存在 dist', cwd: 'c:\\repo\\folder' },
+      {
+        ...signal,
+        item: 'message-final',
+        kind: 'correction',
+        summary: '编译产物保存在 dist',
+        cwd: 'c:\\repo\\folder',
+        environment: { os: process.platform },
+      },
       {
         ...signal,
         item: 'cmd-final',
@@ -119,12 +126,106 @@ describe('AiveMemory integration', () => {
         summary: 'go test returned exit code 0',
         exitCode: 0,
         cwd: 'c:\\repo\\folder',
+        environment: { os: process.platform },
+      },
+      {
+        ...signal,
+        item: 'cmd-final',
+        kind: 'tool_activity',
+        summary: 'Shell command (go) was completed.',
+        cwd: 'c:\\repo\\folder',
+        environment: { os: process.platform },
+      },
+      {
+        ...signal,
+        item: 'turn-status',
+        kind: 'turn_status',
+        summary: 'Turn completed.',
+        cwd: 'c:\\repo\\folder',
+        environment: { os: process.platform },
       },
     ])
-    expect(itemSignal({ id: 'x', kind: 'message', role: 'user', text: 'Decision: password=private' })).toBeUndefined()
+    expect(itemSignals({ id: 'x', kind: 'message', role: 'user', text: 'Decision: password=private' })).toEqual([])
     expect(
-      itemSignal({ id: 'x', kind: 'command', command: 'go test; pwd', status: 'done', output: '', exitCode: 0 }),
-    ).toBeUndefined()
+      itemSignals({ id: 'x', kind: 'message', role: 'user', text: '{"client_secret": "should not be stored"}' }),
+    ).toEqual([])
+    expect(
+      itemSignals({ id: 'x', kind: 'command', command: 'go test; pwd', status: 'done', output: '', exitCode: 0 }),
+    ).toEqual([{ item: 'x', kind: 'tool_activity', summary: 'Shell command (go) was completed.' }])
+    await collector.close()
+  })
+
+  test('captures ordinary conversation and tool activity consistently across live events and history pages', async () => {
+    let emit: (event: AgentEvent) => void = () => undefined
+    const prompt: AgentItem = {
+      id: 'prompt',
+      kind: 'message',
+      role: 'user',
+      text: 'Review the build configuration.\n<private>Private detail <private>Nested detail</private> Still private</private> Keep using Node.',
+    }
+    const commentary: AgentItem = {
+      id: 'commentary',
+      kind: 'message',
+      role: 'assistant',
+      phase: 'commentary',
+      text: 'I will review the build configuration.',
+    }
+    const tool: AgentItem = {
+      id: 'tool',
+      kind: 'mcpTool',
+      status: 'done',
+      server: 'workspace',
+      tool: 'read_file',
+      args: { path: '/private/path' },
+      result: 'raw tool output',
+    }
+    const reply: AgentItem = {
+      id: 'reply',
+      kind: 'message',
+      role: 'assistant',
+      text: 'The project uses the regular build command.\nSee https://example.com/private for details. <private>unclosed',
+    }
+    const session = { cwd: '/project/a' }
+    const turn = { turnId: 'turn-a', threadId: 'session-a' }
+    const provider = {
+      id: 'opencode',
+      subscribe(fn: typeof emit) {
+        emit = fn
+        return () => undefined
+      },
+      getSession: async () => session,
+      getTranscript: async (_session: string, opts: { cursor?: string }) =>
+        opts.cursor
+          ? { session, turns: [{ id: turn.turnId, status: 'completed', items: [prompt, commentary, tool] }] }
+          : {
+              session,
+              turns: [{ id: turn.turnId, status: 'completed', items: [reply], hasEarlierItems: true }],
+              hasMore: true,
+              nextCursor: 'previous-page',
+            },
+    } as unknown as AgentProvider
+    const queue = vi.fn(async (signals: MemorySignal[]) => signals.length)
+    const collector = new MemoryCollector([provider], queue, vi.fn())
+    emit({ ...turn, kind: 'item.started', item: prompt })
+    emit({ ...turn, kind: 'turn.started' })
+    await vi.waitFor(() => expect(queue).toHaveBeenCalledOnce())
+    expect(queue.mock.calls[0][0]).toMatchObject([{ kind: 'user_prompt' }])
+    for (const item of [commentary, tool, reply]) emit({ ...turn, kind: 'item.completed', item })
+    emit({ ...turn, kind: 'turn.completed', status: 'completed' })
+    await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(2))
+    const captures = queue.mock.calls.flatMap(([signals]) => signals)
+    expect(captures.map(({ kind, summary }) => ({ kind, summary }))).toEqual([
+      { kind: 'user_prompt', summary: 'Review the build configuration. Keep using Node.' },
+      { kind: 'tool_activity', summary: 'Tool (workspace/read_file) was completed.' },
+      { kind: 'assistant_reply', summary: 'The project uses the regular build command. See [redacted] for details.' },
+      { kind: 'turn_status', summary: 'Turn completed.' },
+    ])
+    expect(await collector.import(provider, turn.threadId, session.cwd, 2)).toEqual({
+      queued: 4,
+      pages: 2,
+      truncated: false,
+    })
+    expect(queue.mock.calls[2][0]).toEqual(captures)
     await collector.close()
   })
 

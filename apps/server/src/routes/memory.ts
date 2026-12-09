@@ -56,10 +56,10 @@ function settingsFailure(error: unknown) {
 }
 
 const adminPaths: Record<string, RegExp> = {
-  GET: /^(?:status|projects|project-bindings|project-directories|memories(?:\/[a-zA-Z0-9_-]{1,128}(?:\/revisions)?)?|jobs(?:\/[a-zA-Z0-9_-]{1,128})?|skills(?:\/[a-zA-Z0-9_-]{1,128}\/versions\/[1-9]\d{0,8})?|audit)$/,
+  GET: /^(?:status|projects|project-bindings|project-directories|observations|memories(?:\/[a-zA-Z0-9_-]{1,128}(?:\/revisions)?)?|jobs(?:\/[a-zA-Z0-9_-]{1,128})?|skills(?:\/[a-zA-Z0-9_-]{1,128}\/versions\/[1-9]\d{0,8})?|audit)$/,
   POST: /^(?:projects|project-bindings|search|context|feedback|memories|memories\/[a-zA-Z0-9_-]{1,128}\/review|jobs(?:\/[a-zA-Z0-9_-]{1,128}\/cancel)?|skills\/(?:candidates|[a-zA-Z0-9_-]{1,128}\/(?:publish|rollback|versions\/[1-9]\d{0,8}\/(?:review|evaluation))))$/,
   PATCH: /^(?:memories|project-directories)\/[a-zA-Z0-9_-]{1,128}$/,
-  DELETE: /^memories\/[a-zA-Z0-9_-]{1,128}$/,
+  DELETE: /^(?:observations|memories)\/[a-zA-Z0-9_-]{1,128}$/,
 }
 const queryKeys = new Set([
   'kind',
@@ -74,6 +74,7 @@ const queryKeys = new Set([
   'status',
   'type',
   'version',
+  'query',
 ])
 
 export function memoryClient(app: FastifyInstance) {

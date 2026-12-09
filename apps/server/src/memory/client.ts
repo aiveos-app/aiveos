@@ -20,7 +20,6 @@ export class MemoryClient {
     this.endpoint = new URL(endpoint)
     if (
       !['http:', 'https:'].includes(this.endpoint.protocol) ||
-      !['127.0.0.1', '[::1]', 'localhost'].includes(this.endpoint.hostname) ||
       this.endpoint.pathname !== '/' ||
       this.endpoint.username ||
       this.endpoint.password ||
@@ -33,7 +32,11 @@ export class MemoryClient {
 
   static fromEnv(env = process.env): MemoryClient | undefined {
     if (!env.AIVEOS_MEMORY_URL && !env.AIVEOS_MEMORY_TOKEN) return
-    return new MemoryClient(env.AIVEOS_MEMORY_URL ?? 'http://127.0.0.1:24810', env.AIVEOS_MEMORY_TOKEN ?? '')
+    const client = new MemoryClient(env.AIVEOS_MEMORY_URL ?? 'http://127.0.0.1:24810', env.AIVEOS_MEMORY_TOKEN ?? '')
+    // A managed Runtime Pack listens on the Hub host.
+    if (env.AIVEOS_MEMORY_BIN?.trim() && !['127.0.0.1', '[::1]', 'localhost'].includes(client.endpoint.hostname))
+      throw new Error('memory_configuration_invalid')
+    return client
   }
 
   async raw(path: string, options: RequestInit) {

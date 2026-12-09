@@ -8,7 +8,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { COOKIE_NAME, signSession } from '../auth/jwt.js'
 import type { Config } from '../config.js'
 import { registerMemoryRoutes, registerRunnerMemory } from '../routes/memory.js'
-import type { MemoryClient } from './client.js'
+import { MemoryClient } from './client.js'
 import { MemorySettings } from './settings.js'
 
 const config = {
@@ -62,8 +62,13 @@ describe('memory web settings', () => {
       ).toBe(403)
       expect(profile).not.toHaveBeenCalled()
       expect(
-        (await app.inject({ ...connect, headers: browser, payload: { url: 'https://example.com', token: adminToken } }))
-          .statusCode,
+        (
+          await app.inject({
+            ...connect,
+            headers: browser,
+            payload: { url: 'https://example.com/v1', token: adminToken },
+          })
+        ).statusCode,
       ).toBe(400)
       expect((await app.inject({ ...connect, headers: browser, payload: { url, token: agentToken } })).statusCode).toBe(
         403,
@@ -104,6 +109,49 @@ describe('memory web settings', () => {
       await stub.close()
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test.each(['http://aivememory:24810', 'https://memory.example.com:24810'])(
+    'connects and reloads an external runtime at %s from the community setup',
+    async (url) => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'aiveos-memory-settings-'))
+      const app = await createApp(new MemorySettings(dir))
+      const token = 'a'.repeat(48)
+      const profile = { admin: true }
+      const status = { status: 'ready', database: 'ok' }
+      const fetchRuntime = vi.fn((target: URL) =>
+        Promise.resolve(Response.json(target.pathname === '/v1/profile' ? profile : status)),
+      )
+      vi.stubGlobal('fetch', fetchRuntime)
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/memory/connect',
+          headers: browser,
+          payload: { url, token },
+        })
+        expect(response.statusCode).toBe(200)
+        expect(response.json()).toEqual({ enabled: true })
+        expect(fetchRuntime).toHaveBeenNthCalledWith(
+          1,
+          new URL('/v1/profile', url),
+          expect.objectContaining({ headers: { authorization: `Bearer ${token}` }, redirect: 'error' }),
+        )
+        expect(await new MemorySettings(dir).client()?.call('GET', '/v1/status')).toEqual({ status: 200, body: status })
+      } finally {
+        vi.unstubAllGlobals()
+        await app.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  test('allows an external runtime from the environment while keeping managed packs local', () => {
+    const env = { AIVEOS_MEMORY_URL: 'http://memory.internal:24810', AIVEOS_MEMORY_TOKEN: 'a'.repeat(48) }
+    expect(MemoryClient.fromEnv(env)).toBeInstanceOf(MemoryClient)
+    expect(() => MemoryClient.fromEnv({ ...env, AIVEOS_MEMORY_BIN: process.execPath })).toThrow(
+      'memory_configuration_invalid',
+    )
   })
 
   test('passes runner-specific preferences to legacy runtime ingestion and recall', async () => {

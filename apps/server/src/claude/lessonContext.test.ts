@@ -7,6 +7,7 @@ const prompts = vi.hoisted(() => [] as SDKUserMessage[])
 
 vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => ({
   ...(await original<typeof import('@anthropic-ai/claude-agent-sdk')>()),
+  // biome-ignore lint/correctness/useYield: The mock records one prompt and emits no SDK messages.
   query: vi.fn(async function* ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> }) {
     for await (const message of prompt) {
       prompts.push(message)

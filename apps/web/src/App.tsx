@@ -50,7 +50,8 @@ const MAX_MOBILE_CHATS = 2
 function MobilePages({ onLogout }: { onLogout: () => void }) {
   const location = useLocation()
   const pathname = location.pathname.replace(/\/+$/, '').toLowerCase() || '/'
-  const viewingUpdates = pathname === '/settings' && new URLSearchParams(location.search).get('section') === 'updates'
+  const settingsSection = pathname === '/settings' ? new URLSearchParams(location.search).get('section') : null
+  const viewingUpdates = settingsSection === 'updates'
   const navigate = useNavigate()
   const threadId = useMatch('/chat/:threadId')?.params.threadId
   const navigateRef = useRef(navigate)
@@ -60,6 +61,7 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
   const [recentChats, setRecentChats] = useState<string[]>([])
   const [terminalVisited, setTerminalVisited] = useState(pathname === '/terminal')
   const [filesVisited, setFilesVisited] = useState(pathname === '/files')
+  const [lastSettingsSection, setLastSettingsSection] = useState(settingsSection)
   const chatIds = [...new Set([...(threadId ? [threadId] : []), ...recentChats])].slice(0, MAX_MOBILE_CHATS)
   const exitChat = useCallback(() => navigateRef.current('/'), [])
   const selectChat = useCallback(
@@ -79,6 +81,9 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
     if (pathname === '/terminal') setTerminalVisited(true)
     if (pathname === '/files') setFilesVisited(true)
   }, [pathname])
+  useLayoutEffect(() => {
+    if (pathname === '/settings') setLastSettingsSection(settingsSection)
+  }, [pathname, settingsSection])
 
   if (!threadId && !['/', '/files', '/terminal', '/settings'].includes(pathname)) return <Navigate to="/" replace />
 
@@ -114,7 +119,7 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
           </Suspense>
         )}
       </main>
-      {!threadId && <BottomNav />}
+      {!threadId && <BottomNav settingsSection={pathname === '/settings' ? null : lastSettingsSection} />}
     </div>
   )
 }

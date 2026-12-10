@@ -403,6 +403,23 @@ async function checkLegacyBoot(browser, origin, mode, base) {
       await openAgents.waitFor()
       assert.equal(await page.getByRole('button', { name: /^管理执行机(?:\s|$)/ }).isVisible(), false)
     }
+
+    const logoutAll = page.getByRole('button', { name: '登出所有设备', exact: true })
+    await openSecurity.click()
+    await logoutAll.waitFor()
+    await navigation.getByRole('link', { name: '会话', exact: true }).click()
+    await page.getByText('会话 · 本机', { exact: true }).waitFor()
+    await openSettings.click()
+    await page.waitForURL(`${origin}${base}/settings?section=security`)
+    await logoutAll.waitFor()
+
+    await backToSettings.click()
+    await openSecurity.waitFor()
+    await navigation.getByRole('link', { name: '会话', exact: true }).click()
+    await page.getByText('会话 · 本机', { exact: true }).waitFor()
+    await openSettings.click()
+    await page.waitForURL(`${origin}${base}/settings`)
+    await openSecurity.waitFor()
     await navigation.getByRole('link', { name: '会话', exact: true }).click()
 
     await page.setViewportSize({ width: 1440, height: 850 })

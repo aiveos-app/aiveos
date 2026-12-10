@@ -9,7 +9,8 @@ const TABS = [
   { to: '/settings', label: '设置', icon: Settings },
 ]
 
-export default function BottomNav() {
+export default function BottomNav({ settingsSection }: { settingsSection: string | null }) {
+  const settingsSearch = settingsSection ? `?${new URLSearchParams({ section: settingsSection })}` : ''
   return (
     <nav aria-label="主导航" className="safe-bottom shrink-0 border-t border-border bg-background/95 backdrop-blur-xl">
       <ConnectionBanner />
@@ -17,7 +18,7 @@ export default function BottomNav() {
         {TABS.map(({ to, label, icon: Icon }) => (
           <NavLink
             key={to}
-            to={to}
+            to={to === '/settings' ? { pathname: to, search: settingsSearch } : to}
             end={to === '/'}
             className={({ isActive }) =>
               `tap relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${

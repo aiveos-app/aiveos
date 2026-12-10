@@ -25,13 +25,11 @@ export function useDesktopSettings() {
 const SIDE_NAV_MIN_WIDTH = 600
 
 export default function DesktopSettingsLayout({
-  hub,
   section,
   onSectionChange,
   children,
   hiddenSections,
 }: {
-  hub: boolean
   section: SettingsSectionId
   onSectionChange: (section: SettingsSectionId) => void
   children: ReactNode
@@ -75,7 +73,7 @@ export default function DesktopSettingsLayout({
           }`}
         >
           {Object.entries(settingsSections).map(([id, { label, icon: Icon }]) =>
-            (id === 'runners' && !hub) || hiddenSections?.some((section) => section === id) ? null : (
+            hiddenSections?.some((section) => section === id) ? null : (
               <Tabs.Trigger
                 key={id}
                 value={id}

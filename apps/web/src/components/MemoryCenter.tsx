@@ -17,6 +17,7 @@ import {
 import type { MemoryDirectory, MemoryImportResult, MemoryProject } from '@aiveos/protocol'
 import { Tabs } from 'radix-ui'
 import { ApiError, requestHub } from '../lib/api'
+import { formatDateTime } from '../lib/format'
 import MemoryObservations from './MemoryObservations'
 import {
   MemoryDetailTitle,
@@ -25,6 +26,8 @@ import {
   MemoryPagination,
   MemoryReview,
   MemoryStatus,
+  memoryPageCount,
+  memoryPageSize,
   memoryTitle,
   memoryReferenceHref,
   memoryTypeLabel,
@@ -39,7 +42,7 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 
-type Collection<T> = { items: T[] | null }
+type Collection<T> = { items: T[] | null; total?: number }
 type Summary = {
   id: string
   title: string
@@ -57,6 +60,7 @@ type Memory = Summary & {
   relations?: Array<{ kind: string; target_id: string }>
   applicability?: Record<string, string>
 }
+type MemorySearchPage = { hits: Summary[] | null; degraded?: string[]; has_more?: boolean; total?: number }
 type Revision = { version: number; reason: string; created_at: string; snapshot: Memory }
 type Job = { id: string; type: string; status: string; attempt: number; error?: string }
 type Skill = { id: string; name: string; latest_version: number; published_version: number }
@@ -71,7 +75,30 @@ type SkillVersion = {
 type Outbox = {
   enabled: boolean
   lessons?: boolean
-  outbox?: { queued: number; capacity: number; dropped: number; unavailable: boolean }
+  outbox?: {
+    queued: number
+    capacity: number
+    dropped: number
+    unavailable: boolean
+    lastCapturedAt?: number
+    lastDeliveredAt?: number
+    lastRecallAt?: number
+    oldestQueuedAt?: number
+    retrying?: number
+    damagedFiles?: number
+  }
+}
+type ServiceStatus = {
+  status?: string
+  llm?: string
+  automatic_learning?: boolean
+  learning?: {
+    pending: number
+    retrying: number
+    failed: number
+    last_completed_at?: string
+    last_attempt_at?: string
+  }
 }
 type Availability = { enabled: boolean; defaultRunner: string; setup?: boolean }
 type MasterSetting = { enabled: boolean }
@@ -127,13 +154,12 @@ async function readAll<T extends { id: string }>(
     if (!items || items.length < limit) return [...results.values()]
   }
 }
-const pageSize = 20
 const listRoute = (name: string, project: string, index: number, status?: string, kind: KnowledgeScope = 'project') =>
   `${name}?${new URLSearchParams({
     kind,
     ...(kind === 'project' ? { project_id: project } : {}),
-    limit: String(pageSize + 1),
-    offset: String(index * pageSize),
+    limit: String(memoryPageSize + 1),
+    offset: String(index * memoryPageSize),
     ...(status ? { status } : {}),
   })}`
 const scope = (project_id: string) => ({ kind: 'project', project_id })
@@ -144,7 +170,7 @@ function knowledgeState(status: string) {
 }
 
 function confidenceLabel(confidence?: number) {
-  if (confidence === undefined || !Number.isFinite(confidence) || confidence <= 0) return ''
+  if (confidence === undefined || !Number.isFinite(confidence) || confidence < 0) return ''
   return `置信度 ${Math.round(confidence * 100)}%`
 }
 
@@ -173,22 +199,42 @@ function memoryErrorMessage(error: Error) {
   return '操作未完成，请检查填写内容后重试。'
 }
 
-function useMemoryList<T>(route: string | undefined, refresh: number) {
-  const [result, setResult] = useState<{ route: string; items: T[]; hasNext: boolean; error?: string }>()
+function useMemoryList<T>(
+  route: string | undefined,
+  refresh: number,
+  index: number,
+  setIndex: (index: number) => void,
+) {
+  const [result, setResult] = useState<{
+    route: string
+    items: T[]
+    hasNext: boolean
+    total?: number
+    error?: string
+  }>()
   // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh rereads the current page after mutations.
   useEffect(() => {
     if (!route) return
     const abort = new AbortController()
     void read<Collection<T>>(route, abort.signal)
-      .then(({ items }) => {
-        if (!abort.signal.aborted)
-          setResult({ route, items: items?.slice(0, pageSize) ?? [], hasNext: (items?.length ?? 0) > pageSize })
+      .then(({ items, total }) => {
+        if (abort.signal.aborted) return
+        if (total !== undefined && index >= memoryPageCount(total) && index > 0) {
+          setIndex(Math.max(0, memoryPageCount(total) - 1))
+          return
+        }
+        setResult({
+          route,
+          items: items?.slice(0, memoryPageSize) ?? [],
+          hasNext: (items?.length ?? 0) > memoryPageSize,
+          total,
+        })
       })
       .catch((err: Error) => {
         if (!abort.signal.aborted) setResult({ route, items: [], hasNext: false, error: memoryErrorMessage(err) })
       })
     return () => abort.abort()
-  }, [route, refresh])
+  }, [route, refresh, index, setIndex])
   return route && result?.route === route ? result : undefined
 }
 
@@ -241,7 +287,7 @@ export default function MemoryCenter({
   const [savingDirectory, setSavingDirectory] = useState<string>()
   const [directoryError, setDirectoryError] = useState<{ runner: string; message: string }>()
   const [installation, setInstallation] = useState<{ installed: boolean; version?: number }>()
-  const [status, setStatus] = useState<Record<string, unknown>>()
+  const [status, setStatus] = useState<ServiceStatus>()
   const [runnerOutbox, setRunnerOutbox] = useState<{ runner: string; status: Outbox | null }>()
   const [memoryIndex, setMemoryIndex] = useState(0)
   const [skillIndex, setSkillIndex] = useState(0)
@@ -257,6 +303,7 @@ export default function MemoryCenter({
     index: number
     hits: Summary[]
     hasNext: boolean
+    total?: number
   }>()
   const knowledgeSelection = knowledgeScope === 'user' ? 'user' : `project:${project}`
   const currentKnowledgeScope = knowledgeScope === 'user' ? { kind: 'user' } : scope(project)
@@ -279,14 +326,20 @@ export default function MemoryCenter({
       ? listRoute('memories', project, memoryIndex, state, knowledgeScope)
       : undefined,
     refresh,
+    memoryIndex,
+    setMemoryIndex,
   )
   const skillList = useMemoryList<Skill>(
     listEnabled && page === 'skills' ? listRoute('skills', project, skillIndex) : undefined,
     refresh,
+    skillIndex,
+    setSkillIndex,
   )
   const jobList = useMemoryList<Job>(
     listEnabled && page === 'settings' ? listRoute('jobs', project, jobIndex) : undefined,
     refresh,
+    jobIndex,
+    setJobIndex,
   )
   const visibleRecords = activeSearch?.hits ?? memoryList?.items ?? []
   const visibleIndex = activeSearch?.index ?? memoryIndex
@@ -386,21 +439,36 @@ export default function MemoryCenter({
       if (!abort.signal.aborted) setRunnerOutbox({ runner, status })
     }
     void check()
-    return () => abort.abort()
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void check()
+    }, 15_000)
+    return () => {
+      abort.abort()
+      window.clearInterval(timer)
+    }
   }, [active, enabled, page, refresh, runner])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh updates service diagnostics.
   useEffect(() => {
     if (!enabled || !active || page !== 'settings') return
     const abort = new AbortController()
-    void read<Record<string, unknown>>('status', abort.signal)
-      .then((result) => {
-        if (!abort.signal.aborted) setStatus(result)
-      })
-      .catch((err: Error) => {
-        if (!abort.signal.aborted) setError(memoryErrorMessage(err))
-      })
-    return () => abort.abort()
+    const check = () => {
+      void read<ServiceStatus>('status', abort.signal)
+        .then((result) => {
+          if (!abort.signal.aborted) setStatus(result)
+        })
+        .catch(() => {
+          if (!abort.signal.aborted) setStatus(undefined)
+        })
+    }
+    check()
+    const timer = window.setInterval(() => {
+      if (!document.hidden) check()
+    }, 15_000)
+    return () => {
+      abort.abort()
+      window.clearInterval(timer)
+    }
   }, [active, enabled, page, refresh])
 
   const run = (action: () => Promise<void>, reload = false) => {
@@ -482,18 +550,25 @@ export default function MemoryCenter({
 
   function searchMemories(term: string, index: number) {
     run(async () => {
-      const result = await mutate<{ hits: Summary[] | null; degraded?: string[]; has_more?: boolean }>('search', {
-        query: term,
-        scope: currentKnowledgeScope,
-        limit: pageSize,
-        ...(index > 0 ? { offset: index * pageSize } : {}),
-      })
+      const load = (pageIndex: number) =>
+        mutate<MemorySearchPage>('search', {
+          query: term,
+          scope: currentKnowledgeScope,
+          limit: memoryPageSize,
+          ...(pageIndex > 0 ? { offset: pageIndex * memoryPageSize } : {}),
+        })
+      let result = await load(index)
+      if (result.total !== undefined && index >= memoryPageCount(result.total) && index > 0) {
+        index = Math.max(0, memoryPageCount(result.total) - 1)
+        result = await load(index)
+      }
       setSearchResult({
         selection: knowledgeSelection,
         query: term,
         index,
         hits: result.hits ?? [],
         hasNext: result.has_more === true,
+        total: result.total,
       })
       if (result.degraded?.length) setNotice(result.degraded.join(' · '))
     })
@@ -916,11 +991,12 @@ export default function MemoryCenter({
                   ))}
                 </ul>
               )}
-              {!memory && (visibleIndex > 0 || hasMoreRecords) && (
+              {!memory && (
                 <MemoryPagination
                   label={activeSearch ? '搜索结果分页' : '经验分页'}
                   index={visibleIndex}
                   hasNext={hasMoreRecords}
+                  total={activeSearch ? activeSearch.total : memoryList?.total}
                   disabled={busy || (!activeSearch && !memoryList)}
                   onChange={(index) =>
                     activeSearch ? searchMemories(activeSearch.query, index) : setMemoryIndex(index)
@@ -1295,11 +1371,12 @@ export default function MemoryCenter({
                   ))}
                 </ul>
               )}
-              {!selectedSkill && (skillIndex > 0 || skillList?.hasNext) && (
+              {!selectedSkill && (
                 <MemoryPagination
                   label="项目技能分页"
                   index={skillIndex}
                   hasNext={skillList?.hasNext ?? false}
+                  total={skillList?.total}
                   disabled={busy || !skillList}
                   onChange={setSkillIndex}
                 />
@@ -1753,15 +1830,14 @@ export default function MemoryCenter({
                         {jobIndex > 0 ? '这一页没有后台任务。' : '暂无后台任务。'}
                       </p>
                     )}
-                    {(jobIndex > 0 || jobList?.hasNext) && (
-                      <MemoryPagination
-                        label="后台任务分页"
-                        index={jobIndex}
-                        hasNext={jobList?.hasNext ?? false}
-                        disabled={busy || !jobList}
-                        onChange={setJobIndex}
-                      />
-                    )}
+                    <MemoryPagination
+                      label="后台任务分页"
+                      index={jobIndex}
+                      hasNext={jobList?.hasNext ?? false}
+                      total={jobList?.total}
+                      disabled={busy || !jobList}
+                      onChange={setJobIndex}
+                    />
                   </MemoryDisclosure>
                 </MemoryDisclosure>
               )}
@@ -1785,15 +1861,47 @@ export default function MemoryCenter({
                   </div>
                   <div className="grid gap-1">
                     <dt className="text-muted-foreground">待提交</dt>
-                    <dd>{outbox?.outbox ? `${outbox.outbox.queued} / ${outbox.outbox.capacity}` : '—'}</dd>
+                    <dd>{outbox?.outbox ? `${outbox.outbox.queued} 条` : '—'}</dd>
                   </div>
                   <div className="grid gap-1">
                     <dt className="text-muted-foreground">已丢弃</dt>
                     <dd>{outbox?.outbox?.dropped ?? '—'}</dd>
                   </div>
+                  <div className="grid gap-1">
+                    <dt className="text-muted-foreground">最近采集</dt>
+                    <dd>{formatDateTime(outbox?.outbox?.lastCapturedAt) || '—'}</dd>
+                  </div>
+                  <div className="grid gap-1">
+                    <dt className="text-muted-foreground">最近提交</dt>
+                    <dd>{formatDateTime(outbox?.outbox?.lastDeliveredAt) || '—'}</dd>
+                  </div>
+                  <div className="grid gap-1">
+                    <dt className="text-muted-foreground">自动提炼</dt>
+                    <dd>
+                      {status?.automatic_learning === false
+                        ? '已暂停'
+                        : status?.llm === 'disabled'
+                          ? '规则学习中 · 未配置提炼模型'
+                          : status?.learning
+                            ? `${status.learning.pending} 条待处理 · ${status.learning.retrying} 条重试中`
+                            : '—'}
+                    </dd>
+                  </div>
+                  <div className="grid gap-1">
+                    <dt className="text-muted-foreground">最近提炼</dt>
+                    <dd>
+                      {formatDateTime(
+                        status?.learning?.last_completed_at ? Date.parse(status.learning.last_completed_at) : undefined,
+                      ) || '—'}
+                    </dd>
+                  </div>
+                  <div className="grid gap-1">
+                    <dt className="text-muted-foreground">最近提供经验</dt>
+                    <dd>{formatDateTime(outbox?.outbox?.lastRecallAt) || '—'}</dd>
+                  </div>
                 </dl>
                 {outbox?.outbox?.unavailable && (
-                  <p className="text-xs text-destructive">当前执行机的记忆队列不可读。</p>
+                  <p className="text-xs text-destructive">当前执行机无法写入记忆队列，正在重试。</p>
                 )}
                 {status && (
                   <details className="grid text-xs text-muted-foreground">

@@ -71,6 +71,48 @@ describe('first-turn project lessons', () => {
     expect(startTurn).toHaveBeenCalledWith(session.id, userInput, options)
   })
 
+  test('retries recall on a later turn and records only references passed to the provider', async () => {
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      clock.mockReturnValue(1_000)
+      const { provider, startTurn } = makeProvider()
+      const lookup = vi
+        .fn<LessonLookup>()
+        .mockRejectedValueOnce(new Error('runtime offline'))
+        .mockResolvedValue([lesson])
+      const receipt = vi.fn()
+      const recall = new FirstTurnLessons(lookup, undefined, receipt)
+      recall.register(provider, session, cwd)
+      await recall.startTurn(provider, session.id, userInput, options)
+      await recall.startTurn(provider, session.id, userInput, options)
+      expect(lookup).toHaveBeenCalledTimes(1)
+      expect(receipt).not.toHaveBeenCalled()
+
+      clock.mockReturnValue(17_000)
+      startTurn.mockResolvedValueOnce({ turnId: 'turn-3' })
+      await recall.startTurn(provider, session.id, userInput, options)
+      expect(receipt).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          kind: 'lesson_recall',
+          turn: 'turn-3',
+          lessonReferences: [{ memoryId: lesson.id, version: lesson.revision }],
+        }),
+      )
+      expect(startTurn).toHaveBeenLastCalledWith(
+        session.id,
+        userInput,
+        expect.objectContaining({ lessonContext: expect.any(String) }),
+      )
+
+      clock.mockReturnValue(33_000)
+      await recall.startTurn(provider, session.id, [{ type: 'text', text: '检查后续改动' }], options)
+      expect(receipt).toHaveBeenCalledTimes(1)
+      expect(startTurn.mock.lastCall?.[2]).toEqual(options)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   test('cancels a stalled lookup and continues the original request', async () => {
     const { provider, startTurn } = makeProvider()
     const lookup = vi.fn<LessonLookup>(

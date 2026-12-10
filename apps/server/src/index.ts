@@ -208,6 +208,10 @@ const lessonRecall = createLessonRecall(
   legacyMemoryPreference,
   memorySource.discoverDirectory,
   memoryOperationSignal,
+  (signal) => {
+    if (!memorySource.collectionEnabled()) return
+    void memorySource.outbox?.enqueue([signal]).catch(() => app.log.warn('memory_recall_delivery_failed'))
+  },
 )
 if (serviceToken) registerMemorySource(app, memorySource)
 else

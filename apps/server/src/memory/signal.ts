@@ -13,6 +13,7 @@ const labels: Record<MemorySignalKind, string> = {
   tool_activity: 'Tool activity',
   assistant_reply: 'Assistant reply',
   turn_status: 'Turn status',
+  lesson_recall: 'Lesson context provided',
 }
 const summaryLimit = 600
 const testCommand =
@@ -39,7 +40,7 @@ export function cleanSignalText(value: string): string | undefined {
   return text
 }
 
-export type ItemSignal = Pick<MemorySignal, 'item' | 'kind' | 'summary' | 'exitCode'>
+export type ItemSignal = Pick<MemorySignal, 'item' | 'kind' | 'summary' | 'exitCode' | 'exactTestCommand'>
 
 function omitPrivateBlocks(value: string): string {
   let depth = 0
@@ -140,6 +141,7 @@ export function itemSignals(item: AgentItem): ItemSignal[] {
         kind: 'test_result',
         summary: `${command} returned exit code ${exitCode}`,
         exitCode,
+        ...(item.command.trim() === command ? { exactTestCommand: command } : {}),
       }
       return activity ? [test, activity] : [test]
     }
@@ -152,7 +154,21 @@ export function itemSignals(item: AgentItem): ItemSignal[] {
 // The Hub checks the complete shape again before assigning its authenticated runner ID.
 export function validateSignal(value: unknown): MemorySignal | undefined {
   if (!value || typeof value !== 'object') return
-  const { provider, session, turn, item, cwd, kind, summary, exitCode, environment } = value as Partial<MemorySignal>
+  const {
+    provider,
+    session,
+    turn,
+    item,
+    cwd,
+    kind,
+    summary,
+    exitCode,
+    exactTestCommand,
+    environment,
+    occurredAt,
+    historical,
+    lessonReferences,
+  } = value as Partial<MemorySignal>
   const path = workspacePath(cwd)
   if (
     !path ||
@@ -167,7 +183,9 @@ export function validateSignal(value: unknown): MemorySignal | undefined {
     typeof kind !== 'string' ||
     !Object.hasOwn(labels, kind) ||
     typeof summary !== 'string' ||
-    !cleanSignalText(summary)
+    !cleanSignalText(summary) ||
+    (occurredAt !== undefined && (!Number.isSafeInteger(occurredAt) || occurredAt < 1 || occurredAt > 8.64e15)) ||
+    (historical !== undefined && typeof historical !== 'boolean')
   )
     return
   if (kind === 'test_result') {
@@ -177,13 +195,34 @@ export function validateSignal(value: unknown): MemorySignal | undefined {
       typeof exitCode !== 'number' ||
       !Number.isInteger(exitCode) ||
       Math.abs(exitCode) > 65_535 ||
-      `${command} returned exit code ${exitCode}` !== summary
+      `${command} returned exit code ${exitCode}` !== summary ||
+      (exactTestCommand !== undefined && exactTestCommand !== command)
     )
       return
-  } else if (exitCode !== undefined) return
+  } else if (exitCode !== undefined || exactTestCommand !== undefined) return
   if (kind === 'compaction' && summary !== 'Provider reported a session compaction boundary.') return
   if (kind === 'failure' && summary !== failureSummary) return
   if (kind === 'turn_status' && summary !== 'Turn completed.' && summary !== 'Turn interrupted.') return
+  if (kind === 'lesson_recall') {
+    if (
+      summary !== 'Lesson context provided.' ||
+      item !== 'lesson-context' ||
+      historical ||
+      !Array.isArray(lessonReferences) ||
+      lessonReferences.length < 1 ||
+      lessonReferences.length > 3 ||
+      lessonReferences.some(
+        (ref) =>
+          !ref ||
+          typeof ref.memoryId !== 'string' ||
+          !sourceId.test(ref.memoryId) ||
+          !Number.isSafeInteger(ref.version) ||
+          ref.version < 1,
+      ) ||
+      new Set(lessonReferences.map((ref) => ref.memoryId)).size !== lessonReferences.length
+    )
+      return
+  } else if (lessonReferences !== undefined) return
   if (['user_prompt', 'assistant_reply', 'tool_activity'].includes(kind) && captureText(summary) !== summary) return
   const sanitizedEnvironment = memoryEnvironment(environment)
   return {
@@ -195,6 +234,12 @@ export function validateSignal(value: unknown): MemorySignal | undefined {
     kind,
     summary: summary.trim(),
     exitCode,
+    ...(exactTestCommand === undefined ? {} : { exactTestCommand }),
+    ...(occurredAt === undefined ? {} : { occurredAt }),
+    ...(historical ? { historical } : {}),
+    ...(lessonReferences
+      ? { lessonReferences: lessonReferences.map(({ memoryId, version }) => ({ memoryId, version })) }
+      : {}),
     ...(sanitizedEnvironment ? { environment: sanitizedEnvironment } : {}),
   }
 }

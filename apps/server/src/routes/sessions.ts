@@ -334,6 +334,7 @@ export function registerSessionRoutes(
       return notFoundOr(err, reply)
     }
     registry.forget(req.params.id)
+    lessonRecall?.forget(provider, req.params.id)
     return { ok: true }
   })
 
@@ -344,6 +345,7 @@ export function registerSessionRoutes(
     try {
       const session = await (provider.refreshSession?.(req.params.id) ?? provider.resumeSession(req.params.id))
       if (!session) return reply.code(404).send({ error: 'session not found' })
+      if (session.cwd) lessonRecall?.register(provider, session, session.cwd, true)
       return session
     } catch (err) {
       if (err instanceof SessionInUseError || err instanceof SessionProviderMismatchError) {

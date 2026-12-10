@@ -47,10 +47,10 @@ import CopyButton from '../components/CopyButton'
 import RunnerInstallSheet from '../components/RunnerInstallSheet'
 import { Hint } from '../components/ui/tooltip'
 import { ApiError, useRunnerApi } from '../lib/api'
-import { useRunnerConnectionLabel, workbenchRuntime } from '../lib/runtime'
+import { useRunnerConnectionLabel, workbenchNamespace, workbenchRuntime } from '../lib/runtime'
 import { InfoRow } from '../components/InfoRow'
 import { agentStatus } from '../lib/agentStatus'
-import { runnerId as routeRunnerId, runnerSwitchUrl } from '../lib/runner'
+import { pathAfterScope, runnerId as routeRunnerId, runnerSwitchUrl } from '../lib/runner'
 import { useRunnerId } from '../lib/runnerScope'
 import {
   preferredRunner,
@@ -116,8 +116,6 @@ type RunnerInstall = { id: string; name: string; token: string; rotated: boolean
 
 export interface SettingsRunnerTarget {
   runners: readonly RunnerInfo[]
-  section: SettingsSectionId
-  onSectionChange: (section: SettingsSectionId) => void
   onSelectRunner: (runnerId: string) => void
   onRunnerRemoved: (runnerId: string) => void
 }
@@ -128,6 +126,26 @@ interface SettingsProps {
   target?: SettingsRunnerTarget
   runnersOnly?: boolean
   onBack?: () => void
+}
+
+function settingsSectionId(value: string | null): SettingsSectionId | null {
+  return value && Object.hasOwn(settingsSections, value) ? (value as SettingsSectionId) : null
+}
+
+function readDesktopSettingsSection(key: string): SettingsSectionId | null {
+  try {
+    return settingsSectionId(sessionStorage.getItem(key))
+  } catch {
+    return null
+  }
+}
+
+function saveDesktopSettingsSection(key: string, section: SettingsSectionId) {
+  try {
+    sessionStorage.setItem(key, section)
+  } catch {
+    // Settings can still be navigated if the browser disables storage.
+  }
 }
 
 export default function Settings(props: SettingsProps) {
@@ -163,12 +181,13 @@ function RunnerSettings({
   const socket = useRunnerSocket()
   const connectionLabel = useRunnerConnectionLabel()
   const { SecuritySettings, revokeSessionsMessage } = workbenchRuntime()
-  const { state: navigationState } = useLocation()
+  const { pathname, state: navigationState } = useLocation()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [localSection, setLocalSection] = useState<SettingsSectionId>('agents')
-  const requestedDesktopSection = target?.section ?? localSection
-  const setSection = target?.onSectionChange ?? setLocalSection
+  const desktopSectionKey = `${workbenchNamespace()}:aiveos.settings.section`
+  const [rememberedSection, setRememberedSection] = useState(() =>
+    embedded ? readDesktopSettingsSection(desktopSectionKey) : null,
+  )
   const unified = Boolean(target)
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
@@ -202,19 +221,41 @@ function RunnerSettings({
   if (!showUpdates) hiddenSections.push('updates')
   const memorySupported = workbenchRuntime().memoryCenter === true && !runnersOnly
   if (!memorySupported) hiddenSections.push('memory')
-  const desktopSection = hiddenSections.includes(requestedDesktopSection) ? 'runners' : requestedDesktopSection
+  if (!hub && !unified) hiddenSections.push('runners')
   const mobileHiddenSections = [...hiddenSections, 'workbench' as const]
-  if (!hub) mobileHiddenSections.push('runners')
-  const requestedMobileSection = searchParams.get('section')
-  const mobileSection =
-    requestedMobileSection &&
-    Object.hasOwn(settingsSections, requestedMobileSection) &&
-    !mobileHiddenSections.includes(requestedMobileSection as SettingsSectionId)
-      ? (requestedMobileSection as SettingsSectionId)
+  const requestedSection = settingsSectionId(searchParams.get('section'))
+  const requestedRunner = searchParams.get('runner')
+  const linkedDesktopSection =
+    embedded &&
+    pathAfterScope(pathname) === '/settings' &&
+    (!requestedRunner || requestedRunner === runnerId) &&
+    requestedSection &&
+    !hiddenSections.includes(requestedSection)
+      ? requestedSection
       : null
+  const defaultDesktopSection = canUseRunner ? 'agents' : hub || unified ? 'runners' : 'workbench'
+  const desktopSection =
+    linkedDesktopSection ??
+    (rememberedSection && !hiddenSections.includes(rememberedSection) ? rememberedSection : defaultDesktopSection)
+  const mobileSection = requestedSection && !mobileHiddenSections.includes(requestedSection) ? requestedSection : null
   const section = embedded ? desktopSection : mobileSection
   const showSection = (id: SettingsSectionId) => embedded || section === id
   const showingSystem = canUseRunner && section === 'system'
+
+  function openDesktopSection(id: SettingsSectionId) {
+    setRememberedSection(id)
+    saveDesktopSettingsSection(desktopSectionKey, id)
+    if (!searchParams.has('section')) return
+    const next = new URLSearchParams(searchParams)
+    next.delete('section')
+    setSearchParams(next, { replace: true })
+  }
+
+  useEffect(() => {
+    if (!linkedDesktopSection) return
+    setRememberedSection(linkedDesktopSection)
+    saveDesktopSettingsSection(desktopSectionKey, linkedDesktopSection)
+  }, [desktopSectionKey, linkedDesktopSection])
 
   function openMobileSection(id: SettingsSectionId) {
     const next = new URLSearchParams(searchParams)
@@ -629,12 +670,7 @@ function RunnerSettings({
               open={runnerSelectOpen}
               onOpenChange={setRunnerSelectOpen}
               value={runnerId}
-              onValueChange={(id) => {
-                if (section !== 'updates' && runners.find((runner) => runner.id === id)?.workbenchEnabled === false) {
-                  setSection('runners')
-                }
-                target.onSelectRunner(id)
-              }}
+              onValueChange={target.onSelectRunner}
             >
               <SelectTrigger
                 aria-label="设置执行机"
@@ -661,9 +697,8 @@ function RunnerSettings({
         )}
         {embedded ? (
           <DesktopSettingsLayout
-            hub={unified || hub}
             section={desktopSection}
-            onSectionChange={setSection}
+            onSectionChange={openDesktopSection}
             hiddenSections={hiddenSections}
           >
             {content}

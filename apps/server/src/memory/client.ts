@@ -164,25 +164,51 @@ export class MemoryClient {
     const key = signalKey(signal, runner)
     const source = `aiveos://runner/${[runner, signal.provider, signal.session].map(encodeURIComponent).join('/')}`
     const direct = `${source}/${[signal.turn, signal.item].map(encodeURIComponent).join('/')}`
-    const result = await this.call(
+    const event = {
+      scope: { kind: 'project', project_id: target.project_id },
+      ...(target.directory_id ? { directory_id: target.directory_id } : {}),
+      key,
+      turn_id: signal.turn,
+      item_id: signal.item,
+      kind: signal.kind,
+      title: signalTitle(signal.kind),
+      summary: signal.summary,
+      ...(signal.environment ? { environment: signal.environment } : {}),
+      reference: direct.length <= 512 ? direct : `${source}#${key}`,
+      ...(signal.exitCode === undefined ? {} : { exit_code: signal.exitCode }),
+    }
+    const identity = { runner, provider: signal.provider, session: signal.session }
+    const result = await this.call<{ error?: { message?: string } }>(
       'POST',
       '/v1/events',
       {
-        scope: { kind: 'project', project_id: target.project_id },
-        ...(target.directory_id ? { directory_id: target.directory_id } : {}),
-        key,
-        turn_id: signal.turn,
-        item_id: signal.item,
-        kind: signal.kind,
-        title: signalTitle(signal.kind),
-        summary: signal.summary,
-        ...(signal.environment ? { environment: signal.environment } : {}),
-        reference: direct.length <= 512 ? direct : `${source}#${key}`,
-        ...(signal.exitCode === undefined ? {} : { exit_code: signal.exitCode }),
+        ...event,
+        ...(signal.occurredAt === undefined ? {} : { occurred_at: new Date(signal.occurredAt).toISOString() }),
+        ...(signal.historical ? { historical: true } : {}),
+        ...(signal.exactTestCommand ? { exact_test_command: signal.exactTestCommand } : {}),
+        ...(signal.lessonReferences
+          ? {
+              lesson_references: signal.lessonReferences.map(({ memoryId, version }) => ({
+                memory_id: memoryId,
+                version,
+              })),
+            }
+          : {}),
       },
-      { runner, provider: signal.provider, session: signal.session },
+      identity,
       operation,
     )
+    // Older AiveMemory instances use strict JSON decoding. Keep ordinary capture working during rolling upgrades.
+    if (
+      result.status === 400 &&
+      result.body?.error?.message?.includes('malformed JSON body') &&
+      signal.kind !== 'lesson_recall' &&
+      (signal.occurredAt !== undefined || signal.historical || signal.exactTestCommand)
+    ) {
+      const legacy = await this.call('POST', '/v1/events', event, identity, operation)
+      if (target.directory_id && legacy.status === 404) return 'rejected' as const
+      return outcome(legacy.status)
+    }
     // A directory policy can change between discovery and the event transaction.
     if (target.directory_id && result.status === 404) return 'rejected' as const
     return outcome(result.status)

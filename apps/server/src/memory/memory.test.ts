@@ -118,6 +118,7 @@ describe('AiveMemory integration', () => {
         summary: '编译产物保存在 dist',
         cwd: 'c:\\repo\\folder',
         environment: { os: process.platform },
+        occurredAt: expect.any(Number),
       },
       {
         ...signal,
@@ -127,6 +128,7 @@ describe('AiveMemory integration', () => {
         exitCode: 0,
         cwd: 'c:\\repo\\folder',
         environment: { os: process.platform },
+        occurredAt: expect.any(Number),
       },
       {
         ...signal,
@@ -135,6 +137,7 @@ describe('AiveMemory integration', () => {
         summary: 'Shell command (go) was completed.',
         cwd: 'c:\\repo\\folder',
         environment: { os: process.platform },
+        occurredAt: expect.any(Number),
       },
       {
         ...signal,
@@ -143,6 +146,7 @@ describe('AiveMemory integration', () => {
         summary: 'Turn completed.',
         cwd: 'c:\\repo\\folder',
         environment: { os: process.platform },
+        occurredAt: expect.any(Number),
       },
     ])
     expect(itemSignals({ id: 'x', kind: 'message', role: 'user', text: 'Decision: password=private' })).toEqual([])
@@ -157,10 +161,13 @@ describe('AiveMemory integration', () => {
 
   test('captures ordinary conversation and tool activity consistently across live events and history pages', async () => {
     let emit: (event: AgentEvent) => void = () => undefined
+    const startedAt = 1_760_000_000_000
+    const completedAt = startedAt + 1_000
     const prompt: AgentItem = {
       id: 'prompt',
       kind: 'message',
       role: 'user',
+      at: startedAt,
       text: 'Review the build configuration.\n<private>Private detail <private>Nested detail</private> Still private</private> Keep using Node.',
     }
     const commentary: AgentItem = {
@@ -199,7 +206,7 @@ describe('AiveMemory integration', () => {
           ? { session, turns: [{ id: turn.turnId, status: 'completed', items: [prompt, commentary, tool] }] }
           : {
               session,
-              turns: [{ id: turn.turnId, status: 'completed', items: [reply], hasEarlierItems: true }],
+              turns: [{ id: turn.turnId, status: 'completed', items: [reply], hasEarlierItems: true, completedAt }],
               hasMore: true,
               nextCursor: 'previous-page',
             },
@@ -211,7 +218,7 @@ describe('AiveMemory integration', () => {
     await vi.waitFor(() => expect(queue).toHaveBeenCalledOnce())
     expect(queue.mock.calls[0][0]).toMatchObject([{ kind: 'user_prompt' }])
     for (const item of [commentary, tool, reply]) emit({ ...turn, kind: 'item.completed', item })
-    emit({ ...turn, kind: 'turn.completed', status: 'completed' })
+    emit({ ...turn, kind: 'turn.completed', status: 'completed', at: completedAt })
     await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(2))
     const captures = queue.mock.calls.flatMap(([signals]) => signals)
     expect(captures.map(({ kind, summary }) => ({ kind, summary }))).toEqual([
@@ -225,7 +232,12 @@ describe('AiveMemory integration', () => {
       pages: 2,
       truncated: false,
     })
-    expect(queue.mock.calls[2][0]).toEqual(captures)
+    const history = queue.mock.calls[2][0]
+    expect(history.map(({ kind, summary }) => ({ kind, summary }))).toEqual(
+      captures.map(({ kind, summary }) => ({ kind, summary })),
+    )
+    expect(history.map(({ occurredAt }) => occurredAt)).toEqual([startedAt, completedAt, undefined, completedAt])
+    expect(history.every(({ historical, environment }) => historical && !environment)).toBe(true)
     await collector.close()
   })
 
@@ -234,12 +246,84 @@ describe('AiveMemory integration', () => {
     const first = new MemoryOutbox(file, async () => 'retry', vi.fn())
     expect(await first.enqueue([signal, signal])).toBe(1)
     await first.close()
-    expect(JSON.parse(await readFile(file, 'utf8'))).toHaveLength(1)
+    const queued = JSON.parse(await readFile(file, 'utf8'))
+    expect(queued).toHaveLength(1)
+    const { lastCapturedAt } = JSON.parse(await readFile(`${file}.health`, 'utf8'))
+    expect(lastCapturedAt).toEqual(expect.any(Number))
     const delivery = vi.fn(async () => 'accepted' as const)
     const second = new MemoryOutbox(file, delivery, vi.fn())
     await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(1))
     await second.close()
     expect(JSON.parse(await readFile(file, 'utf8'))).toEqual([])
+    expect(JSON.parse(await readFile(`${file}.health`, 'utf8'))).toMatchObject({
+      lastCapturedAt,
+      lastDeliveredAt: expect.any(Number),
+    })
+  })
+
+  test('retries a completed turn when the local queue cannot initially save it', async () => {
+    let emit: (event: AgentEvent) => void = () => undefined
+    const provider = {
+      id: 'codex',
+      subscribe(listener: typeof emit) {
+        emit = listener
+        return () => undefined
+      },
+      getSession: async () => ({ cwd: '/project/a' }),
+    } as unknown as AgentProvider
+    const queue = vi.fn(async (signals: MemorySignal[]) => signals.length)
+    queue.mockRejectedValueOnce(new Error('write unavailable'))
+    const collector = new MemoryCollector([provider], queue, vi.fn())
+    const turn = { turnId: 'turn-a', threadId: 'session-a' }
+    try {
+      emit({ ...turn, kind: 'turn.started' })
+      emit({
+        ...turn,
+        kind: 'item.completed',
+        item: { id: 'input', kind: 'message', role: 'user', text: 'Run the project checks.' },
+      })
+      emit({ ...turn, kind: 'turn.completed', status: 'completed' })
+      await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(2), { timeout: 3_000 })
+      const [before, after] = queue.mock.calls
+      expect(before[0].map(({ kind }) => kind)).toEqual(['user_prompt', 'turn_status'])
+      expect(after).toEqual(before)
+    } finally {
+      await collector.close()
+    }
+  })
+
+  test('backs off a blocked turn while delivering others without overtaking that turn’s evidence', async () => {
+    const file = path.join(directory(), 'signals.json')
+    const terminal: MemorySignal = { ...signal, item: 'turn-status', kind: 'turn_status', summary: 'Turn completed.' }
+    const independent = { ...signal, turn: 'turn-b' }
+    const delivery = vi.fn<(input: MemorySignal) => Promise<'retry' | 'accepted'>>()
+    delivery.mockResolvedValue('accepted').mockResolvedValueOnce('retry')
+    const queue = new MemoryOutbox(file, delivery, vi.fn())
+    try {
+      await queue.enqueue([signal, terminal, independent])
+      await vi.waitFor(() => expect(delivery.mock.calls.map(([value]) => value)).toEqual([signal, independent]))
+      await vi.waitFor(() => expect(queue.status().queued).toBe(0), { timeout: 3_000 })
+      expect(delivery.mock.calls.map(([value]) => value)).toEqual([signal, independent, signal, terminal])
+    } finally {
+      await queue.close()
+    }
+  })
+
+  test('retains healthy entries and records loss from a malformed legacy entry', async () => {
+    const file = path.join(directory(), 'signals.json')
+    await writeFile(file, JSON.stringify([null, { signal, createdAt: Date.now() }]))
+    const queue = new MemoryOutbox(file, async () => 'unbound', vi.fn())
+    try {
+      await vi.waitFor(() => expect(queue.status().droppedByReason).toMatchObject({ corrupt: 1, unbound: 1 }))
+    } finally {
+      await queue.close()
+    }
+    const restarted = new MemoryOutbox(file, async () => 'accepted', vi.fn())
+    try {
+      await vi.waitFor(() => expect(restarted.status().dropped).toBe(2))
+    } finally {
+      await restarted.close()
+    }
   })
 
   test('Hub checks the current Runner credential and derives scope input', async () => {

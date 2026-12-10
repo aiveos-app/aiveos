@@ -12,8 +12,10 @@ import { failureSummary, itemSignals, type ItemSignal } from './signal.js'
 import { sourceId, workspacePath } from './scope.js'
 import { workspaceMemoryEnvironment } from './environment.js'
 
-type TurnCapture = { items: Map<string, ItemSignal[]>; reply?: ItemSignal; explicitReply?: boolean }
-type Active = TurnCapture & { seenAt: number; flushing: boolean }
+type CapturedSignal = ItemSignal & Pick<MemorySignal, 'occurredAt'>
+type TurnCapture = { items: Map<string, CapturedSignal[]>; reply?: CapturedSignal; explicitReply?: boolean }
+type Active = TurnCapture & { seenAt: number; flushing: boolean; finished?: true }
+type PendingCapture = { provider: AgentProvider; session: string; turn: string }
 type DirectoryPolicy = {
   discover: DirectoryDiscovery
   allowsCapture: (provider: string, cwd: string) => Promise<boolean>
@@ -22,10 +24,12 @@ const activeLimit = 128
 const pendingLimit = 16
 const pendingItemLimit = 512
 const discoveryInterval = 60_000
+const captureLifetime = 6 * 60 * 60 * 1000
 
-function recordItem(capture: TurnCapture, item: AgentItem) {
+function recordItem(capture: TurnCapture, item: AgentItem, observedAt?: number) {
   if (!sourceId.test(item.id)) return
-  const signals = itemSignals(item)
+  const occurredAt = (item.kind === 'message' ? item.at : undefined) ?? observedAt
+  const signals = itemSignals(item).map((signal) => ({ ...signal, ...(occurredAt ? { occurredAt } : {}) }))
   if (item.kind === 'message' && item.role === 'assistant') {
     if (item.phase === 'commentary' || item.phase === 'partial_answer') return
     if (item.phase === 'final_answer') capture.explicitReply = true
@@ -42,24 +46,25 @@ function recordItem(capture: TurnCapture, item: AgentItem) {
   capture.items.set(item.id, signals)
 }
 
-function finishCapture(status: TurnStatus, capture?: TurnCapture): ItemSignal[] {
-  if (status === 'inProgress') return []
-  const reply = status === 'completed' ? capture?.reply : undefined
-  const signals = [...(capture?.items.values() ?? [])].flat()
-  if (reply) signals.push(reply)
-  if (status === 'failed') signals.push({ item: 'turn-failed', kind: 'failure', summary: failureSummary })
-  else
-    signals.push({
-      item: 'turn-status',
-      kind: 'turn_status',
-      summary: status === 'completed' ? 'Turn completed.' : 'Turn interrupted.',
-    })
-  return signals
+function finishCapture(status: Exclude<TurnStatus, 'inProgress'>, capture: TurnCapture, occurredAt?: number) {
+  const reply = status === 'completed' ? capture.reply : undefined
+  if (reply) capture.items.set(reply.item, [reply])
+  const terminal: ItemSignal =
+    status === 'failed'
+      ? { item: 'turn-failed', kind: 'failure', summary: failureSummary }
+      : {
+          item: 'turn-status',
+          kind: 'turn_status',
+          summary: status === 'completed' ? 'Turn completed.' : 'Turn interrupted.',
+        }
+  capture.items.set(terminal.item, [{ ...terminal, ...(occurredAt ? { occurredAt } : {}) }])
 }
 
 export class MemoryCollector {
   private unsubscribe: (() => void)[]
   private active = new Map<string, Active>()
+  private retrying = new Map<Active, PendingCapture>()
+  private retryTimer?: NodeJS.Timeout
   private pendingDiscovery = new Set<string>()
   private recentDiscovery = new Map<string, number>()
   private stopped = false
@@ -77,7 +82,9 @@ export class MemoryCollector {
   async close() {
     this.stopped = true
     for (const unsubscribe of this.unsubscribe) unsubscribe()
+    clearTimeout(this.retryTimer)
     this.active.clear()
+    this.retrying.clear()
     this.recentDiscovery.clear()
     // Provider lookups can be stuck. Their late responses observe stopped
     // before writing, so closing the optional subsystem cannot wait on them.
@@ -88,6 +95,7 @@ export class MemoryCollector {
     if (event.kind === 'turn.started' && sourceId.test(event.threadId)) this.discover(provider, event.threadId)
     if (!this.enabled()) {
       this.active.clear()
+      this.retrying.clear()
       return
     }
     if (!event.threadId || !event.turnId || !sourceId.test(event.threadId) || !sourceId.test(event.turnId)) return
@@ -107,7 +115,7 @@ export class MemoryCollector {
       return
     const key = JSON.stringify([provider.id, event.threadId, event.turnId])
     let prior = this.active.get(key)
-    if (prior && Date.now() - prior.seenAt > 6 * 60 * 60 * 1000) {
+    if (prior && Date.now() - prior.seenAt > captureLifetime) {
       this.active.delete(key)
       prior = undefined
     }
@@ -121,19 +129,14 @@ export class MemoryCollector {
         this.report('memory_collector_busy')
         return
       }
-      recordItem(state, event.item)
+      recordItem(state, event.item, Date.now())
       void this.flush(provider, event.threadId, event.turnId, state)
       return
     }
     if (event.kind !== 'turn.completed' || event.status === 'inProgress') return
-    this.active.delete(key)
-    const state = prior ?? { seenAt: Date.now(), items: new Map<string, ItemSignal[]>(), flushing: false }
-    const signals = finishCapture(event.status, state)
-    state.items.clear()
-    for (const signal of signals) {
-      const existing = state.items.get(signal.item) ?? []
-      state.items.set(signal.item, [...existing, signal])
-    }
+    const state = prior ?? this.begin(key)
+    state.finished = true
+    finishCapture(event.status, state, event.at ?? Date.now())
     void this.flush(provider, event.threadId, event.turnId, state)
   }
 
@@ -170,7 +173,7 @@ export class MemoryCollector {
   }
 
   private async flush(provider: AgentProvider, session: string, turn: string, state: Active) {
-    if (state.flushing || !state.items.size) return
+    if (state.flushing || this.retrying.has(state) || !state.items.size) return
     state.flushing = true
     try {
       const cwd = workspacePath((await provider.getSession(session))?.cwd)
@@ -185,17 +188,41 @@ export class MemoryCollector {
       }
       const environment = await workspaceMemoryEnvironment(cwd)
       while (state.items.size && !this.stopped && this.enabled()) {
-        const signals = [...state.items.values()].flat()
-        state.items.clear()
+        const batch = new Map(state.items)
         await this.queue(
-          signals.map((signal) => ({ ...signal, provider: provider.id, session, turn, cwd, environment })),
+          [...batch.values()]
+            .flat()
+            .map((signal) => ({ ...signal, provider: provider.id, session, turn, cwd, environment })),
         )
+        for (const [id, signals] of batch) {
+          if (state.items.get(id) === signals) state.items.delete(id)
+        }
       }
     } catch {
       this.report('memory_capture_failed')
+      if (!this.stopped && this.enabled()) this.retry(state, { provider, session, turn })
     } finally {
       state.flushing = false
+      if (state.finished && !state.items.size) {
+        const key = JSON.stringify([provider.id, session, turn])
+        if (this.active.get(key) === state) this.active.delete(key)
+      }
     }
+  }
+
+  private retry(state: Active, pending: PendingCapture) {
+    if (this.retrying.size >= activeLimit || Date.now() - state.seenAt >= captureLifetime) {
+      this.report('memory_collector_busy')
+      return
+    }
+    this.retrying.set(state, pending)
+    this.retryTimer ??= setTimeout(() => {
+      this.retryTimer = undefined
+      const retries = this.retrying
+      this.retrying = new Map()
+      if (!this.enabled()) return
+      for (const [capture, { provider, session, turn }] of retries) void this.flush(provider, session, turn, capture)
+    }, 1_000).unref()
   }
 
   async import(
@@ -228,18 +255,22 @@ export class MemoryCollector {
       cursor = transcript.nextCursor
     } while (truncated && pages < maxPages)
     // Adjacent history pages can contain different parts of the same turn.
-    const environment = await workspaceMemoryEnvironment(cwd)
     if (this.stopped || !this.enabled()) return
     const signals = [...turns.values()].flatMap((turn) => {
       const capture: TurnCapture = { items: new Map() }
-      for (const item of turn.items) recordItem(capture, item)
-      return finishCapture(turn.status, capture).map((signal) => ({
+      for (const item of turn.items) {
+        // A historical message may be a later interjection in the same turn.
+        recordItem(capture, item, item.kind === 'message' ? undefined : (turn.completedAt ?? undefined))
+      }
+      if (turn.status === 'inProgress') return []
+      finishCapture(turn.status, capture, turn.completedAt ?? undefined)
+      return [...capture.items.values()].flat().map((signal) => ({
         ...signal,
         provider: provider.id,
         session,
         turn: turn.id,
         cwd,
-        environment,
+        historical: true,
       }))
     })
     const queued = signals.length ? await this.queue(signals) : 0

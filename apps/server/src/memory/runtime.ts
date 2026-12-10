@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
+import type { MemorySignal } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import type { AgentProvider } from '../providers/types.js'
 import { hubDelivery, hubDirectoryDiscovery, hubLessonLookup, type MemoryClient } from './client.js'
@@ -40,26 +41,31 @@ export function createLessonRecall(
   preference?: MemoryPreference,
   discover?: DirectoryDiscovery,
   operationSignal?: MemoryOperation,
+  recordRecall?: (signal: MemorySignal) => void,
 ) {
   if (!uplink && !local) return
   const remoteLookup = uplink && hubLessonLookup(uplink.hubUrl, uplink.runnerId, uplink.token, uplink.ca)
-  return new FirstTurnLessons(async (query, signal) => {
-    const operation = operationSignal?.()
-    if (operationSignal && (!operation || operation.aborted)) return []
-    const requestSignal = operation ? AbortSignal.any([signal, operation]) : signal
-    const applicability = await workspaceMemoryEnvironment(query.cwd)
-    if (requestSignal.aborted) return []
-    const inquiry = { ...query, applicability }
-    const items = remoteLookup
-      ? await remoteLookup(inquiry, requestSignal)
-      : await getClient(local)?.kickoffLessons(
-          runner,
-          inquiry,
-          requestSignal,
-          legacyMemoryEnabled(preference, process.env.AIVEOS_MEMORY_INJECT_LESSONS),
-        )
-    return requestSignal.aborted ? [] : (items ?? [])
-  }, discover)
+  return new FirstTurnLessons(
+    async (query, signal) => {
+      const operation = operationSignal?.()
+      if (operationSignal && (!operation || operation.aborted)) return []
+      const requestSignal = operation ? AbortSignal.any([signal, operation]) : signal
+      const applicability = await workspaceMemoryEnvironment(query.cwd)
+      if (requestSignal.aborted) return []
+      const inquiry = { ...query, applicability }
+      const items = remoteLookup
+        ? await remoteLookup(inquiry, requestSignal)
+        : await getClient(local)?.kickoffLessons(
+            runner,
+            inquiry,
+            requestSignal,
+            legacyMemoryEnabled(preference, process.env.AIVEOS_MEMORY_INJECT_LESSONS),
+          )
+      return requestSignal.aborted ? [] : (items ?? [])
+    },
+    discover,
+    recordRecall,
+  )
 }
 
 export function createMemorySource(

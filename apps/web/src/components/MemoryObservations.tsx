@@ -3,7 +3,14 @@ import { ArrowUpRight, Search, Trash2 } from 'lucide-react'
 import { ApiError, requestHub } from '../lib/api'
 import { formatDateTime } from '../lib/format'
 import type { MemoryProject } from '@aiveos/protocol'
-import { MemoryEmpty, MemoryPagination, memorySessionHref, memoryTitle } from './MemoryRecordUI'
+import {
+  MemoryEmpty,
+  MemoryPagination,
+  memoryPageCount,
+  memoryPageSize,
+  memorySessionHref,
+  memoryTitle,
+} from './MemoryRecordUI'
 import { formatProviderName } from './MemorySettingsFields'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -20,9 +27,10 @@ type Observation = {
   title: string
   summary: string
   created_at: string
+  occurred_at?: string
 }
 
-type ObservationPage = { items: Observation[] | null; has_more?: boolean }
+type ObservationPage = { items: Observation[] | null; has_more?: boolean; total?: number }
 
 const observationKinds: Record<string, string> = {
   user_prompt: '用户消息',
@@ -32,16 +40,17 @@ const observationKinds: Record<string, string> = {
   decision: '项目决定',
   test_result: '测试结果',
   turn_status: '回合状态',
+  lesson_recall: '已提供经验',
   failure: '任务失败',
   compaction: '会话压缩',
 }
 
-const pageSize = 20
 const allProjects = ':all:'
 const turnStatusText: Record<string, string> = {
   'Turn completed.': '回合已完成',
   'Turn interrupted.': '回合已中断',
   'Turn failed.': '回合已失败',
+  'Lesson context provided.': '已向本回合提供相关经验。',
 }
 
 function errorLabel(error: unknown) {
@@ -93,8 +102,8 @@ export default function MemoryObservations({
   const currentProject = projects.some((item) => item.id === project) ? project : allProjects
   const route = `/api/memory/observations?${new URLSearchParams({
     runner_id: runner,
-    limit: String(pageSize),
-    offset: String(index * pageSize),
+    limit: String(memoryPageSize),
+    offset: String(index * memoryPageSize),
     ...(currentProject !== allProjects ? { project_id: currentProject } : {}),
     ...(kind !== 'all' ? { kind } : {}),
     ...(query ? { query } : {}),
@@ -112,7 +121,12 @@ export default function MemoryObservations({
       busy = true
       try {
         const page = await requestHub<ObservationPage>(route, { signal: abort.signal })
-        if (!abort.signal.aborted) setResult({ route, page })
+        if (abort.signal.aborted) return
+        if (page.total !== undefined && index >= memoryPageCount(page.total) && index > 0) {
+          setIndex(Math.max(0, memoryPageCount(page.total) - 1))
+          return
+        }
+        setResult({ route, page })
       } catch (error) {
         if (!abort.signal.aborted) setResult({ route, error: errorLabel(error) })
       } finally {
@@ -293,8 +307,8 @@ export default function MemoryObservations({
                         <span className="text-xs font-medium">
                           {observationKinds[item.kind] ?? memoryTitle(item.title)}
                         </span>
-                        <time dateTime={item.created_at} className="text-xs text-muted-foreground">
-                          {formatDateTime(Date.parse(item.created_at))}
+                        <time dateTime={item.occurred_at ?? item.created_at} className="text-xs text-muted-foreground">
+                          {formatDateTime(Date.parse(item.occurred_at ?? item.created_at))}
                         </time>
                       </div>
                       <Button
@@ -310,7 +324,9 @@ export default function MemoryObservations({
                         <Trash2 aria-hidden="true" />
                       </Button>
                       <p className="min-w-0 wrap-anywhere leading-relaxed whitespace-pre-wrap">
-                        {item.kind === 'turn_status' ? (turnStatusText[item.summary] ?? item.summary) : item.summary}
+                        {item.kind === 'turn_status' || item.kind === 'lesson_recall'
+                          ? (turnStatusText[item.summary] ?? item.summary)
+                          : item.summary}
                       </p>
                     </li>
                   ))}
@@ -320,15 +336,14 @@ export default function MemoryObservations({
           })}
         </div>
       )}
-      {(index > 0 || current?.page?.has_more) && (
-        <MemoryPagination
-          label="会话记录分页"
-          index={index}
-          hasNext={current?.page?.has_more === true}
-          disabled={!current || Boolean(pendingDelete)}
-          onChange={setIndex}
-        />
-      )}
+      <MemoryPagination
+        label="会话记录分页"
+        index={index}
+        hasNext={current?.page?.has_more === true}
+        total={current?.page?.total}
+        disabled={!current || Boolean(pendingDelete)}
+        onChange={setIndex}
+      />
     </section>
   )
 }

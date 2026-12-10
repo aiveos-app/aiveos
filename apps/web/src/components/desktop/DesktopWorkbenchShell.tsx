@@ -59,7 +59,6 @@ import {
 } from '../../lib/workbenchRunners'
 import type { FileRef } from '../../lib/fileLink'
 import type { SettingsRunnerTarget } from '../../pages/Settings'
-import type { SettingsSectionId } from './DesktopSettingsLayout'
 import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
 import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
@@ -308,7 +307,6 @@ function WorkbenchShell({
   const snapshot = useRunnerSnapshot()
   const runnerSnapshot = initialRunners && (snapshot ?? initialRunners)
   const scopedRunnerName = snapshot?.data.find((runner) => runner.id === urlRunnerId)?.name ?? (urlRunnerId || '本机')
-  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('agents')
   const enabledRunners = useMemo(
     () => runnerSnapshot?.data.filter((runner) => runner.workbenchEnabled !== false),
     [runnerSnapshot],
@@ -415,8 +413,6 @@ function WorkbenchShell({
   )
   const settingsTarget = runnerSnapshot && {
     runners: runnerSnapshot.data,
-    section: settingsSection,
-    onSectionChange: setSettingsSection,
     onSelectRunner: switchSettingsRunner,
     onRunnerRemoved,
   }
@@ -570,10 +566,6 @@ function WorkbenchShell({
   useDocumentTitle(activeTab?.title || '工作台')
 
   useEffect(() => {
-    if (activeTab?.kind !== 'settings') setSettingsSection('agents')
-  }, [activeTab?.kind])
-
-  useEffect(() => {
     if (!runnerSnapshot) return
     for (const tab of tabs) {
       if (
@@ -718,13 +710,18 @@ function WorkbenchShell({
     if (activeTab?.kind === 'chat') nextPath = `/chat/${encodeURIComponent(activeTab.threadId)}`
     else if (activeTab?.kind === 'settings') nextPath = '/settings'
     else if (activeTab) nextPath = '/files'
+    const nextParams = new URLSearchParams(
+      nextPath === '/settings' && path === '/settings' && targetRunner === activeTab?.runnerId ? params : undefined,
+    )
     if (initialRunners && activeTab?.runnerId) {
+      nextParams.set('runner', activeTab.runnerId)
       if (!urlRunnerId && activeTab.kind === 'chat') {
-        nextPath = `/workbench?${new URLSearchParams({ runner: activeTab.runnerId, thread: activeTab.threadId })}`
-      } else {
-        nextPath += `?${new URLSearchParams({ runner: activeTab.runnerId })}`
+        nextPath = '/workbench'
+        nextParams.set('thread', activeTab.threadId)
       }
     }
+    const nextSearch = nextParams.toString()
+    if (nextSearch) nextPath += `?${nextSearch}`
     if (nextPath === route) return
     pendingPath.current = nextPath
     navigate(nextPath, { replace: true })

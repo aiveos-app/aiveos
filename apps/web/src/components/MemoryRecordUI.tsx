@@ -105,21 +105,35 @@ export function MemoryEmpty({ title, description }: { title: string; description
   )
 }
 
+export const memoryPageSize = 20
+
+export function memoryPageCount(total: number) {
+  return Math.ceil(total / memoryPageSize)
+}
+
 export function MemoryPagination({
   label,
   index,
   hasNext,
+  total,
   disabled,
   onChange,
 }: {
   label: string
   index: number
   hasNext: boolean
+  total?: number
   disabled?: boolean
   onChange: (index: number) => void
 }) {
+  const pageCount = total === undefined ? undefined : memoryPageCount(total)
+  if (index === 0 && !hasNext && !pageCount) return null
+
   return (
-    <nav aria-label={label} className="flex items-center justify-center gap-2 @min-[440px]/memory:justify-end">
+    <nav
+      aria-label={label}
+      className="flex flex-wrap items-center justify-center gap-2 @min-[440px]/memory:justify-end"
+    >
       <Button
         type="button"
         size="sm"
@@ -131,7 +145,7 @@ export function MemoryPagination({
         上一页
       </Button>
       <span aria-live="polite" className="px-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-        第 {index + 1} 页
+        第 {index + 1} 页{pageCount ? ` / 共 ${pageCount} 页` : ''}
       </span>
       <Button
         type="button"

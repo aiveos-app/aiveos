@@ -8,6 +8,7 @@ export type MemorySignalKind =
   | 'tool_activity'
   | 'assistant_reply'
   | 'turn_status'
+  | 'lesson_recall'
 
 export type MemoryEnvironment = { os?: string; language?: string; package_manager?: string }
 
@@ -20,7 +21,11 @@ export interface MemorySignal {
   kind: MemorySignalKind
   summary: string
   exitCode?: number
+  exactTestCommand?: string
   environment?: MemoryEnvironment
+  occurredAt?: number
+  historical?: boolean
+  lessonReferences?: { memoryId: string; version: number }[]
 }
 
 export interface MemoryProject {

@@ -533,7 +533,9 @@ function DesktopSessionCreation({
         if (!active) return
         setProviders(data)
         setProvider(
-          data.find((item) => item.id === filter && item.available)?.id ?? data.find((item) => item.available)?.id,
+          data.find((item) => item.id === filter && item.available)?.id ??
+            data.find((item) => item.available)?.id ??
+            data.find((item) => item.id === 'antigravity')?.id,
         )
       })
       .catch(() => {
@@ -575,6 +577,10 @@ function DesktopSessionCreation({
       provider={provider}
       providers={providers}
       onProviderChange={setProvider}
+      onProvidersRefresh={(data) => {
+        setProviders(data)
+        if (!data.some((item) => item.id === provider)) setProvider(data.find((item) => item.available)?.id)
+      }}
       projects={projects}
       initialCwd={cwd || lastSessionCwd || defaultCwd || projects[0]?.path || ''}
       cwdHint={cwd ? '可浏览执行机上的文件夹' : undefined}

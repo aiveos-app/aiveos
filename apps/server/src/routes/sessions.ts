@@ -71,12 +71,19 @@ export function registerSessionRoutes(
 
   // ------------------------------------------------------------ providers
 
-  app.get('/api/providers', auth, async () => {
+  app.get<{ Querystring: { refresh?: string } }>('/api/providers', auth, async (req, reply) => {
     // Through the cache, because probing is not a status read: Claude's spawns
     // a ~230 MB native CLI binary, and Codex's can wait out the app-server's
     // 30 s readiness timeout. Un-cached, both were paid again on every visit to
     // the session list and the settings screen.
-    const statuses = await probeCache.probeAll(registry.list())
+    reply.header('cache-control', 'no-store')
+    const statuses = await Promise.all(
+      registry
+        .list()
+        .map((provider) =>
+          probeCache.probe(provider, { force: req.query.refresh === 'antigravity' && provider.id === 'antigravity' }),
+        ),
+    )
     return { data: statuses, default: registry.default?.id ?? null }
   })
 

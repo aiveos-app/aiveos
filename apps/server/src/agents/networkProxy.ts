@@ -105,9 +105,9 @@ export class AgentNetworkProxyStore {
     }
   }
 
-  async start(availability: (agent: AgentNetworkProxyId) => AgentAvailability) {
+  async start(isManaged: (agent: AgentNetworkProxyId) => boolean) {
     for (const agent of agents) {
-      if (availability(agent).managed && availability(agent).available) {
+      if (isManaged(agent)) {
         this.#active.set(agent, await this.#launch(this.#saved[agent]))
       }
     }

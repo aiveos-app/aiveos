@@ -667,6 +667,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
           provider={createWith?.id ?? 'codex'}
           providers={providers}
           onProviderChange={setNewSessionProvider}
+          onProvidersRefresh={setProviders}
           projects={projects}
           initialCwd={lastSessionCwd || defaultCwd || projects[0]?.path || ''}
           onCwdChange={setLastSessionCwd}

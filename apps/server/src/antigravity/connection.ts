@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -9,26 +9,55 @@ import { ndJsonStream, type ClientApp, type ClientConnection } from '@agentclien
 
 const cliShutdowns = new WeakMap<ClientConnection, Promise<void>>()
 
+export class AntigravityCliUnavailableError extends Error {
+  readonly statusCode = 503
+
+  constructor() {
+    super('当前执行机找不到 Antigravity CLI。请安装 agy，或用 ANTIGRAVITY_BIN 指定其可执行文件。')
+  }
+}
+
 /** Closing the transport is asynchronous. Wait for the native front to exit. */
 export async function closeCli(connection: ClientConnection) {
   connection.close()
   await (cliShutdowns.get(connection) ?? connection.closed)
 }
 
+function executable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK)
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
 export function findCli(override?: string): string | undefined {
-  if (override) return override
-  const name = process.platform === 'win32' ? 'agy.exe' : 'agy'
-  const installed =
-    process.platform === 'win32'
-      ? path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'agy', 'bin', 'agy.exe')
-      : path.join(os.homedir(), '.local', 'bin', 'agy')
-  return [
-    ...(process.env.PATH ?? '')
-      .split(path.delimiter)
-      .filter(Boolean)
-      .map((dir) => path.join(dir, name)),
-    installed,
-  ].find(existsSync)
+  const windows = process.platform === 'win32'
+  const command = override?.trim() || 'agy'
+  const name = windows && !path.extname(command) ? `${command}.exe` : command
+  if (/[\\/]/.test(name) || path.parse(name).root) {
+    const file = path.resolve(name)
+    return executable(file) ? file : undefined
+  }
+
+  const directories = (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
+    .filter((entry) => path.isAbsolute(entry))
+  const found = directories.map((dir) => path.join(dir, name)).find(executable)
+  if (found) return found
+
+  const defaultName = windows ? 'agy.exe' : 'agy'
+  if ((windows ? name.toLowerCase() : name) !== defaultName) return
+  const profile = os.homedir()
+  const configuredAppData = process.env.LOCALAPPDATA?.trim()
+  const localAppData =
+    configuredAppData && path.isAbsolute(configuredAppData) ? configuredAppData : path.join(profile, 'AppData', 'Local')
+  const installed = windows
+    ? path.join(localAppData, 'agy', 'bin', defaultName)
+    : path.join(profile, '.local', 'bin', defaultName)
+  return executable(installed) ? installed : undefined
 }
 
 /** Read the native Gemini API configuration without overriding agy's account login. */
@@ -102,8 +131,7 @@ export async function connectCli(
   try {
     await once(child, 'spawn')
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT')
-      throw new Error('请在执行机安装 Antigravity CLI，或用 ANTIGRAVITY_BIN 指定 agy 的路径。')
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new AntigravityCliUnavailableError()
     throw err
   }
   const stdout = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>

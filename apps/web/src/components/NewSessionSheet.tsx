@@ -58,6 +58,7 @@ export default function NewSessionSheet({
   provider,
   providers,
   onProviderChange,
+  onProvidersRefresh,
   projects,
   initialCwd,
   cwdHint = '默认填入上次选择的目录，可浏览执行机上的文件夹',
@@ -70,6 +71,7 @@ export default function NewSessionSheet({
   /** Every known provider, so the sheet can offer a choice. */
   providers?: ProviderStatus[]
   onProviderChange?: (id: ProviderId) => void
+  onProvidersRefresh?: (providers: ProviderStatus[]) => void
   projects: Project[]
   initialCwd: string
   cwdHint?: string
@@ -87,15 +89,18 @@ export default function NewSessionSheet({
   const [models, setModels] = useState<ModelInfo[]>([])
   const [modelsLoading, setModelsLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [checkingProvider, setCheckingProvider] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pickingDirectory, setPickingDirectory] = useState(false)
   const selectedProvider = providers?.find((item) => item.id === provider)
-  const cards = permissionCardsFor(provider, providers?.find((item) => item.id === provider)?.permissionModes)
+  const unavailable = selectedProvider?.available === false
+  const showProviderStatus = unavailable || selectedProvider?.authenticated === false
+  const cards = permissionCardsFor(provider, selectedProvider?.permissionModes)
   const selectedCard = cards.includes(cardPermission) ? cardPermission : 'ask'
 
   useEffect(() => {
     let cancelled = false
-    setModelsLoading(true)
+    setModelsLoading(!unavailable)
     setModels([])
     // Model ids are provider-specific, so a selection made for the previous
     // agent is meaningless here and would otherwise be sent as-is. Reset to
@@ -105,6 +110,7 @@ export default function NewSessionSheet({
     // 自动判断 is not offered for opencode/Codex); start from that provider's
     // default, which is Claude's 自动判断 and the safe rung elsewhere.
     setCardPermission(defaultCard(provider))
+    if (unavailable) return
     api
       .models(provider)
       .then((res) => !cancelled && setModels(res.data))
@@ -115,10 +121,10 @@ export default function NewSessionSheet({
     return () => {
       cancelled = true
     }
-  }, [api, provider])
+  }, [api, provider, unavailable])
 
   async function create() {
-    if (!cwd || busy) return
+    if (!cwd || busy || checkingProvider || unavailable) return
     setBusy(true)
     setError(null)
     try {
@@ -137,6 +143,20 @@ export default function NewSessionSheet({
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
+    }
+  }
+
+  async function refreshProviders() {
+    if (!onProvidersRefresh || checkingProvider) return
+    setCheckingProvider(true)
+    setError(null)
+    try {
+      const { data } = await api.providers('antigravity')
+      onProvidersRefresh(data)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setCheckingProvider(false)
     }
   }
 
@@ -171,7 +191,7 @@ export default function NewSessionSheet({
           <Button
             type="button"
             onClick={create}
-            disabled={!cwd || busy || selectedProvider?.available === false}
+            disabled={!cwd || busy || checkingProvider || unavailable}
             className="tap h-auto w-full py-3 text-[15px]"
           >
             {busy ? '创建中…' : '开始'}
@@ -180,9 +200,7 @@ export default function NewSessionSheet({
       }
     >
       <div className="space-y-5 px-4 pt-2 pb-4">
-        {/* Only offered when there is a real choice. A single-provider install
-            should not grow a one-option radio group. */}
-        {(providers?.length ?? 0) > 1 && (
+        {((providers?.length ?? 0) > 1 || (provider === 'antigravity' && showProviderStatus)) && (
           <Field label="代理">
             <div className="grid grid-cols-2 gap-1.5">
               {providers?.map((p) => (
@@ -197,8 +215,20 @@ export default function NewSessionSheet({
                 />
               ))}
             </div>
-            {selectedProvider?.detail && (!selectedProvider.available || selectedProvider.authenticated === false) && (
+            {selectedProvider?.detail && showProviderStatus && (
               <p className="mt-1.5 text-xs leading-relaxed text-warning">{selectedProvider.detail}</p>
+            )}
+            {provider === 'antigravity' && showProviderStatus && onProvidersRefresh && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                disabled={busy || checkingProvider}
+                onClick={() => void refreshProviders()}
+              >
+                {checkingProvider ? '检测中…' : '重新检测代理'}
+              </Button>
             )}
           </Field>
         )}
@@ -241,21 +271,23 @@ export default function NewSessionSheet({
             <Input
               value={model}
               onChange={(event) => setModel(event.target.value)}
-              placeholder={modelsLoading ? '正在加载模型…' : '模型 ID（可选）'}
-              disabled={modelsLoading}
+              placeholder={unavailable ? '代理不可用' : modelsLoading ? '正在加载模型…' : '模型 ID（可选）'}
+              disabled={modelsLoading || unavailable}
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
               className="h-12 rounded-xl font-mono text-base md:text-base"
             />
           )}
-          <div className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            {modelsLoading
-              ? '正在读取可用模型…'
-              : models.length > 0
-                ? model || '由服务端决定默认模型'
-                : '服务端未返回模型列表，将使用默认模型'}
-          </div>
+          {!unavailable && (
+            <div className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              {modelsLoading
+                ? '正在读取可用模型…'
+                : models.length > 0
+                  ? model || '由服务端决定默认模型'
+                  : '服务端未返回模型列表，将使用默认模型'}
+            </div>
+          )}
         </Field>
 
         {usesPermissionCards(provider) ? (

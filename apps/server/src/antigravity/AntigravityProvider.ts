@@ -35,7 +35,14 @@ import {
   type ProviderProbe,
 } from '../providers/types.js'
 import { AgyApprovals } from './approvals.js'
-import { closeCli, connectCli, deadline, nativeHistoryRevision, type nativeApiKeyConnection } from './connection.js'
+import {
+  AntigravityCliUnavailableError,
+  closeCli,
+  connectCli,
+  deadline,
+  nativeHistoryRevision,
+  type nativeApiKeyConnection,
+} from './connection.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
 import { acpModelId, startModelGateway, supplierModels } from './modelGateway.js'
 import { AgyTranscript, promptBlocks } from './transcript.js'
@@ -84,7 +91,7 @@ interface OpenSession {
   historyRevision?: string
 }
 interface ProviderOptions {
-  bin: string
+  bin: string | (() => string | undefined)
   workspaceRoots: string[]
   workspaceMountedAccess?: boolean
   stateDir?: string
@@ -260,6 +267,8 @@ export class AntigravityProvider implements AgentProvider {
     isolated: boolean,
     recovery = false,
   ): Promise<AcpClient> {
+    const bin = typeof this.opts.bin === 'string' ? this.opts.bin : this.opts.bin()
+    if (!bin) throw new AntigravityCliUnavailableError()
     let connection: ClientConnection
     const app = new ClientApp()
       .onNotification('session/update', ({ params }) => this.#update(params, connection))
@@ -278,7 +287,7 @@ export class AntigravityProvider implements AgentProvider {
     connection = await (this.opts.connect ?? connectCli)(
       app,
       cwd,
-      this.opts.bin,
+      bin,
       credentials?.apiKey,
       credentials?.baseUrl,
       useGateway,
@@ -605,7 +614,7 @@ export class AntigravityProvider implements AgentProvider {
         return false
       })
     } catch (err) {
-      if (!authRequired(err)) throw err
+      if (!(err instanceof AntigravityCliUnavailableError) && !authRequired(err)) throw err
     }
     return [...found.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, opts.limit)
   }

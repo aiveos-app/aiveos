@@ -64,7 +64,7 @@ describe('agent network proxy', () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
     })
     const port = await listen(upstream)
-    await proxy.start(managed)
+    await proxy.start(() => true)
     proxy.save('codex', { url: `http://127.0.0.1:${port}`, noProxy: 'mcp.internal' })
     expect(proxy.env('codex')).toBeUndefined()
 

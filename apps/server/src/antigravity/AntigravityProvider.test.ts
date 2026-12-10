@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import Fastify from 'fastify'
 import {
   AgentApp,
   PROTOCOL_VERSION,
@@ -14,7 +15,10 @@ import {
 import type { AgentEvent } from '@aiveos/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AntigravityProvider } from './AntigravityProvider.js'
-import { nativeApiKeyConnection, nativeHistoryRevision } from './connection.js'
+import { loadConfig } from '../config.js'
+import { registry } from '../providers/registry.js'
+import { registerSessionRoutes } from '../routes/sessions.js'
+import { nativeApiKeyConnection, nativeHistoryRevision, type connectCli } from './connection.js'
 import { acpModelId } from './modelGateway.js'
 import { AgyTurnJournal } from './turnJournal.js'
 
@@ -105,6 +109,42 @@ beforeEach(() => {
 afterEach(async () => {
   await provider.stop()
   rmSync(cwd, { recursive: true, force: true })
+})
+
+it('reports a missing CLI and allows session creation after AGY is installed while the Runner stays online', async () => {
+  let installed: string | undefined
+  agent
+    .onRequest('session/list', () => ({ sessions: [] }))
+    .onRequest('session/new', () => ({ sessionId: 'installed' }))
+    .onRequest('session/close', () => ({}))
+  const connect = vi.fn<typeof connectCli>(async (client) => client.connect(agent))
+  provider = new AntigravityProvider({ bin: () => installed, workspaceRoots: [cwd], connect })
+  registry.register(provider)
+  const app = Fastify()
+  registerSessionRoutes(app, loadConfig({ authDisabled: true, stateDir: cwd, workspaceRoots: [cwd] }))
+  try {
+    const missing = await app.inject('/api/providers')
+    expect(missing.json().data).toContainEqual(
+      expect.objectContaining({ id: 'antigravity', available: false, detail: expect.stringContaining('安装 agy') }),
+    )
+    const payload = { cwd, provider: 'antigravity' }
+    const unavailable = await app.inject({ method: 'POST', url: '/api/sessions', payload })
+    expect(unavailable.statusCode).toBe(503)
+    expect(unavailable.json().message).toContain('安装 agy')
+    expect(connect).not.toHaveBeenCalled()
+
+    installed = path.join(cwd, 'agy')
+    const refreshed = await app.inject('/api/providers?refresh=antigravity')
+    expect(refreshed.json().data).toContainEqual(
+      expect.objectContaining({ id: 'antigravity', available: true, authenticated: true }),
+    )
+    expect(connect.mock.calls[0]?.[2]).toBe(installed)
+    const result = await app.inject({ method: 'POST', url: '/api/sessions', payload })
+    expect(result.statusCode).toBe(201)
+    expect(result.json()).toMatchObject({ id: 'agy:installed', provider: 'antigravity' })
+  } finally {
+    await app.close()
+  }
 })
 
 it.each([true, false])(

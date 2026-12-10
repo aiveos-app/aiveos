@@ -74,6 +74,12 @@ MCP 服务可添加 STDIO 或 HTTP 配置、编辑或移除用户级条目、检
 - 插件管理通过当前执行机的 Claude CLI 添加插件来源，浏览目录，安装、启停和卸载用户级插件。
 - Hooks 页读写用户 `settings.json` 中的 `hooks` 和 `disableAllHooks`。修改单个 Hook 时可在定义编辑器中更新或删除它。
 
+## 在执行机启用 Antigravity
+
+Antigravity CLI（`agy`）由 Google 独立发布。安装 AiveOS Runner 后，请在运行 Runner 的系统账户下安装 CLI，运行 `agy --version` 确认安装，再运行 `agy acp --login` 完成登录。也可以在工作台选中该执行机，通过「设置 → 代理 → Antigravity」配置 Gemini API Key。 [Google Antigravity 安装说明](https://antigravity.google/docs/getting-started/?tab=cli)
+
+Runner 优先使用 `ANTIGRAVITY_BIN`。未指定时，会先检查进程的 `PATH`，再检查默认安装路径。Windows 默认为 `%LOCALAPPDATA%\agy\bin\agy.exe`，macOS 和 Linux 默认为 `~/.local/bin/agy`。自定义安装路径可在 Runner 的 `aiveos.env` 中用 `ANTIGRAVITY_BIN` 指定完整路径，再重启 Runner 读取配置。
+
 ## OpenCode 和 Antigravity 全局设置
 
 - OpenCode 在执行机的 XDG 配置目录管理 `AGENTS.md`、Skills 和本地 Hook 插件。MCP 和插件可按文件编辑 `opencode.json`、`opencode.jsonc` 或 `OPENCODE_CONFIG` 指定的文件。MCP 用 `mcp.servers`，插件用 `plugins`。OpenCode 服务负责加载这些配置与插件。

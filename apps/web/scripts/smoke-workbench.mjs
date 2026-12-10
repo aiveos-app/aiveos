@@ -2264,10 +2264,49 @@ try {
   await sidebar.getByRole('treeitem', { name: 'same.txt', exact: true }).waitFor()
 
   await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: '会话', exact: true }).click()
+  const buildProviders = (url) => url.pathname === '/r/build/api/providers'
+  const buildAntigravityModels = (url) => url.pathname === '/r/build/api/providers/antigravity/models'
+  const missingAgy = '请在当前执行机安装 Antigravity CLI（agy）。'
+  let rechecks = 0
+  let modelChecks = 0
+  await page.route(buildAntigravityModels, (route) => {
+    modelChecks++
+    return route.fulfill({ json: { data: [] } })
+  })
+  await page.route(buildProviders, (route) => {
+    if (new URL(route.request().url()).searchParams.get('refresh') === 'antigravity') rechecks++
+    return route.fulfill({
+      json: {
+        default: 'codex',
+        data: [
+          { id: 'codex', displayName: 'Codex', available: true },
+          {
+            id: 'antigravity',
+            displayName: 'Antigravity',
+            available: rechecks > 0,
+            ...(rechecks ? { authenticated: true } : { detail: missingAgy }),
+          },
+        ],
+      },
+    })
+  })
   await sidebar.getByRole('button', { name: '在 构建机 新建会话', exact: true }).click()
   const creation = page.getByRole('dialog', { name: '新建会话 · 构建机', exact: true })
   await creation.getByText(cwd, { exact: true }).waitFor()
+  await creation.getByRole('button', { name: /Antigravity/ }).click()
+  await creation.getByText(missingAgy, { exact: true }).waitFor()
+  const start = creation.getByRole('button', { name: '开始', exact: true })
+  assert.equal(await start.isDisabled(), true)
+  assert.equal(modelChecks, 0)
+  const models = page.waitForResponse((response) => buildAntigravityModels(new URL(response.url())))
+  await creation.getByRole('button', { name: '重新检测代理', exact: true }).click()
+  await models
+  await creation.getByText(missingAgy, { exact: true }).waitFor({ state: 'hidden' })
+  assert.equal(rechecks, 1)
+  assert.equal(await start.isEnabled(), true)
   await creation.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.unroute(buildProviders)
+  await page.unroute(buildAntigravityModels)
   const emptyProject = sidebar.getByTitle('D:/workspaces/empty-project', { exact: true })
   assert.equal(await emptyProject.getAttribute('aria-expanded'), 'false')
   await emptyProject.click({ button: 'right' })

@@ -46,12 +46,13 @@ import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
 
 const config = loadConfig()
+const resolveAgyCli = () => findCli(config.antigravityBin)
 const agentNetworkProxies = new AgentNetworkProxyStore(config.stateDir)
 // Runner-local provider profiles are loaded before any agent child process is
 // created, so each agent uses its configured credentials on the first probe.
 const agentProfiles = new AgentProfileStore(config.stateDir, {
   beforeApply: async (agent, profile) => {
-    if (agent === 'antigravity' && antigravity?.hasActiveTurn)
+    if (agent === 'antigravity' && antigravity.hasActiveTurn)
       throw new AgentProfileError('antigravity_turn_running', 409)
     if (agent === 'codex' && config.codex.attachUrl) throw new AgentProfileError('agent_profile_external_service', 409)
     if (agent === 'opencode') {
@@ -63,10 +64,10 @@ const agentProfiles = new AgentProfileStore(config.stateDir, {
     try {
       if (agent === 'codex') await codex.restartAppServer()
       if (agent === 'opencode') await opencode.restartServer()
-      if (agent === 'antigravity' && antigravity) {
+      if (agent === 'antigravity') {
         await antigravity.stop()
         // Removing a saved key must also work when the native CLI needs login.
-        if (agentProfiles.antigravityApiKey) await antigravity.start()
+        if (agentProfiles.antigravityApiKey && resolveAgyCli()) await antigravity.start()
       }
     } finally {
       probeCache.clear(agent)
@@ -164,23 +165,20 @@ const opencode = new OpencodeProvider({
 })
 registry.register(opencode)
 
-const agyBin = findCli(config.antigravityBin)
-const antigravity = agyBin
-  ? new AntigravityProvider({
-      bin: agyBin,
-      profile: () => agentProfiles.current('antigravity'),
-      nativeConnection: nativeApiKeyConnection,
-      proxyEnv: () => agentNetworkProxies.env('antigravity'),
-      workspaceRoots: config.workspaceRoots,
-      workspaceMountedAccess: config.workspaceMountedAccess,
-      stateDir: config.stateDir,
-      onTurnTiming: (timing) => {
-        if (timing.totalMs >= 1_000) app.log.info(timing, 'Antigravity turn startup')
-        else app.log.debug(timing, 'Antigravity turn startup')
-      },
-    })
-  : undefined
-if (antigravity) registry.register(antigravity)
+const antigravity = new AntigravityProvider({
+  bin: resolveAgyCli,
+  profile: () => agentProfiles.current('antigravity'),
+  nativeConnection: nativeApiKeyConnection,
+  proxyEnv: () => agentNetworkProxies.env('antigravity'),
+  workspaceRoots: config.workspaceRoots,
+  workspaceMountedAccess: config.workspaceMountedAccess,
+  stateDir: config.stateDir,
+  onTurnTiming: (timing) => {
+    if (timing.totalMs >= 1_000) app.log.info(timing, 'Antigravity turn startup')
+    else app.log.debug(timing, 'Antigravity turn startup')
+  },
+})
+registry.register(antigravity)
 
 const startupMemory = serviceToken ? undefined : memoryClient(app)
 const memorySettings = serviceToken
@@ -227,8 +225,9 @@ else
 const networkProxyAvailability = (id: AgentNetworkProxyId) =>
   id === 'codex'
     ? { managed: !config.codex.attachUrl, available: true }
-    : { managed: true, available: Boolean(antigravity) }
-await agentNetworkProxies.start(networkProxyAvailability)
+    : { managed: true, available: Boolean(resolveAgyCli()) }
+// A Runner can install its native CLI after startup and immediately use its saved proxy.
+await agentNetworkProxies.start((id) => id === 'antigravity' || !config.codex.attachUrl)
 
 codex.on('reconnected', async () => {
   app.log.warn('app-server reconnected; re-subscribing known threads')
@@ -255,7 +254,7 @@ registerAgentNetworkProxyRoutes(app, config, agentNetworkProxies, networkProxyAv
   try {
     if (id === 'codex') {
       await codex.restartAppServer(true)
-    } else if (antigravity) {
+    } else {
       await antigravity.stop()
       await antigravity.start()
     }
@@ -308,7 +307,7 @@ registerAgentGlobalRoutes(
   'antigravity',
   antigravityGlobal,
   new AntigravityExtensions(antigravityGlobal, {
-    bin: agyBin,
+    bin: resolveAgyCli,
     proxyEnv: () => agentNetworkProxies.env('antigravity'),
   }),
 )

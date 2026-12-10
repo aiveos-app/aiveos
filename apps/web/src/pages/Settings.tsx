@@ -1288,6 +1288,8 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<AgentRuntimeId | null>(null)
   const [checking, setChecking] = useState<AgentRuntimeId | null>(null)
+  const [checkingAntigravity, setCheckingAntigravity] = useState(false)
+  const [antigravityCheckError, setAntigravityCheckError] = useState<string | null>(null)
 
   const loadProviders = useCallback(() => {
     void readProviderSnapshot(true, runnerId)
@@ -1336,6 +1338,20 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
     }
   }
 
+  async function checkAntigravity() {
+    setCheckingAntigravity(true)
+    setAntigravityCheckError(null)
+    try {
+      const { data } = await api.providers('antigravity')
+      clearProviderSnapshot(runnerId)
+      setProviders(data)
+    } catch (err) {
+      setAntigravityCheckError((err as Error).message)
+    } finally {
+      setCheckingAntigravity(false)
+    }
+  }
+
   async function update(id: AgentRuntimeId) {
     setBusy(id)
     setError(null)
@@ -1369,6 +1385,8 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
         const checked = latest[id]
         const newer = agent && checked && checked !== agent.active ? checked : null
         const status = agentStatus(agent, provider, checked)
+        const showAntigravityStatus =
+          id === 'antigravity' && provider && (!provider.available || provider.authenticated === false)
 
         return (
           <InfoRow
@@ -1432,6 +1450,25 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
               ))
             }
           >
+            {showAntigravityStatus && (
+              <div className="space-y-2">
+                {provider.detail && <p className="text-warning">{provider.detail}</p>}
+                {antigravityCheckError && (
+                  <p role="alert" className="text-destructive">
+                    {antigravityCheckError}
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={checkingAntigravity}
+                  onClick={() => void checkAntigravity()}
+                >
+                  {checkingAntigravity ? '检测中…' : '重新检测代理'}
+                </Button>
+              </div>
+            )}
             {(id === 'codex' || id === 'claude' || id === 'opencode' || id === 'antigravity') && (
               <>
                 <AgentProfilesSection agent={id} onChanged={loadProviders} />
@@ -1465,7 +1502,7 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
                     <code>{provider.version}</code>
                   </Detail>
                 )}
-                {provider?.detail && <Detail label="详情">{provider.detail}</Detail>}
+                {provider?.detail && !showAntigravityStatus && <Detail label="详情">{provider.detail}</Detail>}
                 {agent && (
                   <Detail label="运行时版本">
                     <code>{agent.active ?? '未找到'}</code>

@@ -36,7 +36,7 @@ export class AntigravityExtensions extends FileMcpSettings {
   constructor(
     private readonly store: AntigravityGlobalStore,
     options: {
-      bin?: string
+      bin?: string | (() => string | undefined)
       proxyEnv?: () => NodeJS.ProcessEnv | undefined
       run?: (args: string[]) => Promise<string>
     } = {},
@@ -60,9 +60,10 @@ export class AntigravityExtensions extends FileMcpSettings {
     this.#run =
       options.run ??
       (async (args) => {
-        if (!options.bin) throw new CodexGlobalError('antigravity_global_offline', 503)
+        const bin = typeof options.bin === 'function' ? options.bin() : options.bin
+        if (!bin) throw new CodexGlobalError('antigravity_global_offline', 503)
         try {
-          const { stdout } = await execute(options.bin, args, {
+          const { stdout } = await execute(bin, args, {
             cwd: path.dirname(path.dirname(store.directory)),
             env: { ...process.env, ...options.proxyEnv?.(), NO_COLOR: '1' },
             timeout: 50_000,

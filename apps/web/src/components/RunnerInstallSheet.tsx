@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Copy, Download } from 'lucide-react'
 import type { UpdateChannel } from '@aiveos/protocol'
 import { api } from '../lib/api'
+import { copyText } from '../lib/clipboard'
 import { workbenchRuntime } from '../lib/runtime'
 import { runnerConnectionToken, runnerEnvBlock } from '../lib/runnerAdmin'
 import { runnerHubAddress, runnerInstallCommand, type RunnerInstallPlatform } from '../lib/runnerInstall'
@@ -10,33 +11,6 @@ import Sheet from './Sheet'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
-
-async function copyText(value: string, trigger: HTMLButtonElement) {
-  if (navigator.clipboard) {
-    try {
-      await navigator.clipboard.writeText(value)
-      return true
-    } catch {
-      // Local HTTP and browsers without clipboard permissions can still copy a selection.
-    }
-  }
-  const selection = document.createElement('textarea')
-  selection.value = value
-  selection.readOnly = true
-  selection.style.position = 'fixed'
-  selection.style.opacity = '0'
-  const container = trigger.closest('[role="dialog"]') ?? document.body
-  container.append(selection)
-  try {
-    selection.select()
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    selection.remove()
-    trigger.focus({ preventScroll: true })
-  }
-}
 
 export default function RunnerInstallSheet({
   id,

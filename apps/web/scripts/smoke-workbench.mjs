@@ -501,6 +501,22 @@ async function checkTurnFork(browser, origin, width) {
       await action.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
       '复制本轮对话',
     )
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined })
+      const target = document.createElement('textarea')
+      target.id = 'fixture-chat-paste-target'
+      document.body.append(target)
+    })
+    const pasteTarget = page.locator('#fixture-chat-paste-target')
+    await page.getByRole('button', { name: '复制本轮对话', exact: true }).first().click()
+    await page.getByRole('button', { name: '已复制', exact: true }).waitFor()
+    await pasteTarget.press('ControlOrMeta+v')
+    assert.equal(await pasteTarget.inputValue(), '**用户**\n\n问题 first\n\n**助手**\n\n回应 first\n')
+    await pasteTarget.fill('')
+    await page.getByRole('button', { name: '复制消息', exact: true }).first().click()
+    await pasteTarget.press('ControlOrMeta+v')
+    assert.equal(await pasteTarget.inputValue(), '问题 first')
+    await pasteTarget.evaluate((target) => target.remove())
     const dialog = page.getByRole('dialog', { name: '创建会话分支', exact: true })
     const confirm = dialog.getByRole('button', { name: '确认创建', exact: true })
     await action.click()
@@ -1593,12 +1609,13 @@ async function checkAdaptedFeatures(browser, origin) {
     page.setDefaultTimeout(12_000)
     await page.addInitScript(
       ({ threadId, roots }) => {
-        Object.defineProperty(navigator, 'clipboard', {
-          value: {
-            writeText: async (text) => {
-              window.fixtureCopied = text
-            },
+        const clipboard = {
+          writeText: async (text) => {
+            window.fixtureCopied = text
           },
+        }
+        Object.defineProperty(navigator, 'clipboard', {
+          get: () => (window.fixtureClipboardDisabled ? undefined : clipboard),
         })
         if (sessionStorage.getItem('adapted-test')) return
         sessionStorage.setItem('adapted-test', 'true')
@@ -1756,7 +1773,23 @@ async function checkAdaptedFeatures(browser, origin) {
     await notice.waitFor({ state: 'hidden' })
     await row('scratch').click()
     await row('child.txt').click()
-    await page.getByRole('region', { name: 'child.txt · 构建机', exact: true }).waitFor()
+    const filePane = page.getByRole('region', { name: 'child.txt · 构建机', exact: true })
+    await filePane.waitFor()
+    await page.evaluate(() => {
+      window.fixtureClipboardDisabled = true
+      const target = document.createElement('textarea')
+      target.id = 'fixture-paste-target'
+      document.body.append(target)
+    })
+    await filePane.getByRole('button', { name: '复制路径', exact: true }).click()
+    await filePane.getByRole('button', { name: '已复制', exact: true }).waitFor()
+    const pasteTarget = page.locator('#fixture-paste-target')
+    await pasteTarget.press('ControlOrMeta+v')
+    assert.equal(await pasteTarget.inputValue(), sessionRoots.build + '/scratch/child.txt')
+    await pasteTarget.evaluate((target) => {
+      target.remove()
+      window.fixtureClipboardDisabled = false
+    })
     await row('scratch').click({ button: 'right' })
     await page.getByRole('menuitem', { name: '更名', exact: true }).click()
     await page.getByRole('textbox', { name: '新文件夹名' }).fill('renamed')

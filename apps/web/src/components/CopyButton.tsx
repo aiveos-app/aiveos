@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, CircleAlert, Copy } from 'lucide-react'
+import { copyText } from '../lib/clipboard'
 
 const DEFAULT_BUTTON =
   'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground/70 active:bg-secondary'
 
 /**
- * Copy-to-clipboard icon button with a short-lived checkmark.
+ * Copy-to-clipboard button with temporary success or failure feedback.
  *
  * `getText` rather than `text` so a caller that builds the string from the
  * transcript (the per-turn copy) does not rebuild it on every delta frame just
@@ -16,48 +17,51 @@ export default function CopyButton({
   label,
   className = DEFAULT_BUTTON,
   iconClassName = 'size-3.5',
+  showLabel = false,
 }: {
   getText: () => string
   label: string
   className?: string
   iconClassName?: string
+  showLabel?: boolean
 }) {
-  const [copied, setCopied] = useState(false)
+  const [result, setResult] = useState<'copied' | 'failed'>()
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const request = useRef(0)
 
   useEffect(
     () => () => {
+      request.current++
       if (timer.current) clearTimeout(timer.current)
     },
     [],
   )
 
-  function copy() {
+  async function copy(trigger: HTMLButtonElement) {
     const text = getText()
     if (!text) return
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        setCopied(true)
-        if (timer.current) clearTimeout(timer.current)
-        timer.current = setTimeout(() => setCopied(false), 2_000)
-      })
-      .catch(() => undefined)
+    const current = ++request.current
+    const copied = await copyText(text, trigger)
+    if (current !== request.current) return
+    setResult(copied ? 'copied' : 'failed')
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => setResult(undefined), 2_000)
   }
+
+  const title = result === 'copied' ? '已复制' : result === 'failed' ? '复制失败，请重试' : label
+  const Icon = result === 'copied' ? Check : result === 'failed' ? CircleAlert : Copy
+  const feedbackClass = result === 'copied' ? 'text-success' : result === 'failed' ? 'text-destructive' : ''
 
   return (
     <button
       type="button"
-      onClick={copy}
-      title={copied ? '已复制' : label}
-      aria-label={copied ? '已复制' : label}
+      onClick={(event) => void copy(event.currentTarget)}
+      title={title}
+      aria-label={title}
       className={className}
     >
-      {copied ? (
-        <Check aria-hidden="true" className={`${iconClassName} text-success`} strokeWidth={1.8} />
-      ) : (
-        <Copy aria-hidden="true" className={iconClassName} strokeWidth={1.7} />
-      )}
+      <Icon aria-hidden="true" className={`${iconClassName} ${feedbackClass}`} strokeWidth={1.8} />
+      {showLabel && <span className={feedbackClass}>{title}</span>}
     </button>
   )
 }

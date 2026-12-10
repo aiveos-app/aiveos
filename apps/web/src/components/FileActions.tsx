@@ -3,6 +3,7 @@ import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
 import { Copy, Download, Ellipsis, FilePlus2, FolderPlus, Pencil, Trash2, Upload } from 'lucide-react'
 import type { FileEntry } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
+import { copyText } from '../lib/clipboard'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 import { filePathKey } from '../lib/fileLink'
 import { useRunnerId } from '../lib/runnerScope'
@@ -20,28 +21,6 @@ function relativePath(root: string, path: string) {
   return normalized.startsWith(base + '/')
     ? path.replace(/\\/g, '/').slice(root.replace(/\\/g, '/').replace(/\/+$/, '').length + 1)
     : path
-}
-
-async function copyText(value: string) {
-  if (navigator.clipboard) {
-    try {
-      await navigator.clipboard.writeText(value)
-      return
-    } catch {
-      /* fall back on LAN HTTP */
-    }
-  }
-  const field = document.createElement('textarea')
-  field.value = value
-  field.style.position = 'fixed'
-  field.style.opacity = '0'
-  document.body.append(field)
-  field.select()
-  try {
-    if (!document.execCommand('copy')) throw new Error('复制失败')
-  } finally {
-    field.remove()
-  }
 }
 
 export default function FileActions({
@@ -143,13 +122,9 @@ export default function FileActions({
     const x = event.detail ? event.clientX : rect.left + rect.width / 2
     const y = event.detail ? event.clientY : rect.top + rect.height / 2
     const request = ++copyRequest.current
-    const show = (text: string) => {
-      if (copyRequest.current === request) setNotice({ text, x, y })
-    }
-    void copyText(value).then(
-      () => show('已复制路径'),
-      () => show('复制失败，请重试'),
-    )
+    void copyText(value, event.currentTarget).then((copied) => {
+      if (copyRequest.current === request) setNotice({ text: copied ? '已复制路径' : '复制失败，请重试', x, y })
+    })
   }
   return (
     <>

@@ -3,19 +3,13 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkGfm from 'remark-gfm'
 import { parseFileRef, type FileRef } from '../lib/fileLink'
 import { splitFrontmatter, type FrontmatterEntry } from '../lib/frontmatter'
+import CopyButton from './CopyButton'
 import Mermaid from './Mermaid'
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
-  const [copied, setCopied] = useState(false)
   /** Mermaid renders by default; the source stays one tap away for debugging. */
   const [source, setSource] = useState(false)
   const diagram = language.toLowerCase() === 'mermaid'
-
-  function copy() {
-    void navigator.clipboard.writeText(code)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
 
   return (
     <div className="group relative my-3 overflow-hidden rounded-xl border border-border bg-card">
@@ -31,46 +25,12 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
               {source ? '图表' : '源码'}
             </button>
           )}
-          <button
-            type="button"
-            onClick={copy}
+          <CopyButton
+            getText={() => code}
+            label="复制"
             className="flex items-center gap-1 rounded-md bg-raised px-2 py-1 text-[11px] text-foreground/90 transition-colors active:bg-raised-hover"
-          >
-            {copied ? (
-              <>
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  className="h-3.5 w-3.5 text-success"
-                >
-                  <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="text-success">已复制</span>
-              </>
-            ) : (
-              <>
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  className="h-3.5 w-3.5 text-muted-foreground"
-                >
-                  <rect x="9" y="9" width="13" height="13" rx="2" strokeLinecap="round" strokeLinejoin="round" />
-                  <path
-                    d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-                <span>复制</span>
-              </>
-            )}
-          </button>
+            showLabel
+          />
         </div>
       </div>
       {diagram && !source ? (

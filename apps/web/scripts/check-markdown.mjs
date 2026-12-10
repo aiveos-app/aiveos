@@ -110,8 +110,28 @@ try {
   await render('---\nname: demo\ntags: [broken\n---\n# Body')
   assert.equal(await page.locator('#root pre code').textContent(), 'name: demo\ntags: [broken')
   assert.equal(await page.locator('#root h1').textContent(), 'Body')
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined })
+    const target = document.createElement('textarea')
+    target.id = 'fixture-paste-target'
+    document.body.append(target)
+  })
+  const code = 'const first = 1\nconst second = first + 1'
+  await render(`\`\`\`js\n${code}\n\`\`\``)
+  await page.getByRole('button', { name: '复制', exact: true }).click()
+  await page.getByRole('button', { name: '已复制', exact: true }).waitFor()
+  const pasteTarget = page.locator('#fixture-paste-target')
+  await pasteTarget.press('ControlOrMeta+v')
+  assert.equal(await pasteTarget.inputValue(), code)
+  await page.evaluate(() => {
+    document.execCommand = () => false
+  })
+  await page.getByRole('button', { name: /^(已复制|复制)$/ }).click()
+  await page.getByRole('button', { name: '复制失败，请重试', exact: true }).waitFor()
+
   assert.deepEqual(errors, [], 'no uncaught browser errors')
-  console.log('PASS: Mermaid streaming, source mode, code updates, error recovery and YAML headers')
+  console.log('PASS: Mermaid streaming, source mode, code updates, error recovery, YAML headers and clipboard fallback')
 } finally {
   await browser?.close()
   await server.close()

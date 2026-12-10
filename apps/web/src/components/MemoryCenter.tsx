@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -104,6 +104,29 @@ type Availability = { enabled: boolean; defaultRunner: string; setup?: boolean }
 type MasterSetting = { enabled: boolean }
 type Page = 'observations' | 'memories' | 'skills' | 'settings'
 type KnowledgeScope = 'project' | 'user'
+const allProjects = '*'
+const knowledgeStatuses = ['active', 'candidate', 'stale', 'superseded', 'archived', 'rejected'] as const
+const knowledgeFiltersKey = 'aiveos.memoryExperienceFilters'
+type KnowledgeFilters = {
+  scope: KnowledgeScope
+  project: string
+  status: string
+}
+const defaultKnowledgeFilters: KnowledgeFilters = { scope: 'project', project: allProjects, status: 'all' }
+
+function readKnowledgeFilters(): KnowledgeFilters {
+  try {
+    const saved = JSON.parse(localStorage.getItem(knowledgeFiltersKey) ?? 'null') as Partial<KnowledgeFilters> | null
+    return {
+      scope: saved?.scope === 'user' ? 'user' : 'project',
+      project: typeof saved?.project === 'string' && saved.project ? saved.project : allProjects,
+      status: knowledgeStatuses.find((status) => status === saved?.status) ?? 'all',
+    }
+  } catch {
+    return defaultKnowledgeFilters
+  }
+}
+
 const pages = [
   { id: 'observations', label: '会话记录', icon: List },
   { id: 'memories', label: '经验', icon: BookOpen },
@@ -157,7 +180,7 @@ async function readAll<T extends { id: string }>(
 const listRoute = (name: string, project: string, index: number, status?: string, kind: KnowledgeScope = 'project') =>
   `${name}?${new URLSearchParams({
     kind,
-    ...(kind === 'project' ? { project_id: project } : {}),
+    ...(kind === 'project' && project ? { project_id: project } : {}),
     limit: String(memoryPageSize + 1),
     offset: String(index * memoryPageSize),
     ...(status ? { status } : {}),
@@ -279,10 +302,15 @@ export default function MemoryCenter({
   const [masterSaveError, setMasterSaveError] = useState('')
   const [savingMaster, setSavingMaster] = useState(false)
   const [page, setPage] = useState<Page>('observations')
-  const [knowledgeScope, setKnowledgeScope] = useState<KnowledgeScope>('project')
+  const [knowledgeFilters, setKnowledgeFilters] = useState(readKnowledgeFilters)
+  const { scope: knowledgeScope, status: state } = knowledgeFilters
   const [projectList, setProjectList] = useState<MemoryProject[]>()
   const projects = projectList ?? []
   const [project, setProject] = useState('')
+  const knowledgeProject =
+    !projectList || projectList.some((item) => item.id === knowledgeFilters.project)
+      ? knowledgeFilters.project
+      : allProjects
   const [directoryList, setDirectoryList] = useState<{ runner: string; items?: MemoryDirectory[]; error?: string }>()
   const [savingDirectory, setSavingDirectory] = useState<string>()
   const [directoryError, setDirectoryError] = useState<{ runner: string; message: string }>()
@@ -305,11 +333,15 @@ export default function MemoryCenter({
     hasNext: boolean
     total?: number
   }>()
-  const knowledgeSelection = knowledgeScope === 'user' ? 'user' : `project:${project}`
-  const currentKnowledgeScope = knowledgeScope === 'user' ? { kind: 'user' } : scope(project)
+  const knowledgeSelection = knowledgeScope === 'user' ? 'user' : `project:${knowledgeProject}`
+  const currentKnowledgeScope =
+    knowledgeScope === 'user'
+      ? { kind: 'user' }
+      : knowledgeProject === allProjects
+        ? undefined
+        : scope(knowledgeProject)
   const activeSearch = searchResult?.selection === knowledgeSelection ? searchResult : undefined
   const [recall, setRecall] = useState<Recall>()
-  const [state, setState] = useState('active')
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -320,10 +352,15 @@ export default function MemoryCenter({
   const outbox = runnerOutbox?.runner === runner ? runnerOutbox.status : undefined
   const directories = directoryList?.runner === runner ? directoryList : undefined
   const listEnabled = active && enabled && project
-  const knowledgeAvailable = knowledgeScope === 'user' || Boolean(project)
   const memoryList = useMemoryList<Summary>(
-    active && enabled && knowledgeAvailable && page === 'memories' && !activeSearch
-      ? listRoute('memories', project, memoryIndex, state, knowledgeScope)
+    active && enabled && page === 'memories' && !activeSearch
+      ? listRoute(
+          'memories',
+          knowledgeProject === allProjects ? '' : knowledgeProject,
+          memoryIndex,
+          state === 'all' ? undefined : state,
+          knowledgeScope,
+        )
       : undefined,
     refresh,
     memoryIndex,
@@ -521,20 +558,39 @@ export default function MemoryCenter({
     }
   }
 
-  function resetKnowledgeList() {
+  const resetKnowledgeList = useCallback(() => {
     setMemory(undefined)
     setMemoryIndex(0)
     setSearchResult(undefined)
     setRecall(undefined)
     setQuery('')
-    setState('active')
     setError('')
     setNotice('')
+  }, [])
+
+  useEffect(() => {
+    function restoreFilters(event: StorageEvent) {
+      if (event.storageArea !== window.localStorage || (event.key !== knowledgeFiltersKey && event.key !== null)) return
+      setKnowledgeFilters(readKnowledgeFilters())
+      resetKnowledgeList()
+    }
+    window.addEventListener('storage', restoreFilters)
+    return () => window.removeEventListener('storage', restoreFilters)
+  }, [resetKnowledgeList])
+
+  function changeKnowledgeFilters(update: Partial<KnowledgeFilters>) {
+    const next = { ...knowledgeFilters, ...update }
+    setKnowledgeFilters(next)
+    try {
+      localStorage.setItem(knowledgeFiltersKey, JSON.stringify(next))
+    } catch {
+      // Retain the current page's selection when browser storage is unavailable.
+    }
+    resetKnowledgeList()
   }
 
   function changeProject(id: string) {
     setProject(id)
-    resetKnowledgeList()
     setSelectedSkill(undefined)
     setSkillIndex(0)
     setJobIndex(0)
@@ -549,6 +605,7 @@ export default function MemoryCenter({
   }
 
   function searchMemories(term: string, index: number) {
+    if (!currentKnowledgeScope) return
     run(async () => {
       const load = (pageIndex: number) =>
         mutate<MemorySearchPage>('search', {
@@ -679,16 +736,22 @@ export default function MemoryCenter({
       </div>
     )
 
+  const choosingKnowledgeProject = page === 'memories'
   const projectPicker = (
     <div className="grid min-w-0 gap-1.5 @min-[440px]/memory:max-w-80">
       <label htmlFor={projectInputId} className="text-xs font-medium text-muted-foreground">
         查看项目
       </label>
-      <Select value={project} onValueChange={changeProject} disabled={busy || projects.length === 0}>
+      <Select
+        value={choosingKnowledgeProject ? knowledgeProject : project}
+        onValueChange={choosingKnowledgeProject ? (id) => changeKnowledgeFilters({ project: id }) : changeProject}
+        disabled={busy || projects.length === 0}
+      >
         <SelectTrigger id={projectInputId} className="w-full min-w-0 bg-card">
           <SelectValue placeholder="暂无记忆项目" />
         </SelectTrigger>
         <SelectContent position="popper" align="start">
+          {choosingKnowledgeProject && <SelectItem value={allProjects}>全部项目</SelectItem>}
           {projects.map((item) => (
             <SelectItem key={item.id} value={item.id} className="max-w-[min(20rem,85vw)]">
               <span className="truncate">{item.name}</span>
@@ -759,10 +822,7 @@ export default function MemoryCenter({
               <Select
                 value={knowledgeScope}
                 disabled={busy}
-                onValueChange={(value) => {
-                  setKnowledgeScope(value as KnowledgeScope)
-                  resetKnowledgeList()
-                }}
+                onValueChange={(value) => changeKnowledgeFilters({ scope: value as KnowledgeScope })}
               >
                 <SelectTrigger aria-label="经验范围" className="w-full bg-card">
                   <SelectValue />
@@ -774,7 +834,8 @@ export default function MemoryCenter({
               </Select>
             </div>
           )}
-          {(page === 'skills' || (page === 'memories' && knowledgeScope === 'project')) &&
+          {choosingKnowledgeProject && knowledgeScope === 'project' && projectPicker}
+          {page === 'skills' &&
             (project ? (
               projectPicker
             ) : (
@@ -800,11 +861,11 @@ export default function MemoryCenter({
                 )}
               </div>
             ))}
-          {page === 'memories' && knowledgeAvailable && (
+          {page === 'memories' && (
             <div className="grid min-w-0 gap-4">
               <Form
                 action={() => {
-                  if (busy) return
+                  if (busy || !currentKnowledgeScope) return
                   setMemory(undefined)
                   setRecall(undefined)
                   const term = query.trim()
@@ -823,32 +884,27 @@ export default function MemoryCenter({
                       aria-label="搜索记忆"
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
-                      placeholder="搜索经验"
+                      placeholder={currentKnowledgeScope ? '搜索经验' : '选择项目后可搜索经验'}
+                      disabled={!currentKnowledgeScope}
                       maxLength={500}
                       className="pl-9"
                     />
                   </div>
-                  <Button type="submit" disabled={busy}>
+                  <Button type="submit" disabled={busy || !currentKnowledgeScope}>
                     搜索
                   </Button>
                   {!activeSearch && (
                     <Select
                       disabled={busy}
-                      value={state || 'all'}
-                      onValueChange={(value) => {
-                        setState(value === 'all' ? '' : value)
-                        setMemoryIndex(0)
-                        setQuery('')
-                        setRecall(undefined)
-                        setMemory(undefined)
-                      }}
+                      value={state}
+                      onValueChange={(status) => changeKnowledgeFilters({ status })}
                     >
                       <SelectTrigger aria-label="记忆状态" className="w-full @min-[520px]/memory:w-fit">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent position="popper" align="end">
                         <SelectItem value="all">全部状态</SelectItem>
-                        {['active', 'candidate', 'stale', 'superseded', 'archived', 'rejected'].map((id) => (
+                        {knowledgeStatuses.map((id) => (
                           <SelectItem key={id} value={id}>
                             {knowledgeState(id)}
                           </SelectItem>
@@ -949,14 +1005,14 @@ export default function MemoryCenter({
                           title={
                             visibleIndex > 0
                               ? '这一页没有记忆'
-                              : (state && state !== 'active') || activeSearch
+                              : state !== 'all' || activeSearch
                                 ? '没有匹配的经验'
-                                : '还没有生效的经验'
+                                : '还没有经验'
                           }
                           description={
                             visibleIndex > 0
                               ? '可以返回上一页继续查看。'
-                              : (state && state !== 'active') || activeSearch
+                              : state !== 'all' || activeSearch
                                 ? '调整搜索词或状态筛选，再试一次。'
                                 : '在会话中照常工作，系统会根据观察和验证结果自动学习。'
                           }
@@ -978,7 +1034,10 @@ export default function MemoryCenter({
                             <BookOpen aria-hidden="true" className="size-3.5" />
                             {memoryTitle(item.title)}
                             {item.status && <MemoryStatus status={item.status} label={knowledgeState(item.status)} />}
-                            <span>{knowledgeScopeLabel(item, knowledgeScope)}</span>
+                            <span>
+                              {projects.find((entry) => entry.id === item.scope?.project_id)?.name ??
+                                knowledgeScopeLabel(item, knowledgeScope)}
+                            </span>
                             {confidenceLabel(item.confidence) && <span>{confidenceLabel(item.confidence)}</span>}
                           </span>
                           <span className="line-clamp-2 font-medium break-words">
@@ -1267,13 +1326,15 @@ export default function MemoryCenter({
                   </MemoryDisclosure>
                 </section>
               )}
-              {!memory && (
+              {!memory && (currentKnowledgeScope || projects.length > 0) && (
                 <MemoryDisclosure title="添加记忆" icon={<Plus aria-hidden="true" className="size-4" />}>
                   <Form
-                    action={(data) =>
+                    action={(data) => {
+                      const target = input(data, 'project')
+                      if (!currentKnowledgeScope && !projects.some((item) => item.id === target)) return
                       run(async () => {
                         await mutate('memories', {
-                          scope: currentKnowledgeScope,
+                          scope: currentKnowledgeScope ?? scope(target),
                           type: input(data, 'type'),
                           title: input(data, 'title'),
                           content: input(data, 'content'),
@@ -1282,8 +1343,22 @@ export default function MemoryCenter({
                         })
                         setNotice('已保存经验。')
                       }, true)
-                    }
+                    }}
                   >
+                    {!currentKnowledgeScope && (
+                      <Select name="project" required>
+                        <SelectTrigger aria-label="保存到项目" className="w-full">
+                          <SelectValue placeholder="选择保存项目" />
+                        </SelectTrigger>
+                        <SelectContent position="popper">
+                          {projects.map((item) => (
+                            <SelectItem key={item.id} value={item.id}>
+                              {item.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                     <Select name="type" defaultValue="semantic">
                       <SelectTrigger aria-label="记忆类型" className="w-full">
                         <SelectValue />

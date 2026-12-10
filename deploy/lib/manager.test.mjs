@@ -14,7 +14,7 @@ import { portIsFree, readEnvFile, sha256, writeEnvFile } from './common.mjs'
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const manager = path.join(root, 'deploy', 'manager.mjs')
 
-async function fixture(t) {
+async function fixture(t, { mockStartup = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-manager-'))
   const assets = path.join(directory, 'assets')
   const target = path.join(directory, 'install')
@@ -40,8 +40,29 @@ if (process.argv[2]==='ci') {
   const bundle = path.join(directory, 'manager-bundle')
   fs.mkdirSync(path.join(bundle, 'lib'), { recursive: true })
   fs.copyFileSync(manager, path.join(bundle, 'manager.mjs'))
-  for (const file of ['common.mjs', 'job.mjs', 'windows-process.mjs', 'release-format.mjs'])
+  for (const file of [
+    'common.mjs',
+    'job.mjs',
+    'windows-process.mjs',
+    'release-format.mjs',
+    'startup-posix.mjs',
+    'startup-windows.mjs',
+  ])
     fs.copyFileSync(path.join(root, 'deploy', 'lib', file), path.join(bundle, 'lib', file))
+  if (mockStartup) {
+    for (const platform of ['Posix', 'Windows']) {
+      fs.writeFileSync(
+        path.join(bundle, 'lib', `startup-${platform.toLowerCase()}.mjs`),
+        `import fs from 'node:fs'
+import path from 'node:path'
+export function register${platform}Startup({ target, name, node }) {
+  fs.appendFileSync(path.join(target, 'registrations.jsonl'), JSON.stringify({ name, node }) + '\\n')
+  return { mode: 'boot' }
+}
+`,
+      )
+    }
+  }
   const archive = (source, file) => {
     assert.equal(spawnSync('tar', ['-czf', path.join(assets, file), '-C', source, '.']).status, 0)
     return file
@@ -148,6 +169,7 @@ test('manager installs a compiled app once and reuses its dependency cache for s
     { NO_PROXY: 'localhost,127.0.0.1,initial.internal', no_proxy: 'localhost,127.0.0.1,initial.internal' },
   )
   assert.equal(install.code, 0, install.output)
+  assert.equal(fs.existsSync(path.join(f.target, 'manager', 'startup.cjs')), false)
   const readActive = () => JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8'))
   const readEnv = () => readEnvFile(path.join(f.target, 'aiveos.env'))
   const before = readActive()
@@ -225,6 +247,100 @@ test('manager installs a compiled app once and reuses its dependency cache for s
   assert.equal(readEnv().AIVEOS_UPDATE_CHANNEL, 'latest')
   assert.equal(fs.existsSync(journal), false)
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'update-job.json'), 'utf8')).status, 'failed')
+})
+
+test('rerunning the installer registers startup for an existing Runner and the launcher starts only that instance', async (t) => {
+  const f = await fixture(t, { mockStartup: true })
+  const release = f.release('stable', '111111111111')
+  const tokenFile = path.join(f.directory, 'token')
+  fs.writeFileSync(tokenFile, `remote:${'x'.repeat(48)}`)
+  const args = ['install', '--role=runner', `--source=${f.source}`, `--target=${f.target}`, '--yes']
+  const install = await f.run(manager, [
+    ...args,
+    '--no-start',
+    '--non-interactive',
+    '--hub-url=https://hub.example.com',
+    `--runner-token-file=${tokenFile}`,
+  ])
+  assert.equal(install.code, 0, install.output)
+
+  const envFile = path.join(f.target, 'aiveos.env')
+  const releaseFile = path.join(f.target, 'active-release.json')
+  const env = readEnvFile(envFile)
+  const active = { ...JSON.parse(fs.readFileSync(releaseFile, 'utf8')), manager: 'pm2' }
+  fs.writeFileSync(releaseFile, JSON.stringify(active))
+  env.PM2_HOME = path.join(f.directory, 'custom PM2 home')
+  writeEnvFile(envFile, env)
+  const health = http.createServer((_req, res) => {
+    res.end(
+      JSON.stringify({
+        ok: true,
+        runnerConnected: true,
+        build: { version: release.serverVersion, commit: release.commit },
+      }),
+    )
+  })
+  await new Promise((resolve, reject) =>
+    health.once('error', reject).listen(Number(env.AIVEOS_RUNNER_PORT), '127.0.0.1', resolve),
+  )
+  t.after(() => health.close())
+
+  const calls = path.join(f.directory, 'pm2-calls.jsonl')
+  const state = path.join(f.directory, 'pm2-state.json')
+  const other = { name: 'another-app' }
+  const current = {
+    name: env.AIVEOS_PM2_NAME,
+    pm2_env: { AIVEOS_INSTALL_DIR: f.target, pm_cwd: active.active, status: 'online' },
+  }
+  fs.mkdirSync(path.dirname(env.AIVEOS_PM2_BIN), { recursive: true })
+  fs.writeFileSync(
+    env.AIVEOS_PM2_BIN,
+    `const fs = require('node:fs')
+const [command, file, ...flags] = process.argv.slice(2)
+const state = ${JSON.stringify(state)}
+const apps = JSON.parse(fs.readFileSync(state, 'utf8'))
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([process.env.PM2_HOME, command, file, ...flags]) + '\\n')
+if (command === 'jlist') console.log(JSON.stringify(apps))
+else if (command === 'start') {
+  const [app] = require(file).apps
+  fs.writeFileSync(state, JSON.stringify([...apps, {
+    name: app.name,
+    pm2_env: { env: app.env, pm_cwd: app.cwd, status: 'online' },
+  }]))
+} else process.exitCode = 1
+`,
+  )
+  fs.writeFileSync(state, JSON.stringify([other, current]))
+  const managerEntry = path.join(f.target, 'manager', 'manager.mjs')
+  const registration = await f.run(managerEntry, args)
+  assert.equal(registration.code, 0, registration.output)
+  assert.match(registration.output, /Automatic start registered for system boot/)
+  const registered = JSON.parse(fs.readFileSync(path.join(f.target, 'registrations.jsonl'), 'utf8'))
+  assert.deepEqual(registered, { name: env.AIVEOS_PM2_NAME, node: process.execPath })
+  const startup = path.join(f.target, 'manager', 'startup.cjs')
+  assert.ok(fs.existsSync(startup))
+
+  // Boot from a cold PM2 daemon while the server health endpoint is offline.
+  await new Promise((resolve) => health.close(resolve))
+  fs.writeFileSync(state, JSON.stringify([other]))
+  fs.writeFileSync(calls, '')
+  const startupLog = () => fs.readFileSync(path.join(f.target, 'data', 'logs', 'startup.log'), 'utf8')
+  const boot = await f.run(startup, [], { PM2_HOME: path.join(f.directory, 'ignored PM2 home') })
+  assert.equal(boot.code, 0, startupLog())
+  const login = await f.run(startup, [])
+  assert.equal(login.code, 0, startupLog())
+  assert.match(startupLog(), /already running/)
+  const commands = fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse)
+  assert.ok(commands.every(([home]) => home === env.PM2_HOME))
+  assert.deepEqual(
+    commands.map(([, command]) => command),
+    ['jlist', 'start', 'jlist', 'jlist'],
+  )
+  assert.deepEqual(commands[1].slice(2), [path.join(f.target, 'ecosystem.config.cjs'), '--update-env'])
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(state, 'utf8')).map((app) => app.name),
+    [other.name, current.name],
+  )
 })
 
 test('hosted Runner pairs once and keeps its identity through an update', async (t) => {

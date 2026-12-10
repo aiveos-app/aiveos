@@ -238,7 +238,7 @@ export function runPm2(args, options = {}) {
     )
     options = { ...options, unset: [...(options.unset ?? []), ...inherited] }
   }
-  const bin = pm2BinPath()
+  const bin = options.bin ?? pm2BinPath()
   if (bin) return run(process.execPath, [bin, ...args], options)
   return runShellLine('pm2', args, options)
 }
@@ -528,13 +528,13 @@ export function ecosystemSource({ name, cwd, script, envFile, outFile, errorFile
   return lines.join('\n')
 }
 
-export function pm2Delete(name) {
+export function pm2Delete(name, options = {}) {
   // Old Windows installs may only kill the Node parent. Capture its own
   // descendants first so an orphaned CLI cannot keep the replacement's port.
-  const app = isWindows ? pm2Describe(name) : undefined
+  const app = isWindows ? pm2Describe(name, options) : undefined
   const descendants = app?.pid ? windowsDescendants(app.pid) : []
-  const result = runPm2(['delete', name], { allowFailure: true })
-  if (app && result.status !== 0) fail(`could not delete PM2 app ${name}`)
+  const result = runPm2(['delete', name], { ...options, allowFailure: true })
+  if ((app || options.strict) && result.status !== 0) fail(`could not delete PM2 app ${name}`)
   if (result.status === 0) reapWindowsDescendants(descendants)
 }
 
@@ -547,14 +547,20 @@ export function pm2Start({ ecosystemFile, cwd, name, releaseDir }) {
   runPm2(['save'])
 }
 
-export function pm2Describe(name) {
-  // A different PM2 daemon version can prepend warnings to the JSON output.
-  const result = runPm2(['jlist', '--silent'], { capture: true, allowFailure: true })
+export function pm2Describe(name, options = {}) {
+  const result = runPm2(['jlist', '--silent'], {
+    ...options,
+    env: { ...options.env, PM2_SILENT: 'true' },
+    capture: true,
+    allowFailure: !options.strict,
+  })
   if (result.status !== 0) return undefined
   try {
-    const apps = JSON.parse(result.stdout)
+    // Some PM2 versions print daemon notices before the single-line JSON.
+    const apps = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1))
     return apps.find((app) => app.name === name)
   } catch {
+    if (options.strict) fail('Could not read the PM2 application list')
     return undefined
   }
 }

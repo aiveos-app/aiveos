@@ -37,6 +37,8 @@ import {
 } from './lib/common.mjs'
 import { isPidAlive, isTerminal, lockInstall, readJob, updateJob, writeJob } from './lib/job.mjs'
 import { dependencyFingerprint } from './lib/release-format.mjs'
+import { registerPosixStartup } from './lib/startup-posix.mjs'
+import { registerWindowsStartup } from './lib/startup-windows.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const command = process.argv[2]
@@ -827,7 +829,7 @@ function preparePm2(target, env) {
   env.npm_config_prefix = prefix
   if (!noStart && !fs.existsSync(bin)) fail('PM2 installation failed')
   if (!noStart) {
-    const existing = pm2Describe(env.AIVEOS_PM2_NAME)
+    const existing = pm2Describe(env.AIVEOS_PM2_NAME, pm2Options(target, env))
     const owner = existing?.pm2_env?.AIVEOS_INSTALL_DIR ?? existing?.pm2_env?.env?.AIVEOS_INSTALL_DIR
     if (existing && (!owner || path.relative(target, owner))) fail('PM2 app name belongs to another installation')
   }
@@ -842,9 +844,13 @@ async function getHealth(env) {
   return { status: response.status, result: response.status === 200 ? JSON.parse(response.body) : null }
 }
 
-function startService(target, env, dir) {
-  runPm2(['start', path.join(target, 'ecosystem.config.cjs'), '--update-env'], { cwd: target })
-  const app = pm2Describe(env.AIVEOS_PM2_NAME)
+function pm2Options(target, env) {
+  return { cwd: target, bin: env.AIVEOS_PM2_BIN, env: { PM2_HOME: env.PM2_HOME } }
+}
+
+function startService(target, env, dir, options = pm2Options(target, env)) {
+  runPm2(['start', path.join(target, 'ecosystem.config.cjs'), '--update-env'], options)
+  const app = pm2Describe(env.AIVEOS_PM2_NAME, options)
   if (!app || path.relative(dir, app.pm2_env?.pm_cwd ?? '') !== '')
     fail('PM2 did not start the expected application release')
 }
@@ -906,6 +912,7 @@ const restoreFile = (file, data) => (data === null ? fs.rmSync(file, { force: tr
 
 async function switchRelease(target, dir, env, manifest, managerVersion, phase) {
   const name = env.AIVEOS_PM2_NAME
+  const pm2 = pm2Options(target, env)
   const files = ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json']
   const old = Object.fromEntries(files.map((file) => [file, readText(path.join(target, file))]))
   const previous = old['active-release.json'] ? JSON.parse(old['active-release.json']) : null
@@ -913,7 +920,7 @@ async function switchRelease(target, dir, env, manifest, managerVersion, phase) 
   json(journal, { old, previous })
   try {
     phase('restarting')
-    if (!noStart && previous) pm2Delete(name)
+    if (!noStart && previous) pm2Delete(name, pm2)
     if (!noStart) await waitForPortsFree(servicePorts(env))
     writeEnvFile(path.join(target, 'aiveos.env'), env)
     const file = path.join(target, 'ecosystem.config.cjs')
@@ -937,20 +944,20 @@ async function switchRelease(target, dir, env, manifest, managerVersion, phase) 
       updatedAt: Date.now(),
     })
     json(path.join(target, 'manager', 'current.json'), managerVersion)
-    if (!noStart) runPm2(['save'])
+    if (!noStart) runPm2(['save'], pm2)
     fs.rmSync(journal, { force: true })
     phase('done', 'succeeded')
   } catch (error) {
     phase('rolling_back')
     try {
-      if (!noStart) pm2Delete(name)
+      if (!noStart) pm2Delete(name, pm2)
       for (const file of files) restoreFile(path.join(target, file), old[file])
       if (!noStart && previous && old['ecosystem.config.cjs']) {
         await waitForPortsFree(servicePorts(env))
         const previousEnv = readEnvFile(path.join(target, 'aiveos.env'))
         startService(target, previousEnv, previous.active)
         await healthy(previousEnv, previous)
-        runPm2(['save'])
+        runPm2(['save'], pm2Options(target, previousEnv))
       }
       fs.rmSync(journal, { force: true })
       phase(previous ? 'rolled_back' : 'failed', previous ? 'rolled_back' : 'failed', error.message)
@@ -962,22 +969,99 @@ async function switchRelease(target, dir, env, manifest, managerVersion, phase) 
   }
 }
 
-async function recover(target, env) {
+async function recover(target, env, restart = !noStart) {
   const file = path.join(target, 'transaction.json')
   const journal = readJson(file)
   if (!journal) return
   // The transaction's final marker was never removed. Restore the last committed release.
-  if (!noStart && env?.AIVEOS_PM2_NAME) pm2Delete(env.AIVEOS_PM2_NAME)
+  if (restart && env?.AIVEOS_PM2_NAME) pm2Delete(env.AIVEOS_PM2_NAME, pm2Options(target, env))
   for (const name of ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json'])
     restoreFile(path.join(target, name), journal.old[name])
-  if (!noStart && journal.previous && journal.old['ecosystem.config.cjs']) {
+  if (restart && journal.previous && journal.old['ecosystem.config.cjs']) {
     const previousEnv = readEnvFile(path.join(target, 'aiveos.env'))
     await waitForPortsFree(servicePorts(previousEnv))
     startService(target, previousEnv, journal.previous.active)
     await healthy(previousEnv, journal.previous)
-    runPm2(['save'])
+    runPm2(['save'], pm2Options(target, previousEnv))
   }
   fs.rmSync(file, { force: true })
+}
+
+async function registerStartup(target, env, managerVersion, note) {
+  if (noStart) return
+  try {
+    const versionDir = path.join(target, 'manager', 'versions', managerVersion.directory)
+    const platformModule = isWindows ? 'startup-windows.mjs' : 'startup-posix.mjs'
+    // Older release managers lack the startup command. Retain the last launcher
+    // when downgrading, so it can still start the downgraded application.
+    if (!fs.existsSync(path.join(versionDir, 'lib', platformModule))) return
+    const launcher = `const fs = require('node:fs')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+const target = path.dirname(__dirname)
+const logs = path.join(target, 'data', 'logs')
+fs.mkdirSync(logs, { recursive: true, mode: 0o700 })
+const log = fs.openSync(path.join(logs, 'startup.log'), 'w', 0o600)
+try {
+  process.env.PATH = ${JSON.stringify(process.env.PATH || '')}
+  const args = [path.join(__dirname, 'versions', ${JSON.stringify(managerVersion.directory)}, 'manager.mjs'), 'startup', '--target=' + target]
+  const result = spawnSync(process.execPath, args, { cwd: target, stdio: ['ignore', log, log], windowsHide: true })
+  if (result.error) fs.writeSync(log, result.error.message + '\\n')
+  process.exitCode = result.status ?? 1
+} finally {
+  fs.closeSync(log)
+}
+`
+    writeAtomic(path.join(target, 'manager', 'startup.cjs'), launcher)
+    const register = isWindows ? registerWindowsStartup : registerPosixStartup
+    const startup = await register({
+      target,
+      name: env.AIVEOS_PM2_NAME,
+      node: process.execPath,
+      uid: process.getuid?.(),
+    })
+    if (startup.mode === 'boot') note('Automatic start registered for system boot.')
+    else if (startup.mode === 'login') note('Automatic start registered for user sign-in.')
+    else note('Automatic start could not be registered.')
+    if (startup.detail) note(startup.detail)
+  } catch (error) {
+    note(`Automatic start could not be registered (${error.message}).`)
+  }
+}
+
+async function startInstalledService(target) {
+  if (typeof option('target') !== 'string' || !fs.existsSync(target))
+    fail('--target must identify an existing installation')
+  lockInstall(target)
+  const envFile = path.join(target, 'aiveos.env')
+  await recover(target, undefined, false)
+  const env = readEnvFile(envFile)
+  const release = readJson(path.join(target, 'active-release.json'))
+  if (release?.manager === 'none') return
+  if (
+    release?.manager !== 'pm2' ||
+    !env.AIVEOS_INSTALL_DIR ||
+    path.relative(target, env.AIVEOS_INSTALL_DIR) ||
+    !env.AIVEOS_PM2_NAME ||
+    !env.PM2_HOME ||
+    !env.AIVEOS_PM2_BIN ||
+    !fs.existsSync(env.AIVEOS_PM2_BIN) ||
+    typeof release.active !== 'string'
+  )
+    fail('The installed PM2 configuration is incomplete')
+  const options = { ...pm2Options(target, env), strict: true }
+  const existing = pm2Describe(env.AIVEOS_PM2_NAME, options)
+  const owner = existing?.pm2_env?.AIVEOS_INSTALL_DIR ?? existing?.pm2_env?.env?.AIVEOS_INSTALL_DIR
+  if (existing && (!owner || path.relative(target, owner))) fail('PM2 app name belongs to another installation')
+  if (existing) {
+    if (path.relative(release.active, existing.pm2_env.pm_cwd ?? '')) {
+      pm2Delete(env.AIVEOS_PM2_NAME, options)
+    } else if (existing.pm2_env.status === 'online') {
+      console.log('AiveOS is already running.')
+      return
+    }
+  }
+  startService(target, env, release.active, options)
 }
 
 function checkRequest(request, manifest, env, target) {
@@ -1000,6 +1084,7 @@ async function main() {
     console.log('AiveOS manager format 2')
     return
   }
+  if (command === 'startup') return startInstalledService(path.resolve(String(option('target') ?? '')))
   if (!['install', 'update', 'check'].includes(command)) fail('Usage: manager.mjs install|update|check [options]')
   const role = String(option('role') ?? '')
   if (command === 'install' && !['hub', 'runner'].includes(role)) fail('--role=hub|runner is required')
@@ -1172,6 +1257,7 @@ async function main() {
     if (alreadyActive) phase('done', 'succeeded')
     else await switchRelease(target, dir, env, manifest, managerSha, phase)
     fs.rmSync(path.join(target, '.installing'), { force: true })
+    await registerStartup(target, env, managerSha, note)
     if (!noStart && env.AIVEOS_ROLE === 'hub') {
       console.log(`Open: ${env.AIVEOS_HUB_TLS === 'on' ? 'https' : 'http'}://localhost:${env.PORT}`)
       const pin = generatedPin(env.AIVEOS_STATE_DIR)

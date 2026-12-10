@@ -49,7 +49,17 @@ node $pm2Cli logs aiveos --lines 50
 
 如果新终端无法找到 Node.js，请将实际安装的 Node.js 目录加入 PATH。Windows 自动下载的 Node.js 位于 `%LOCALAPPDATA%\aiveos\runtime\` 下。也可以直接查看安装目录中 `data/logs/` 下的服务日志。自定义目录、PM2 名称及端口以首次安装时的参数为准。
 
-Linux 可使用相同 PM2 CLI 执行 `startup` 和 `save` 来配置开机恢复，Windows 可使用任务计划程序执行同一 CLI 的 `resurrect` 命令，需采用相同的运行账户、Node.js 路径和 `PM2_HOME`。
+## 开机自启
+
+一键安装在服务启动成功后注册自启，沿用安装账户、Node.js 路径和 `PM2_HOME`。启动入口根据当前安装的版本和配置拉起对应实例。社区版 Hub、社区版 Runner 和 Hosted Runner 适用同一流程。
+
+| 平台 | 启动时机 |
+| --- | --- |
+| Windows | 任务计划程序注册开机启动，并在安装账户登录时检查服务是否已启动。若系统拒绝注册开机任务，会尝试保留登录启动。开机任务使用 S4U，需要本地可访问的程序和配置路径。 |
+| Linux | root 安装由系统级 systemd 服务开机启动。普通用户由 systemd 用户服务启动，启用 linger 后可在登录前启动，否则在用户登录后启动。 |
+| macOS | root 安装由 LaunchDaemon 开机启动，普通用户由 LaunchAgent 在安装账户登录后启动。 |
+
+安装器会显示开机启动、登录启动或注册失败。已有安装可在原账户下重跑对应安装命令并确认升级，以补注册或刷新自启配置。传入 `--no-start` 会跳过本次启动和注册。自启入口的运行日志位于安装目录的 `data/logs/startup.log`。
 
 ## 升级与恢复
 

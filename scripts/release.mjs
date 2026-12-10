@@ -54,6 +54,8 @@ const managerFiles = {
   'deploy/lib/job.mjs': 'lib/job.mjs',
   'deploy/lib/windows-process.mjs': 'lib/windows-process.mjs',
   'deploy/lib/release-format.mjs': 'lib/release-format.mjs',
+  'deploy/lib/startup-posix.mjs': 'lib/startup-posix.mjs',
+  'deploy/lib/startup-windows.mjs': 'lib/startup-windows.mjs',
   'scripts/generate-hub-certs.mjs': 'scripts/generate-hub-certs.mjs',
   LICENSE: 'LICENSE',
 }

@@ -120,7 +120,7 @@ Runner 示例使用包含 `ID:token` 的令牌文件。若只有独立 token，�
 | `--hub-url` / `--runner-id` / `--runner-token-file` / `--hub-ca` | Runner 首装配置 |
 | `--yes` | 自动确认升级 |
 | `--non-interactive` | 无人值守首装，Runner 需提供 Hub 地址和令牌文件。使用私有 CA 时另传 `--hub-ca` |
-| `--no-start` | 只准备部署文件 |
+| `--no-start` | 只准备部署文件，跳过本次启动和自启注册 |
 | `--allow-root` | 明确允许以 root 用户安装 Hub |
 
 ## 安装目录与服务管理
@@ -130,7 +130,7 @@ Runner 示例使用包含 `ID:token` 的令牌文件。若只有独立 token，�
 - 安装根的 `aiveos.env` 保存配置，`data/` 保存状态和日志，`manager/` 保存独立升级管理器，`releases/` 保存应用版本，`active-release.json` 记录当前版本。运行依赖按指纹在安装目录中缓存。
 - 自动安装的 Node.js 缓存在用户数据目录的 `aiveos/runtime/` 中，PM2 安装在各实例的 `manager/tools/` 中。Linux/macOS 新终端可执行 `export PATH="$HOME/.local/bin:$PATH"` 使用自动安装的 Node.js。
 
-服务状态、日志及开机自启配置参见 [PM2 部署](pm2-release.md) 和 [部署指南](deployment.md)。
+一键安装启动服务后自动注册自启，并显示开机或登录启动状态。已有安装可用原账户再次执行安装命令，确认升级后补注册。各平台的启动条件和日志位置见 [开机自启](pm2-release.md#开机自启)。
 
 ## 常见问题
 

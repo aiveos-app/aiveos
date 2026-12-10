@@ -330,7 +330,21 @@ async function checkLegacyBoot(browser, origin, mode, base) {
   try {
     const requests = new Set()
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
-      requests.add(new URL(route.request().url()).pathname)
+      const { pathname, searchParams } = new URL(route.request().url())
+      requests.add(pathname)
+      if (mode === 'single' && pathname === `${base}/api/files/locations`) {
+        return route.fulfill({ json: { data: ['/'] } })
+      }
+      if (pathname === `${base}/api/files`) {
+        const path = searchParams.get('path')
+        if (path === `${cwd}/.github`) return route.fulfill({ json: { data: [], path } })
+        if (mode === 'single' && path === '/repos') {
+          return route.fulfill({ json: { data: [{ name: 'same-path', path: cwd, type: 'directory' }], path } })
+        }
+        if (mode === 'single' && path === '/') {
+          return route.fulfill({ json: { data: [{ name: 'repos', path: '/repos', type: 'directory' }], path } })
+        }
+      }
       return routeHttp(route, mode)
     })
     await context.routeWebSocket(/\/(?:r\/[^/]+\/)?ws$/, routeSocket)
@@ -364,6 +378,7 @@ async function checkLegacyBoot(browser, origin, mode, base) {
     const openSettings = navigation.getByRole('link', { name: '设置', exact: true })
     const openAgents = page.getByRole('button', { name: /^代理(?:\s|$)/ })
     const openSecurity = page.getByRole('button', { name: /^安全(?:\s|$)/ })
+    const openWorkspace = page.getByRole('button', { name: '工作区', exact: true })
     const backToSettings = page.getByRole('button', { name: '返回设置', exact: true })
     if (mode === 'single') {
       await page.getByText('会话 · 本机', { exact: true }).waitFor()
@@ -403,6 +418,32 @@ async function checkLegacyBoot(browser, origin, mode, base) {
       await openAgents.waitFor()
       assert.equal(await page.getByRole('button', { name: /^管理执行机(?:\s|$)/ }).isVisible(), false)
     }
+
+    await openWorkspace.click()
+    await page.getByRole('button', { name: '选择工作目录', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: /工作目录$/ })
+    const parentDirectory = picker.getByRole('button', { name: '上一级', exact: true })
+    const directoryPath = picker.getByRole('textbox', { name: '目录路径' })
+    await picker.getByText('没有子文件夹', { exact: true }).waitFor()
+    if (mode === 'standalone') assert.equal(await parentDirectory.isDisabled(), true)
+    await picker.getByRole('button', { name: '显示隐藏目录', exact: true }).click()
+    const childDirectory = picker.getByRole('button', { name: '.github', exact: true })
+    await childDirectory.click()
+    await picker.getByText('没有子文件夹', { exact: true }).waitFor()
+    await parentDirectory.click()
+    await childDirectory.waitFor()
+    assert.equal(await directoryPath.inputValue(), cwd)
+    if (mode === 'single') {
+      await parentDirectory.click()
+      await picker.getByRole('button', { name: 'same-path', exact: true }).waitFor()
+      assert.equal(await directoryPath.inputValue(), '/repos')
+      await parentDirectory.click()
+      await picker.getByRole('button', { name: 'repos', exact: true }).waitFor()
+      assert.equal(await directoryPath.inputValue(), '/')
+    }
+    assert.equal(await parentDirectory.isDisabled(), true)
+    await picker.getByRole('button', { name: '关闭', exact: true }).click()
+    await backToSettings.click()
 
     const logoutAll = page.getByRole('button', { name: '登出所有设备', exact: true })
     await openSecurity.click()

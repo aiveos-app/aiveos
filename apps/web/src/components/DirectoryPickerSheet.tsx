@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Check, Eye, EyeOff, Folder, HardDrive } from 'lucide-react'
+import { ArrowUp, Check, Eye, EyeOff, Folder, HardDrive } from 'lucide-react'
 import type { FileEntry, Project } from '@aiveos/protocol'
 import { useRunnerApi } from '../lib/api'
-import { parentPath, workspaceRootFor } from '../lib/workspace'
+import { isPathInside, parentPath, workspaceRootFor } from '../lib/workspace'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import Sheet from './Sheet'
+
+const directoryRow = 'flex min-h-12 w-full items-center gap-3 px-2 text-left active:bg-secondary'
 
 export default function DirectoryPickerSheet({
   projects,
@@ -31,9 +33,11 @@ export default function DirectoryPickerSheet({
   const [resolvedPath, setResolvedPath] = useState('')
   const [showHidden, setShowHidden] = useState(false)
 
-  const parent = parentPath(resolvedPath || current)
+  const displayedPath = resolvedPath || current
+  const parent = parentPath(displayedPath)
   const canGoUp =
-    parent !== (resolvedPath || current) && (locations.length > 0 || Boolean(workspaceRootFor(projects, parent)))
+    parent !== displayedPath &&
+    (locations.some((root) => isPathInside(parent, root)) || Boolean(workspaceRootFor(projects, parent)))
   const shortcuts = [
     ...new Map([
       ...projects.map(({ path, name }) => [path, name] as const),
@@ -119,8 +123,9 @@ export default function DirectoryPickerSheet({
             onClick={() => navigate(parent)}
             className="tap shrink-0 rounded-lg text-muted-foreground"
             aria-label="上一级目录"
+            title="上一级目录"
           >
-            <ArrowLeft className="size-5" />
+            <ArrowUp aria-hidden="true" className="size-5" />
           </Button>
           <HardDrive className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 break-all font-mono text-[12px] leading-relaxed text-foreground">
@@ -162,30 +167,36 @@ export default function DirectoryPickerSheet({
           </Button>
         </form>
 
-        <div className="scroll-y min-h-40 max-h-[45dvh]">
+        <ul className="scroll-y min-h-40 max-h-[45dvh] divide-y divide-border">
+          <li>
+            <button
+              type="button"
+              onClick={() => navigate(parent)}
+              disabled={!canGoUp}
+              className={`${directoryRow} text-foreground disabled:opacity-50 disabled:active:bg-transparent`}
+              title={canGoUp ? parent : '已到可浏览目录的顶层'}
+            >
+              <ArrowUp aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+              <span className="text-sm">上一级</span>
+            </button>
+          </li>
           {error ? (
-            <div className="px-3 py-10 text-center text-[12px] text-destructive">{error}</div>
+            <li className="px-3 py-10 text-center text-[12px] text-destructive">{error}</li>
           ) : loading ? (
-            <div className="px-3 py-10 text-center text-[12px] text-muted-foreground">读取目录中…</div>
+            <li className="px-3 py-10 text-center text-[12px] text-muted-foreground">读取目录中…</li>
           ) : entries.length === 0 ? (
-            <div className="px-3 py-10 text-center text-[12px] text-muted-foreground">没有子文件夹</div>
+            <li className="px-3 py-10 text-center text-[12px] text-muted-foreground">没有子文件夹</li>
           ) : (
-            <ul className="divide-y divide-border">
-              {entries.map((entry) => (
-                <li key={entry.path}>
-                  <button
-                    type="button"
-                    onClick={() => navigate(entry.path)}
-                    className="flex min-h-12 w-full items-center gap-3 px-2 text-left active:bg-secondary"
-                  >
-                    <Folder className="size-5 shrink-0 text-primary" fill="currentColor" />
-                    <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{entry.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            entries.map((entry) => (
+              <li key={entry.path}>
+                <button type="button" onClick={() => navigate(entry.path)} className={directoryRow}>
+                  <Folder aria-hidden="true" className="size-5 shrink-0 text-primary" fill="currentColor" />
+                  <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{entry.name}</span>
+                </button>
+              </li>
+            ))
           )}
-        </div>
+        </ul>
 
         <Button
           type="button"

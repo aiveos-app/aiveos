@@ -155,6 +155,7 @@ beforeAll(async () => {
     app.get<{ Querystring: { over?: string } }>('/api/sessions/large', (req, reply) =>
       reply.type('application/octet-stream').send(Buffer.alloc(MAX_BODY + (req.query.over ? 1 : 0), 0x5a)),
     )
+    app.get('/api/files/locations', () => ({ data: [index === 0 ? '/' : 'D:\\'] }))
     app.get('/api/files/content', (req) => ({ index, query: req.query }))
     app.put('/api/files/content', (req, reply) => {
       if ((req.body as { rev: string }).rev !== 'current') return reply.code(409).send({ error: 'file_changed' })
@@ -468,6 +469,15 @@ describe('distributed Hub and two reverse runners', () => {
       expect(response.statusCode).toBe(200)
       expect(response.json().data[0]).toMatchObject({ id: 'same-id', title: `runner-${i}` })
     }
+  })
+
+  it('returns file locations from the selected Runner through the Hub', async () => {
+    const linux = await hub.inject({ url: '/r/r0/api/files/locations', headers: { cookie } })
+    const windows = await hub.inject({ url: '/r/r1/api/files/locations', headers: { cookie } })
+    expect(linux.statusCode).toBe(200)
+    expect(windows.statusCode).toBe(200)
+    expect(linux.json()).toEqual({ data: ['/'] })
+    expect(windows.json()).toEqual({ data: ['D:\\'] })
   })
 
   it('relays large downloads and video ranges using bounded tunnel responses', async () => {

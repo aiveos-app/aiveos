@@ -27,14 +27,21 @@ export async function copyText(text: string, trigger: HTMLElement): Promise<bool
     pointerEvents: 'none',
     fontSize: '16px',
   })
-  // A modal can trap focus, so its copy field needs to be inside it.
-  const container = trigger.closest('[role="dialog"], dialog[open]') ?? document.body
+  // Menus and dialogs can trap focus while the copy runs.
+  const focusScope = trigger.closest('[role="menu"], [role="dialog"], dialog[open]')
+  const container = focusScope?.isConnected ? focusScope : document.body
+  let copyEvent: ClipboardEvent | undefined
+  field.addEventListener('copy', (event) => {
+    copyEvent = event
+  })
   try {
     container.append(field)
     field.focus({ preventScroll: true })
     field.select()
     field.setSelectionRange(0, field.value.length)
-    return document.execCommand('copy')
+    if (document.activeElement !== field || field.selectionStart === field.selectionEnd) return false
+    // The command can return true without copying from the field.
+    return document.execCommand('copy') && copyEvent?.defaultPrevented === false
   } catch {
     return false
   } finally {

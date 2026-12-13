@@ -1945,19 +1945,45 @@ async function checkAdaptedFeatures(browser, origin) {
     assert.ok(Math.abs(noticeBox.x - (box.x + box.width / 2)) < 40)
     assert.equal(await page.evaluate(() => window.fixtureCopied), 'scratch')
     await notice.waitFor({ state: 'hidden' })
-    await row('scratch').click()
-    await row('child.txt').click()
-    const filePane = page.getByRole('region', { name: 'child.txt · 构建机', exact: true })
-    await filePane.waitFor()
     await page.evaluate(() => {
       window.fixtureClipboardDisabled = true
       const target = document.createElement('textarea')
       target.id = 'fixture-paste-target'
       document.body.append(target)
     })
+    const pasteTarget = page.locator('#fixture-paste-target')
+    await pasteTarget.fill('clipboard before copying a folder path')
+    await pasteTarget.press('ControlOrMeta+a')
+    await pasteTarget.press('ControlOrMeta+c')
+    for (const [label, expected] of [
+      ['复制相对路径', 'scratch'],
+      ['复制绝对路径', `${sessionRoots.build}/scratch`],
+    ]) {
+      await row('scratch').click({ button: 'right' })
+      await page.getByRole('menuitem', { name: label, exact: true }).click()
+      await notice.waitFor()
+      await pasteTarget.fill('')
+      await pasteTarget.press('ControlOrMeta+v')
+      assert.equal(await pasteTarget.inputValue(), expected, label)
+      await notice.waitFor({ state: 'hidden' })
+    }
+    await page.evaluate(() => {
+      document.execCommand = () => true
+    })
+    await row('scratch').click({ button: 'right' })
+    await copy.click()
+    await page.getByRole('status').filter({ hasText: '复制失败，请重试' }).waitFor()
+    await page.evaluate(() => {
+      delete document.execCommand
+    })
+
+    await row('scratch').click()
+    await row('child.txt').click()
+    const filePane = page.getByRole('region', { name: 'child.txt · 构建机', exact: true })
+    await filePane.waitFor()
     await filePane.getByRole('button', { name: '复制路径', exact: true }).click()
     await filePane.getByRole('button', { name: '已复制', exact: true }).waitFor()
-    const pasteTarget = page.locator('#fixture-paste-target')
+    await pasteTarget.fill('')
     await pasteTarget.press('ControlOrMeta+v')
     assert.equal(await pasteTarget.inputValue(), sessionRoots.build + '/scratch/child.txt')
     await pasteTarget.evaluate((target) => {

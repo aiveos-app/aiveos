@@ -22,6 +22,11 @@ export interface MemorySignal {
   summary: string
   exitCode?: number
   exactTestCommand?: string
+  operation?: {
+    tool: 'shell' | 'files' | 'mcp' | 'tool' | 'web'
+    action: string
+    status: 'done' | 'failed' | 'declined'
+  }
   environment?: MemoryEnvironment
   occurredAt?: number
   historical?: boolean

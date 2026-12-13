@@ -185,6 +185,7 @@ export class MemoryClient {
         ...event,
         ...(signal.occurredAt === undefined ? {} : { occurred_at: new Date(signal.occurredAt).toISOString() }),
         ...(signal.historical ? { historical: true } : {}),
+        ...(signal.operation ? { operation: signal.operation } : {}),
         ...(signal.exactTestCommand ? { exact_test_command: signal.exactTestCommand } : {}),
         ...(signal.lessonReferences
           ? {
@@ -203,7 +204,7 @@ export class MemoryClient {
       result.status === 400 &&
       result.body?.error?.message?.includes('malformed JSON body') &&
       signal.kind !== 'lesson_recall' &&
-      (signal.occurredAt !== undefined || signal.historical || signal.exactTestCommand)
+      (signal.occurredAt !== undefined || signal.historical || signal.exactTestCommand || signal.operation)
     ) {
       const legacy = await this.call('POST', '/v1/events', event, identity, operation)
       if (target.directory_id && legacy.status === 404) return 'rejected' as const

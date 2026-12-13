@@ -14,7 +14,7 @@ import { registerRunnerMemory } from '../routes/memory.js'
 import type { MemoryClient } from './client.js'
 import { MemoryCollector } from './collector.js'
 import { MemoryOutbox } from './outbox.js'
-import { itemSignals } from './signal.js'
+import { itemSignals, validateSignal } from './signal.js'
 import { openSkillAction, runSkillAction, signSkillAction, type SkillInstallAction } from './skillInstall.js'
 import { workspacePath } from './scope.js'
 import { memoryPackOptions } from './pack.js'
@@ -135,6 +135,7 @@ describe('AiveMemory integration', () => {
         item: 'cmd-final',
         kind: 'tool_activity',
         summary: 'Shell command (go) was completed.',
+        operation: { tool: 'shell', action: 'go.test', status: 'done' },
         cwd: 'c:\\repo\\folder',
         environment: { os: process.platform },
         occurredAt: expect.any(Number),
@@ -223,7 +224,7 @@ describe('AiveMemory integration', () => {
     const captures = queue.mock.calls.flatMap(([signals]) => signals)
     expect(captures.map(({ kind, summary }) => ({ kind, summary }))).toEqual([
       { kind: 'user_prompt', summary: 'Review the build configuration. Keep using Node.' },
-      { kind: 'tool_activity', summary: 'Tool (workspace/read_file) was completed.' },
+      { kind: 'tool_activity', summary: 'MCP tool was completed.' },
       { kind: 'assistant_reply', summary: 'The project uses the regular build command. See [redacted] for details.' },
       { kind: 'turn_status', summary: 'Turn completed.' },
     ])
@@ -380,4 +381,45 @@ describe('AiveMemory integration', () => {
     await writeFile(destination, 'Example')
     expect(runSkillAction(config, { ...request, action: 'remove' })).toMatchObject({ installed: false })
   })
+})
+
+test('structured operations omit raw parameters, file paths and tool identities', () => {
+  for (const [command, action] of [
+    ['npm run lint -- --token=private', 'npm.run.lint'],
+    ['npm install private-package', 'npm.install'],
+    ['npm run build', 'npm.run.build'],
+  ]) {
+    const [event] = itemSignals({
+      kind: 'command',
+      id: 'x',
+      status: 'done',
+      command,
+      exitCode: 0,
+      output: 'private',
+    })
+    expect(event.operation?.action).toBe(action)
+    expect(JSON.stringify(event)).not.toContain('private')
+    const input = {
+      ...event,
+      provider: 'codex',
+      session: 's',
+      turn: 't',
+      cwd: 'C:/repo',
+    }
+    expect(validateSignal(input)?.operation).toEqual(event.operation)
+    expect(
+      validateSignal({
+        ...input,
+        operation: { ...event.operation, action: 'npm run private' },
+      }),
+    ).toBeUndefined()
+  }
+  const [file] = itemSignals({
+    kind: 'fileChange',
+    id: 'f',
+    status: 'done',
+    changes: [{ kind: 'update', path: 'private/package.json', diff: 'private' }],
+  })
+  expect(file.operation?.action).toBe('manifest')
+  expect(JSON.stringify(file)).not.toContain('private')
 })

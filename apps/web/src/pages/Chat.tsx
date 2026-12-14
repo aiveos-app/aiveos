@@ -34,7 +34,7 @@ import ChatItemList from '../components/ChatItemList'
 import ChatLoadError from '../components/ChatLoadError'
 import ChatOverlays from '../components/ChatOverlays'
 import Composer, { type TurnOptions } from '../components/Composer'
-import type { ComposerModelCatalog } from '../components/ComposerModelPicker'
+import { effortDisplayName, type ComposerModelCatalog } from '../components/ComposerModelPicker'
 import ConversationQueue, { type QueueAction } from '../components/ConversationQueue'
 import Sheet, { SheetPresentation } from '../components/Sheet'
 import ConnectionBanner from '../components/ConnectionBanner'
@@ -45,6 +45,7 @@ import type { FileRef } from '../lib/fileLink'
 import { forgetConversationSend, pendingConversationSend, rememberConversationSend } from '../lib/chatDrafts'
 import { readProviderSnapshot } from '../lib/providerSnapshot'
 import {
+  agentLabel,
   conversationMessageId,
   conversationTargetLabel,
   sameConversationInput,
@@ -192,16 +193,23 @@ function ChatView({
   const [modelAttempt, setModelAttempt] = useState(0)
   const modelCatalog = composerProvider ? modelCatalogs[composerProvider] : undefined
   const models = modelCatalog?.models ?? EMPTY_MODELS
-  const modelStatus = modelCatalog?.status
   const agy = composerProvider === 'antigravity'
   const composerChoices = useMemo(() => providers.filter(({ conversationSwitch }) => conversationSwitch), [providers])
   const canSwitchAgents = composerChoices.some(({ id }) => id === session?.provider) && composerChoices.length > 1
   const switchChoices = canSwitchAgents ? composerChoices : undefined
   const singleProvider = switchChoices ? undefined : composerProvider
-  const modelGroups = useMemo(
-    () => composerChoices.map((option) => ({ ...option, ...(modelCatalogs[option.id] ?? { models: EMPTY_MODELS }) })),
-    [composerChoices, modelCatalogs],
-  )
+  const modelGroups = useMemo(() => {
+    const choices =
+      switchChoices ??
+      (composerProvider
+        ? [catalogProvider ?? { id: composerProvider, displayName: agentLabel(composerProvider), available: true }]
+        : [])
+    return choices.map((option) => ({
+      ...option,
+      displayName: option.displayName || agentLabel(option.id),
+      ...(modelCatalogs[option.id] ?? { models: EMPTY_MODELS }),
+    }))
+  }, [switchChoices, catalogProvider, composerProvider, modelCatalogs])
   const managed = Boolean(session?.conversationManaged || composerChoices.some(({ id }) => id === session?.provider))
   const canConfirmSends = composerChoices.some(({ conversationReceipts }) => conversationReceipts)
   const useDefaultModel = canConfirmSends && turnModel === ''
@@ -220,12 +228,6 @@ function ChatView({
   const selectedEffort = turnEffort && effortOptions && !effortOptions.includes(turnEffort) ? '' : turnEffort
   const effort =
     selectedEffort ?? nativeEffort ?? (agy ? '' : (selectedModel?.defaultEffort ?? effortOptions?.[0] ?? ''))
-  const switchNotice =
-    canSwitchAgents && crossingAgent && composerProvider
-      ? needsPermission
-        ? '请选择目标代理的权限后发送。'
-        : `下一条消息将发送给 ${conversationTargetLabel({ provider: composerProvider, model })}`
-      : undefined
   const [sendStatus, setSendStatus] = useState<string>()
   const [sendNotice, setSendNotice] = useState<SendNotice | null>(null)
   const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null)
@@ -336,19 +338,39 @@ function ChatView({
     (operation) => operation.status === 'accepted' && operation.turnId === turnId,
   )
   const runningPermissions = runningOperation?.effectivePermissions
+  const runningModelSwitch =
+    managed &&
+    running &&
+    (crossingAgent ||
+      useDefaultModel ||
+      (runningTarget?.provider !== undefined && runningTarget.provider !== composerProvider) ||
+      (turnModel !== undefined && model !== (runningTarget?.model ?? session?.model ?? '')) ||
+      (turnEffort !== undefined && effort !== (runningOperation?.target.effort ?? session?.reasoningEffort ?? '')))
   const queueOnSend =
     managed &&
     (Boolean(pendingOperation) ||
+      runningModelSwitch ||
       (running &&
-        (crossingAgent ||
-          useDefaultModel ||
-          (runningTarget?.provider && runningTarget.provider !== composerProvider) ||
-          (runningPermissions &&
-            (runningPermissions.approvalPolicy !== PERMISSIONS[selectedPermission].approvalPolicy ||
-              runningPermissions.sandbox !== PERMISSIONS[selectedPermission].sandbox)) ||
-          (turnModel !== undefined && model !== (runningTarget?.model ?? session?.model ?? '')) ||
-          (turnEffort !== undefined &&
-            effort !== (runningOperation?.target.effort ?? session?.reasoningEffort ?? '')))))
+        runningPermissions &&
+        (runningPermissions.approvalPolicy !== PERMISSIONS[selectedPermission].approvalPolicy ||
+          runningPermissions.sandbox !== PERMISSIONS[selectedPermission].sandbox)))
+  const switchNotice =
+    composerProvider && (runningModelSwitch || crossingAgent)
+      ? !canSwitchAgents && crossingAgent
+        ? '目标 Agent 当前不可用。'
+        : needsPermission
+          ? '请选择目标代理的权限后发送。'
+          : [
+              runningModelSwitch ? '下一轮' : '下一条消息',
+              conversationTargetLabel({
+                provider: composerProvider,
+                model: selectedModel?.displayName || model || '默认模型',
+              }),
+              effortOptions?.length ? effortDisplayName(effort) : undefined,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+      : undefined
   const [retrying, setRetrying] = useState(false)
   const lastPrompt = useMemo(() => items.findLast((item) => item.kind === 'message' && item.role === 'user'), [items])
 
@@ -1188,12 +1210,15 @@ function ChatView({
     [composerProvider, effort, managed, model, modelCatalogs, selectedPermission, useDefaultModel],
   )
 
-  const changeModel = useCallback(
-    (nextModel: string) => {
-      if (composerProvider) changeTarget(composerProvider, nextModel)
-    },
-    [changeTarget, composerProvider],
-  )
+  const restoreModelSelection = () => {
+    setTurnProvider(undefined)
+    setTurnModel(undefined)
+    setTurnEffort(undefined)
+    if (crossingAgent) {
+      setTurnPermission(undefined)
+      setSwitchedFromFullAccess(false)
+    }
+  }
 
   const changeEffort = useCallback(
     (nextEffort: string) => {
@@ -1459,8 +1484,20 @@ function ChatView({
         />
       )}
       {(switchNotice || permissionNotice) && (
-        <div role="status" className="shrink-0 px-4 py-1 text-xs text-muted-foreground lg:px-6">
-          {[switchNotice, permissionNotice].filter(Boolean).join(' · ')}
+        <div className="flex shrink-0 items-center gap-2 px-4 py-1 text-xs text-muted-foreground lg:px-6">
+          <span role="status" className={switchNotice && !needsPermission ? 'min-w-0 text-success' : 'min-w-0'}>
+            {[switchNotice, permissionNotice].filter(Boolean).join(' · ')}
+          </span>
+          {switchNotice && (
+            <button
+              type="button"
+              className="shrink-0 rounded-sm px-1 py-0.5 underline underline-offset-2 hover:text-foreground"
+              onClick={restoreModelSelection}
+              aria-label="撤销模型切换"
+            >
+              撤销
+            </button>
+          )}
         </div>
       )}
       <Composer
@@ -1473,20 +1510,14 @@ function ChatView({
         sessionId={threadId}
         visible={visible}
         desktopSessionId={compact ? threadId : undefined}
-        models={models}
         agent={
-          canSwitchAgents && composerProvider
-            ? { id: composerProvider, choices: modelGroups, onModelChange: changeTarget }
-            : undefined
+          composerProvider ? { id: composerProvider, choices: modelGroups, onModelChange: changeTarget } : undefined
         }
         queueOnSend={queueOnSend}
         sendDisabled={needsPermission || (crossingAgent && !canSwitchAgents)}
         model={model}
         effort={effort}
-        modelStatus={modelStatus}
-        modelError={modelCatalog?.error}
         onRetryModels={retryModels}
-        onModelChange={changeModel}
         onEffortChange={changeEffort}
         permission={needsPermission ? undefined : selectedPermission}
         onPermissionChange={changePermission}

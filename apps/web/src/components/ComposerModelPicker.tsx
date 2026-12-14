@@ -1,23 +1,23 @@
 import type { ModelInfo, ProviderStatus } from '@aiveos/protocol'
-import { ChevronDown, ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { cn } from 'cn'
+import {
+  ChartNoAxesColumnIncreasing,
+  Check,
+  ChevronDown,
+  Grid2X2,
+  LoaderCircle,
+  RefreshCw,
+  Search,
+  Star,
+} from 'lucide-react'
+import { Popover } from 'radix-ui'
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { runnerStorageKey } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
 import ProviderIcon from './ProviderIcon'
 import { Button } from './ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from './ui/dropdown-menu'
 
-export const EFFORT_LABELS: Record<string, string> = {
+const EFFORT_LABELS: Record<string, string> = {
   default: '默认',
   none: '无',
   minimal: '极低',
@@ -29,20 +29,18 @@ export const EFFORT_LABELS: Record<string, string> = {
   ultra: '超高',
 }
 
+export const effortDisplayName = (value: string) => (value ? (EFFORT_LABELS[value] ?? value) : '自动')
+
 export type ComposerModelCatalog = {
   models: ModelInfo[]
   status?: 'loading' | 'unavailable'
   error?: string
 }
 
-export type ComposerModelGroup = Pick<ProviderStatus, 'id' | 'displayName' | 'available' | 'authenticated'> &
+export type ComposerModelGroup = Pick<ProviderStatus, 'id' | 'displayName' | 'available' | 'authenticated' | 'detail'> &
   ComposerModelCatalog
 
-export function modelDisplayName(model: ModelInfo, models: ModelInfo[]): string {
-  const name = model.displayName || model.id
-  const duplicate = models.some((other) => other.id !== model.id && (other.displayName || other.id) === name)
-  return duplicate ? `${name} · ${model.id}` : name
-}
+export type ModelPickerPanel = 'model' | 'effort'
 
 interface Props {
   provider: string
@@ -50,12 +48,141 @@ interface Props {
   model: string
   effort: string
   desktop: boolean
-  open: boolean
+  panel: ModelPickerPanel | null
   disabled?: boolean
-  onOpenChange: (open: boolean) => void
+  onPanelChange: (panel: ModelPickerPanel, open: boolean) => void
   onModelChange: (provider: string, model: string) => void
   onEffortChange: (effort: string) => void
   onRetryModels?: () => void
+}
+
+interface ModelChoice {
+  key: string
+  agent: ComposerModelGroup
+  model: string
+  name: string
+}
+
+type Preferences = { recent: string[]; favorites: string[] }
+
+const EMPTY_PREFERENCES: Preferences = { recent: [], favorites: [] }
+const MAX_RECENT_MODELS = 3
+const DEFAULT_MODEL: ModelInfo = { id: '', displayName: '默认模型' }
+const usable = (group: ComposerModelGroup) => group.available && group.authenticated !== false
+const modelKey = (agent: string, model: string) => JSON.stringify([agent, model])
+const normalize = (text: string) =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s._/-]/g, '')
+
+function matches(text: string, query: string) {
+  let index = 0
+  for (const char of normalize(text)) {
+    if (char === query[index]) index++
+  }
+  return index === query.length
+}
+
+function modelDisplayName(model: ModelInfo, models: ModelInfo[]) {
+  const name = model.displayName || model.id
+  return models.some((other) => other.id !== model.id && (other.displayName || other.id) === name)
+    ? `${name} · ${model.id}`
+    : name
+}
+
+function readPreferences(key: string, fallback = EMPTY_PREFERENCES): Preferences {
+  try {
+    const stored = globalThis.localStorage?.getItem(key)
+    if (stored) {
+      const parsed: Partial<Preferences> | null = JSON.parse(stored)
+      return {
+        recent: Array.isArray(parsed?.recent) ? parsed.recent.filter((key) => typeof key === 'string') : [],
+        favorites: Array.isArray(parsed?.favorites) ? parsed.favorites.filter((key) => typeof key === 'string') : [],
+      }
+    }
+  } catch {
+    // The open picker can still keep preferences if browser storage is disabled.
+  }
+  return fallback
+}
+
+function EffortOptions({
+  options,
+  value,
+  onChange,
+}: {
+  options: string[]
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <fieldset aria-label="思考强度" className="flex min-w-0 flex-1 flex-wrap gap-0.5 rounded-lg bg-muted/70 p-0.5">
+      {['', ...options].map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+          className="min-h-10 flex-1 whitespace-nowrap rounded-md px-1.5 text-xs text-muted-foreground hover:bg-background/60 aria-pressed:bg-success/15 aria-pressed:font-medium aria-pressed:text-success min-[601px]:min-h-8"
+        >
+          {effortDisplayName(option)}
+        </button>
+      ))}
+    </fieldset>
+  )
+}
+
+function CatalogueStatus({
+  group,
+  showAgent,
+  onRetry,
+}: {
+  group: ComposerModelGroup
+  showAgent: boolean
+  onRetry?: () => void
+}) {
+  const message = showAgent ? `${group.displayName} · ` : ''
+  if (!usable(group)) {
+    return (
+      <p className="break-words px-2.5 py-2 text-xs text-muted-foreground">
+        {message}
+        {group.detail || (group.available ? '尚未登录' : '当前执行机不可用')}
+      </p>
+    )
+  }
+  if (group.status === 'loading') {
+    return (
+      <div role="status" className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted-foreground">
+        <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
+        {message}正在加载模型
+      </div>
+    )
+  }
+  if (group.status === 'unavailable') {
+    return (
+      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+        <p role="status" className="break-words">
+          {message}
+          {group.error ?? '模型列表暂不可用'}
+        </p>
+        {onRetry && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-2 mt-1.5 min-h-10 justify-start gap-2 px-2 min-[601px]:min-h-8"
+            aria-label={`重新获取 ${group.displayName} 模型`}
+            onClick={onRetry}
+          >
+            <RefreshCw aria-hidden="true" className="size-3.5" />
+            重新获取模型
+          </Button>
+        )}
+      </div>
+    )
+  }
+  return null
 }
 
 export default function ComposerModelPicker({
@@ -64,153 +191,453 @@ export default function ComposerModelPicker({
   model,
   effort,
   desktop,
-  open,
+  panel,
   disabled,
-  onOpenChange,
+  onPanelChange,
   onModelChange,
   onEffortChange,
   onRetryModels,
 }: Props) {
-  const [expandedProvider, setExpandedProvider] = useState<string | null>(provider)
+  const runner = useRunnerId()
+  const storageKey = runnerStorageKey('aiveos.composer.model-picker', runner)
+  const [preferences, setPreferences] = useState(() => readPreferences(storageKey))
+  const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<string | null>(null)
+  const [showAgents, setShowAgents] = useState(false)
+  const [highlighted, setHighlighted] = useState<string>()
+  const searchRef = useRef<HTMLInputElement>(null)
+  const scopeRef = useRef<HTMLButtonElement>(null)
+  const resultsRef = useRef<HTMLElement>(null)
+  const highlightedRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const filterId = useId()
+  const hasAgentFilters = groups.length > 1
   const current = groups.find((group) => group.id === provider)
   const selected = current?.models.find((item) => item.id === model)
-  const label = selected ? modelDisplayName(selected, current?.models ?? []) : model || '默认模型'
+  const label = selected && current ? modelDisplayName(selected, current.models) : model || DEFAULT_MODEL.displayName
+  const agentName = current?.displayName ?? provider
   const efforts = selected?.efforts ?? []
   const activeEffort = efforts.includes(effort) ? effort : ''
-  const effortLabel = activeEffort ? (EFFORT_LABELS[activeEffort] ?? activeEffort) : '自动'
-  const optionHeight = desktop ? '' : 'min-h-11'
+  const effortLabel = effortDisplayName(activeEffort)
+  const selectedKey = modelKey(provider, model)
+
+  const choices = useMemo(
+    () =>
+      groups.filter(usable).flatMap((agent) => {
+        const options = [DEFAULT_MODEL, ...agent.models]
+        if (agent.id === provider && model && !agent.models.some(({ id }) => id === model)) {
+          options.push({ id: model, displayName: model })
+        }
+        return options.map((option) => ({
+          key: modelKey(agent.id, option.id),
+          agent,
+          model: option.id,
+          name: modelDisplayName(option, agent.models),
+        }))
+      }),
+    [groups, provider, model],
+  )
+
+  const filter = groups.find((group) => group.id === scope)
+  const search = normalize(query)
+  const matching = choices.filter(
+    (choice) =>
+      (!filter || choice.agent.id === filter.id) &&
+      (!search ||
+        matches(`${choice.name} ${choice.agent.displayName}`, search) ||
+        matches(`${choice.agent.displayName} ${choice.model} ${choice.name}`, search)),
+  )
+  const sections: { label: string; choices: ModelChoice[] }[] = []
+  if (search || filter) {
+    sections.push({ label: search ? '搜索结果' : (filter?.displayName ?? ''), choices: matching })
+  } else {
+    const remaining = new Map(matching.map((choice) => [choice.key, choice]))
+    const recent = preferences.recent.filter((key) => remaining.has(key))
+    if (recent.length === 0 && model && remaining.has(selectedKey)) recent.push(selectedKey)
+    for (const [label, keys] of [
+      ['最近使用', recent],
+      ['收藏', preferences.favorites],
+    ] as const) {
+      const rows: ModelChoice[] = []
+      for (const key of keys) {
+        const choice = remaining.get(key)
+        if (choice) rows.push(choice)
+        remaining.delete(key)
+      }
+      if (rows.length) sections.push({ label, choices: rows })
+    }
+    const otherChoices = [...remaining.values()]
+    sections.push({
+      label: sections.length ? '其他模型' : '全部模型',
+      choices: [...otherChoices.filter(({ model }) => model), ...otherChoices.filter(({ model }) => !model)],
+    })
+  }
+
+  const visibleChoices = sections.flatMap((section) => section.choices)
+  const statusGroups = groups.filter((group) => {
+    if (filter) return group.id === filter.id
+    if (search) return matches(group.displayName, search)
+    return groups.length === 1 || (usable(group) && group.status)
+  })
+  const filters = [
+    { id: null, name: '全部 Agent', count: groups.reduce((total, group) => total + group.models.length, 0) },
+    ...groups.map((group) => ({ id: group.id, name: group.displayName, count: group.models.length })),
+  ]
+
+  useEffect(() => {
+    if (panel === 'model' && highlighted) highlightedRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [panel, highlighted])
+
+  function updatePreferences(update: (current: Preferences) => Preferences) {
+    const next = update(readPreferences(storageKey, preferences))
+    setPreferences(next)
+    try {
+      globalThis.localStorage?.setItem(storageKey, JSON.stringify(next))
+    } catch {
+      // Keep the current browser view interactive when storage is unavailable.
+    }
+  }
+
+  function choose(choice: ModelChoice) {
+    updatePreferences((current) => ({
+      ...current,
+      recent: [choice.key, ...current.recent.filter((key) => key !== choice.key)].slice(0, MAX_RECENT_MODELS),
+    }))
+    if (choice.key !== selectedKey || !choice.model) onModelChange(choice.agent.id, choice.model)
+    onPanelChange('model', false)
+  }
+
+  function favorite(choice: ModelChoice) {
+    updatePreferences((current) => ({
+      ...current,
+      favorites: current.favorites.includes(choice.key)
+        ? current.favorites.filter((key) => key !== choice.key)
+        : [choice.key, ...current.favorites],
+    }))
+  }
+
+  function filterBy(id: string | null) {
+    setScope(id)
+    setQuery('')
+    setShowAgents(false)
+    setHighlighted(undefined)
+    if (resultsRef.current) resultsRef.current.scrollTop = 0
+    if (window.matchMedia('(min-width: 601px)').matches) searchRef.current?.focus()
+    else scopeRef.current?.focus()
+  }
+
+  function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+    const { key } = event
+    if (hasAgentFilters && !query && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      event.preventDefault()
+      const index = filters.findIndex(({ id }) => id === (filter?.id ?? null))
+      const offset = key === 'ArrowRight' ? 1 : -1
+      filterBy(filters[(index + offset + filters.length) % filters.length].id)
+      return
+    }
+    if (!visibleChoices.length || (showAgents && window.matchMedia('(max-width: 600px)').matches)) return
+    const index = visibleChoices.findIndex((choice) => choice.key === highlighted)
+    if (key === 'Enter') {
+      event.preventDefault()
+      choose(visibleChoices[Math.max(0, index)])
+    } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+      event.preventDefault()
+      const next = key === 'ArrowUp' ? (index < 0 ? visibleChoices.length - 1 : index - 1) : index + 1
+      setHighlighted(visibleChoices[(next + visibleChoices.length) % visibleChoices.length].key)
+    }
+  }
+
+  const triggerHeight = desktop ? 'h-7 rounded-md text-xs' : 'h-11 rounded-lg text-[13px]'
+  const popoverClass =
+    'z-50 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-xl outline-none'
 
   return (
-    <div className={`flex min-w-0 flex-1 ${desktop ? 'justify-start' : 'justify-end'}`}>
-      <DropdownMenu
-        open={open}
-        onOpenChange={(nextOpen) => {
-          if (nextOpen) setExpandedProvider(provider)
-          onOpenChange(nextOpen)
-        }}
-      >
-        <DropdownMenuTrigger asChild>
+    <div className={cn('flex min-w-0 flex-1 items-center gap-0.5', desktop ? 'justify-start' : 'justify-end')}>
+      <Popover.Root open={panel === 'model'} onOpenChange={(open) => onPanelChange('model', open)}>
+        <Popover.Trigger asChild>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             disabled={disabled}
-            aria-label={`代理、模型与思考强度，${current?.displayName ?? provider}，${label}，${effortLabel}`}
-            title={`${current?.displayName ?? provider} · ${label} · ${effortLabel}`}
-            className={`max-w-full min-w-0 shrink justify-end gap-1.5 px-2 text-foreground/90 ${desktop ? 'h-7 max-w-64 rounded-md text-xs' : 'h-11 rounded-lg text-[13px]'}`}
+            aria-label={`选择模型 · ${agentName} · ${label}`}
+            aria-keyshortcuts="Control+Shift+M Meta+Shift+M"
+            title={`${agentName} · ${label}`}
+            className={cn(
+              'max-w-64 min-w-0 shrink gap-1.5 px-1.5 font-medium data-[state=open]:bg-accent',
+              triggerHeight,
+            )}
           >
             <ProviderIcon provider={provider} />
-            <span className="min-w-0 truncate">{label}</span>
-            <span className="shrink-0 text-muted-foreground">{effortLabel}</span>
-            <ChevronDown className="size-3 text-muted-foreground" />
+            <span className="min-w-0 truncate">
+              <span className="hidden text-muted-foreground min-[691px]:inline">{agentName} · </span>
+              {label}
+            </span>
+            <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="end" collisionPadding={8} className="w-72 max-w-[calc(100vw-1rem)]">
-          <DropdownMenuRadioGroup aria-label="模型" value={JSON.stringify([provider, model])}>
-            {groups.map((group, index) => {
-              const usable = group.available && group.authenticated !== false
-              const expanded = expandedProvider === group.id
-              const options = expanded ? [{ id: '', displayName: '默认模型' }, ...group.models] : []
-              if (expanded && provider === group.id && model && !group.models.some(({ id }) => id === model)) {
-                options.splice(1, 0, { id: model, displayName: model })
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            ref={contentRef}
+            aria-label="选择模型"
+            side="top"
+            align="start"
+            sideOffset={8}
+            collisionPadding={8}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault()
+              setScope(null)
+              setShowAgents(false)
+              setQuery('')
+              setHighlighted(undefined)
+              setPreferences(readPreferences(storageKey, preferences))
+              if (window.matchMedia('(min-width: 601px) and (pointer: fine)').matches) searchRef.current?.focus()
+              else contentRef.current?.focus()
+            }}
+            onEscapeKeyDown={(event) => {
+              if (showAgents && window.matchMedia('(max-width: 600px)').matches) {
+                event.preventDefault()
+                setShowAgents(false)
+                scopeRef.current?.focus()
               }
-              return (
-                <DropdownMenuGroup key={group.id} aria-label={group.displayName}>
-                  {index > 0 && <DropdownMenuSeparator />}
-                  <DropdownMenuItem
-                    aria-expanded={expanded}
-                    className={`font-medium ${optionHeight}`}
-                    onSelect={(event) => {
-                      event.preventDefault()
-                      setExpandedProvider((previous) => (previous === group.id ? null : group.id))
-                    }}
-                  >
-                    <ProviderIcon provider={group.id} />
-                    <span className="min-w-0 flex-1 truncate">{group.displayName}</span>
-                    <ChevronRight className={`size-4 text-muted-foreground ${expanded ? 'rotate-90' : ''}`} />
-                  </DropdownMenuItem>
-                  {expanded && (
-                    <div className="max-h-48 overflow-y-auto overscroll-contain">
-                      {options.map((option) => {
-                        const name = modelDisplayName(option, group.models)
-                        return (
-                          <DropdownMenuRadioItem
-                            key={option.id}
-                            value={JSON.stringify([group.id, option.id])}
-                            disabled={!usable}
-                            aria-label={`${group.displayName} · ${name}`}
-                            className={`pl-4 pr-7 [&>span:first-child]:right-2 [&>span:first-child]:left-auto ${optionHeight}`}
-                            onSelect={() => {
-                              if (group.id !== provider || option.id !== model || !option.id) {
-                                onModelChange(group.id, option.id)
-                              }
-                            }}
-                          >
-                            <ProviderIcon provider={group.id} />
-                            <span className="min-w-0 truncate">{name}</span>
-                          </DropdownMenuRadioItem>
-                        )
-                      })}
-                      {usable && group.status === 'loading' && (
-                        <div
-                          role="status"
-                          className="flex items-center gap-2 px-4 py-1.5 text-xs text-muted-foreground"
-                        >
-                          <LoaderCircle className="size-3 motion-safe:animate-spin" />
-                          正在加载模型
-                        </div>
-                      )}
-                      {usable && group.status === 'unavailable' && (
-                        <>
-                          {group.error && (
-                            <p role="status" className="px-4 py-1.5 text-xs text-muted-foreground">
-                              {group.error}
-                            </p>
-                          )}
-                          <DropdownMenuItem
-                            className={`pl-4 ${optionHeight}`}
-                            aria-label={`重新获取 ${group.displayName} 模型`}
-                            onSelect={(event) => {
-                              event.preventDefault()
-                              onRetryModels?.()
-                            }}
-                          >
-                            <RefreshCw className="size-3.5" />
-                            重新获取模型
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                    </div>
+            }}
+            className={cn(
+              popoverClass,
+              'flex w-[33.625rem] max-w-[calc(100vw-1rem)] max-h-[min(35.625rem,var(--radix-popover-content-available-height))] flex-col',
+            )}
+          >
+            <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-3.5 py-2.5 min-[601px]:py-3">
+              <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <input
+                ref={searchRef}
+                type="search"
+                aria-label="搜索模型或 Agent"
+                placeholder="搜索模型或 Agent"
+                autoComplete="off"
+                spellCheck={false}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.currentTarget.value)
+                  setScope(null)
+                  setShowAgents(false)
+                  setHighlighted(undefined)
+                  if (resultsRef.current) resultsRef.current.scrollTop = 0
+                }}
+                onKeyDown={onSearchKeyDown}
+                className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground min-[601px]:text-sm"
+              />
+              <Popover.Close
+                aria-label="关闭模型选择"
+                className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
+              >
+                Esc
+              </Popover.Close>
+            </div>
+
+            {hasAgentFilters && (
+              <button
+                type="button"
+                ref={scopeRef}
+                aria-expanded={showAgents}
+                aria-controls={filterId}
+                onClick={() => setShowAgents((open) => !open)}
+                className="mx-2 mt-2 flex min-h-10 shrink-0 items-center justify-between gap-2 rounded-lg bg-muted px-3 text-xs min-[601px]:hidden"
+              >
+                <span className="min-w-0 truncate font-medium">
+                  {filter ? filter.displayName : `全部 Agent · ${groups.length}`}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                  切换 Agent
+                  <ChevronDown aria-hidden="true" className={cn('size-3.5', showAgents && 'rotate-180')} />
+                </span>
+              </button>
+            )}
+
+            <div className={cn('flex min-h-0', hasAgentFilters && 'h-[22rem] min-[601px]:h-[25.25rem]')}>
+              {hasAgentFilters && (
+                <nav
+                  id={filterId}
+                  aria-label="按 Agent 筛选"
+                  className={cn(
+                    'scroll-y min-h-0 w-full gap-1 overflow-auto p-1.5 min-[601px]:block min-[601px]:w-[10.25rem] min-[601px]:shrink-0 min-[601px]:border-r min-[601px]:border-border min-[601px]:bg-background/45',
+                    showAgents ? 'grid auto-rows-min grid-cols-2' : 'hidden',
                   )}
-                </DropdownMenuGroup>
-              )
-            })}
-          </DropdownMenuRadioGroup>
-          {efforts.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger className={optionHeight} aria-label="思考强度">
-                  <span className="flex-1">思考强度</span>
-                  <span className="text-muted-foreground">{effortLabel}</span>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto">
-                  <DropdownMenuRadioGroup value={activeEffort} onValueChange={onEffortChange}>
-                    <DropdownMenuRadioItem value="" className={optionHeight}>
-                      自动
-                    </DropdownMenuRadioItem>
-                    {efforts.map((value) => (
-                      <DropdownMenuRadioItem key={value} value={value} className={optionHeight}>
-                        {EFFORT_LABELS[value] ?? value}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+                >
+                  {filters.map(({ id, name, count }) => (
+                    <button
+                      key={id ?? 'all'}
+                      type="button"
+                      aria-pressed={id === (filter?.id ?? null)}
+                      onClick={() => filterBy(id)}
+                      className={cn(
+                        'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-muted-foreground hover:bg-accent aria-pressed:bg-success/10 aria-pressed:font-medium aria-pressed:text-success min-[601px]:min-h-9',
+                        id === null && 'col-span-2 min-[601px]:mb-1',
+                      )}
+                    >
+                      {id ? <ProviderIcon provider={id} /> : <Grid2X2 aria-hidden="true" className="size-4 shrink-0" />}
+                      <span className="min-w-0 flex-1 truncate">{name}</span>
+                      <span className="text-[11px] tabular-nums text-muted-foreground">{count}</span>
+                    </button>
+                  ))}
+                </nav>
+              )}
+
+              <section
+                ref={resultsRef}
+                aria-label="模型列表"
+                className={cn(
+                  'scroll-y min-w-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1.5',
+                  showAgents && 'hidden min-[601px]:block',
+                )}
+              >
+                {sections.map(
+                  (section) =>
+                    section.choices.length > 0 && (
+                      <section key={section.label} aria-label={section.label}>
+                        {section.label && (
+                          <h3 className="px-2.5 pb-1 pt-2.5 text-[11px] font-medium text-muted-foreground">
+                            {section.label}
+                          </h3>
+                        )}
+                        {section.choices.map((choice) => {
+                          const selected = choice.key === selectedKey
+                          const active = choice.key === highlighted
+                          const starred = preferences.favorites.includes(choice.key)
+                          const name = `${choice.agent.displayName} · ${choice.name}`
+                          return (
+                            <div
+                              key={choice.key}
+                              ref={active ? highlightedRef : undefined}
+                              className={cn(
+                                'group/choice flex min-w-0 items-center rounded-lg pr-1.5',
+                                selected ? 'bg-success/10 text-success' : 'hover:bg-accent',
+                                active && 'outline -outline-offset-1 outline-ring',
+                              )}
+                            >
+                              <button
+                                type="button"
+                                aria-label={name}
+                                aria-pressed={selected}
+                                title={name}
+                                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left text-[13px] min-[601px]:min-h-9"
+                                onClick={() => choose(choice)}
+                              >
+                                <ProviderIcon provider={choice.agent.id} />
+                                <span className="min-w-0 flex-1 truncate">{choice.name}</span>
+                                {hasAgentFilters && (
+                                  <span className="max-w-24 shrink-0 truncate text-[11px] text-muted-foreground">
+                                    {choice.agent.displayName}
+                                  </span>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`${starred ? '取消收藏' : '收藏'} ${name}`}
+                                aria-pressed={starred}
+                                title={starred ? '取消收藏' : '收藏'}
+                                className={cn(
+                                  'grid h-11 w-8 shrink-0 place-items-center rounded-md hover:bg-background/50 focus-visible:opacity-100 min-[601px]:size-8',
+                                  starred
+                                    ? 'text-warning'
+                                    : 'text-muted-foreground [@media(pointer:fine)]:opacity-0 group-hover/choice:opacity-100 group-focus-within/choice:opacity-100',
+                                )}
+                                onClick={() => favorite(choice)}
+                              >
+                                <Star aria-hidden="true" className={cn('size-4', starred && 'fill-current')} />
+                              </button>
+                              <span aria-hidden="true" className="grid w-5 shrink-0 place-items-center">
+                                {selected && <Check className="size-4" />}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </section>
+                    ),
+                )}
+                {!visibleChoices.length && search && (
+                  <div className="flex items-center justify-center gap-1 px-2 py-4 text-xs text-muted-foreground">
+                    没有匹配的模型
+                    <Button type="button" variant="ghost" size="sm" onClick={() => filterBy(null)}>
+                      查看全部
+                    </Button>
+                  </div>
+                )}
+                {statusGroups.map((group) => (
+                  <CatalogueStatus
+                    key={group.id}
+                    group={group}
+                    showAgent={hasAgentFilters && !filter}
+                    onRetry={onRetryModels}
+                  />
+                ))}
+                {highlighted && (
+                  <span role="status" className="sr-only">
+                    {visibleChoices.find((choice) => choice.key === highlighted)?.name}
+                  </span>
+                )}
+              </section>
+            </div>
+
+            {efforts.length > 0 && (
+              <div className="flex shrink-0 items-center gap-2 border-t border-border p-2.5 min-[601px]:gap-3.5 min-[601px]:px-3.5">
+                <span className="shrink-0 text-xs">思考强度</span>
+                <EffortOptions options={efforts} value={activeEffort} onChange={onEffortChange} />
+              </div>
+            )}
+            <footer className="hidden shrink-0 gap-3 border-t border-border px-3.5 py-2 text-[11px] text-muted-foreground min-[601px]:flex [@media(max-height:550px)]:hidden">
+              <span>↑ ↓ 选择</span>
+              <span>↵ 确认</span>
+              {hasAgentFilters && <span>← → 切换 Agent</span>}
+            </footer>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+
+      {efforts.length > 0 && (
+        <Popover.Root open={panel === 'effort'} onOpenChange={(open) => onPanelChange('effort', open)}>
+          <Popover.Trigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              aria-label={`思考强度 · ${effortLabel}`}
+              title="思考强度"
+              className={cn('shrink-0 gap-1 px-1.5 text-muted-foreground data-[state=open]:bg-accent', triggerHeight)}
+            >
+              <ChartNoAxesColumnIncreasing aria-hidden="true" className="size-3.5" />
+              {effortLabel}
+              <ChevronDown aria-hidden="true" className="hidden size-3 min-[601px]:block" />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              aria-label="思考强度"
+              side="top"
+              align="end"
+              sideOffset={8}
+              collisionPadding={8}
+              className={cn(popoverClass, 'w-64 max-w-[calc(100vw-1rem)] px-3.5 py-3')}
+            >
+              <div className="mb-2 flex items-center gap-2 text-xs">
+                <span>思考强度</span>
+                <span className="min-w-0 flex-1 truncate text-right text-muted-foreground" title={label}>
+                  {label}
+                </span>
+              </div>
+              <EffortOptions
+                options={efforts}
+                value={activeEffort}
+                onChange={(value) => {
+                  onEffortChange(value)
+                  onPanelChange('effort', false)
+                }}
+              />
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
     </div>
   )
 }

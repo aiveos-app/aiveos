@@ -38,10 +38,8 @@ it('shows history-only guidance and a labeled copy action instead of an input', 
       onSend={async () => true}
       onStop={noop}
       running={false}
-      models={[]}
       model=""
       effort=""
-      onModelChange={noop}
       onEffortChange={noop}
       permission="ask"
       onPermissionChange={noop}

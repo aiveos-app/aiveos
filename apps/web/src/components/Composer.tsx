@@ -13,7 +13,7 @@ import {
   Square,
   TriangleAlert,
 } from 'lucide-react'
-import type { AgentInput, ApprovalPolicy, ModelInfo, SandboxMode } from '@aiveos/protocol'
+import type { AgentInput, ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
@@ -23,7 +23,7 @@ import { PERMISSIONS, type PermissionCard } from '../lib/permission'
 import { speechSupported, startDictation, type Dictation } from '../lib/speech'
 import { useRunnerId } from '../lib/runnerScope'
 import { chatDrafts } from '../lib/chatDrafts'
-import ComposerModelPicker, { type ComposerModelGroup, EFFORT_LABELS, modelDisplayName } from './ComposerModelPicker'
+import ComposerModelPicker, { type ComposerModelGroup } from './ComposerModelPicker'
 
 export interface TurnOptions {
   approvalPolicy?: ApprovalPolicy
@@ -40,16 +40,12 @@ interface Props {
   sessionId?: string
   visible?: boolean
   desktopSessionId?: string
-  models: ModelInfo[]
   agent?: { id: string; choices: ComposerModelGroup[]; onModelChange: (provider: string, model: string) => void }
   queueOnSend?: boolean
   sendDisabled?: boolean
   model: string
   effort: string
-  modelStatus?: 'loading' | 'unavailable'
-  modelError?: string
   onRetryModels?: () => void
-  onModelChange: (model: string) => void
   onEffortChange: (effort: string) => void
   /**
    * Owned by the page, not by this component. It is not a per-render UI
@@ -64,8 +60,8 @@ interface Props {
   /**
    * The cards this session's provider can actually be driven with, from
    * `permissionCardsFor()`. Passed in rather than computed here for the same
-   * reason `models` is: the composer stays provider-blind, the page supplies the
-   * provider-specific data. 自动判断 is Claude-only, so a Codex session must not
+   * reason the page supplies the model catalogue. The composer uses the runtime's
+   * choices as supplied. 自动判断 is Claude-only, so a Codex session must not
    * be offered it — and the seed value must come from the same list, or the
    * trigger renders empty.
    */
@@ -88,12 +84,6 @@ interface Props {
     onFork: () => void
   }
 }
-
-/* Radix rejects <SelectItem value="">, so "no explicit choice" needs a real
- * string. Both are translated back to '' at the boundary -- Chat treats '' as
- * "let the server decide" and passes `model: turnModel || undefined`. */
-const MODEL_DEFAULT = '__default__'
-const EFFORT_AUTO = '__auto__'
 
 /* The trigger sits inside the composer box, which already carries the only
  * border, so every borderless trigger below undoes the base styling by hand.
@@ -129,16 +119,12 @@ const Composer = memo(function Composer({
   sessionId,
   visible = true,
   desktopSessionId,
-  models,
   agent,
   queueOnSend,
   sendDisabled,
   model,
   effort,
-  modelStatus,
-  modelError,
   onRetryModels,
-  onModelChange,
   onEffortChange,
   permission,
   onPermissionChange,
@@ -169,10 +155,6 @@ const Composer = memo(function Composer({
   /** The highlighted row, so the list can be scrolled to follow the arrows. */
   const activeSlashRef = useRef<HTMLButtonElement>(null)
 
-  const matchedModel = models.find((item) => item.id === model)
-  const selectedModel = matchedModel ?? models[0]
-  const modelLabel = matchedModel ? modelDisplayName(matchedModel, models) : model || '默认模型'
-  const effortOptions = selectedModel?.efforts ?? []
   const canSend = !disabled && !sendDisabled && !sendStatus && (text.trim().length > 0 || images.length > 0)
   const triggerClass = desktop ? DESKTOP_TRIGGER : BARE_TRIGGER
   const sendLabel = sendStatus ? '发送中…' : queueOnSend ? '加入队列' : running ? '追加指令' : '发送'
@@ -541,6 +523,11 @@ const Composer = memo(function Composer({
             // Enter belongs to the candidate list while an IME is composing;
             // sending here swallows the character the user is still choosing.
             if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (agent && (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'm') {
+              event.preventDefault()
+              setOpenSelect('model')
+              return
+            }
             // With the menu up, the arrows pick a command and Enter takes it —
             // the opposite of what the keys do otherwise, which is the
             // convention everywhere else and what makes this usable without a
@@ -681,119 +668,23 @@ const Composer = memo(function Composer({
 
           {agent ? (
             <ComposerModelPicker
+              key={runnerId}
               provider={agent.id}
               groups={agent.choices}
               model={model}
               effort={effort}
               desktop={desktop}
-              open={visible && openSelect === 'model'}
+              panel={visible && openSelect !== 'permission' ? openSelect : null}
               disabled={disabled}
-              onOpenChange={(open) => setOpenSelect(open ? 'model' : null)}
+              onPanelChange={(panel, open) =>
+                setOpenSelect((previous) => (open ? panel : previous === panel ? null : previous))
+              }
               onModelChange={agent.onModelChange}
               onEffortChange={onEffortChange}
               onRetryModels={onRetryModels}
             />
           ) : (
-            <div
-              className={`relative flex flex-1 items-center ${desktop ? 'min-w-20 justify-start' : 'min-w-0 justify-end'}`}
-            >
-              <Select
-                open={visible && openSelect === 'model'}
-                onOpenChange={(open) => setOpenSelect(open ? 'model' : null)}
-                value={model || MODEL_DEFAULT}
-                onValueChange={(value) => onModelChange(value === MODEL_DEFAULT ? '' : value)}
-              >
-                <SelectTrigger
-                  aria-label="模型"
-                  title={modelLabel}
-                  disabled={disabled || models.length === 0}
-                  /* justify-end: the base is justify-between, which with the
-                   chevron hidden would push the value to the left edge. */
-                  className={`${triggerClass} min-w-0 px-1.5 text-foreground/90 disabled:opacity-50 *:data-[slot=select-value]:min-w-0 ${desktop ? 'max-w-52 flex-initial justify-start' : `flex-1 justify-end text-right ${effortOptions.length === 0 ? 'pr-5' : ''}`}`}
-                >
-                  <SelectValue>
-                    <span className="block min-w-0 truncate">{modelLabel}</span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent
-                  position="popper"
-                  side="top"
-                  align="end"
-                  className={`max-w-[75vw] ${desktop ? '' : '[&_[data-slot=select-item]]:min-h-11'}`}
-                >
-                  <SelectItem value={MODEL_DEFAULT}>默认模型</SelectItem>
-                  {model && !models.some((item) => item.id === model) && <SelectItem value={model}>{model}</SelectItem>}
-                  {models.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {modelDisplayName(item, models)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {modelStatus === 'loading' && !models.length && (
-                <span
-                  role="status"
-                  aria-label="正在加载模型"
-                  title="正在加载模型"
-                  className="px-1 text-muted-foreground"
-                >
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                </span>
-              )}
-              {modelStatus === 'unavailable' && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="重新获取模型与思考强度"
-                  title={modelError ?? '模型列表暂不可用，点击重试'}
-                  onClick={onRetryModels}
-                >
-                  <RefreshCw className="size-3.5" />
-                </Button>
-              )}
-              {(desktop || effortOptions.length > 0) && (
-                <Select
-                  open={visible && openSelect === 'effort'}
-                  onOpenChange={(open) => setOpenSelect(open ? 'effort' : null)}
-                  value={effort || EFFORT_AUTO}
-                  onValueChange={(value) => onEffortChange(value === EFFORT_AUTO ? '' : value)}
-                >
-                  <SelectTrigger
-                    aria-label="思考强度"
-                    disabled={disabled || effortOptions.length === 0}
-                    className={`${triggerClass} shrink-0 pl-1 text-foreground/90 disabled:opacity-50 ${desktop ? 'w-auto px-1.5' : 'w-[3.5rem] pr-5'}`}
-                  >
-                    <SelectValue placeholder="自动" />
-                  </SelectTrigger>
-                  <SelectContent
-                    position="popper"
-                    side="top"
-                    align="end"
-                    className={desktop ? undefined : '[&_[data-slot=select-item]]:min-h-11'}
-                  >
-                    {/* Radix renders an EMPTY trigger when `value` has no matching
-                    item, and `effort` need not come from this model's list: it
-                    is restored from the session (`.aiveos/*-sessions.json`)
-                    and can name a level the model on screen does not offer —
-                    a stale value after the model was switched, or a session
-                    opened on another device. Same guard as the model select
-                    above, and it has to stay the same or the chip loses half
-                    its label. */}
-                    <SelectItem value={EFFORT_AUTO}>自动</SelectItem>
-                    {effort && !effortOptions.includes(effort) && (
-                      <SelectItem value={effort}>{EFFORT_LABELS[effort] ?? effort}</SelectItem>
-                    )}
-                    {effortOptions.map((item) => (
-                      <SelectItem key={item} value={item}>
-                        {EFFORT_LABELS[item] ?? item}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-              {!desktop && <ChevronIcon />}
-            </div>
+            <div className="flex-1" />
           )}
 
           {/* Both buttons keep `variant="default"` on purpose -- see the note
@@ -842,20 +733,3 @@ const Composer = memo(function Composer({
 })
 
 export default Composer
-
-/* The only icon left over from the hand-drawn set: the model chip's two
- * selects hide their own chevrons (`[&>svg]:hidden`) and share this one. */
-function ChevronIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
-      aria-hidden="true"
-    >
-      <path d="m7 10 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}

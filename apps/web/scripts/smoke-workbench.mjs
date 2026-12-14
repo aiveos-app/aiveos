@@ -667,12 +667,14 @@ async function checkChatSend(browser, origin) {
     ])
     const draft = page.getByRole('textbox', { name: '输入任务' })
     const sendButton = page.getByRole('button', { name: '发送', exact: true })
-    const modelPicker = page.getByRole('combobox', { name: '模型', exact: true })
-    const retryModels = page.getByRole('button', { name: '重新获取模型与思考强度' })
+    const modelPicker = page.getByRole('button', { name: /^选择模型 · Antigravity/ })
+    const modelPanel = page.getByRole('dialog', { name: '选择模型', exact: true })
+    const retryModels = modelPanel.getByRole('button', { name: '重新获取 Antigravity 模型' })
+    await modelPicker.click()
     await retryModels.waitFor()
-    assert.equal(await modelPicker.isDisabled(), true)
     await retryModels.click()
-    await modelPicker.getByText('Gemini Mock', { exact: true }).waitFor()
+    await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Mock', exact: true }).waitFor()
+    await modelPanel.getByRole('button', { name: '关闭模型选择', exact: true }).click()
     async function send(text) {
       await draft.fill(text)
       const [[command]] = await Promise.all([
@@ -711,9 +713,12 @@ async function checkChatSend(browser, origin) {
     const attachment = page.getByRole('img', { name: '待发送图片 1' })
     await attachment.waitFor()
     await modelPicker.click()
-    await page.getByRole('option', { name: 'Gemini Second' }).click()
-    await page.getByRole('combobox', { name: '思考强度' }).click()
-    await page.getByRole('option', { name: '高', exact: true }).click()
+    await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Second', exact: true }).click()
+    await page.getByRole('button', { name: /^思考强度 · / }).click()
+    await page
+      .getByRole('dialog', { name: '思考强度', exact: true })
+      .getByRole('button', { name: '高', exact: true })
+      .click()
     const rejected = await send('被 AGY 拒绝的指令')
     assert.equal(commands[1].model, 'gemini-second')
     assert.equal(commands[1].effort, 'high')
@@ -750,6 +755,128 @@ async function checkChatSend(browser, origin) {
     assert.equal(await draft.inputValue(), timedOutText)
     assert.equal(commands.length, 4)
     console.log('Mock AGY send feedback and reconnect smoke passed.')
+  } finally {
+    await context.close()
+  }
+}
+
+async function checkModelPicker(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
+  const session = {
+    ...summary(runners[1]),
+    conversationManaged: true,
+    status: 'working',
+    model: 'gpt-6.2-sol',
+    reasoningEffort: 'high',
+  }
+  const agentNames = {
+    codex: 'Codex',
+    claude: 'Claude Code',
+    opencode: 'OpenCode',
+    antigravity: 'Antigravity',
+    gemini: 'Gemini CLI',
+    qwen: 'Qwen Code',
+    cursor: 'Cursor CLI',
+    roo: 'Roo Code',
+    aider: 'Aider',
+    kilo: 'Kilo Code',
+  }
+  const providers = Object.entries(agentNames).map(([id, displayName]) => ({
+    id,
+    displayName,
+    available: id !== 'aider',
+    conversationSwitch: true,
+    conversationReceipts: true,
+  }))
+  const catalogues = {
+    codex: [{ id: 'gpt-6.2-sol', displayName: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh'] }],
+    claude: [
+      { id: 'claude-opus-4.7', displayName: 'Claude Opus 4.7', efforts: ['low', 'high'], defaultEffort: 'high' },
+    ],
+    opencode: [{ id: 'claude-opus-4.7', displayName: 'Claude Opus 4.7', efforts: ['medium'] }],
+  }
+  const base = '/r/build'
+  const endpoint = `${base}/api/sessions/${session.id}`
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname === `${endpoint}/open`) return route.fulfill({ json: session })
+      if (pathname === endpoint) return route.fulfill({ json: { session, turns: [] } })
+      if (pathname === `${base}/api/providers`) return route.fulfill({ json: { data: providers, default: 'codex' } })
+      const match = pathname.match(/^\/r\/build\/api\/providers\/([^/]+)\/models$/)
+      if (match) {
+        const id = match[1]
+        return route.fulfill({
+          json: { data: catalogues[id] ?? [{ id: `${id}-model`, displayName: `${agentNames[id]} Model` }] },
+        })
+      }
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/build\/ws$/, (route) => {
+      route.onMessage((raw) => {
+        if (JSON.parse(raw).type === 'ping') route.send(JSON.stringify({ type: 'pong' }))
+      })
+      route.send(JSON.stringify({ type: 'hello' }))
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(`${origin}${base}/chat/${session.id}`)
+    const draft = page.getByRole('textbox', { name: '输入任务' })
+    const picker = page.getByRole('button', { name: /^选择模型 · / })
+    const dialog = page.getByRole('dialog', { name: '选择模型', exact: true })
+    const filters = dialog.getByRole('navigation', { name: '按 Agent 筛选' })
+    const search = dialog.getByRole('searchbox', { name: '搜索模型或 Agent' })
+    const modelList = dialog.getByRole('region', { name: '模型列表' })
+    const recent = modelList.getByRole('region', { name: '最近使用', exact: true })
+    const opus = modelList.getByRole('button', { name: 'Claude Code · Claude Opus 4.7', exact: true })
+    const favorite = modelList.getByRole('button', { name: '收藏 Claude Code · Claude Opus 4.7', exact: true })
+    await draft.press('Control+Shift+M')
+    await filters.getByRole('button', { name: /^Kilo Code/ }).waitFor()
+    assert.equal(await filters.getByRole('button').count(), 11)
+    assert.equal(await search.evaluate((input) => document.activeElement === input), true)
+    const currentModel = recent.getByRole('button', { name: 'Codex · GPT-6.2-Sol', exact: true })
+    await currentModel.waitFor()
+    assert.equal(await currentModel.getAttribute('aria-pressed'), 'true')
+    assert.equal(await modelList.getByRole('button', { name: 'Codex · GPT-6.2-Sol', exact: true }).count(), 1)
+    await search.press('ArrowRight')
+    assert.equal(await filters.getByRole('button', { name: /^Codex/ }).getAttribute('aria-pressed'), 'true')
+    await search.fill('op4')
+    await modelList.getByRole('button', { name: 'OpenCode · Claude Opus 4.7', exact: true }).waitFor()
+    await favorite.click()
+    await search.fill('')
+    await modelList.getByRole('region', { name: '收藏', exact: true }).getByText('Claude Opus 4.7').waitFor()
+    await search.fill('claude code opus')
+    await opus.waitFor()
+    await search.press('ArrowDown')
+    await search.press('Enter')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.getByRole('status').filter({ hasText: '下一轮 · Claude Code · Claude Opus 4.7 · 高' }).waitFor()
+    await page.getByRole('button', { name: '思考强度 · 高', exact: true }).click()
+    const effort = page.getByRole('dialog', { name: '思考强度', exact: true })
+    assert.equal(await effort.getByRole('button', { name: '中', exact: true }).count(), 0)
+    await effort.getByRole('button', { name: '低', exact: true }).click()
+    await page.getByRole('status').filter({ hasText: '下一轮 · Claude Code · Claude Opus 4.7 · 低' }).waitFor()
+    await page.getByRole('button', { name: '撤销模型切换', exact: true }).click()
+    await page.getByRole('button', { name: '选择模型 · Codex · GPT-6.2-Sol', exact: true }).waitFor()
+
+    await page.reload()
+    await page.setViewportSize({ width: 390, height: 820 })
+    await picker.click()
+    await recent.getByRole('button', { name: '取消收藏 Claude Code · Claude Opus 4.7', exact: true }).waitFor()
+    const scope = dialog.getByRole('button', { name: /全部 Agent · 10.*切换 Agent/ })
+    await scope.click()
+    await modelList.waitFor({ state: 'hidden' })
+    assert.equal(await scope.getAttribute('aria-expanded'), 'true')
+    await filters.getByRole('button', { name: /^Kilo Code/ }).click()
+    await modelList.getByRole('button', { name: 'Kilo Code · Kilo Code Model', exact: true }).waitFor()
+    assert.equal(await filters.isVisible(), false)
+    assert.equal(await modelList.getByRole('button', { name: /^Codex · / }).count(), 0)
+    const bounds = await dialog.boundingBox()
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 820)
+    await dialog.getByRole('button', { name: '关闭模型选择', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    console.log('Model picker keyboard, bookmarks, responsive filters and next-turn selection smoke passed.')
   } finally {
     await context.close()
   }
@@ -2171,6 +2298,7 @@ try {
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
   await checkMemoryExperienceFilters(browser, origin)
+  await checkModelPicker(browser, origin)
   await checkChatSend(browser, origin)
   await checkAdaptedFeatures(browser, origin)
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })

@@ -47,6 +47,7 @@ interface Props {
   model: string
   effort: string
   modelStatus?: 'loading' | 'unavailable'
+  modelError?: string
   onRetryModels?: () => void
   onModelChange: (model: string) => void
   onEffortChange: (effort: string) => void
@@ -135,6 +136,7 @@ const Composer = memo(function Composer({
   model,
   effort,
   modelStatus,
+  modelError,
   onRetryModels,
   onModelChange,
   onEffortChange,
@@ -744,7 +746,7 @@ const Composer = memo(function Composer({
                   variant="ghost"
                   size="icon"
                   aria-label="重新获取模型与思考强度"
-                  title="模型列表暂不可用，点击重试"
+                  title={modelError ?? '模型列表暂不可用，点击重试'}
                   onClick={onRetryModels}
                 >
                   <RefreshCw className="size-3.5" />

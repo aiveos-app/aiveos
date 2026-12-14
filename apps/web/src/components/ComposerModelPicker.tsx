@@ -32,6 +32,7 @@ export const EFFORT_LABELS: Record<string, string> = {
 export type ComposerModelCatalog = {
   models: ModelInfo[]
   status?: 'loading' | 'unavailable'
+  error?: string
 }
 
 export type ComposerModelGroup = Pick<ProviderStatus, 'id' | 'displayName' | 'available' | 'authenticated'> &
@@ -160,17 +161,24 @@ export default function ComposerModelPicker({
                         </div>
                       )}
                       {usable && group.status === 'unavailable' && (
-                        <DropdownMenuItem
-                          className={`pl-4 ${optionHeight}`}
-                          aria-label={`重新获取 ${group.displayName} 模型`}
-                          onSelect={(event) => {
-                            event.preventDefault()
-                            onRetryModels?.()
-                          }}
-                        >
-                          <RefreshCw className="size-3.5" />
-                          重新获取模型
-                        </DropdownMenuItem>
+                        <>
+                          {group.error && (
+                            <p role="status" className="px-4 py-1.5 text-xs text-muted-foreground">
+                              {group.error}
+                            </p>
+                          )}
+                          <DropdownMenuItem
+                            className={`pl-4 ${optionHeight}`}
+                            aria-label={`重新获取 ${group.displayName} 模型`}
+                            onSelect={(event) => {
+                              event.preventDefault()
+                              onRetryModels?.()
+                            }}
+                          >
+                            <RefreshCw className="size-3.5" />
+                            重新获取模型
+                          </DropdownMenuItem>
+                        </>
                       )}
                     </div>
                   )}

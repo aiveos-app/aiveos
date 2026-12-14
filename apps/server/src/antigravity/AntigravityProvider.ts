@@ -66,6 +66,8 @@ type Controls = {
   modes?: SessionModeState | null
   models?: LegacyModels | null
 }
+type InspectionOptions = { model?: string; prefetchEfforts?: boolean }
+type ModelInspection = { controls: Controls; efforts?: Map<string, string[]> }
 type TurnOptions = NonNullable<Parameters<AgentProvider['startTurn']>[2]>
 type PageOptions = NonNullable<Parameters<AgentProvider['getTranscript']>[1]>
 type PromptOutcome = {
@@ -134,6 +136,12 @@ const unknownModelKey = /\bunknown model key [^:\s]+:\s*model not found\b/i
 const unknownModelWarning =
   /(?:^|\n)[ \t]*⚠\uFE0F?[ \t]*(?:failed to construct executor|generating and executing|failed to resolve cascade config):[ \t]*unknown model key [^:\s]+:[ \t]*model not found\.?[ \t]*(?:\r?\n[ \t]*Error ID:[^\r\n]*)?\s*$/i
 const clientError = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode })
+function catalogueError(error: unknown): Error {
+  if (authRequired(error)) return clientError(loginHint, 409)
+  if (error instanceof Error && 'statusCode' in error) return error
+  return clientError('Antigravity CLI 无法取得模型列表，请重试。', 502)
+}
+
 const selectOption = (options: SessionConfigOption[], category: string) =>
   options.find(
     (opt) =>
@@ -144,6 +152,8 @@ const selectOption = (options: SessionConfigOption[], category: string) =>
   )
 const values = (option: ReturnType<typeof selectOption>) =>
   option?.type === 'select' ? option.options.flatMap((v) => ('options' in v ? v.options : [v])) : []
+const thinkingLevels = (controls: Controls) =>
+  values(selectOption(controls.configOptions ?? [], 'thought_level')).map((entry) => entry.value)
 
 function modelControl(options: SessionConfigOption[], legacy?: LegacyModels | null) {
   const config = selectOption(options, 'model')
@@ -479,13 +489,21 @@ export class AntigravityProvider implements AgentProvider {
         if (!this.#opened.size) await closeCli(connection) // Next probe picks up a login completed in a terminal.
         return { ...base, version, available: true, authenticated: false, detail: loginHint }
       }
-      if (!this.#permissionModes) await this.#probeControls(client)
+      let detail: string | undefined
+      if (!this.#permissionModes) {
+        try {
+          await this.#probeControls(client)
+        } catch (error) {
+          detail = catalogueError(error).message
+        }
+      }
       return {
         ...base,
         version,
         available: true,
         authenticated: true,
         permissionModes: this.#permissionModes ?? ['on-request'],
+        ...(detail ? { detail } : {}),
       }
     } catch (err) {
       return { ...base, available: false, detail: (err as Error).message }
@@ -497,49 +515,97 @@ export class AntigravityProvider implements AgentProvider {
     // An empty probe session is closed immediately. Share it between status and model requests.
     this.#controlProbe ??= (async () => {
       const catalogue = this.#models
-      const result = await this.#inspectControls(client, this.opts.workspaceRoots[0])
-      if (client.connection.signal.aborted || this.#stopping) return
-      this.#permissionModes ??= permissionModes(result, client)
-      if (!client.gateway && catalogue === this.#models) this.#rememberModels(result)
-    })()
-      .catch(() => undefined)
-      .finally(() => {
-        this.#controlProbe = undefined
+      const { controls, efforts } = await this.#inspectModelControls(client, this.opts.workspaceRoots[0], {
+        prefetchEfforts: !client.gateway,
       })
+      if (client.connection.signal.aborted || this.#stopping) return
+      this.#permissionModes ??= permissionModes(controls, client)
+      if (!client.gateway && catalogue === this.#models) this.#rememberModels(controls, efforts)
+    })().finally(() => {
+      this.#controlProbe = undefined
+    })
     return this.#controlProbe
   }
 
-  async #inspectControls(client: AcpClient, cwd: string, model?: string): Promise<Controls> {
+  async #inspectModelControls(
+    client: AcpClient,
+    cwd: string,
+    options: InspectionOptions = {},
+  ): Promise<ModelInspection> {
+    if (client.gateway) return this.#inspectControls(client, cwd, options)
+    // A timed-out session/new can leave an ACP worker behind. Keep read-only
+    // model discovery in a disposable front so closing it leaves live turns alone.
+    const inspection = await this.#client(undefined, false, true)
+    try {
+      return await this.#inspectControls(inspection, cwd, options)
+    } finally {
+      await closeCli(inspection.connection)
+    }
+  }
+
+  async #inspectControls(
+    client: AcpClient,
+    cwd: string,
+    { model, prefetchEfforts }: InspectionOptions,
+  ): Promise<ModelInspection> {
     const { agent } = client.connection
     if (!client.info.agentCapabilities?.sessionCapabilities?.close)
       throw clientError('当前 Antigravity CLI 不支持探测新会话的模型配置，请更新 agy。', 409)
-    const result = await agent.request('session/new', { cwd, mcpServers: [] }, deadline())
+    const startup = deadline(30_000)
+    const result = await agent.request('session/new', { cwd, mcpServers: [] }, startup).catch((error) => {
+      if (startup.cancellationSignal.aborted) throw clientError('Antigravity CLI 读取模型配置超时，请重试。', 504)
+      throw error
+    })
     try {
-      if (!model) return result
-      const current = modelControl(result.configOptions ?? [], (result as Controls).models)
-      if (current?.current === model) return result
-      if (!current?.configId || !current.choices.some(({ value }) => value === model)) {
-        throw clientError('Antigravity 当前无法获取选定模型的思考档位。', 400)
+      const controls: Controls = result
+      if (!model && !prefetchEfforts) return { controls }
+      const current = modelControl(controls.configOptions ?? [], controls.models)
+      if (model) {
+        if (current?.current === model) return { controls }
+        if (!current?.configId || !current.choices.some(({ value }) => value === model))
+          throw clientError('Antigravity 当前无法获取选定模型的思考档位。', 400)
+        return { controls: await this.#selectInspectionModel(agent, result.sessionId, current.configId, model) }
       }
-      const selected = await agent.request(
-        'session/set_config_option',
-        { sessionId: result.sessionId, configId: current.configId, value: model },
-        deadline(),
-      )
-      if (modelControl(selected.configOptions ?? [])?.current !== model)
-        throw clientError('Antigravity CLI 未应用选定的模型。', 502)
-      return selected
+      if (!current?.configId) return { controls }
+
+      // Reuse the first probe session to avoid paying for another session/new on each model switch.
+      const efforts = new Map<string, string[]>()
+      const budget = deadline(750)
+      for (const { value } of current.choices) {
+        if (budget.cancellationSignal.aborted) break
+        if (value === current.current) continue
+        try {
+          const selected = await this.#selectInspectionModel(agent, result.sessionId, current.configId, value, budget)
+          efforts.set(value, thinkingLevels(selected))
+        } catch {
+          // An unread model keeps its on-demand lookup.
+        }
+      }
+      return { controls, efforts }
     } finally {
       await agent.request('session/close', { sessionId: result.sessionId }, deadline())
     }
+  }
+
+  async #selectInspectionModel(
+    agent: ClientConnection['agent'],
+    sessionId: string,
+    configId: string,
+    model: string,
+    timeout = deadline(),
+  ): Promise<Controls> {
+    const selected = await agent.request('session/set_config_option', { sessionId, configId, value: model }, timeout)
+    if (modelControl(selected.configOptions ?? [])?.current !== model)
+      throw clientError('Antigravity CLI 未应用选定的模型。', 502)
+    return selected
   }
 
   async resolveDefaultModel(cwd: string): Promise<string> {
     const supplierDefault = supplierModels(this.opts.profile?.())[0]
     if (supplierDefault) return supplierDefault
     const client = await this.#client()
-    const result = await this.#inspectControls(client, cwd)
-    const model = modelControl(result.configOptions ?? [], result.models)
+    const { controls } = await this.#inspectModelControls(client, cwd)
+    const model = modelControl(controls.configOptions ?? [], controls.models)
     if (!model?.choices.some(({ value }) => value === model.current))
       throw clientError('Antigravity CLI 未报告可用的默认模型。', 503)
     return model.current
@@ -555,14 +621,19 @@ export class AntigravityProvider implements AgentProvider {
         efforts: [],
         contextWindow: profile?.modelContextWindows?.[id],
       }))
-    if (!this.#models.length) {
-      const client = await this.#client()
-      if (!this.#models.length) await this.#probeControls(client)
-    }
-    if (model && this.#models.some((entry) => entry.id === model && entry.efforts === undefined)) {
-      const client = await this.#client()
-      const result = await this.#inspectControls(client, this.opts.workspaceRoots[0], model)
-      if (!client.connection.signal.aborted && !this.#stopping) this.#rememberModels(result)
+    try {
+      if (!this.#models.length) {
+        const client = await this.#client()
+        if (!this.#models.length) await this.#probeControls(client)
+      }
+      if (!this.#models.length) throw clientError('Antigravity CLI 暂未返回可选模型，请重试。', 502)
+      if (model && this.#models.some((entry) => entry.id === model && entry.efforts === undefined)) {
+        const client = await this.#client()
+        const { controls } = await this.#inspectModelControls(client, this.opts.workspaceRoots[0], { model })
+        if (!client.connection.signal.aborted && !this.#stopping) this.#rememberModels(controls)
+      }
+    } catch (error) {
+      throw catalogueError(error)
     }
     return this.#models
   }
@@ -699,15 +770,15 @@ export class AntigravityProvider implements AgentProvider {
     return (this.opts.historyRevision ?? nativeHistoryRevision)(nativeId)
   }
 
-  #rememberModels(data: Controls) {
+  #rememberModels(data: Controls, inspectedEfforts?: Map<string, string[]>) {
     const model = modelControl(data.configOptions ?? [], data.models)
     if (!model?.choices.length) return
-    const efforts = values(selectOption(data.configOptions ?? [], 'thought_level')).map((entry) => entry.value)
+    const efforts = thinkingLevels(data)
     const previous = new Map(this.#models.map((entry) => [entry.id, entry.efforts]))
     this.#models = model.choices.map(({ value, name }) => ({
       id: value,
       displayName: name,
-      efforts: value === model.current ? efforts : previous.get(value),
+      efforts: value === model.current ? efforts : (inspectedEfforts?.get(value) ?? previous.get(value)),
     }))
   }
 

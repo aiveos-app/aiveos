@@ -494,7 +494,14 @@ function ChatView({
       saveCatalog(provider, { models: EMPTY_MODELS, status: 'loading' })
       void api.models(provider).then(
         ({ data }) => saveCatalog(provider, { models: data, status: data.length ? undefined : 'unavailable' }),
-        () => saveCatalog(provider, { models: EMPTY_MODELS, status: 'unavailable' }),
+        (error: unknown) =>
+          saveCatalog(provider, {
+            models: EMPTY_MODELS,
+            status: 'unavailable',
+            ...(provider === 'antigravity' && error instanceof ApiError && error.message.startsWith('Antigravity')
+              ? { error: error.message }
+              : {}),
+          }),
       )
     }
     return () => {
@@ -1477,6 +1484,7 @@ function ChatView({
         model={model}
         effort={effort}
         modelStatus={modelStatus}
+        modelError={modelCatalog?.error}
         onRetryModels={retryModels}
         onModelChange={changeModel}
         onEffortChange={changeEffort}

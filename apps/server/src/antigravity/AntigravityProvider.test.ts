@@ -359,7 +359,7 @@ describe('supplier catalogues larger than the ACP limit', () => {
 })
 
 describe('Antigravity ACP session lifecycle', () => {
-  it('discovers models before a chat is opened and keeps the choices through a partial update', async () => {
+  it('discovers models and their thinking levels in one session and keeps the choices through a partial update', async () => {
     const effort = {
       type: 'select',
       category: 'model_config',
@@ -400,14 +400,15 @@ describe('Antigravity ACP session lifecycle', () => {
     const [catalogue, concurrent] = await Promise.all([provider.listModels(), provider.listModels()])
     expect(catalogue).toEqual([
       { id: 'gemini-a', displayName: 'Gemini A', efforts: ['low', 'high'] },
-      { id: 'gemini-b', displayName: 'Gemini B' },
+      { id: 'gemini-b', displayName: 'Gemini B', efforts: ['medium'] },
     ])
     expect(concurrent).toEqual(catalogue)
+    expect(await provider.listModels('gemini-b')).toEqual(catalogue)
     expect(create).toHaveBeenCalledTimes(1)
     expect(close).toHaveBeenCalledTimes(1)
-    const inspected = await provider.listModels('gemini-b')
-    expect(inspected).toEqual([catalogue[0], { id: 'gemini-b', displayName: 'Gemini B', efforts: ['medium'] }])
-    expect(close).toHaveBeenCalledTimes(2)
+    expect(configure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ params: { sessionId: 'models', configId: 'model', value: 'gemini-b' } }),
+    )
     await expect(provider.resolveDefaultModel(cwd)).resolves.toBe('gemini-a')
     const session = await provider.createSession({ cwd })
     await provider.startTurn(session.id, [{ type: 'text', text: 'apply effort' }], { effort: 'high' })
@@ -416,7 +417,91 @@ describe('Antigravity ACP session lifecycle', () => {
       expect.objectContaining({ params: { sessionId: 'models', configId: 'effort', value: 'high' } }),
     )
     expect((await provider.getSession(session.id))?.reasoningEffort).toBe('high')
-    expect(await provider.listModels()).toEqual(inspected)
+    expect(await provider.listModels()).toEqual(catalogue)
+  })
+
+  it('discovers native models through a disposable ACP front with the Runner proxy', async () => {
+    const newLiveSession = vi.fn(() => {
+      throw new Error('The shared session worker is busy')
+    })
+    const liveAgent = mockAgent()
+      .onRequest('session/list', () => ({ sessions: [] }))
+      .onRequest('session/new', newLiveSession)
+    const closeInspection = vi.fn(() => ({}))
+    const inspectionAgent = mockAgent()
+      .onRequest('session/new', () => ({ sessionId: 'catalogue', configOptions }))
+      .onRequest('session/close', closeInspection)
+    const clients: ClientConnection[] = []
+    const proxy = { HTTPS_PROXY: 'http://127.0.0.1:7897' }
+    const connect = vi.fn<typeof connectCli>(async (client) => {
+      const opened = client.connect(clients.length ? inspectionAgent : liveAgent)
+      clients.push(opened)
+      return opened
+    })
+    provider = new AntigravityProvider({ bin: 'agy', workspaceRoots: [cwd], proxyEnv: () => proxy, connect })
+
+    const [models, status] = await Promise.all([provider.listModels(), provider.probe()])
+    expect(models.map(({ id }) => id)).toEqual(['gemini-a', 'gemini-b'])
+    expect(status).toMatchObject({ available: true, authenticated: true })
+    expect(newLiveSession).not.toHaveBeenCalled()
+    expect(closeInspection).toHaveBeenCalledOnce()
+    expect(connect.mock.calls.map((args) => args[8])).toEqual([proxy, proxy])
+    expect(clients.map((client) => client.signal.aborted)).toEqual([false, true])
+  })
+
+  it('can retry a failed catalogue and look up a thinking level omitted by prefetch', async () => {
+    const failed = mockAgent().onRequest('session/new', () => {
+      throw new Error('Native model discovery failed')
+    })
+    const ready = mockAgent()
+      .onRequest('session/new', () => ({ sessionId: 'catalogue', configOptions }))
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/set_config_option', () => {
+        throw new Error('Model temporarily unavailable')
+      })
+    const retry = mockAgent()
+      .onRequest('session/new', () => ({ sessionId: 'catalogue', configOptions }))
+      .onRequest('session/set_config_option', ({ params }) => ({
+        configOptions: [
+          { ...configOptions[0], currentValue: String(params.value) },
+          {
+            type: 'select',
+            id: 'effort',
+            name: 'Thinking effort',
+            currentValue: 'high',
+            options: [{ value: 'high', name: 'High' }],
+          },
+        ],
+      }))
+      .onRequest('session/close', () => ({}))
+    const launches = [mockAgent(), failed, ready, retry]
+    const clients: ClientConnection[] = []
+    provider = new AntigravityProvider({
+      bin: 'agy',
+      workspaceRoots: [cwd],
+      connect: async (client) => {
+        const launch = launches[clients.length]
+        if (!launch) throw new Error('Unexpected Antigravity process launch')
+        const started = client.connect(launch)
+        clients.push(started)
+        return started
+      },
+    })
+
+    await expect(provider.listModels()).rejects.toMatchObject({
+      message: 'Antigravity CLI 无法取得模型列表，请重试。',
+      statusCode: 502,
+    })
+    const catalogue = await provider.listModels()
+    expect(catalogue.map(({ id, efforts }) => ({ id, efforts }))).toEqual([
+      { id: 'gemini-a', efforts: [] },
+      { id: 'gemini-b', efforts: undefined },
+    ])
+    await expect(provider.listModels('gemini-b')).resolves.toMatchObject([
+      catalogue[0],
+      { id: 'gemini-b', efforts: ['high'] },
+    ])
+    expect(clients.map((client) => client.signal.aborted)).toEqual([false, true, true, true])
   })
 
   it('recovers a managed dispatch and its steering from native replay without exposing handoff text', async () => {
@@ -709,7 +794,8 @@ describe('Antigravity ACP session lifecycle', () => {
       ['default', false],
     ])
     expect((await provider.getSession(session.id))?.approvalPolicy).toBe('on-request')
-    expect(launchUnattended).toEqual([false, true, false, true, false])
+    // Model discovery adds an attended process before any permission changes.
+    expect(launchUnattended).toEqual([false, false, true, false, true, false])
   })
 
   it('applies supplier defaults, accepts the old model/effort pair, and restores the selected full ID', async () => {

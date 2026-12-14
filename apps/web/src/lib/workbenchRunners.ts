@@ -3,7 +3,13 @@ import type { ApprovalRequest, SessionStatus, SessionSummary } from '@aiveos/pro
 import { getRunnerApi } from './api'
 import { getRunnerApprovalStore } from './approvals'
 import { isActiveSessionStatus } from './desktopSessions'
-import { clearSessionLists, notifySessionRenamed, onSessionCreated, onSessionRenamed } from './sessionLists'
+import {
+  clearSessionLists,
+  notifySessionRenamed,
+  onSessionCreated,
+  onSessionMutated,
+  onSessionRenamed,
+} from './sessionLists'
 import { useWorkbenchStore } from './workbench'
 import { acquireRunnerSocket, getRunnerSocket } from './ws'
 
@@ -76,11 +82,13 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
       const patches = new Map<string, Partial<SessionSummary>>()
       const knownStatuses = new Map<string, SessionStatus>()
       const missingDuringRequest = new Set<string>()
+      const deleted = new Set<string>()
       let fetching = false
       let initial = true
       const created = pendingCreations.current.get(id) ?? new Map<string, SessionSummary>()
       pendingCreations.current.set(id, created)
       function patchSession(threadId: string, patch: Partial<SessionSummary>) {
+        if (deleted.has(threadId)) return
         patches.set(threadId, { ...patches.get(threadId), ...patch })
         const session = created.get(threadId)
         if (session) created.set(threadId, { ...session, ...patch })
@@ -98,10 +106,31 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
           ...current.filter((existing) => scopeOf(existing) !== scope || existing.id !== session.id),
         ])
       })
+      const stopMutations = onSessionMutated(id, (session, change) => {
+        const threadId = session.id
+        if (!change) {
+          deleted.add(threadId)
+          created.delete(threadId)
+          knownStatuses.delete(threadId)
+          setSessions((current) => current.filter((item) => scopeOf(item) !== scope || item.id !== threadId))
+          return
+        }
+        if ('archived' in change && !change.archived && !knownStatuses.has(threadId) && !created.has(threadId)) {
+          const restored = { ...session, ...change }
+          created.set(threadId, restored)
+          setSessions((current) =>
+            current.some((item) => scopeOf(item) === scope && item.id === threadId)
+              ? current
+              : [...current, { ...restored, runnerId: unified ? id : undefined }],
+          )
+        }
+        patchSession(threadId, change)
+      })
       if (!enabled) {
         return () => {
           stopRenames()
           stopCreations()
+          stopMutations()
         }
       }
 
@@ -111,12 +140,14 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
           const { data } = await getRunnerApi(id).sessions({ provider: 'all', limit: 80 })
           if (cancelled) return
           for (const session of data) created.delete(session.id)
-          const next = [...created.values(), ...data].map((session) => ({
-            ...session,
-            ...patches.get(session.id),
-            updatedAt: Math.max(session.updatedAt, patches.get(session.id)?.updatedAt ?? 0),
-            runnerId: unified ? id : undefined,
-          }))
+          const next = [...created.values(), ...data]
+            .filter((session) => !deleted.has(session.id))
+            .map((session) => ({
+              ...session,
+              ...patches.get(session.id),
+              updatedAt: Math.max(session.updatedAt, patches.get(session.id)?.updatedAt ?? 0),
+              runnerId: unified ? id : undefined,
+            }))
           knownStatuses.clear()
           for (const session of next) knownStatuses.set(session.id, session.status)
           setSessions((current) => [...current.filter((session) => scopeOf(session) !== scope), ...next])
@@ -139,6 +170,7 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
       const unsubscribe = getRunnerSocket(id).onEvent((event) => {
         if (event.kind === 'session.status' && event.threadId) {
           const { threadId, status } = event
+          if (deleted.has(threadId)) return
           const previous = patches.get(threadId)?.status ?? knownStatuses.get(threadId) ?? created.get(threadId)?.status
           const active = isActiveSessionStatus(status)
           const changedActivity = active !== isActiveSessionStatus(previous)
@@ -163,6 +195,7 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
       return () => {
         stopRenames()
         stopCreations()
+        stopMutations()
         unsubscribe()
       }
     })

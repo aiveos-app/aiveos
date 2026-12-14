@@ -26,12 +26,12 @@ import {
   Plus,
   Search,
   Settings as SettingsIcon,
+  Star,
   Terminal as TerminalIcon,
 } from 'lucide-react'
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
 import UpdateBanner from '../UpdateBanner'
 import { RunnerConnectionDetails } from '../RunnerConnectionStatus'
-import { SheetPresentation } from '../Sheet'
 import {
   getUnifiedWorkbenchStore,
   MAX_PANES,
@@ -46,7 +46,7 @@ import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { getRunnerSnapshot, preferredRunner, publishRunnerSnapshot, useRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
-import { workbenchRuntime, type WorkbenchRunnerSnapshot } from '../../lib/runtime'
+import { workbenchNamespace, workbenchRuntime, type WorkbenchRunnerSnapshot } from '../../lib/runtime'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
 import { getRunnerWorkspaceStore, parentPath, useWorkspaceStore } from '../../lib/workspace'
@@ -67,6 +67,8 @@ import ProviderIcon from '../ProviderIcon'
 import InspectorPane from './InspectorPane'
 import CommandPalette from './CommandPalette'
 import DesktopAgentSidebar from './DesktopAgentSidebar'
+import { DesktopSessionActionsProvider, useDesktopSessionActions } from './DesktopSessionActions'
+import CompactSessionRow from './CompactSessionRow'
 import DesktopFileSidebar from './DesktopFileSidebar'
 import FileUploadQueue from '../FileUploadQueue'
 import './workbench.css'
@@ -74,6 +76,7 @@ import './workbench.css'
 const Chat = lazy(() => import('../../pages/Chat'))
 const Files = lazy(() => import('../../pages/Files'))
 const Settings = lazy(() => import('../../pages/Settings'))
+const SIDEBAR_LABELS = { agents: '会话', files: '资源管理器', favorites: '收藏' }
 // Keep recently visited panes warm without retaining every transcript and file DOM.
 const MAX_MOUNTED_CHATS = 5
 const MAX_MOUNTED_FILES = 3
@@ -316,6 +319,11 @@ function WorkbenchShell({
     [enabledRunners],
   )
   const primaryRunner = (runnerSnapshot && preferredRunner(runnerSnapshot)?.id) || urlRunnerId
+  const isRunnerOnline = useCallback(
+    (id: string) =>
+      enabledRunners ? enabledRunners.some((runner) => runner.id === id && runner.online) : id === primaryRunner,
+    [enabledRunners, primaryRunner],
+  )
   const onlineScopes = enabledRunners
     ? enabledRunners.filter((runner) => runner.online).map((runner) => runner.id)
     : [primaryRunner]
@@ -858,7 +866,13 @@ function WorkbenchShell({
       ref={setPortalContainer}
       className="desktop-workbench app-height flex flex-col overflow-hidden bg-background text-foreground"
     >
-      <SheetPresentation centered container={portalContainer}>
+      <DesktopSessionActionsProvider
+        key={workbenchNamespace()}
+        canSplit={canAddPane}
+        container={portalContainer}
+        isOnline={isRunnerOnline}
+        split={handleSplitSession}
+      >
         {workbenchRuntime().hubUpdates !== false && (
           <UpdateBanner
             hubOnly={Boolean(runnerSnapshot)}
@@ -926,6 +940,13 @@ function WorkbenchShell({
             >
               <GitBranch className="size-[17px]" strokeWidth={1.65} />
             </ChromeButton>
+            <ChromeButton
+              label="收藏"
+              active={sidebarOpen && sidebarTab === 'favorites'}
+              onClick={() => setSidebarTab('favorites')}
+            >
+              <Star className="size-[18px]" strokeWidth={1.65} />
+            </ChromeButton>
             <div className="mt-auto">
               <ChromeButton
                 label="设置"
@@ -944,12 +965,13 @@ function WorkbenchShell({
             className={`${sidebarOpen ? 'flex' : 'hidden'} relative shrink-0 flex-col border-r border-border bg-[var(--workbench-sidebar)]`}
           >
             <div className="flex h-[38px] shrink-0 items-center justify-between gap-2 px-3">
-              <h2 className="text-xs font-semibold">{sidebarTab === 'agents' ? '会话' : '资源管理器'}</h2>
-              {sidebarTab === 'agents' ? (
+              <h2 className="text-xs font-semibold">{SIDEBAR_LABELS[sidebarTab]}</h2>
+              {sidebarTab === 'agents' && (
                 <span title={workspace} className="truncate font-mono text-[10px] text-muted-foreground">
                   {workspace.split(/[\\/]/).filter(Boolean).at(-1)}
                 </span>
-              ) : (
+              )}
+              {sidebarTab === 'files' && (
                 <div className="flex shrink-0 items-center">
                   <FileUploadQueue
                     onLocate={(job) => {
@@ -994,14 +1016,20 @@ function WorkbenchShell({
                 activeThreadId={activeTab?.kind === 'chat' ? activeTab.threadId : null}
                 visibleThreadIds={visibleThreadIds}
                 visibleSessions={visibleSessions}
-                canSplit={canAddPane}
                 creating={creatingSession}
                 setCreating={setCreatingSession}
                 onSelectSession={handleSelectSession}
-                onSplitSession={handleSplitSession}
                 onRunnerRenamed={onRunnerRenamed}
               />
             </div>
+            {sidebarTab === 'favorites' && (
+              <DesktopFavoritesSidebar
+                activeTab={activeTab}
+                primaryRunner={primaryRunner}
+                runnerName={(scope) => runnerName(scope) || scopedRunnerName}
+                onSelectSession={handleSelectSession}
+              />
+            )}
             <div hidden={sidebarTab !== 'files'} className="min-h-0 flex-1 overflow-hidden">
               {(filesVisited || sidebarTab === 'files') && (
                 <RunnerScopeContext.Provider value={explorerRunnerId}>
@@ -1262,7 +1290,6 @@ function WorkbenchShell({
 
           <RunnerScopeContext.Provider value={visibleAgent?.runnerId ?? focusRunnerId}>
             <InspectorPane
-              menuContainer={portalContainer}
               sessions={sessions}
               approvals={approvals}
               runnerName={runnerName}
@@ -1327,7 +1354,7 @@ function WorkbenchShell({
         </footer>
 
         <CommandPalette
-          sessions={sessions}
+          sessions={sessions.filter((session) => !session.archived)}
           sessionsLoading={sessionsLoading}
           sessionsError={sessionsError}
           runners={enabledRunners}
@@ -1341,7 +1368,46 @@ function WorkbenchShell({
           mod={mod}
           container={portalContainer}
         />
-      </SheetPresentation>
+      </DesktopSessionActionsProvider>
     </div>
+  )
+}
+
+function DesktopFavoritesSidebar({
+  activeTab,
+  primaryRunner,
+  runnerName,
+  onSelectSession,
+}: {
+  activeTab?: WorkbenchTab
+  primaryRunner: string
+  runnerName: (scope: string) => string | undefined
+  onSelectSession: (session: SessionSummary, scope: string) => void
+}) {
+  const { favorites } = useDesktopSessionActions()
+  return (
+    <section aria-label="收藏会话" className="scroll-y min-h-0 flex-1 px-2 py-1">
+      {favorites.length === 0 ? (
+        <p className="px-2 py-8 text-center text-xs text-muted-foreground">在会话右键菜单中选择「收藏」</p>
+      ) : (
+        <ul className="space-y-0.5">
+          {favorites.map(({ scope, session }) => (
+            <CompactSessionRow
+              key={JSON.stringify([scope, session.id])}
+              scope={scope}
+              session={session}
+              selected={
+                activeTab?.kind === 'chat' &&
+                activeTab.threadId === session.id &&
+                (activeTab.runnerId ?? primaryRunner) === scope
+              }
+              runnerName={runnerName(scope)}
+              showDirectory
+              onSelect={() => onSelectSession(session, scope)}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

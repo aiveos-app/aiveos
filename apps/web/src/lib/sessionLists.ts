@@ -6,6 +6,8 @@ type SessionQuery = NonNullable<Parameters<typeof api.sessions>[0]>
 type SessionPatch = Partial<Pick<SessionSummary, 'status' | 'title'>>
 type SessionRenameListener = (threadId: string, title: string) => void
 type SessionCreatedListener = (session: SessionSummary) => void
+export type SessionMutation = { pinned: boolean } | { archived: boolean } | null
+type SessionMutationListener = (session: SessionSummary, change: SessionMutation) => void
 
 const MAX_CACHED_LISTS = 12
 const FRESH_FOR_MS = 15_000
@@ -16,6 +18,7 @@ const requests = new Map<
 >()
 const renameListeners = new Map<string, Set<SessionRenameListener>>()
 const createdListeners = new Map<string, Set<SessionCreatedListener>>()
+const mutationListeners = new Map<string, Set<SessionMutationListener>>()
 
 export function onSessionCreated(scope: string, listener: SessionCreatedListener) {
   let listeners = createdListeners.get(scope)
@@ -51,6 +54,24 @@ export function onSessionRenamed(scope: string, listener: SessionRenameListener)
 export function notifySessionRenamed(scope: string, threadId: string, title: string) {
   patchSessionLists(scope, threadId, { title })
   for (const listener of renameListeners.get(scope) ?? []) listener(threadId, title)
+}
+
+export function onSessionMutated(scope: string, listener: SessionMutationListener) {
+  let listeners = mutationListeners.get(scope)
+  if (!listeners) {
+    listeners = new Set()
+    mutationListeners.set(scope, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) mutationListeners.delete(scope)
+  }
+}
+
+export function notifySessionMutated(scope: string, session: SessionSummary, change: SessionMutation) {
+  clearSessionLists(scope)
+  for (const listener of mutationListeners.get(scope) ?? []) listener(session, change)
 }
 
 function keyFor(query: SessionQuery, scope: string) {

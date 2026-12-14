@@ -20,7 +20,7 @@ export default function SessionActions({
   initialMode?: Mode
   onClose: () => void
   onRename: (name: string) => void | Promise<void>
-  onDelete: () => void
+  onDelete: () => void | Promise<void>
   /**
    * Reported AFTER the server accepted it, so the list never shows a state the
    * backend does not have. The request itself is made here rather than by the
@@ -67,6 +67,18 @@ export default function SessionActions({
     }
   }
 
+  async function deleteSession() {
+    setBusy(true)
+    setError(null)
+    try {
+      await onDelete()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (mode === 'rename') {
     return <SessionRenameSheet title={session.title} onClose={onClose} onRename={onRename} />
   }
@@ -90,10 +102,15 @@ export default function SessionActions({
             {session.conversationManaged ? '各代理的原生记录可在对应 CLI 中管理。' : '工作目录里的文件不受影响。'}
           </p>
           {error && <div className="text-[12px] text-destructive">{error}</div>}
-          <Button variant="destructive" onClick={onDelete} className="tap h-auto w-full py-3 text-[15px]">
+          <Button
+            variant="destructive"
+            onClick={deleteSession}
+            disabled={busy}
+            className="tap h-auto w-full py-3 text-[15px]"
+          >
             确认删除
           </Button>
-          <Button variant="secondary" onClick={onClose} className="tap h-auto w-full py-3 text-[15px]">
+          <Button variant="secondary" onClick={onClose} disabled={busy} className="tap h-auto w-full py-3 text-[15px]">
             取消
           </Button>
         </div>

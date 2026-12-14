@@ -18,7 +18,7 @@ import {
 import { ContextMenu } from 'radix-ui'
 import type { ProviderId, ProviderStatus, RunnerInfo, SessionSummary } from '@aiveos/protocol'
 import { useStore } from 'zustand'
-import { api, ApiError, getRunnerApi } from '../../lib/api'
+import { api, getRunnerApi } from '../../lib/api'
 import { runnerAdminError } from '../../lib/runnerAdmin'
 import {
   cachedSessionList,
@@ -26,6 +26,7 @@ import {
   loadSessionList,
   notifySessionCreated,
   onSessionCreated,
+  onSessionMutated,
   onSessionRenamed,
   updateSessionListsStatus,
   withSessionStatus,
@@ -36,16 +37,15 @@ import { runnerStorageKey } from '../../lib/runner'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
 import { getRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerWorkspaceStore, isPathInside } from '../../lib/workspace'
-import { useRenameWorkbenchSession } from '../../lib/workbenchRunners'
 import { acquireRunnerSocket, getRunnerSocket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
 import Sheet from '../Sheet'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-import SessionActions from '../SessionActions'
 import ProviderIcon from '../ProviderIcon'
 import RunnerConnectionStatus, { RunnerConnectionDetails } from '../RunnerConnectionStatus'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
+import { DesktopSessionMenu, useDesktopSessionActions } from './DesktopSessionActions'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,7 +58,6 @@ import {
 
 type ProviderFilter = 'all' | ProviderId
 type SessionUpdate = (sessions: SessionSummary[], search: string) => SessionSummary[]
-type SessionActionMode = 'rename' | 'confirmDelete'
 
 interface SessionListResult {
   key: string
@@ -79,11 +78,9 @@ interface SidebarProps {
   visibleSessions?: SessionTarget[]
   runners?: RunnerInfo[]
   defaultRunnerId?: string
-  canSplit: boolean
   creating: boolean
   setCreating: (creating: boolean) => void
   onSelectSession: (session: SessionSummary, runnerId: string) => void
-  onSplitSession: (session: SessionSummary, runnerId: string) => void
   onRunnerRenamed: (id: string, name: string) => void
 }
 
@@ -457,10 +454,8 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                         ?.filter((session) => session.runnerId === runner.id)
                         .map(({ threadId }) => threadId) ?? (runners ? [] : props.visibleThreadIds)
                     }
-                    canSplit={props.canSplit}
                     onFetching={onFetching}
                     onSelectSession={props.onSelectSession}
-                    onSplitSession={props.onSplitSession}
                     onCreateSession={createFor}
                     filter={filter}
                     cwd={project?.scope === runner.id ? project.path : undefined}
@@ -599,10 +594,8 @@ function DesktopRunnerSessions({
   menuContainer,
   activeThreadId,
   visibleThreadIds,
-  canSplit,
   onFetching,
   onSelectSession,
-  onSplitSession,
   onCreateSession,
   online,
   scoped,
@@ -611,10 +604,7 @@ function DesktopRunnerSessions({
   showArchived,
   search,
   refresh,
-}: Pick<
-  SidebarProps,
-  'menuContainer' | 'activeThreadId' | 'visibleThreadIds' | 'canSplit' | 'onSelectSession' | 'onSplitSession'
-> & {
+}: Pick<SidebarProps, 'menuContainer' | 'activeThreadId' | 'visibleThreadIds' | 'onSelectSession'> & {
   online: boolean
   onFetching: (id: string, fetching: boolean) => void
   onCreateSession: (id: string, cwd: string) => void
@@ -627,7 +617,6 @@ function DesktopRunnerSessions({
 }) {
   const scope = useRunnerId()
   const api = getRunnerApi(scope)
-  const renameSession = useRenameWorkbenchSession()
   const workspace = getRunnerWorkspaceStore(scope)
   const projects = useStore(workspace, (state) => state.projects)
   const projectNames = useStore(workspace, (state) => state.projectNames)
@@ -636,11 +625,9 @@ function DesktopRunnerSessions({
   const [result, setResult] = useState<SessionListResult | null>(null)
   const [fetching, setFetching] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [sessionAction, setSessionAction] = useState<{ session: SessionSummary; mode?: SessionActionMode } | null>(null)
   const [groupExpansion, setGroupExpansion] = useState(() => readGroupExpansion(expansionKey))
   const [searchCollapsed, setSearchCollapsed] = useState<string[]>([])
   const sessionRequest = useRef<SessionUpdate[] | null>(null)
-  const pendingActions = useRef(new Set<string>())
   const lastRefresh = useRef(refresh)
   const filterKey = JSON.stringify([filter, cwd, showArchived])
 
@@ -796,34 +783,18 @@ function DesktopRunnerSessions({
     [loadSessions, scope, search, updateSessions],
   )
 
-  function removeSession(session: SessionSummary) {
-    updateSessions((sessions) => sessions.filter((item) => item.id !== session.id))
-  }
-
-  function updatePinned(session: SessionSummary, pinned: boolean) {
-    updateSessions((sessions) => sessions.map((item) => (item.id === session.id ? { ...item, pinned } : item)))
-  }
-
-  async function saveSessionChange(session: SessionSummary, save: () => Promise<unknown>, onSaved: () => void) {
-    if (pendingActions.current.has(session.id)) return
-    setSessionAction(null)
-    pendingActions.current.add(session.id)
-    setError(null)
-    try {
-      await save()
-      clearSessionLists(scope)
-      onSaved()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      pendingActions.current.delete(session.id)
-    }
-  }
-
-  const openSessionActions = useCallback((session: SessionSummary, mode?: SessionActionMode) => {
-    if (!pendingActions.current.has(session.id)) setSessionAction({ session, mode })
-  }, [])
-  const actionsFor = sessionAction?.session
+  useEffect(
+    () =>
+      onSessionMutated(scope, (session, change) => {
+        updateSessions((sessions) => {
+          if (!change || ('archived' in change && change.archived !== showArchived))
+            return sessions.filter((item) => item.id !== session.id)
+          return sessions.map((item) => (item.id === session.id ? { ...item, ...change } : item))
+        })
+        if (change && 'archived' in change && change.archived === showArchived) void loadSessions(true)
+      }),
+    [loadSessions, scope, showArchived, updateSessions],
+  )
 
   return (
     <div className="space-y-1" aria-busy={fetching}>
@@ -931,29 +902,11 @@ function DesktopRunnerSessions({
                   {group.sessions.map((session) => (
                     <DesktopSessionRow
                       key={session.id}
+                      scope={scope}
                       session={session}
                       selected={session.id === activeThreadId}
                       secondary={visibleThreadIds.includes(session.id)}
-                      canSplit={canSplit}
-                      online={online}
-                      menuContainer={menuContainer}
-                      onSelectSession={(session) => onSelectSession(session, scope)}
-                      onSplitSession={(session) => onSplitSession(session, scope)}
-                      onActions={openSessionActions}
-                      onToggleArchive={(session) =>
-                        void saveSessionChange(
-                          session,
-                          () => api.archiveSession(session.id, !session.archived),
-                          () => removeSession(session),
-                        )
-                      }
-                      onTogglePin={(session) =>
-                        void saveSessionChange(
-                          session,
-                          () => api.pinSession(session.id, !session.pinned),
-                          () => updatePinned(session, !session.pinned),
-                        )
-                      }
+                      onSelectSession={onSelectSession}
                     />
                   ))}
                 </ul>
@@ -975,74 +928,32 @@ function DesktopRunnerSessions({
           onRename={(name) => workspace.getState().renameProject(renamingProject.cwd, name)}
         />
       )}
-      {actionsFor && (
-        <SessionActions
-          session={actionsFor}
-          initialMode={sessionAction.mode}
-          onClose={() => setSessionAction(null)}
-          onRename={async (name) => {
-            await renameSession(scope, actionsFor.id, name)
-            setSessionAction(null)
-          }}
-          onDelete={() =>
-            void saveSessionChange(
-              actionsFor,
-              () =>
-                api.deleteSession(actionsFor.id).catch((err) => {
-                  if (!(err instanceof ApiError && err.status === 404)) throw err
-                }),
-              () => removeSession(actionsFor),
-            )
-          }
-          onArchived={() => {
-            clearSessionLists(scope)
-            setSessionAction(null)
-            removeSession(actionsFor)
-          }}
-          onPinned={(pinned) => {
-            clearSessionLists(scope)
-            setSessionAction(null)
-            updatePinned(actionsFor, pinned)
-          }}
-        />
-      )}
     </div>
   )
 }
 
 const DesktopSessionRow = memo(function DesktopSessionRow({
+  scope,
   session,
   selected,
   secondary,
-  canSplit,
-  online,
-  menuContainer,
   onSelectSession,
-  onSplitSession,
-  onActions,
-  onToggleArchive,
-  onTogglePin,
 }: {
+  scope: string
   session: SessionSummary
   selected: boolean
   secondary: boolean
-  canSplit: boolean
-  online: boolean
-  menuContainer: HTMLElement | null
-  onSelectSession: (session: SessionSummary) => void
-  onSplitSession: (session: SessionSummary) => void
-  onActions: (session: SessionSummary, mode?: SessionActionMode) => void
-  onToggleArchive: (session: SessionSummary) => void
-  onTogglePin: (session: SessionSummary) => void
+  onSelectSession: (session: SessionSummary, scope: string) => void
 }) {
+  const actions = useDesktopSessionActions()
   const title = session.title || '未命名会话'
   const status = SESSION_STATUS[session.status]
   const time = relativeTime(session.updatedAt)
   const providerName = PROVIDER_NAMES[session.provider] ?? session.provider
   return (
-    <WorkbenchContextMenu
-      label="会话操作"
-      container={menuContainer}
+    <DesktopSessionMenu
+      session={session}
+      scope={scope}
       trigger={
         <li
           className={`group relative flex items-center rounded-md transition-colors ${
@@ -1057,7 +968,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
             type="button"
             aria-current={selected || undefined}
             title={title}
-            onClick={() => onSelectSession(session)}
+            onClick={() => onSelectSession(session, scope)}
             className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
           >
             <span
@@ -1089,10 +1000,10 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
           >
             <button
               type="button"
-              title={canSplit ? '分屏打开' : '已达到四分屏上限'}
+              title={actions.canSplit ? '分屏打开' : '已达到四分屏上限'}
               aria-label={`分屏打开 ${title}`}
-              disabled={!canSplit}
-              onClick={() => onSplitSession(session)}
+              disabled={!actions.canSplit}
+              onClick={() => actions.split(session, scope)}
               className={`${ROW_ACTION} disabled:opacity-30`}
             >
               <Columns2 className="size-3" strokeWidth={1.7} />
@@ -1102,7 +1013,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
               title="更多操作"
               aria-label={`${title} 的更多操作`}
               aria-haspopup="dialog"
-              onClick={() => onActions(session)}
+              onClick={() => actions.open({ scope, session })}
               className={ROW_ACTION}
             >
               <Ellipsis className="size-3.5" strokeWidth={1.7} />
@@ -1110,30 +1021,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
           </div>
         </li>
       }
-    >
-      <ContextMenu.Item className={MENU_ITEM} disabled={!canSplit} onSelect={() => onSplitSession(session)}>
-        分屏打开
-      </ContextMenu.Item>
-      <ContextMenu.Separator className="my-1 h-px bg-border" />
-      <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => onActions(session, 'rename')}>
-        重命名
-      </ContextMenu.Item>
-      <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => onTogglePin(session)}>
-        {session.pinned ? '取消置顶' : '置顶'}
-      </ContextMenu.Item>
-      <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => onToggleArchive(session)}>
-        {session.archived ? '取消归档' : '归档'}
-      </ContextMenu.Item>
-      {session.canDelete !== false && (
-        <ContextMenu.Item
-          className={`${MENU_ITEM} text-destructive`}
-          disabled={!online}
-          onSelect={() => onActions(session, 'confirmDelete')}
-        >
-          删除会话
-        </ContextMenu.Item>
-      )}
-    </WorkbenchContextMenu>
+    />
   )
 })
 

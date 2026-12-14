@@ -153,6 +153,7 @@ function ChatView({
   const [turnModel, setTurnModel] = useState<string>()
   const [turnEffort, setTurnEffort] = useState<string>()
   const [turnPermission, setTurnPermission] = useState<{ provider: string | undefined; card: PermissionCard }>()
+  const [switchedFromFullAccess, setSwitchedFromFullAccess] = useState(false)
   const [providers, setProviders] = useState<ProviderStatus[]>([])
   const [operations, setOperations] = useState<ConversationOperationSummary[]>([])
   const [queueBusy, setQueueBusy] = useState(false)
@@ -167,18 +168,26 @@ function ChatView({
     () => permissionCardsFor(composerProvider, permissionModes),
     [composerProvider, permissionModes],
   )
+  const fullAccessUnavailable = permissionModes !== undefined && !permissionCards.includes('unattended')
   const retainedReadOnly = crossingAgent && session?.sandbox === 'read-only'
   const defaultPermission = crossingAgent
     ? retainedReadOnly && permissionCards.includes('readonly')
       ? 'readonly'
       : 'ask'
     : permissionCardFor(session?.sandbox, session?.approvalPolicy, permissionCards)
+  const requestedPermission = turnPermission?.provider === composerProvider ? turnPermission?.card : undefined
   const chosenPermission =
-    turnPermission && turnPermission.provider === composerProvider && permissionCards.includes(turnPermission.card)
-      ? turnPermission.card
-      : undefined
+    requestedPermission && permissionCards.includes(requestedPermission) ? requestedPermission : undefined
   const selectedPermission = chosenPermission ?? defaultPermission
   const needsPermission = retainedReadOnly && !permissionCards.includes('readonly') && !chosenPermission
+  const permissionNotice =
+    fullAccessUnavailable &&
+    !chosenPermission &&
+    (requestedPermission === 'unattended' ||
+      (crossingAgent && switchedFromFullAccess) ||
+      (session?.sandbox === 'danger-full-access' && session.approvalPolicy === 'never'))
+      ? '完全访问在当前执行机不可用，将使用按需确认。'
+      : undefined
   const [modelCatalogs, setModelCatalogs] = useState<Partial<Record<string, ComposerModelCatalog>>>({})
   const [modelAttempt, setModelAttempt] = useState(0)
   const modelCatalog = composerProvider ? modelCatalogs[composerProvider] : undefined
@@ -211,6 +220,12 @@ function ChatView({
   const selectedEffort = turnEffort && effortOptions && !effortOptions.includes(turnEffort) ? '' : turnEffort
   const effort =
     selectedEffort ?? nativeEffort ?? (agy ? '' : (selectedModel?.defaultEffort ?? effortOptions?.[0] ?? ''))
+  const switchNotice =
+    canSwitchAgents && crossingAgent && composerProvider
+      ? needsPermission
+        ? '请选择目标代理的权限后发送。'
+        : `下一条消息将发送给 ${conversationTargetLabel({ provider: composerProvider, model })}`
+      : undefined
   const [sendStatus, setSendStatus] = useState<string>()
   const [sendNotice, setSendNotice] = useState<SendNotice | null>(null)
   const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null)
@@ -320,6 +335,7 @@ function ChatView({
   const runningOperation = operations.find(
     (operation) => operation.status === 'accepted' && operation.turnId === turnId,
   )
+  const runningPermissions = runningOperation?.effectivePermissions
   const queueOnSend =
     managed &&
     (Boolean(pendingOperation) ||
@@ -327,6 +343,9 @@ function ChatView({
         (crossingAgent ||
           useDefaultModel ||
           (runningTarget?.provider && runningTarget.provider !== composerProvider) ||
+          (runningPermissions &&
+            (runningPermissions.approvalPolicy !== PERMISSIONS[selectedPermission].approvalPolicy ||
+              runningPermissions.sandbox !== PERMISSIONS[selectedPermission].sandbox)) ||
           (turnModel !== undefined && model !== (runningTarget?.model ?? session?.model ?? '')) ||
           (turnEffort !== undefined &&
             effort !== (runningOperation?.target.effort ?? session?.reasoningEffort ?? '')))))
@@ -347,6 +366,7 @@ function ChatView({
     setTurnModel(undefined)
     setTurnEffort(undefined)
     setTurnPermission(undefined)
+    setSwitchedFromFullAccess(false)
     setOperations([])
     setQueueBusy(false)
     preferredTargets.current.clear()
@@ -520,7 +540,16 @@ function ChatView({
       }
       if (event.kind === 'conversation.operation') {
         conversationEventVersion.current++
-        setOperations((current) => updateConversationOperations(current, event.operation))
+        const { operation } = event
+        setOperations((current) => updateConversationOperations(current, operation))
+        if (operation.status === 'accepted' && operation.effectivePermissions) {
+          const permissions = operation.effectivePermissions
+          setSession((current) =>
+            current?.id === threadId && current.provider === operation.target.provider
+              ? { ...current, ...permissions }
+              : current,
+          )
+        }
       }
       if (event.kind === 'conversation.agentChanged') {
         conversationEventVersion.current++
@@ -532,10 +561,10 @@ function ChatView({
                 conversationManaged: true,
                 provider: event.to.provider,
                 model: event.to.model ?? null,
-                ...(event.from.provider !== event.to.provider && {
-                  sandbox: event.sandbox ?? null,
-                  approvalPolicy: event.approvalPolicy ?? null,
-                }),
+                ...(event.from.provider !== event.to.provider ? { permissionModes: undefined } : {}),
+                sandbox: event.sandbox ?? (event.from.provider === event.to.provider ? current.sandbox : null),
+                approvalPolicy:
+                  event.approvalPolicy ?? (event.from.provider === event.to.provider ? current.approvalPolicy : null),
                 reasoningEffort: null,
                 updatedAt: Math.max(current.updatedAt, event.at),
               }
@@ -1134,6 +1163,7 @@ function ChatView({
           effort: effort || undefined,
           useDefaultModel: useDefaultModel || undefined,
         })
+        setSwitchedFromFullAccess(selectedPermission === 'unattended')
         setTurnPermission(undefined)
       }
       if (managed) setTurnProvider(nextProvider)
@@ -1148,7 +1178,7 @@ function ChatView({
           (nextProvider === 'antigravity' ? '' : (selected?.defaultEffort ?? selected?.efforts?.[0] ?? '')),
       )
     },
-    [composerProvider, effort, managed, model, modelCatalogs, useDefaultModel],
+    [composerProvider, effort, managed, model, modelCatalogs, selectedPermission, useDefaultModel],
   )
 
   const changeModel = useCallback(
@@ -1421,11 +1451,9 @@ function ChatView({
           onAction={(id, action) => void queueAction(id, action)}
         />
       )}
-      {canSwitchAgents && crossingAgent && composerProvider && (
+      {(switchNotice || permissionNotice) && (
         <div role="status" className="shrink-0 px-4 py-1 text-xs text-muted-foreground lg:px-6">
-          {needsPermission
-            ? '请选择目标代理的权限后发送。'
-            : `下一条消息将发送给 ${conversationTargetLabel({ provider: composerProvider, model })}`}
+          {[switchNotice, permissionNotice].filter(Boolean).join(' · ')}
         </div>
       )}
       <Composer
@@ -1455,6 +1483,7 @@ function ChatView({
         permission={needsPermission ? undefined : selectedPermission}
         onPermissionChange={changePermission}
         cards={permissionCards}
+        fullAccessUnavailable={fullAccessUnavailable}
         commands={crossingAgent ? [] : commands}
         readOnly={
           readOnly

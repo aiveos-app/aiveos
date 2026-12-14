@@ -9,17 +9,21 @@ import type {
   TranscriptTurn,
 } from '@aiveos/protocol'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { TurnPermissions } from '../providers/types.js'
 
 export interface ConversationTarget extends ProtocolConversationTarget {
   sandbox?: SandboxMode
   approvalPolicy?: ApprovalPolicy
   scope?: string
   resolvedEffort?: string
+  effectivePermissions?: TurnPermissions
 }
+
+export type StoredSessionSummary = SessionSummary & { manuallyNamed?: true }
 
 export const conversations = sqliteTable('conversations', {
   id: text('id').primaryKey(),
-  summary: text('summary', { mode: 'json' }).$type<SessionSummary>().notNull(),
+  summary: text('summary', { mode: 'json' }).$type<StoredSessionSummary>().notNull(),
   activeBindingId: text('active_binding_id'),
   revision: integer('revision').notNull().default(0),
   deleted: integer('deleted', { mode: 'boolean' }).notNull().default(false),

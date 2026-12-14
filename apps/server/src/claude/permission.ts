@@ -50,8 +50,8 @@ import type { ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
  *    the CLI refuses `bypassPermissions` outright when it runs as root outside
  *    a sandbox (`… cannot be used with root/sudo privileges for security
  *    reasons`, then `process.exit(1)`), so on a container running as root the
- *    完全访问 card is not "wider" — it is broken, and `auto` is the one
- *    unattended rung left that starts at all.
+ *    完全访问 card is unavailable. The provider defaults to 按需确认 here.
+ *    `auto` remains a separate, explicit choice.
  */
 export function permissionModeFor(sandbox?: SandboxMode, approvalPolicy?: ApprovalPolicy): PermissionMode {
   // First, so a pair naming both `auto` and `danger-full-access` runs the

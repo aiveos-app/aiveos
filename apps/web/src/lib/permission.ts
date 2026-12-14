@@ -18,7 +18,7 @@ import type { ApprovalPolicy, ProviderId, SandboxMode } from '@aiveos/protocol'
  * (`codex/permission.ts`), so adding or removing a level means touching this
  * table, that collapse, and the value lists there.
  *
- * Antigravity exposes its supported native modes in session and provider
+ * Claude Code and Antigravity expose supported modes in session and provider
  * metadata. Codex cannot accept `auto`, and OpenCode only supports two cards.
  */
 export type PermissionCard = 'ask' | 'readonly' | 'auto' | 'unattended' | 'accept-edits' | 'plan'
@@ -73,7 +73,10 @@ const ANTIGRAVITY_CARDS: PermissionCard[] = ['ask', 'accept-edits', 'plan', 'aut
 export function permissionCardsFor(provider: ProviderId | undefined, modes?: ApprovalPolicy[]): PermissionCard[] {
   if (provider === 'antigravity')
     return ANTIGRAVITY_CARDS.filter((card) => card === 'ask' || modes?.includes(PERMISSIONS[card].approvalPolicy))
-  if (provider === 'claude') return PERMISSION_CARDS
+  if (provider === 'claude')
+    return modes
+      ? PERMISSION_CARDS.filter((card) => card === 'ask' || modes.includes(PERMISSIONS[card].approvalPolicy))
+      : PERMISSION_CARDS
   if (provider === 'opencode') return OPENCODE_CARDS
   return CODEX_CARDS
 }

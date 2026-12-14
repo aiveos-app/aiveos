@@ -74,6 +74,8 @@ export interface TurnOptions {
   onDispatchRejected?: (reason: string) => void
 }
 
+export type TurnPermissions = Pick<TurnOptions, 'approvalPolicy' | 'sandbox'>
+
 /** The provider can prove that it did not dispatch the requested turn. */
 export class ProviderDispatchRejectedError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -143,6 +145,8 @@ export interface AgentProvider {
   readonly id: string
   readonly displayName: string
   readonly supportsLessonContext?: boolean
+  /** Permission modes that can be determined from the Runner environment. */
+  readonly permissionModes?: ApprovalPolicy[]
 
   /** Health, version and auth state. Must never throw. */
   probe(): Promise<ProviderProbe>
@@ -205,6 +209,8 @@ export interface AgentProvider {
   historyScope?(): string
   /** Null requests a fresh native session when the runtime only selects its default on creation. */
   resolveDefaultModel?(cwd: string): Promise<string | { model: string; effort?: string } | null>
+  /** A more restrictive usable permission when the requested permission cannot run. */
+  normalizeTurnPermissions?(permissions: TurnPermissions): TurnPermissions | undefined
   /** Whether the provider still owns queued, live or draining work for this session. */
   hasPendingTurnWork?(sessionId: string): boolean
   startTurn(

@@ -12,7 +12,13 @@ import type {
   SessionSummary,
 } from '@aiveos/protocol'
 import { api, ApiError } from '../lib/api'
-import { cachedSessionList, clearSessionLists, loadSessionList, withSessionStatus } from '../lib/sessionLists'
+import {
+  cachedSessionList,
+  clearSessionLists,
+  loadSessionList,
+  withSessionStatus,
+  withSessionTitle,
+} from '../lib/sessionLists'
 import { getProviderSnapshot, readProviderSnapshot } from '../lib/providerSnapshot'
 import { socket } from '../lib/ws'
 import { useWorkspaceStore } from '../lib/workspace'
@@ -300,6 +306,9 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
       socket.onEvent((event) => {
         if (event.kind === 'session.status') {
           setSessions((current) => withSessionStatus(current, event.threadId, event.status))
+        } else if (event.kind === 'thread.title' && event.title !== null) {
+          const { threadId, title } = event
+          setSessions((current) => withSessionTitle(current, threadId, title))
         }
       }),
     [],

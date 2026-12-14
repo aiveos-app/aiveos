@@ -340,7 +340,7 @@ export function registerSessionRoutes(
     const conversation = conversations?.get(req.params.id)
     if (conversation && conversations) {
       if (conversation.deleted) return reply.code(404).send({ error: 'session not found' })
-      conversations.store.updateSummary(req.params.id, {
+      conversations.updateMetadata(req.params.id, {
         ...(typeof req.body?.name === 'string' ? { title: req.body.name } : {}),
         ...(typeof req.body?.archived === 'boolean' ? { archived: req.body.archived } : {}),
         ...(typeof req.body?.pinned === 'boolean' ? { pinned: req.body.pinned } : {}),

@@ -96,6 +96,7 @@ export default function NewSessionSheet({
   const unavailable = selectedProvider?.available === false
   const showProviderStatus = unavailable || selectedProvider?.authenticated === false
   const cards = permissionCardsFor(provider, selectedProvider?.permissionModes)
+  const fullAccessUnavailable = selectedProvider?.permissionModes !== undefined && !cards.includes('unattended')
   const selectedCard = cards.includes(cardPermission) ? cardPermission : 'ask'
 
   useEffect(() => {
@@ -309,6 +310,9 @@ export default function NewSessionSheet({
                   danger={card === 'unattended'}
                 />
               ))}
+              {fullAccessUnavailable && (
+                <Option disabled selected={false} label={PERMISSIONS.unattended.label} hint="当前执行机不可用" />
+              )}
             </div>
           </Field>
         ) : (
@@ -363,21 +367,24 @@ function Option({
   mono,
   danger,
   providerIcon,
+  disabled,
 }: {
   selected: boolean
-  onClick: () => void
+  onClick?: () => void
   label: string
   hint?: string
   mono?: boolean
   danger?: boolean
   providerIcon?: string
+  disabled?: boolean
 }) {
   return (
     <button
       type="button"
       aria-pressed={selected}
+      disabled={disabled}
       onClick={onClick}
-      className={`flex w-full items-start gap-2 rounded-lg border px-3 py-2.5 text-left ${
+      className={`flex w-full items-start gap-2 rounded-lg border px-3 py-2.5 text-left disabled:opacity-60 ${
         selected ? 'border-primary bg-primary/10' : 'border-border bg-secondary active:bg-raised'
       }`}
     >

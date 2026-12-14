@@ -14,7 +14,15 @@ import { and, asc, desc, eq, gt, lt, lte, notInArray, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
 import { migrateConversations } from './migrations.js'
-import { bindings, conversations, items, operations, turns, type ConversationTarget } from './schema.js'
+import {
+  bindings,
+  conversations,
+  items,
+  operations,
+  turns,
+  type ConversationTarget,
+  type StoredSessionSummary,
+} from './schema.js'
 
 export type { ConversationTarget } from './schema.js'
 export type ConversationRecord = typeof conversations.$inferSelect
@@ -36,7 +44,7 @@ export type ConversationOperationPatch = Partial<
 >
 
 type NewBinding = Pick<ConversationBinding, 'provider' | 'nativeSessionId' | 'scope'>
-type SummaryPatch = Partial<Omit<SessionSummary, 'id'>>
+type SummaryPatch = Partial<Omit<StoredSessionSummary, 'id'>>
 type TurnRow = typeof turns.$inferSelect
 
 export interface ConversationTurn {
@@ -329,6 +337,7 @@ export class ConversationStore {
 
       const failed = this.getOperation(conversationId, originalId)
       if (!failed || failed.status !== 'failed' || failed.turnId) throw new Error('This message cannot be retried')
+      const { resolvedEffort: _effort, effectivePermissions: _permissions, ...target } = failed.target
       if (this.getOperation(conversationId, retryId)) throw new Error('This message ID is already in use')
       const now = Date.now()
       const operation = this.#db
@@ -337,7 +346,7 @@ export class ConversationStore {
           id: retryId,
           conversationId,
           input: failed.input,
-          target: { ...failed.target, scope },
+          target: { ...target, scope },
           retryOf: originalId,
           queuePosition: failed.queuePosition ?? failed.seq,
           createdAt: now,
@@ -478,6 +487,24 @@ export class ConversationStore {
         .limit(1)
         .get()?.seq ?? 0
     )
+  }
+
+  firstUserMessage(conversationId: string): Extract<AgentItem, { kind: 'message' }> | undefined {
+    const row = this.#db
+      .select({ item: items.value })
+      .from(turns)
+      .innerJoin(items, eq(items.turnSeq, turns.seq))
+      .where(
+        and(
+          eq(turns.conversationId, conversationId),
+          sql`json_extract(${items.value}, '$.kind') = 'message' AND json_extract(${items.value}, '$.role') = 'user'`,
+          sql`(trim(json_extract(${items.value}, '$.text'), char(9, 10, 13, 32)) <> '' OR json_array_length(${items.value}, '$.images') > 0)`,
+        ),
+      )
+      .orderBy(asc(turns.seq), asc(items.seq))
+      .limit(1)
+      .get()
+    return row?.item.kind === 'message' ? row.item : undefined
   }
 
   async transcript(conversationId: string, page: PageRequest = {}): Promise<Transcript | null> {

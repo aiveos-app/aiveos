@@ -31,6 +31,7 @@ class FakeProvider implements AgentProvider {
   receiptsAvailable = true
   rejectNext = false
   scope = 'original'
+  normalizeTurnPermissions?: AgentProvider['normalizeTurnPermissions']
 
   constructor(readonly id: string) {
     this.displayName = id
@@ -201,6 +202,63 @@ async function runQueue() {
 describe('ConversationService', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it('titles a new conversation from the first accepted message and keeps the title when switching agents', async () => {
+    const store = new ConversationStore()
+    const claude = new FakeProvider('claude')
+    const codex = new FakeProvider('codex')
+    const { service, events, close } = openService(store, claude, codex)
+    try {
+      const { id } = service.register(codex, { ...(await codex.createSession({ cwd: '/worktree' })), title: '' })
+      const titleEvents = () => events.filter((event) => event.kind === 'thread.title')
+      codex.rejectNext = true
+      await service.enqueue(send(id, 'rejected', 'codex', 'gpt-6', 'This message was rejected'))
+      await runQueue()
+      expect((await service.transcript(id, {}))?.session.title).toBe('')
+      expect(titleEvents()).toEqual([])
+      service.cancel(id, 'rejected')
+
+      await service.enqueue(send(id, 'first', 'codex', 'gpt-6', '  整理\n交付物  '))
+      await runQueue()
+      expect((await service.attach(id))?.title).toBe('整理 交付物')
+      expect(service.mergeList([], { search: '整理 交付物' })).toMatchObject([{ id, title: '整理 交付物' }])
+      expect(titleEvents()).toEqual([{ kind: 'thread.title', threadId: id, title: '整理 交付物' }])
+      codex.finish('Done')
+
+      await service.enqueue(send(id, 'switch', 'claude', 'sonnet', 'Continue with Claude'))
+      await runQueue()
+      const child = claude.starts[0]!.sessionId
+      service.capture(claude, { kind: 'thread.title', threadId: child, title: 'Title from the later agent' })
+      expect((await service.transcript(id, {}))?.session.title).toBe('整理 交付物')
+      expect(titleEvents()).toHaveLength(1)
+    } finally {
+      await close()
+    }
+  })
+
+  it('recovers titles for old unnamed conversations and honors a manual rename', async () => {
+    const store = new ConversationStore()
+    const claude = new FakeProvider('claude')
+    const codex = new FakeProvider('codex')
+    const old = { ...(await codex.createSession({ cwd: '/worktree' })), title: 'Untitled' }
+    const record = store.create(old, { provider: codex.id, nativeSessionId: old.id, scope: codex.scope })
+    const user: AgentItem = { kind: 'message', id: 'old-user', role: 'user', text: '', images: ['old-image'] }
+    store.upsertTurn(old.id, record.activeBindingId, { id: 'old-turn', status: 'completed', items: [user] }, 'old-turn')
+    const { service, close } = openService(store, claude, codex)
+    try {
+      expect(service.mergeList([], {})).toMatchObject([{ id: old.id, title: '图片会话' }])
+      service.capture(codex, { kind: 'thread.title', threadId: old.id, title: '图片内容确认' })
+      expect((await service.transcript(old.id, {}))?.session.title).toBe('图片内容确认')
+
+      service.updateMetadata(old.id, { title: 'Untitled' })
+      service.capture(codex, { kind: 'thread.title', threadId: old.id, title: 'Delayed native title' })
+      const session = (await service.transcript(old.id, {}))?.session
+      expect(session?.title).toBe('Untitled')
+      expect(session).not.toHaveProperty('manuallyNamed')
+    } finally {
+      await close()
+    }
+  })
 
   it('starts a fresh provider binding for a native default that cannot reset an overridden model', async () => {
     const store = new ConversationStore()
@@ -643,7 +701,7 @@ describe('ConversationService', () => {
     }
   })
 
-  it('recovers a lost native receipt after reopening SQLite without sending the same turn again', async () => {
+  it.each([false, true])('recovers a lost receipt once after reopening SQLite (downgraded=%s)', async (downgraded) => {
     const directory = mkdtempSync(join(tmpdir(), 'aiveos-conversation-service-'))
     const claude = new FakeProvider('claude')
     const codex = new FakeProvider('codex')
@@ -651,34 +709,43 @@ describe('ConversationService', () => {
     try {
       let store = new ConversationStore(directory)
       harness = openService(store, claude, codex)
-      const summary = await claude.createSession({ cwd: '/worktree', model: 'claude1' })
-      const { id } = harness.service.register(claude, summary)
-      const queued = send(id, 'pending', 'codex', 'gpt-6', 'Execute at most once')
-      codex.loseResponse = true
-      codex.receiptsAvailable = false
+      const summary = await codex.createSession({ cwd: '/worktree', model: 'gpt-6' })
+      const { id } = harness.service.register(codex, { ...summary, title: '' })
+      const queued = {
+        ...send(id, 'pending', 'claude', 'claude1', 'Execute at most once'),
+        ...(downgraded ? ({ sandbox: 'danger-full-access', approvalPolicy: 'never' } as const) : {}),
+      }
+      const effective = { sandbox: 'workspace-write', approvalPolicy: 'on-request' } as const
+      if (downgraded) claude.normalizeTurnPermissions = () => effective
+      claude.loseResponse = true
+      claude.receiptsAvailable = false
       await harness.service.enqueue(queued)
       await runQueue()
       expect(store.getOperation(id, 'pending')?.status).toBe('uncertain')
-      expect(harness.service.get(id)?.summary.provider).toBe('claude')
+      expect(harness.service.get(id)?.summary.provider).toBe('codex')
+      expect(claude.starts[0]?.options).toMatchObject(effective)
       await harness.close()
       harness = undefined
 
-      codex.finish('Native work completed')
+      claude.finish('Native work completed')
+      claude.normalizeTurnPermissions = undefined
       store = new ConversationStore(directory)
       harness = openService(store, claude, codex)
       await runQueue()
       expect(await harness.service.enqueue(queued)).toMatchObject({ status: 'uncertain' })
-      expect(codex.starts).toHaveLength(1)
-      codex.receiptsAvailable = true
+      expect(claude.starts).toHaveLength(1)
+      claude.receiptsAvailable = true
       await harness.service.resolve(id, 'pending', 'check')
       expect(store.getOperation(id, 'pending')?.status).toBe('completed')
-      expect(harness.service.get(id)?.summary.provider).toBe('codex')
+      expect(harness.service.get(id)?.summary).toMatchObject({ provider: 'claude', ...effective })
+      expect((await harness.service.transcript(id, {}))?.session.title).toBe('Execute at most once')
+      expect(await harness.service.confirmSend(id, 'pending')).toMatchObject({ effectivePermissions: effective })
       expect((await store.transcript(id))?.turns[0]?.items).toMatchObject([
         { kind: 'agentSwitch' },
         { text: 'Execute at most once' },
         { text: 'Native work completed' },
       ])
-      expect(codex.starts).toHaveLength(1)
+      expect(claude.starts).toHaveLength(1)
       expect(harness.warnings).not.toHaveBeenCalled()
     } finally {
       await harness?.close()

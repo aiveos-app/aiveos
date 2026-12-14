@@ -1,3 +1,4 @@
+import type { ApprovalPolicy, SandboxMode } from './api.js'
 import type { ProviderId } from './events.js'
 
 export interface ConversationTarget {
@@ -26,6 +27,7 @@ export interface ConversationOperationSummary {
   queuePosition?: number
   target: ConversationTarget
   status: ConversationOperationStatus
+  effectivePermissions?: { approvalPolicy?: ApprovalPolicy; sandbox?: SandboxMode }
   preview?: string
   turnId?: string
   error?: string

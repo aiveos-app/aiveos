@@ -3,6 +3,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
+export function claudeFullAccessAvailable(): boolean {
+  const uid = process.geteuid?.() ?? process.getuid?.()
+  // Honor sandbox markers already supplied by the launcher. Claude still enforces its own checks.
+  return uid !== 0 || Boolean(process.env.IS_SANDBOX || process.env.CLAUDE_CODE_BUBBLEWRAP)
+}
+
 // -------------------------------------------------------------------- probing
 
 /**
@@ -120,10 +126,18 @@ export function sdkVersion(): string {
 }
 
 export async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)),
-  ])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)
+        timer.unref()
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Resolved `~/.claude` (or `CLAUDE_CONFIG_DIR`), used to locate session JSONL files. */

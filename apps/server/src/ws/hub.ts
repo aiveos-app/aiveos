@@ -32,7 +32,12 @@ interface Client {
  * reload. The two halves of an approval have to travel together.
  */
 function isGlobal(event: AgentEvent): boolean {
-  return event.kind === 'session.status' || event.kind === 'approval.requested' || event.kind === 'approval.resolved'
+  return (
+    event.kind === 'session.status' ||
+    event.kind === 'thread.title' ||
+    event.kind === 'approval.requested' ||
+    event.kind === 'approval.resolved'
+  )
 }
 
 export function registerHub(

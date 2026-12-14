@@ -69,6 +69,7 @@ interface Props {
    * trigger renders empty.
    */
   cards: PermissionCard[]
+  fullAccessUnavailable?: boolean
   /**
    * The backend's slash commands for this session, from `commands.updated`.
    *
@@ -140,6 +141,7 @@ const Composer = memo(function Composer({
   permission,
   onPermissionChange,
   cards,
+  fullAccessUnavailable,
   commands,
   readOnly,
 }: Props) {
@@ -665,6 +667,12 @@ const Composer = memo(function Composer({
                     {PERMISSIONS[card].label}
                   </SelectItem>
                 ))}
+                {fullAccessUnavailable && (
+                  <SelectItem value="unattended" disabled>
+                    {PERMISSIONS.unattended.label}
+                    <span className="text-xs">当前执行机不可用</span>
+                  </SelectItem>
+                )}
               </SelectContent>
             </Select>
           </div>

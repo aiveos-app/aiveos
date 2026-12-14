@@ -17,9 +17,11 @@ import {
   type AgentProvider,
   type ListSessionsOptions,
   type TurnOptions,
+  type TurnPermissions,
 } from '../providers/types.js'
 import type { PageRequest } from '../providers/page.js'
 import { handoffArchivePath, handoffContext, writeHandoffArchive } from './context.js'
+import type { StoredSessionSummary } from './schema.js'
 import type { ConversationStore } from './store.js'
 
 type Send = Extract<ClientMessage, { type: 'conversation.send' }>
@@ -35,6 +37,28 @@ const SANDBOXES = new Set(['read-only', 'workspace-write', 'danger-full-access']
 const POLICIES = new Set(['untrusted', 'on-request', 'never', 'auto', 'accept-edits', 'plan'])
 const ID = /^[a-zA-Z0-9_-]{1,128}$/
 const PENDING_RECEIPT_MS = 90_000
+const UNTITLED = new Set(['', 'new session', 'untitled', '未命名会话'])
+const MAX_TITLE_LENGTH = 60
+
+function hasTitle(summary: StoredSessionSummary): boolean {
+  return summary.manuallyNamed === true || !UNTITLED.has(summary.title.trim().toLowerCase())
+}
+
+function displayTitle(summary: StoredSessionSummary): string {
+  if (hasTitle(summary)) return summary.title
+  const characters = Array.from(summary.preview.trim().replace(/\s+/g, ' '))
+  if (characters.length <= MAX_TITLE_LENGTH) return characters.join('')
+  return characters.slice(0, MAX_TITLE_LENGTH - 1).join('') + '…'
+}
+
+function displaySummary(summary: StoredSessionSummary): SessionSummary {
+  const { manuallyNamed: _manuallyNamed, ...publicSummary } = summary
+  return { ...publicSummary, title: displayTitle(summary) }
+}
+
+function messagePreview(text: string, hasImages: boolean): string {
+  return text.trim().slice(0, 180) || (hasImages ? '图片会话' : '')
+}
 
 interface Options {
   provider(id: string): AgentProvider | undefined
@@ -98,7 +122,8 @@ export class ConversationService {
 
   start(publish: (event: AgentEvent) => void): void {
     this.#publish = publish
-    for (const { id } of this.store.list()) {
+    for (const { id, summary } of this.store.list()) {
+      this.#restorePreview(summary)
       if (this.store.listOperations(id).some((op) => BUSY.has(op.status) || op.status === 'queued')) this.#schedule(id)
     }
   }
@@ -140,8 +165,10 @@ export class ConversationService {
   async transcript(id: string, page: PageRequest) {
     const transcript = await this.store.transcript(id, page)
     if (!transcript) return null
+    const permissionModes = this.options.provider(transcript.session.provider)?.permissionModes
     return {
       ...transcript,
+      session: { ...displaySummary(transcript.session), ...(permissionModes ? { permissionModes } : {}) },
       canForkFromTurn: true,
       operations: this.store.listOperations(id).map((operation) => this.#operation(operation)),
     }
@@ -153,17 +180,18 @@ export class ConversationService {
 
   register(provider: AgentProvider, summary: SessionSummary): SessionSummary {
     if (!this.supports(provider.id)) return summary
-    return this.store.create(
+    const record = this.store.create(
       { ...summary, conversationManaged: true, canDelete: true },
       { provider: provider.id, nativeSessionId: summary.id, scope: this.#scope(provider) },
-    ).summary
+    )
+    return displaySummary(record.summary)
   }
 
   mergeList(native: SessionSummary[], query: ListSessionsOptions & { provider?: string }): SessionSummary[] {
     const search = query.search?.toLowerCase()
     const own = this.store
       .list()
-      .map((row) => row.summary)
+      .map(({ summary }) => displaySummary(summary))
       .filter(
         (summary) =>
           (!query.provider || query.provider === 'all' || query.provider === summary.provider) &&
@@ -233,6 +261,7 @@ export class ConversationService {
       for (const turns of pages.reverse()) {
         for (const turn of turns) this.#saveNativeTurn(binding, turn)
       }
+      this.#restorePreview(conversation.summary)
       const current = this.store.listTurns(id, { limit: 1 })[0]
       if (current?.turn.status === 'inProgress') this.store.updateSummary(id, { status: 'working' })
       else if (ACTIVE.has(summary.status)) this.store.updateSummary(id, { status: 'idle' })
@@ -242,6 +271,23 @@ export class ConversationService {
       this.store.coverBinding(binding.id, this.store.latestTurnSeq(id))
       return this.get(id)!
     })
+  }
+
+  #restorePreview(summary: StoredSessionSummary): void {
+    if (hasTitle(summary) || summary.preview.trim()) return
+    const message = this.store.firstUserMessage(summary.id)
+    if (message)
+      this.store.updateSummary(summary.id, { preview: messagePreview(message.text, Boolean(message.images?.length)) })
+  }
+
+  updateMetadata(id: string, patch: Partial<Pick<SessionSummary, 'title' | 'archived' | 'pinned'>>): void {
+    this.store.updateSummary(id, { ...patch, ...(patch.title === undefined ? {} : { manuallyNamed: true }) })
+    if (patch.title !== undefined) this.#publish({ kind: 'thread.title', threadId: id, title: patch.title })
+  }
+
+  #publishTitleChange(previous: StoredSessionSummary, current: StoredSessionSummary): void {
+    const title = displayTitle(current)
+    if (title !== displayTitle(previous)) this.#publish({ kind: 'thread.title', threadId: current.id, title })
   }
 
   async enqueue(message: Send): Promise<ConversationOperationSummary> {
@@ -285,7 +331,12 @@ export class ConversationService {
     }
     const previous = this.store.getOperation(conversation.id, message.clientMessageId)
     if (previous) {
-      const { scope: _scope, ...originalTarget } = previous.target
+      const {
+        scope: _scope,
+        resolvedEffort: _effort,
+        effectivePermissions: _permissions,
+        ...originalTarget
+      } = previous.target
       if (
         JSON.stringify(previous.input) !== JSON.stringify(input) ||
         JSON.stringify(originalTarget) !== JSON.stringify(selected)
@@ -319,6 +370,9 @@ export class ConversationService {
       status: operation.status,
       ...(preview ? { preview } : {}),
       ...(operation.turnId ? { turnId: operation.turnId } : {}),
+      ...(operation.turnId && operation.target.effectivePermissions
+        ? { effectivePermissions: operation.target.effectivePermissions }
+        : {}),
       ...(operation.error ? { error: operation.error } : {}),
       ...(operation.status === 'failed' && !operation.turnId ? { retryable: true } : {}),
     }
@@ -428,9 +482,17 @@ export class ConversationService {
         throw new Error('Select an available agent in the conversation before sending')
       }
       await this.options.checkDirectory(conversation.summary.cwd)
-      const result = await this.options.startTurn(provider, binding.nativeSessionId, input, options)
+      const requested =
+        options.sandbox || options.approvalPolicy
+          ? options
+          : {
+              sandbox: conversation.summary.sandbox ?? undefined,
+              approvalPolicy: conversation.summary.approvalPolicy ?? undefined,
+            }
+      const effective = { ...options, ...provider.normalizeTurnPermissions?.(requested) }
+      const result = await this.options.startTurn(provider, binding.nativeSessionId, input, effective)
       turnId = logicalId(binding, result.turnId)
-      const { model, effort, sandbox, approvalPolicy } = options
+      const { model, effort, sandbox, approvalPolicy } = effective
       this.store.updateSummary(id, {
         ...(model ? { model } : {}),
         ...(effort ? { reasoningEffort: effort } : {}),
@@ -540,7 +602,7 @@ export class ConversationService {
     if (this.store.getOperation(id, next.id)?.status === 'queued') await this.#dispatchNext(conversation, next)
   }
 
-  #permissions(conversation: Conversation, operation: Operation): Pick<TurnOptions, 'approvalPolicy' | 'sandbox'> {
+  #permissions(conversation: Conversation, operation: Operation): TurnPermissions {
     const { approvalPolicy: requested, sandbox: requestedSandbox } = operation.target
     const sourcePolicy = requested ?? conversation.summary.approvalPolicy ?? 'on-request'
     const sandbox = requestedSandbox ?? conversation.summary.sandbox ?? 'workspace-write'
@@ -558,10 +620,10 @@ export class ConversationService {
 
   async #binding(
     conversation: Conversation,
-    operation: Operation,
     provider: AgentProvider,
     cwd: string,
-    model?: string | null,
+    model: string | null | undefined,
+    permissions: TurnPermissions,
   ): Promise<{ binding: Binding; nativeModel?: string | null }> {
     const scope = this.#scope(provider)
     const existing = this.store.findBinding(conversation.id, provider.id, scope)
@@ -581,7 +643,7 @@ export class ConversationService {
     const created = await provider.createSession({
       cwd,
       model: model ?? undefined,
-      ...this.#permissions(conversation, operation),
+      ...permissions,
     })
     return {
       binding: this.store.addBinding(conversation.id, { provider: provider.id, nativeSessionId: created.id, scope }),
@@ -612,13 +674,14 @@ export class ConversationService {
           model = resolved
         }
       }
-      const permissions = this.#permissions(conversation, operation)
+      const requested = this.#permissions(conversation, operation)
+      const permissions = provider.normalizeTurnPermissions?.(requested) ?? requested
       // Move out of queued before asynchronous creation, making cancel and a
       // concurrent legacy send observe the same dispatch boundary.
       const claimed = this.store.updateOperation(id, operation.id, { status: 'dispatching' }, 'queued')
       if (!claimed) return
       this.#publishOperation(claimed)
-      const { binding, nativeModel } = await this.#binding(conversation, operation, provider, cwd, model)
+      const { binding, nativeModel } = await this.#binding(conversation, provider, cwd, model, permissions)
       if (scope !== this.#scope(provider))
         throw new Error('The agent configuration changed while preparing this message')
       if (this.get(id)?.summary.archived) throw new Error('The conversation is archived')
@@ -658,7 +721,7 @@ export class ConversationService {
         handoffThrough: checkpoint,
         handoff: context ?? null,
         effectiveModel: model ?? nativeModel ?? null,
-        ...(operation.target.useDefaultModel ? { target: { ...operation.target, resolvedEffort } } : {}),
+        target: { ...operation.target, resolvedEffort, effectivePermissions: permissions },
       })
       this.#dispatch.set(id, { id: operation.id, binding, events: [] })
       this.#receiptSince.set(id, Date.now())
@@ -669,7 +732,7 @@ export class ConversationService {
         effort: operation.target.effort ?? resolvedEffort,
         handoffContext: context,
         dispatchId: operation.id,
-        onDispatchAccepted: (turnId) => this.#accept(id, operation.id, binding, turnId, permissions),
+        onDispatchAccepted: (turnId) => this.#accept(id, operation.id, binding, turnId),
         onDispatchRejected: (reason) => {
           if (this.#stopping) return
           const stored = this.store.getOperation(id, operation.id)
@@ -680,7 +743,7 @@ export class ConversationService {
           this.#schedule(id)
         },
       })
-      if (result.nativeAccepted !== false) this.#accept(id, operation.id, binding, result.turnId, permissions)
+      if (result.nativeAccepted !== false) this.#accept(id, operation.id, binding, result.turnId)
       else if (this.store.getOperation(id, operation.id)?.status === 'dispatching') {
         this.store.updateOperation(id, operation.id, { nativeTurnId: result.turnId })
         this.#schedule(id, 1200)
@@ -706,10 +769,11 @@ export class ConversationService {
     }
   }
 
-  #accept(id: string, opId: string, binding: Binding, nativeTurnId: string, permissions: Partial<TurnOptions>): void {
+  #accept(id: string, opId: string, binding: Binding, nativeTurnId: string): void {
     const operation = this.store.getOperation(id, opId)
     const conversation = this.get(id)
     if (!operation || !conversation || !['dispatching', 'uncertain'].includes(operation.status)) return
+    const permissions = operation.target.effectivePermissions ?? this.#permissions(conversation, operation)
     const turnId = logicalId(binding, nativeTurnId)
     const from = targetOf(conversation.summary)
     const to = {
@@ -722,9 +786,17 @@ export class ConversationService {
     const now = Date.now()
     const changed = !sameTarget(from, to)
     const divider: AgentItem = { kind: 'agentSwitch', id: 'switch:' + opId, from, to }
-    this.store.transaction(() => {
-      this.store.activateBinding(id, binding.id, {
+    const firstText = operation.input.find((item) => item.type === 'text' && item.text.trim())
+    const preview = conversation.summary.preview.trim()
+      ? conversation.summary.preview
+      : messagePreview(
+          firstText?.type === 'text' ? firstText.text : '',
+          operation.input.some((item) => item.type === 'image'),
+        )
+    const updated = this.store.transaction(() => {
+      const current = this.store.activateBinding(id, binding.id, {
         ...to,
+        preview,
         approvalPolicy: permissions.approvalPolicy,
         sandbox: permissions.sandbox,
         reasoningEffort: operation.target.effort ?? operation.target.resolvedEffort ?? null,
@@ -740,7 +812,9 @@ export class ConversationService {
       )
       this.store.updateOperation(id, opId, { status: 'accepted', nativeTurnId, turnId, error: null })
       this.store.coverBinding(binding.id, operation.handoffThrough ?? 0)
+      return current
     })
+    this.#publishTitleChange(conversation.summary, updated.summary)
     if (changed) {
       this.#publish({
         kind: 'conversation.agentChanged',
@@ -782,15 +856,7 @@ export class ConversationService {
         if (settled()) return true
         if (!receipt) return false
         nativeTurnId = receipt.turnId
-        const conversation = this.get(binding.conversationId)
-        if (!conversation) return false
-        this.#accept(
-          binding.conversationId,
-          operation.id,
-          binding,
-          nativeTurnId,
-          this.#permissions(conversation, operation),
-        )
+        this.#accept(id, operation.id, binding, nativeTurnId)
       }
       const adapted = provider.getDispatchedTranscriptTurn
         ? await provider.getDispatchedTranscriptTurn(
@@ -1019,8 +1085,12 @@ export class ConversationService {
       case 'item.completed': {
         const item = publicItem(binding, event.item)
         this.store.upsertItem(id, turnId!, item)
-        if (active && item.kind === 'message' && item.role === 'user' && !conversation.summary.preview) {
-          this.store.updateSummary(id, { preview: item.text.slice(0, 180) })
+        if (active && item.kind === 'message' && item.role === 'user' && !conversation.summary.preview.trim()) {
+          const preview = messagePreview(item.text, Boolean(item.images?.length))
+          if (preview) {
+            const { summary } = this.store.updateSummary(id, { preview })
+            if (broadcast) this.#publishTitleChange(conversation.summary, summary)
+          }
         }
         if (broadcast) this.#publish({ ...event, threadId: id, turnId: turnId!, item })
         return
@@ -1037,13 +1107,15 @@ export class ConversationService {
         })
         if (!ACTIVE.has(event.status)) this.#schedule(id)
         break
-      case 'thread.title':
-        if (event.title && (!conversation.summary.title || conversation.summary.title === 'New session')) {
-          this.store.updateSummary(id, { title: event.title })
-        } else {
+      case 'thread.title': {
+        if (event.title === null || UNTITLED.has(event.title.trim().toLowerCase()) || hasTitle(conversation.summary))
           return
-        }
-        break
+        const firstTurn = this.store.listTurns(id, { oldestFirst: true, limit: 1 })[0]
+        if (firstTurn && firstTurn.bindingId !== binding.id) return
+        const { summary } = this.store.updateSummary(id, { title: event.title })
+        if (broadcast) this.#publishTitleChange(conversation.summary, summary)
+        return
+      }
     }
     if (broadcast) this.#publish({ ...event, threadId: id, ...(turnId ? { turnId } : {}) })
   }
@@ -1061,7 +1133,8 @@ export class ConversationService {
       }
     }
     this.#schedule(id)
-    return this.get(id)?.summary
+    const current = this.get(id)
+    return current && !current.deleted ? displaySummary(current.summary) : undefined
   }
 
   nativeRoute(
@@ -1118,9 +1191,9 @@ export class ConversationService {
       throw new Error('The selected turn cannot be forked')
     const newId = randomUUID()
     const summary: SessionSummary = {
-      ...source.summary,
+      ...displaySummary(source.summary),
       id: newId,
-      title: (source.summary.title || 'New session') + ' (branch)',
+      title: (displayTitle(source.summary) || 'New session') + ' (branch)',
       ...(anchor?.turn.provider ? { provider: anchor.turn.provider, model: anchor.turn.model } : {}),
       status: 'idle',
       pinned: false,

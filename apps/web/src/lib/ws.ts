@@ -14,6 +14,7 @@ import { runnerId } from './runner'
 import { openRunnerSocket, runnerWorkbenchSignal, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
+import { notifySessionRenamed } from './sessionLists'
 
 export type ConnectionState = 'connecting' | 'open' | 'closed'
 
@@ -145,6 +146,8 @@ class AgentSocket {
           }
           break
         case 'event':
+          if (msg.event.kind === 'thread.title' && msg.event.title !== null)
+            notifySessionRenamed(this.scope, msg.event.threadId, msg.event.title)
           for (const listener of this.#eventListeners) listener(msg.event)
           break
         case 'pong':

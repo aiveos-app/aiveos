@@ -2162,6 +2162,13 @@ try {
   const active = inspector.getByRole('region', { name: '活跃 Agent', exact: true })
   const recent = inspector.getByRole('region', { name: '最近 Agent', exact: true })
   await recent.getByText('会话 · 构建机', { exact: true }).waitFor()
+  const generatedTitle = '从首条消息生成的标题'
+  titles.set('build', generatedTitle)
+  sendEvent(sockets.get('build'), { kind: 'thread.title', threadId, title: generatedTitle })
+  await sidebar.getByTitle(generatedTitle, { exact: true }).waitFor()
+  await recent.getByText(generatedTitle, { exact: true }).waitFor()
+  const generatedPane = page.getByRole('region', { name: `${generatedTitle} · 构建机`, exact: true })
+  await generatedPane.getByRole('tab', { selected: true }).getByText(generatedTitle, { exact: true }).waitFor()
   async function renameBuildSession(row, title) {
     await row.click({ button: 'right' })
     await sessionMenu.getByRole('menuitem', { name: '重命名', exact: true }).click()
@@ -2172,7 +2179,7 @@ try {
     return updatedRow
   }
   const newTitle = '构建会话新标题'
-  await renameBuildSession(recent.getByRole('button', { name: /^会话 · 构建机/ }), newTitle)
+  await renameBuildSession(recent.getByRole('button', { name: new RegExp(`^${generatedTitle}`) }), newTitle)
   const renamedPane = page.getByRole('region', { name: `${newTitle} · 构建机`, exact: true })
   const renamedTab = renamedPane.getByRole('tab', { selected: true }).getByText(newTitle, { exact: true })
   await renamedTab.waitFor()

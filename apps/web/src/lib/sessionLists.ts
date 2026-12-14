@@ -3,6 +3,7 @@ import { api, getRunnerApi } from './api'
 import { runnerId } from './runner'
 
 type SessionQuery = NonNullable<Parameters<typeof api.sessions>[0]>
+type SessionPatch = Partial<Pick<SessionSummary, 'status' | 'title'>>
 type SessionRenameListener = (threadId: string, title: string) => void
 type SessionCreatedListener = (session: SessionSummary) => void
 
@@ -11,7 +12,7 @@ const FRESH_FOR_MS = 15_000
 const snapshots = new Map<string, { scope: string; data: SessionSummary[]; loadedAt: number }>()
 const requests = new Map<
   string,
-  { scope: string; promise: Promise<SessionSummary[]>; statuses: Map<string, SessionStatus> }
+  { scope: string; promise: Promise<SessionSummary[]>; patches: Map<string, SessionPatch> }
 >()
 const renameListeners = new Map<string, Set<SessionRenameListener>>()
 const createdListeners = new Map<string, Set<SessionCreatedListener>>()
@@ -48,6 +49,7 @@ export function onSessionRenamed(scope: string, listener: SessionRenameListener)
 }
 
 export function notifySessionRenamed(scope: string, threadId: string, title: string) {
+  patchSessionLists(scope, threadId, { title })
   for (const listener of renameListeners.get(scope) ?? []) listener(threadId, title)
 }
 
@@ -66,14 +68,14 @@ export function loadSessionList(query: SessionQuery, force = false, scope = runn
   const cached = snapshots.get(key)
   if (!force && cached && Date.now() - cached.loadedAt < FRESH_FOR_MS) return Promise.resolve(cached.data)
 
-  const statuses = new Map<string, SessionStatus>()
+  const patches = new Map<string, SessionPatch>()
   const promise = (scope === runnerId ? api : getRunnerApi(scope))
     .sessions(query)
     .then(({ data }) => {
-      const sessions = statuses.size
+      const sessions = patches.size
         ? data.map((session) => {
-            const status = statuses.get(session.id)
-            return status && status !== session.status ? { ...session, status } : session
+            const patch = patches.get(session.id)
+            return patch ? { ...session, ...patch } : session
           })
         : data
       if (requests.get(key)?.promise === promise) {
@@ -89,25 +91,43 @@ export function loadSessionList(query: SessionQuery, force = false, scope = runn
     .finally(() => {
       if (requests.get(key)?.promise === promise) requests.delete(key)
     })
-  requests.set(key, { scope, promise, statuses })
+  requests.set(key, { scope, promise, patches })
   return promise
 }
 
-export function withSessionStatus(sessions: SessionSummary[], id: string, status: SessionStatus) {
+function withSessionPatch(sessions: SessionSummary[], id: string, patch: SessionPatch) {
   const index = sessions.findIndex((session) => session.id === id)
-  if (index === -1 || sessions[index].status === status) return sessions
+  if (index === -1) return sessions
+  const session = sessions[index]
+  if (
+    (patch.status === undefined || patch.status === session.status) &&
+    (patch.title === undefined || patch.title === session.title)
+  )
+    return sessions
   const next = [...sessions]
-  next[index] = { ...next[index], status }
+  next[index] = { ...session, ...patch }
   return next
 }
 
-export function updateSessionListsStatus(id: string, status: SessionStatus, scope = runnerId) {
+export function withSessionStatus(sessions: SessionSummary[], id: string, status: SessionStatus) {
+  return withSessionPatch(sessions, id, { status })
+}
+
+export function withSessionTitle(sessions: SessionSummary[], id: string, title: string) {
+  return withSessionPatch(sessions, id, { title })
+}
+
+function patchSessionLists(scope: string, id: string, patch: SessionPatch) {
   for (const snapshot of snapshots.values()) {
-    if (snapshot.scope === scope) snapshot.data = withSessionStatus(snapshot.data, id, status)
+    if (snapshot.scope === scope) snapshot.data = withSessionPatch(snapshot.data, id, patch)
   }
   for (const request of requests.values()) {
-    if (request.scope === scope) request.statuses.set(id, status)
+    if (request.scope === scope) request.patches.set(id, { ...request.patches.get(id), ...patch })
   }
+}
+
+export function updateSessionListsStatus(id: string, status: SessionStatus, scope = runnerId) {
+  patchSessionLists(scope, id, { status })
 }
 
 export function clearSessionLists(scope?: string) {

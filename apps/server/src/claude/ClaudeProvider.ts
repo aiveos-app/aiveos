@@ -55,6 +55,7 @@ import type {
   AgentInput,
   AgentItem,
   ApprovalDecision,
+  ApprovalPolicy,
   ApprovalRequest,
   ModelInfo,
   Project,
@@ -70,6 +71,7 @@ import type {
   ListSessionsOptions,
   ProviderProbe,
   TurnOptions,
+  TurnPermissions,
 } from '../providers/types.js'
 import { liveReplayTail, transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
 import { readGitInfo } from '../providers/git.js'
@@ -84,6 +86,7 @@ import { asPermissionMode, needsDangerousAck, permissionModeFor, permissionOptio
 import {
   autoCompactWindowFor,
   claudeConfigDir,
+  claudeFullAccessAvailable,
   configDir,
   DEFAULT_EFFORT,
   effortLevel,
@@ -118,6 +121,18 @@ function dispatchUuid(sessionId: string, dispatchId: string): string {
     .update(JSON.stringify([sessionId, dispatchId]))
     .digest('hex')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+function startupFailureMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (/cannot be used with root\/sudo privileges/i.test(message)) {
+    return '当前执行机以 root 运行，Claude Code 无法使用「完全访问」。请选择「按需确认」后重新发送。'
+  }
+  const detail = message
+    .split(/\r?\n|\s+stderr:/i, 1)[0]
+    ?.trim()
+    .slice(0, 500)
+  return detail ? `Claude Code 启动失败。${detail}` : 'Claude Code 启动失败。'
 }
 
 // Claude persists steered input as a normal user message. Keep a deterministic
@@ -182,6 +197,7 @@ interface PendingPush {
   handoffContext?: string
   dispatchId?: string
   onDispatchAccepted?: (turnId: string) => void
+  onDispatchRejected?: TurnOptions['onDispatchRejected']
 }
 
 interface LiveRun {
@@ -439,6 +455,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
         available: true,
         version: this.#cliVersion ?? `sdk ${sdkVersion()}`,
         authenticated,
+        permissionModes: this.permissionModes,
         detail: authenticated
           ? account?.apiProvider
             ? `api: ${account.apiProvider}`
@@ -454,6 +471,18 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
         detail: (err as Error).message,
       }
     }
+  }
+
+  get permissionModes(): ApprovalPolicy[] {
+    const modes: ApprovalPolicy[] = ['on-request', 'untrusted', 'auto']
+    if (claudeFullAccessAvailable()) modes.push('never')
+    return modes
+  }
+
+  normalizeTurnPermissions({ sandbox, approvalPolicy }: TurnPermissions): TurnPermissions | undefined {
+    const requested = permissionModeFor(sandbox, approvalPolicy)
+    const effective = this.#effectivePermissionMode(requested)
+    if (requested !== effective) return permissionOptionsFor(effective)
   }
 
   /**
@@ -686,7 +715,10 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       // session was last told, then the default. The permission pair matters
       // most here — it is what seeds the phone's picker, and getting it wrong
       // is what silently downgraded a session on its next message.
-      ...permissionOptionsFor(asPermissionMode(live?.permissionMode ?? remembered?.permissionMode)),
+      ...permissionOptionsFor(
+        this.#effectivePermissionMode(asPermissionMode(live?.permissionMode ?? remembered?.permissionMode)),
+      ),
+      permissionModes: this.permissionModes,
       createdAt: info.createdAt ?? info.lastModified ?? Date.now(),
       updatedAt: info.lastModified ?? Date.now(),
       needsAttention: ATTENTION.includes(live?.status ?? 'idle'),
@@ -707,6 +739,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       contextWindow: live.contextWindow ?? this.#profileContextWindow(live.model),
       reasoningEffort: live.effort,
       ...permissionOptionsFor(live.permissionMode),
+      permissionModes: this.permissionModes,
       createdAt: live.createdAt,
       updatedAt: live.updatedAt,
       needsAttention: ATTENTION.includes(live.status),
@@ -755,7 +788,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       contextWindow: this.#profileContextWindow(opts.model ?? this.#connection?.()?.model),
       // Creation has no effort picker; the first turn's composer supplies one.
       effort: null,
-      permissionMode: permissionModeFor(opts.sandbox, opts.approvalPolicy),
+      permissionMode: this.#effectivePermissionMode(permissionModeFor(opts.sandbox, opts.approvalPolicy)),
       createdAt: now,
       updatedAt: now,
       status: 'idle',
@@ -812,7 +845,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       // was reported as a bug: a session set to 完全访问 came back on the
       // default pair, so the next message the phone sent downgraded it and the
       // approval sheets returned.
-      permissionMode: asPermissionMode(remembered?.permissionMode),
+      permissionMode: this.#effectivePermissionMode(asPermissionMode(remembered?.permissionMode)),
       createdAt: info.createdAt ?? now,
       updatedAt: info.lastModified ?? now,
       status: 'idle',
@@ -1150,7 +1183,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     }
     if (opts?.effort) session.effort = opts.effort
     if (opts?.sandbox || opts?.approvalPolicy) {
-      session.permissionMode = permissionModeFor(opts?.sandbox, opts?.approvalPolicy)
+      session.permissionMode = this.#effectivePermissionMode(permissionModeFor(opts.sandbox, opts.approvalPolicy))
     }
     // Written here rather than on every frame: this is the one moment these
     // three are decided, and it costs one small file write per turn. The gate is
@@ -1185,6 +1218,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       handoffContext: opts?.handoffContext,
       dispatchId: opts?.dispatchId,
       onDispatchAccepted: opts?.onDispatchAccepted,
+      onDispatchRejected: opts?.onDispatchRejected,
     }
     if (started) {
       try {
@@ -1355,7 +1389,19 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       }
     }
 
-    const q = query({ prompt: input, options })
+    // Keep managed input out of the SDK until the child answers the startup handshake.
+    // A failed handshake then proves that this message never left the Runner.
+    let allowInput: ((ready: boolean) => void) | undefined
+    const startup = push.dispatchId
+      ? new Promise<boolean>((resolve) => {
+          allowInput = resolve
+        })
+      : undefined
+    async function* managedInput(): AsyncGenerator<SDKUserMessage> {
+      if (await startup) yield* input
+    }
+    const wasStarted = session.started
+    const q = query({ prompt: startup ? managedInput() : input, options })
     session.started = true
     session.run = {
       turnId: push.turnId,
@@ -1369,7 +1415,15 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     }
 
     void (async () => {
+      let awaitingStartup = Boolean(startup)
+      let rejection: string | undefined
       try {
+        if (startup) {
+          await withTimeout(q.initializationResult(), 60_000)
+          if (session.run?.turnId !== push.turnId) return
+          awaitingStartup = false
+          allowInput?.(true)
+        }
         for await (const msg of q as AsyncGenerator<SDKMessage>) {
           this.#recordDispatch(session.id, push, msg)
           if (msg.type === 'system' && (msg as any).subtype === 'init') {
@@ -1416,15 +1470,35 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       } catch (err) {
         // A subprocess that dies mid-turn must still close its turn, or the
         // phone sits on "运行中" forever with a stop button that does nothing.
-        this.#log(`claude turn failed for ${session.id}: ${(err as Error).message}`)
-        session.mapper.finish('failed', (err as Error).message, push.turnId)
+        const message = err instanceof Error ? err.message : String(err)
+        this.#log(`claude turn failed for ${session.id}: ${message}`)
+        if (awaitingStartup && session.run?.turnId === push.turnId) {
+          session.started = wasStarted
+          rejection = startupFailureMessage(err)
+        }
+        session.mapper.finish('failed', rejection ?? message, push.turnId)
       } finally {
         // Idempotent after result/catch; a clean EOF without result is still a failure.
         session.mapper.finish('failed', '代理进程提前退出，未返回执行结果。', push.turnId)
+        allowInput?.(false)
         input.close()
         if (session.run?.turnId === push.turnId) session.run = null
         session.draining.delete(push.turnId)
         this.#settleApprovals(session, push.turnId, 'The turn ended before this was answered.')
+        if (awaitingStartup) {
+          try {
+            q.close()
+          } catch {
+            // The failed startup may have already closed the child.
+          }
+        }
+        if (rejection) {
+          try {
+            push.onDispatchRejected?.(rejection)
+          } catch (err) {
+            this.#log(`claude could not record dispatch rejection: ${String(err)}`)
+          }
+        }
         this.#pump(session)
       }
     })()
@@ -1676,6 +1750,10 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
   }
 
   // --------------------------------------------------------------- helpers
+
+  #effectivePermissionMode(mode: PermissionMode): PermissionMode {
+    return mode === 'bypassPermissions' && !claudeFullAccessAvailable() ? 'default' : mode
+  }
 
   #profileContextWindow(model?: string | null): number | undefined {
     if (!model) return undefined

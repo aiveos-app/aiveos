@@ -1,7 +1,14 @@
 import type { SessionSummary } from '@aiveos/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, getRunnerApi } from './api'
-import { cachedSessionList, clearSessionLists, loadSessionList, updateSessionListsStatus } from './sessionLists'
+import {
+  cachedSessionList,
+  clearSessionLists,
+  loadSessionList,
+  notifySessionRenamed,
+  onSessionRenamed,
+  updateSessionListsStatus,
+} from './sessionLists'
 
 const query = { provider: 'all', limit: 60 }
 const session: SessionSummary = {
@@ -61,9 +68,16 @@ describe('session list snapshots', () => {
     const local = loadSessionList(query, false, 'local')
     const build = loadSessionList(query, false, 'build')
     updateSessionListsStatus(session.id, 'working', 'local')
+    const renamed = vi.fn()
+    const detach = onSessionRenamed('local', renamed)
+    notifySessionRenamed('local', session.id, 'First prompt')
 
-    expect(await local).toMatchObject([{ title: 'Session', status: 'working' }])
+    expect(await local).toMatchObject([{ title: 'First prompt', status: 'working' }])
     expect(await build).toMatchObject([{ title: 'Build session', status: 'idle' }])
+    expect(renamed).toHaveBeenCalledExactlyOnceWith(session.id, 'First prompt')
+    detach()
+    notifySessionRenamed('local', session.id, 'Generated title')
+    expect(cachedSessionList(query, 'local')).toMatchObject([{ title: 'Generated title', status: 'working' }])
     clearSessionLists('local')
     expect(cachedSessionList(query, 'local')).toBeUndefined()
     expect(cachedSessionList(query, 'build')).toMatchObject([{ title: 'Build session', status: 'idle' }])

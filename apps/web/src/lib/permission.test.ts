@@ -60,6 +60,14 @@ describe('permissionCardsFor', () => {
     expect(permissionCardsFor('codex')).not.toContain('auto')
   })
 
+  it('uses the Claude permissions reported by the Runner and supports older Runners', () => {
+    const cards = permissionCardsFor('claude', ['on-request', 'untrusted', 'auto'])
+    expect(cards).toEqual(['ask', 'readonly', 'auto'])
+    expect(permissionCardFor('danger-full-access', 'never', cards)).toBe('ask')
+    expect(permissionCardsFor('claude', ['on-request', 'untrusted', 'auto', 'never'])).toEqual(ALL)
+    expect(permissionCardsFor('claude')).toEqual(ALL)
+  })
+
   it('offers only the two honest rungs for opencode', () => {
     const cards = permissionCardsFor('opencode')
     expect(cards).toEqual(['ask', 'unattended'])

@@ -13,7 +13,7 @@ import {
   Square,
   TriangleAlert,
 } from 'lucide-react'
-import type { AgentInput, ApprovalPolicy, ModelInfo, ProviderStatus, SandboxMode } from '@aiveos/protocol'
+import type { AgentInput, ApprovalPolicy, ModelInfo, SandboxMode } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
@@ -23,7 +23,7 @@ import { PERMISSIONS, type PermissionCard } from '../lib/permission'
 import { speechSupported, startDictation, type Dictation } from '../lib/speech'
 import { useRunnerId } from '../lib/runnerScope'
 import { chatDrafts } from '../lib/chatDrafts'
-import ProviderIcon from './ProviderIcon'
+import ComposerModelPicker, { type ComposerModelGroup, EFFORT_LABELS, modelDisplayName } from './ComposerModelPicker'
 
 export interface TurnOptions {
   approvalPolicy?: ApprovalPolicy
@@ -41,7 +41,7 @@ interface Props {
   visible?: boolean
   desktopSessionId?: string
   models: ModelInfo[]
-  agent?: { id: string; choices: ProviderStatus[]; onChange: (provider: string) => void }
+  agent?: { id: string; choices: ComposerModelGroup[]; onModelChange: (provider: string, model: string) => void }
   queueOnSend?: boolean
   sendDisabled?: boolean
   model: string
@@ -85,18 +85,6 @@ interface Props {
     onRetry: () => void
     onFork: () => void
   }
-}
-
-const EFFORT_LABELS: Record<string, string> = {
-  default: '默认',
-  none: '无',
-  minimal: '极低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
-  max: '最大',
-  ultra: '超高',
 }
 
 /* Radix rejects <SelectItem value="">, so "no explicit choice" needs a real
@@ -167,7 +155,7 @@ const Composer = memo(function Composer({
   const [dictating, setDictating] = useState(false)
   const [speechError, setSpeechError] = useState<string | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
-  const [openSelect, setOpenSelect] = useState<'permission' | 'agent' | 'model' | 'effort' | null>(null)
+  const [openSelect, setOpenSelect] = useState<'permission' | 'model' | 'effort' | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -179,12 +167,7 @@ const Composer = memo(function Composer({
 
   const matchedModel = models.find((item) => item.id === model)
   const selectedModel = matchedModel ?? models[0]
-  const labelForModel = (item: ModelInfo) => {
-    const name = item.displayName || item.id
-    const hasDuplicate = models.some((other) => other.id !== item.id && (other.displayName || other.id) === name)
-    return hasDuplicate ? `${name} · ${item.id}` : name
-  }
-  const modelLabel = matchedModel ? labelForModel(matchedModel) : model || '默认模型'
+  const modelLabel = matchedModel ? modelDisplayName(matchedModel, models) : model || '默认模型'
   const effortOptions = selectedModel?.efforts ?? []
   const canSend = !disabled && !sendDisabled && !sendStatus && (text.trim().length > 0 || images.length > 0)
   const triggerClass = desktop ? DESKTOP_TRIGGER : BARE_TRIGGER
@@ -684,124 +667,100 @@ const Composer = memo(function Composer({
             </Select>
           </div>
 
-          {agent && (
-            <Select
-              open={visible && openSelect === 'agent'}
-              onOpenChange={(open) => setOpenSelect(open ? 'agent' : null)}
-              value={agent.id}
-              onValueChange={agent.onChange}
-            >
-              <SelectTrigger
-                aria-label="选择代理"
-                title={agent.choices.find((choice) => choice.id === agent.id)?.displayName}
-                disabled={disabled}
-                className={`${triggerClass} shrink-0 gap-1 px-2 text-foreground/90`}
-              >
-                <ProviderIcon provider={agent.id} />
-                <span className={desktop ? 'max-w-24 truncate' : 'sr-only'}>
-                  {agent.choices.find((choice) => choice.id === agent.id)?.displayName}
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                position="popper"
-                side="top"
-                align="start"
-                className={desktop ? undefined : '[&_[data-slot=select-item]]:min-h-11'}
-              >
-                {agent.choices.map((choice) => (
-                  <SelectItem
-                    key={choice.id}
-                    value={choice.id}
-                    disabled={!choice.available || choice.authenticated === false}
-                  >
-                    <ProviderIcon provider={choice.id} />
-                    {choice.displayName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-
-          {/* Model and effort read as one chip: "GPT-5.6-Luna 极高" with a
-              single chevron. They stay two <select>s because they are two
-              independent choices -- merging them into one list would tie the
-              effort options to whichever model happened to be listed first.
-              The model takes whatever is left over and ellipsizes: it is the
-              one label here whose length is not ours to choose. */}
-          <div
-            className={`relative flex flex-1 items-center ${desktop ? 'min-w-20 justify-start' : 'min-w-0 justify-end'}`}
-          >
-            <Select
+          {agent ? (
+            <ComposerModelPicker
+              provider={agent.id}
+              groups={agent.choices}
+              model={model}
+              effort={effort}
+              desktop={desktop}
               open={visible && openSelect === 'model'}
+              disabled={disabled}
               onOpenChange={(open) => setOpenSelect(open ? 'model' : null)}
-              value={model || MODEL_DEFAULT}
-              onValueChange={(value) => onModelChange(value === MODEL_DEFAULT ? '' : value)}
+              onModelChange={agent.onModelChange}
+              onEffortChange={onEffortChange}
+              onRetryModels={onRetryModels}
+            />
+          ) : (
+            <div
+              className={`relative flex flex-1 items-center ${desktop ? 'min-w-20 justify-start' : 'min-w-0 justify-end'}`}
             >
-              <SelectTrigger
-                aria-label="模型"
-                title={modelLabel}
-                disabled={disabled || models.length === 0}
-                /* justify-end: the base is justify-between, which with the
-                   chevron hidden would push the value to the left edge. */
-                className={`${triggerClass} min-w-0 px-1.5 text-foreground/90 disabled:opacity-50 *:data-[slot=select-value]:min-w-0 ${desktop ? 'max-w-52 flex-initial justify-start' : `flex-1 justify-end text-right ${effortOptions.length === 0 ? 'pr-5' : ''}`}`}
-              >
-                <SelectValue>
-                  <span className="block min-w-0 truncate">{modelLabel}</span>
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent
-                position="popper"
-                side="top"
-                align="end"
-                className={`max-w-[75vw] ${desktop ? '' : '[&_[data-slot=select-item]]:min-h-11'}`}
-              >
-                <SelectItem value={MODEL_DEFAULT}>默认模型</SelectItem>
-                {model && !models.some((item) => item.id === model) && <SelectItem value={model}>{model}</SelectItem>}
-                {models.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {labelForModel(item)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {modelStatus === 'loading' && !models.length && (
-              <span role="status" aria-label="正在加载模型" title="正在加载模型" className="px-1 text-muted-foreground">
-                <LoaderCircle className="size-3.5 animate-spin" />
-              </span>
-            )}
-            {modelStatus === 'unavailable' && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="重新获取模型与思考强度"
-                title="模型列表暂不可用，点击重试"
-                onClick={onRetryModels}
-              >
-                <RefreshCw className="size-3.5" />
-              </Button>
-            )}
-            {(desktop || effortOptions.length > 0) && (
               <Select
-                open={visible && openSelect === 'effort'}
-                onOpenChange={(open) => setOpenSelect(open ? 'effort' : null)}
-                value={effort || EFFORT_AUTO}
-                onValueChange={(value) => onEffortChange(value === EFFORT_AUTO ? '' : value)}
+                open={visible && openSelect === 'model'}
+                onOpenChange={(open) => setOpenSelect(open ? 'model' : null)}
+                value={model || MODEL_DEFAULT}
+                onValueChange={(value) => onModelChange(value === MODEL_DEFAULT ? '' : value)}
               >
                 <SelectTrigger
-                  aria-label="思考强度"
-                  disabled={disabled || effortOptions.length === 0}
-                  className={`${triggerClass} shrink-0 pl-1 text-foreground/90 disabled:opacity-50 ${desktop ? 'w-auto px-1.5' : 'w-[3.5rem] pr-5'}`}
+                  aria-label="模型"
+                  title={modelLabel}
+                  disabled={disabled || models.length === 0}
+                  /* justify-end: the base is justify-between, which with the
+                   chevron hidden would push the value to the left edge. */
+                  className={`${triggerClass} min-w-0 px-1.5 text-foreground/90 disabled:opacity-50 *:data-[slot=select-value]:min-w-0 ${desktop ? 'max-w-52 flex-initial justify-start' : `flex-1 justify-end text-right ${effortOptions.length === 0 ? 'pr-5' : ''}`}`}
                 >
-                  <SelectValue placeholder="自动" />
+                  <SelectValue>
+                    <span className="block min-w-0 truncate">{modelLabel}</span>
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent
                   position="popper"
                   side="top"
                   align="end"
-                  className={desktop ? undefined : '[&_[data-slot=select-item]]:min-h-11'}
+                  className={`max-w-[75vw] ${desktop ? '' : '[&_[data-slot=select-item]]:min-h-11'}`}
                 >
-                  {/* Radix renders an EMPTY trigger when `value` has no matching
+                  <SelectItem value={MODEL_DEFAULT}>默认模型</SelectItem>
+                  {model && !models.some((item) => item.id === model) && <SelectItem value={model}>{model}</SelectItem>}
+                  {models.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {modelDisplayName(item, models)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {modelStatus === 'loading' && !models.length && (
+                <span
+                  role="status"
+                  aria-label="正在加载模型"
+                  title="正在加载模型"
+                  className="px-1 text-muted-foreground"
+                >
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                </span>
+              )}
+              {modelStatus === 'unavailable' && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="重新获取模型与思考强度"
+                  title="模型列表暂不可用，点击重试"
+                  onClick={onRetryModels}
+                >
+                  <RefreshCw className="size-3.5" />
+                </Button>
+              )}
+              {(desktop || effortOptions.length > 0) && (
+                <Select
+                  open={visible && openSelect === 'effort'}
+                  onOpenChange={(open) => setOpenSelect(open ? 'effort' : null)}
+                  value={effort || EFFORT_AUTO}
+                  onValueChange={(value) => onEffortChange(value === EFFORT_AUTO ? '' : value)}
+                >
+                  <SelectTrigger
+                    aria-label="思考强度"
+                    disabled={disabled || effortOptions.length === 0}
+                    className={`${triggerClass} shrink-0 pl-1 text-foreground/90 disabled:opacity-50 ${desktop ? 'w-auto px-1.5' : 'w-[3.5rem] pr-5'}`}
+                  >
+                    <SelectValue placeholder="自动" />
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    side="top"
+                    align="end"
+                    className={desktop ? undefined : '[&_[data-slot=select-item]]:min-h-11'}
+                  >
+                    {/* Radix renders an EMPTY trigger when `value` has no matching
                     item, and `effort` need not come from this model's list: it
                     is restored from the session (`.aiveos/*-sessions.json`)
                     and can name a level the model on screen does not offer —
@@ -809,20 +768,21 @@ const Composer = memo(function Composer({
                     opened on another device. Same guard as the model select
                     above, and it has to stay the same or the chip loses half
                     its label. */}
-                  <SelectItem value={EFFORT_AUTO}>自动</SelectItem>
-                  {effort && !effortOptions.includes(effort) && (
-                    <SelectItem value={effort}>{EFFORT_LABELS[effort] ?? effort}</SelectItem>
-                  )}
-                  {effortOptions.map((item) => (
-                    <SelectItem key={item} value={item}>
-                      {EFFORT_LABELS[item] ?? item}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            {!desktop && <ChevronIcon />}
-          </div>
+                    <SelectItem value={EFFORT_AUTO}>自动</SelectItem>
+                    {effort && !effortOptions.includes(effort) && (
+                      <SelectItem value={effort}>{EFFORT_LABELS[effort] ?? effort}</SelectItem>
+                    )}
+                    {effortOptions.map((item) => (
+                      <SelectItem key={item} value={item}>
+                        {EFFORT_LABELS[item] ?? item}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              {!desktop && <ChevronIcon />}
+            </div>
+          )}
 
           {/* Both buttons keep `variant="default"` on purpose -- see the note
               above `showStop`. `.tap` is what holds them at 44px: the size-9

@@ -6,7 +6,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.112` / `web 0.1.194`。
+当前 workspace 版本：`server 0.1.112` / `web 0.1.195`。
 
 开发、GitHub Actions、Docker 镜像及发布包默认使用 Node.js 24 LTS。
 
@@ -80,6 +80,8 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
   验证，未启动 3000 服务。
 
 ### Changed
+
+- 聊天输入区合并跨代理的模型和思考强度入口。展开后每个模型显示所属代理的图标，收起后显示选中的图标、模型和强度。
 
 - 自装 Runner 至少需要 Node.js 22.13，以支持内置 SQLite 驱动。
 

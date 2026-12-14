@@ -34,6 +34,7 @@ import ChatItemList from '../components/ChatItemList'
 import ChatLoadError from '../components/ChatLoadError'
 import ChatOverlays from '../components/ChatOverlays'
 import Composer, { type TurnOptions } from '../components/Composer'
+import type { ComposerModelCatalog } from '../components/ComposerModelPicker'
 import ConversationQueue, { type QueueAction } from '../components/ConversationQueue'
 import Sheet, { SheetPresentation } from '../components/Sheet'
 import ConnectionBanner from '../components/ConnectionBanner'
@@ -55,7 +56,6 @@ const AGY_SEND_NOTICE_DELAY_MS = 1000
 
 type SessionRename = { threadId: string; title: string }
 type SendNotice = { kind: 'error' | 'unconfirmed'; message: string }
-type ModelCatalog = { provider: string; models: ModelInfo[]; status?: 'loading' | 'unavailable' }
 const EMPTY_MODELS: ModelInfo[] = []
 
 type ExportChoice =
@@ -176,13 +176,20 @@ function ChatView({
     turnPermission && turnPermission.provider === composerProvider && permissionCards.includes(turnPermission.card)
       ? turnPermission.card
       : defaultPermission
-  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>()
+  const [modelCatalogs, setModelCatalogs] = useState<Partial<Record<string, ComposerModelCatalog>>>({})
   const [modelAttempt, setModelAttempt] = useState(0)
-  const models = modelCatalog?.provider === composerProvider ? (modelCatalog?.models ?? EMPTY_MODELS) : EMPTY_MODELS
-  const modelStatus = modelCatalog?.provider === composerProvider ? modelCatalog?.status : undefined
+  const modelCatalog = composerProvider ? modelCatalogs[composerProvider] : undefined
+  const models = modelCatalog?.models ?? EMPTY_MODELS
+  const modelStatus = modelCatalog?.status
   const agy = composerProvider === 'antigravity'
   const composerChoices = useMemo(() => providers.filter(({ conversationSwitch }) => conversationSwitch), [providers])
   const canSwitchAgents = composerChoices.some(({ id }) => id === session?.provider) && composerChoices.length > 1
+  const switchChoices = canSwitchAgents ? composerChoices : undefined
+  const singleProvider = switchChoices ? undefined : composerProvider
+  const modelGroups = useMemo(
+    () => composerChoices.map((option) => ({ ...option, ...(modelCatalogs[option.id] ?? { models: EMPTY_MODELS }) })),
+    [composerChoices, modelCatalogs],
+  )
   const managed = Boolean(session?.conversationManaged || composerChoices.some(({ id }) => id === session?.provider))
   const canConfirmSends = composerChoices.some(({ conversationReceipts }) => conversationReceipts)
   const useDefaultModel = canConfirmSends && turnModel === ''
@@ -329,7 +336,7 @@ function ChatView({
     setLoading(true)
     setLoadError(null)
     setLoadErrorCode(null)
-    setModelCatalog(undefined)
+    setModelCatalogs({})
     setTurnProvider(undefined)
     setTurnModel(undefined)
     setTurnEffort(undefined)
@@ -446,22 +453,28 @@ function ChatView({
   const retryModels = useCallback(() => setModelAttempt((attempt) => attempt + 1), [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry starts a new request for the same session.
   useEffect(() => {
-    if (!composerProvider || loading || loadError || readOnly || !visible || session?.id !== threadId) return
+    if (loading || loadError || readOnly || !visible || session?.id !== threadId) return
+    const sources = switchChoices
+      ? switchChoices.filter(({ available, authenticated }) => available && authenticated !== false).map(({ id }) => id)
+      : singleProvider
+        ? [singleProvider]
+        : []
+    if (!sources.length) return
     let cancelled = false
-    setModelCatalog({ provider: composerProvider, models: [], status: 'loading' })
-    void api
-      .models(composerProvider)
-      .then(({ data }) => {
-        if (cancelled) return
-        setModelCatalog({ provider: composerProvider, models: data, status: data.length ? undefined : 'unavailable' })
-      })
-      .catch(() => {
-        if (!cancelled) setModelCatalog({ provider: composerProvider, models: [], status: 'unavailable' })
-      })
+    const saveCatalog = (provider: string, catalog: ComposerModelCatalog) => {
+      if (!cancelled) setModelCatalogs((current) => ({ ...current, [provider]: catalog }))
+    }
+    for (const provider of sources) {
+      saveCatalog(provider, { models: EMPTY_MODELS, status: 'loading' })
+      void api.models(provider).then(
+        ({ data }) => saveCatalog(provider, { models: data, status: data.length ? undefined : 'unavailable' }),
+        () => saveCatalog(provider, { models: EMPTY_MODELS, status: 'unavailable' }),
+      )
+    }
     return () => {
       cancelled = true
     }
-  }, [composerProvider, api, loading, loadError, readOnly, visible, session?.id, threadId, modelAttempt])
+  }, [api, loading, loadError, readOnly, visible, session?.id, threadId, modelAttempt, singleProvider, switchChoices])
 
   // -------------------------------------------------------------- events
 
@@ -1078,14 +1091,37 @@ function ChatView({
     [api, chatStore, exportChoice, session, threadId, exporting],
   )
 
+  const changeTarget = useCallback(
+    (nextProvider: string, nextModel: string) => {
+      const changingProvider = nextProvider !== composerProvider
+      const preferred = changingProvider ? preferredTargets.current.get(nextProvider) : undefined
+      if (changingProvider && composerProvider) {
+        preferredTargets.current.set(composerProvider, {
+          provider: composerProvider,
+          model: model || undefined,
+          effort: effort || undefined,
+          useDefaultModel: useDefaultModel || undefined,
+        })
+        setTurnPermission(undefined)
+      }
+      if (managed) setTurnProvider(nextProvider)
+      setTurnModel(nextModel)
+      const catalog = modelCatalogs[nextProvider]?.models ?? EMPTY_MODELS
+      const selected = catalog.find((item) => item.id === nextModel) ?? catalog[0]
+      const savedEffort =
+        (preferred?.useDefaultModel ? '' : preferred?.model) === nextModel ? preferred?.effort : undefined
+      setTurnEffort(
+        nextProvider === 'antigravity' ? '' : (savedEffort ?? selected?.defaultEffort ?? selected?.efforts?.[0] ?? ''),
+      )
+    },
+    [composerProvider, effort, managed, model, modelCatalogs, useDefaultModel],
+  )
+
   const changeModel = useCallback(
     (nextModel: string) => {
-      if (managed) setTurnProvider(composerProvider)
-      setTurnModel(nextModel)
-      const selected = models.find((item) => item.id === nextModel) ?? models[0]
-      setTurnEffort(agy ? '' : (selected?.defaultEffort ?? selected?.efforts?.[0] ?? ''))
+      if (composerProvider) changeTarget(composerProvider, nextModel)
     },
-    [agy, composerProvider, managed, models],
+    [changeTarget, composerProvider],
   )
 
   const changeEffort = useCallback(
@@ -1094,24 +1130,6 @@ function ChatView({
       setTurnEffort(nextEffort)
     },
     [composerProvider, managed],
-  )
-
-  const changeProvider = useCallback(
-    (nextProvider: string) => {
-      if (!composerProvider || nextProvider === composerProvider) return
-      preferredTargets.current.set(composerProvider, {
-        provider: composerProvider,
-        model: model || undefined,
-        effort: effort || undefined,
-        useDefaultModel: useDefaultModel || undefined,
-      })
-      const preferred = preferredTargets.current.get(nextProvider)
-      setTurnProvider(nextProvider)
-      setTurnModel(preferred?.useDefaultModel ? '' : preferred?.model)
-      setTurnEffort(preferred?.effort)
-      setTurnPermission(undefined)
-    },
-    [composerProvider, model, effort, useDefaultModel],
   )
 
   const changePermission = useCallback(
@@ -1387,7 +1405,7 @@ function ChatView({
         models={models}
         agent={
           canSwitchAgents && composerProvider
-            ? { id: composerProvider, choices: composerChoices, onChange: changeProvider }
+            ? { id: composerProvider, choices: modelGroups, onModelChange: changeTarget }
             : undefined
         }
         queueOnSend={queueOnSend}

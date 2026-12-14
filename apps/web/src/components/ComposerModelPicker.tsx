@@ -1,5 +1,6 @@
 import type { ModelInfo, ProviderStatus } from '@aiveos/protocol'
-import { ChevronDown, LoaderCircle, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
 import ProviderIcon from './ProviderIcon'
 import { Button } from './ui/button'
 import {
@@ -69,6 +70,7 @@ export default function ComposerModelPicker({
   onEffortChange,
   onRetryModels,
 }: Props) {
+  const [expandedProvider, setExpandedProvider] = useState<string | null>(provider)
   const current = groups.find((group) => group.id === provider)
   const selected = current?.models.find((item) => item.id === model)
   const label = selected ? modelDisplayName(selected, current?.models ?? []) : model || '默认模型'
@@ -79,7 +81,13 @@ export default function ComposerModelPicker({
 
   return (
     <div className={`flex min-w-0 flex-1 ${desktop ? 'justify-start' : 'justify-end'}`}>
-      <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenu
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) setExpandedProvider(provider)
+          onOpenChange(nextOpen)
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <Button
             type="button"
@@ -100,51 +108,71 @@ export default function ComposerModelPicker({
           <DropdownMenuRadioGroup aria-label="模型" value={JSON.stringify([provider, model])}>
             {groups.map((group, index) => {
               const usable = group.available && group.authenticated !== false
-              const options = [{ id: '', displayName: '默认模型' }, ...group.models]
-              if (provider === group.id && model && !group.models.some(({ id }) => id === model)) {
+              const expanded = expandedProvider === group.id
+              const options = expanded ? [{ id: '', displayName: '默认模型' }, ...group.models] : []
+              if (expanded && provider === group.id && model && !group.models.some(({ id }) => id === model)) {
                 options.splice(1, 0, { id: model, displayName: model })
               }
               return (
                 <DropdownMenuGroup key={group.id} aria-label={group.displayName}>
                   {index > 0 && <DropdownMenuSeparator />}
-                  {options.map((option) => {
-                    const name = modelDisplayName(option, group.models)
-                    return (
-                      <DropdownMenuRadioItem
-                        key={option.id}
-                        value={JSON.stringify([group.id, option.id])}
-                        disabled={!usable}
-                        aria-label={`${group.displayName} · ${name}`}
-                        className={`pl-2 pr-7 [&>span:first-child]:right-2 [&>span:first-child]:left-auto ${optionHeight}`}
-                        onSelect={() => {
-                          if (group.id !== provider || option.id !== model || !option.id) {
-                            onModelChange(group.id, option.id)
-                          }
-                        }}
-                      >
-                        <ProviderIcon provider={group.id} />
-                        <span className="min-w-0 truncate">{name}</span>
-                      </DropdownMenuRadioItem>
-                    )
-                  })}
-                  {usable && group.status === 'loading' && (
-                    <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-                      <LoaderCircle className="size-3 motion-safe:animate-spin" />
-                      正在加载模型
+                  <DropdownMenuItem
+                    aria-expanded={expanded}
+                    className={`font-medium ${optionHeight}`}
+                    onSelect={(event) => {
+                      event.preventDefault()
+                      setExpandedProvider((previous) => (previous === group.id ? null : group.id))
+                    }}
+                  >
+                    <ProviderIcon provider={group.id} />
+                    <span className="min-w-0 flex-1 truncate">{group.displayName}</span>
+                    <ChevronRight className={`size-4 text-muted-foreground ${expanded ? 'rotate-90' : ''}`} />
+                  </DropdownMenuItem>
+                  {expanded && (
+                    <div className="max-h-48 overflow-y-auto overscroll-contain">
+                      {options.map((option) => {
+                        const name = modelDisplayName(option, group.models)
+                        return (
+                          <DropdownMenuRadioItem
+                            key={option.id}
+                            value={JSON.stringify([group.id, option.id])}
+                            disabled={!usable}
+                            aria-label={`${group.displayName} · ${name}`}
+                            className={`pl-4 pr-7 [&>span:first-child]:right-2 [&>span:first-child]:left-auto ${optionHeight}`}
+                            onSelect={() => {
+                              if (group.id !== provider || option.id !== model || !option.id) {
+                                onModelChange(group.id, option.id)
+                              }
+                            }}
+                          >
+                            <ProviderIcon provider={group.id} />
+                            <span className="min-w-0 truncate">{name}</span>
+                          </DropdownMenuRadioItem>
+                        )
+                      })}
+                      {usable && group.status === 'loading' && (
+                        <div
+                          role="status"
+                          className="flex items-center gap-2 px-4 py-1.5 text-xs text-muted-foreground"
+                        >
+                          <LoaderCircle className="size-3 motion-safe:animate-spin" />
+                          正在加载模型
+                        </div>
+                      )}
+                      {usable && group.status === 'unavailable' && (
+                        <DropdownMenuItem
+                          className={`pl-4 ${optionHeight}`}
+                          aria-label={`重新获取 ${group.displayName} 模型`}
+                          onSelect={(event) => {
+                            event.preventDefault()
+                            onRetryModels?.()
+                          }}
+                        >
+                          <RefreshCw className="size-3.5" />
+                          重新获取模型
+                        </DropdownMenuItem>
+                      )}
                     </div>
-                  )}
-                  {usable && group.status === 'unavailable' && (
-                    <DropdownMenuItem
-                      className={optionHeight}
-                      aria-label={`重新获取 ${group.displayName} 模型`}
-                      onSelect={(event) => {
-                        event.preventDefault()
-                        onRetryModels?.()
-                      }}
-                    >
-                      <RefreshCw className="size-3.5" />
-                      重新获取模型
-                    </DropdownMenuItem>
                   )}
                 </DropdownMenuGroup>
               )

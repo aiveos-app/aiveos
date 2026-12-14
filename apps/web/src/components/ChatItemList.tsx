@@ -1,10 +1,11 @@
 import { memo, useMemo } from 'react'
-import type { AgentItem } from '@aiveos/protocol'
+import type { AgentItem, ConversationAgent } from '@aiveos/protocol'
 import { Download, GitFork } from 'lucide-react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { ChatStore, TurnTime } from '../lib/store'
 import { formatClock } from '../lib/format'
+import { conversationTargetLabel } from '../lib/conversation'
 import { conversationText } from '../lib/exportMarkdown'
 import { isItemHidden, useDisplayPrefs } from '../lib/displayPrefs'
 import { collapseUnansweredRetries } from '../lib/retry'
@@ -28,6 +29,7 @@ const ChatItemList = memo(function ChatItemList({
   items,
   chatStore,
   turnTimes,
+  turnTargets,
   cwd,
   running,
   desktop = false,
@@ -39,6 +41,7 @@ const ChatItemList = memo(function ChatItemList({
   items: AgentItem[]
   /** When each turn began and ended, keyed by turn id. */
   turnTimes: Record<string, TurnTime>
+  turnTargets: Record<string, ConversationAgent>
   /** A turn is still executing; its actions would act on a moving target. */
   running: boolean
   onDownloadTurn: (turnId: string, items: AgentItem[]) => void
@@ -92,6 +95,7 @@ const ChatItemList = memo(function ChatItemList({
       // or copy there would capture a partial answer, so the actions appear
       // only once it has finished.
       const inProgress = running && index === visibleGroups.length - 1
+      const target = turnTargets[group.turnId]
       return (
         <div key={group.items[0]?.id ?? group.turnId}>
           <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
@@ -134,10 +138,14 @@ const ChatItemList = memo(function ChatItemList({
               items={group.items}
               chatStore={chatStore}
               time={turnTimes[group.turnId]?.completedAt ?? null}
+              target={target}
               onDownload={() => onDownloadTurn(group.turnId, group.items)}
               onFork={onForkTurn ? () => onForkTurn(group.turnId) : undefined}
               forkDisabled={forking}
             />
+          )}
+          {inProgress && target && (
+            <div className="mt-1.5 text-[11px] text-muted-foreground">{conversationTargetLabel(target)}</div>
           )}
         </div>
       )
@@ -146,6 +154,7 @@ const ChatItemList = memo(function ChatItemList({
     visibleGroups,
     chatStore,
     turnTimes,
+    turnTargets,
     cwd,
     running,
     onOpenFile,
@@ -207,6 +216,7 @@ function TurnActions({
   items,
   chatStore,
   time,
+  target,
   onDownload,
   onFork,
   forkDisabled,
@@ -215,6 +225,7 @@ function TurnActions({
   chatStore: ChatStore
   /** When this turn ended; null when the backend did not report it. */
   time: number | null
+  target?: ConversationAgent
   onDownload: () => void
   onFork?: () => void
   forkDisabled: boolean
@@ -253,6 +264,9 @@ function TurnActions({
       </button>
       {time !== null && (
         <span className="ml-1 text-[11px] leading-none text-muted-foreground/70">{formatClock(time)}</span>
+      )}
+      {target && (
+        <span className="ml-1 text-[11px] leading-none text-muted-foreground">{conversationTargetLabel(target)}</span>
       )}
     </div>
   )

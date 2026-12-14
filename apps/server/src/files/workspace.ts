@@ -196,6 +196,19 @@ export async function resolveDirectory(roots: string[], candidate: string): Prom
   return directory
 }
 
+/** Agent runtimes can report the canonical spelling of a configured workspace root. */
+export function resolveNativeDirectory(roots: string[], candidate: string): Promise<string> {
+  const aliases = new Set(roots)
+  for (const root of roots) {
+    try {
+      aliases.add(realpathSync.native(root))
+    } catch {
+      // Keep the configured path available if the volume is currently disconnected.
+    }
+  }
+  return resolveDirectory([...aliases], candidate)
+}
+
 const MAX_FILE_BYTES = 512 * 1024
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 

@@ -7,13 +7,7 @@
  */
 import type { AgentItem, SessionSummary, TranscriptTurn } from '@aiveos/protocol'
 import type { Stream } from './store'
-
-const PROVIDER_LABEL: Record<string, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  opencode: 'OpenCode',
-  antigravity: 'Antigravity',
-}
+import { agentLabel, conversationTargetLabel } from './conversation'
 
 const STATUS: Record<string, string> = {
   running: '进行中',
@@ -33,7 +27,8 @@ export function sessionMarkdown(session: SessionSummary, turns: TranscriptTurn[]
     // numbered heading would look like a lost turn.
     if (body.length === 0) continue
     shown += 1
-    lines.push('', '---', '', `## 第 ${shown} 轮`, '', ...body)
+    const target = turn.provider ? ` · ${conversationTargetLabel({ provider: turn.provider, model: turn.model })}` : ''
+    lines.push('', '---', '', `## 第 ${shown} 轮${target}`, '', ...body)
   }
   return finish(lines)
 }
@@ -75,7 +70,7 @@ export function turnMarkdown(
 }
 
 function meta(session: SessionSummary): string[] {
-  const rows = [`- 代理：${PROVIDER_LABEL[session.provider] ?? session.provider}`, `- 会话 ID：\`${session.id}\``]
+  const rows = [`- 代理：${agentLabel(session.provider)}`, `- 会话 ID：\`${session.id}\``]
   if (session.cwd) rows.push(`- 工作目录：\`${session.cwd}\``)
   if (session.updatedAt) rows.push(`- 更新时间：${new Date(session.updatedAt).toLocaleString('zh-CN')}`)
   rows.push(`- 导出时间：${new Date().toLocaleString('zh-CN')}`)
@@ -87,7 +82,7 @@ function itemsMarkdown(items: AgentItem[], streams: Record<string, Stream> = {},
   for (const item of items) {
     // "Conversation" is the same filter the copy button uses: messages only,
     // with no reasoning, commands, tools, diffs or other cards.
-    if (mode === 'conversation' && item.kind !== 'message') continue
+    if (mode === 'conversation' && item.kind !== 'message' && item.kind !== 'agentSwitch') continue
     switch (item.kind) {
       case 'message': {
         const stream = streams[item.id]
@@ -145,6 +140,10 @@ function itemsMarkdown(items: AgentItem[], streams: Record<string, Stream> = {},
         out.push(statusLine(item.status), '')
         break
       }
+
+      case 'agentSwitch':
+        out.push(`> ${conversationTargetLabel(item.from)} → ${conversationTargetLabel(item.to)}`, '')
+        break
 
       case 'compaction': {
         const trigger = item.trigger === 'manual' ? '手动' : item.trigger === 'auto' ? '自动' : ''

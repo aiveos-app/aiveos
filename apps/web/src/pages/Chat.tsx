@@ -2,11 +2,21 @@ import { RetryBanner } from '../components/RetryBanner'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useStore } from 'zustand'
-import type { AgentInput, AgentItem, ModelInfo, SessionStatus, SessionSummary, Transcript } from '@aiveos/protocol'
+import type {
+  AgentInput,
+  AgentItem,
+  ConversationOperationSummary,
+  ConversationTarget,
+  ModelInfo,
+  ProviderStatus,
+  SessionStatus,
+  SessionSummary,
+  Transcript,
+} from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import { CommandOutcomeUnknownError, useRunnerSocket } from '../lib/ws'
 import { useApprovalStore } from '../lib/approvals'
-import { notifySessionCreated, onSessionRenamed } from '../lib/sessionLists'
+import { clearSessionLists, notifySessionCreated, onSessionRenamed } from '../lib/sessionLists'
 import { createChatStore, registerChatStore } from '../lib/store'
 import {
   downloadMarkdown,
@@ -24,18 +34,29 @@ import ChatItemList from '../components/ChatItemList'
 import ChatLoadError from '../components/ChatLoadError'
 import ChatOverlays from '../components/ChatOverlays'
 import Composer, { type TurnOptions } from '../components/Composer'
+import ConversationQueue, { type QueueAction } from '../components/ConversationQueue'
 import Sheet, { SheetPresentation } from '../components/Sheet'
 import ConnectionBanner from '../components/ConnectionBanner'
 import { PERMISSIONS, permissionCardFor, permissionCardsFor, type PermissionCard } from '../lib/permission'
 import { retryInput } from '../lib/retry'
 import { useRunnerId } from '../lib/runnerScope'
 import type { FileRef } from '../lib/fileLink'
+import { forgetConversationSend, pendingConversationSend, rememberConversationSend } from '../lib/chatDrafts'
+import { readProviderSnapshot } from '../lib/providerSnapshot'
+import {
+  conversationMessageId,
+  conversationTargetLabel,
+  sameConversationInput,
+  updateConversationOperations,
+} from '../lib/conversation'
 
 const PAGE_ITEMS = 60
 const AGY_SEND_NOTICE_DELAY_MS = 1000
 
 type SessionRename = { threadId: string; title: string }
 type SendNotice = { kind: 'error' | 'unconfirmed'; message: string }
+type ModelCatalog = { provider: string; models: ModelInfo[]; status?: 'loading' | 'unavailable' }
+const EMPTY_MODELS: ModelInfo[] = []
 
 type ExportChoice =
   | { kind: 'session' }
@@ -94,6 +115,7 @@ function ChatView({
 }: ChatProps = {}) {
   const compact = embedded && !touchLayout
   const runnerId = useRunnerId()
+  const draftId = JSON.stringify([runnerId, threadId])
   const api = useRunnerApi()
   const socket = useRunnerSocket()
   const chatStore = useMemo(() => createChatStore(threadId ?? null), [threadId])
@@ -127,26 +149,55 @@ function ChatView({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [showDiff, setShowDiff] = useState(false)
   const [openFile, setOpenFile] = useState<FileRef | null>(null)
+  const [turnProvider, setTurnProvider] = useState<string>()
   const [turnModel, setTurnModel] = useState<string>()
   const [turnEffort, setTurnEffort] = useState<string>()
-  const [turnPermission, setTurnPermission] = useState<PermissionCard>('ask')
+  const [turnPermission, setTurnPermission] = useState<{ provider: string | undefined; card: PermissionCard }>()
+  const [providers, setProviders] = useState<ProviderStatus[]>([])
+  const [operations, setOperations] = useState<ConversationOperationSummary[]>([])
+  const [queueBusy, setQueueBusy] = useState(false)
+  const queueFlight = useRef<string | null>(null)
+  const preferredTargets = useRef(new Map<string, ConversationTarget>())
+  const conversationEventVersion = useRef(0)
+  const composerProvider = turnProvider ?? session?.provider
+  const crossingAgent = !!session && composerProvider !== session.provider
+  const catalogProvider = providers.find(({ id }) => id === composerProvider)
   const permissionCards = useMemo(
-    () => permissionCardsFor(session?.provider, session?.permissionModes),
-    [session?.provider, session?.permissionModes],
+    () =>
+      permissionCardsFor(composerProvider, crossingAgent ? catalogProvider?.permissionModes : session?.permissionModes),
+    [composerProvider, crossingAgent, catalogProvider?.permissionModes, session?.permissionModes],
   )
-  const selectedPermission = permissionCards.includes(turnPermission) ? turnPermission : 'ask'
-  const [models, setModels] = useState<ModelInfo[]>([])
-  const [modelStatus, setModelStatus] = useState<'loading' | 'unavailable'>()
+  const defaultPermission = crossingAgent
+    ? session?.sandbox === 'read-only'
+      ? 'readonly'
+      : 'ask'
+    : permissionCardFor(session?.sandbox, session?.approvalPolicy, permissionCards)
+  const selectedPermission =
+    turnPermission && turnPermission.provider === composerProvider && permissionCards.includes(turnPermission.card)
+      ? turnPermission.card
+      : defaultPermission
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>()
   const [modelAttempt, setModelAttempt] = useState(0)
-  const agy = session?.provider === 'antigravity'
+  const models = modelCatalog?.provider === composerProvider ? (modelCatalog?.models ?? EMPTY_MODELS) : EMPTY_MODELS
+  const modelStatus = modelCatalog?.provider === composerProvider ? modelCatalog?.status : undefined
+  const agy = composerProvider === 'antigravity'
+  const composerChoices = useMemo(() => providers.filter(({ conversationSwitch }) => conversationSwitch), [providers])
+  const canSwitchAgents = composerChoices.some(({ id }) => id === session?.provider) && composerChoices.length > 1
+  const managed = Boolean(session?.conversationManaged || composerChoices.some(({ id }) => id === session?.provider))
+  const canConfirmSends = composerChoices.some(({ conversationReceipts }) => conversationReceipts)
+  const useDefaultModel = canConfirmSends && turnModel === ''
   // Keep the native session's reported values as display defaults. Only user
   // selections are overrides for AGY, since a new worker can advertise different models.
-  const nativeModel = agy && models.some(({ id }) => id === session?.model) ? session?.model : undefined
+  const nativeModel =
+    !crossingAgent && (!agy || models.some(({ id }) => id === session?.model)) ? session?.model : undefined
   const model = turnModel ?? nativeModel ?? ''
-  const effortOptions = models.find(({ id }) => id === model)?.efforts
+  const selectedModel = models.find(({ id }) => id === model) ?? models[0]
+  const effortOptions = selectedModel?.efforts
   const nativeEffort =
-    agy && effortOptions?.includes(session?.reasoningEffort ?? '') ? session?.reasoningEffort : undefined
-  const effort = turnEffort ?? nativeEffort ?? ''
+    !crossingAgent && (!agy || effortOptions?.includes(session?.reasoningEffort ?? ''))
+      ? session?.reasoningEffort
+      : undefined
+  const effort = turnEffort ?? nativeEffort ?? (agy ? '' : (selectedModel?.defaultEffort ?? effortOptions?.[0] ?? ''))
   const [sendStatus, setSendStatus] = useState<string>()
   const [sendNotice, setSendNotice] = useState<SendNotice | null>(null)
   const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null)
@@ -201,6 +252,7 @@ function ChatView({
   const usage = useStore(chatStore, (s) => s.usage)
   const commands = useStore(chatStore, (s) => s.commands)
   const turnTimes = useStore(chatStore, (s) => s.turnTimes)
+  const turnTargets = useStore(chatStore, (s) => s.turnTargets)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const rememberedScrollTop = useRef(0)
@@ -245,7 +297,26 @@ function ChatView({
 
   const [isAtBottom, setIsAtBottom] = useState(true)
 
-  const running = !readOnly && (turnStatus === 'inProgress' || status === 'working' || status === 'waitingApproval')
+  const running =
+    !readOnly &&
+    (turnStatus === 'inProgress' || status === 'working' || status === 'waitingApproval' || status === 'waitingInput')
+  const pendingOperation = operations.find(
+    ({ status }) => status === 'queued' || status === 'dispatching' || status === 'uncertain' || status === 'failed',
+  )
+  const runningTarget = turnId ? turnTargets[turnId] : undefined
+  const runningOperation = operations.find(
+    (operation) => operation.status === 'accepted' && operation.turnId === turnId,
+  )
+  const queueOnSend =
+    managed &&
+    (Boolean(pendingOperation) ||
+      (running &&
+        (crossingAgent ||
+          useDefaultModel ||
+          (runningTarget?.provider && runningTarget.provider !== composerProvider) ||
+          (turnModel !== undefined && model !== (runningTarget?.model ?? session?.model ?? '')) ||
+          (turnEffort !== undefined &&
+            effort !== (runningOperation?.target.effort ?? session?.reasoningEffort ?? '')))))
   const [retrying, setRetrying] = useState(false)
   const lastPrompt = useMemo(() => items.findLast((item) => item.kind === 'message' && item.role === 'user'), [items])
 
@@ -258,8 +329,15 @@ function ChatView({
     setLoading(true)
     setLoadError(null)
     setLoadErrorCode(null)
-    setModels([])
-    setModelStatus(undefined)
+    setModelCatalog(undefined)
+    setTurnProvider(undefined)
+    setTurnModel(undefined)
+    setTurnEffort(undefined)
+    setTurnPermission(undefined)
+    setOperations([])
+    setQueueBusy(false)
+    preferredTargets.current.clear()
+    conversationEventVersion.current = 0
     setReadOnly(false)
     setReadOnlyMessage(null)
     setForking(false)
@@ -318,38 +396,8 @@ function ChatView({
         setHasOlder(hasOlderRef.current)
         setOlderCursor(olderCursorRef.current)
         setLoadedSession(transcript.session, renameAtStart)
+        setOperations(transcript.operations ?? [])
         setCanForkFromTurn(Boolean(transcript.canForkFromTurn))
-        const nativeControls = transcript.session.provider === 'antigravity'
-        setTurnModel(nativeControls ? undefined : (transcript.session.model ?? ''))
-        setTurnEffort(nativeControls ? undefined : (transcript.session.reasoningEffort ?? ''))
-        // Alongside model and effort, and for the same reason: this is what the
-        // session is running. A session created with 完全访问 used to open with
-        // the picker on 按需确认, and the first message then sent that --
-        // downgrading the session the user had just configured and filling the
-        // screen with approval sheets.
-        //
-        // Seeded against the same card list the picker is handed below, not the
-        // full one: a card that matches but was never offered renders an empty
-        // trigger (see `permissionCardFor`).
-        setTurnPermission(
-          permissionCardFor(
-            transcript.session.sandbox,
-            transcript.session.approvalPolicy,
-            permissionCardsFor(transcript.session.provider, transcript.session.permissionModes),
-          ),
-        )
-        if (!viewingReadOnly && !nativeControls) {
-          void api
-            .models(transcript.session.provider)
-            .then(({ data }) => {
-              if (cancelled) return
-              setModels(data)
-              if (transcript.session.reasoningEffort) return
-              const selected = data.find((item) => item.id === transcript.session.model) ?? data[0]
-              setTurnEffort(selected?.defaultEffort ?? selected?.efforts?.[0] ?? '')
-            })
-            .catch(() => undefined)
-        }
         const items: AgentItem[] = transcript.turns.flatMap((turn) => turn.items)
         // The transcript's last turn being `inProgress` means a turn is still
         // running on the server. Its id is what the stop button sends, so
@@ -383,38 +431,82 @@ function ChatView({
     }
   }, [api, chatStore, threadId, loadAttempt, setLoadedSession])
 
+  useEffect(() => {
+    let cancelled = false
+    void readProviderSnapshot(false, runnerId)
+      .then(({ data }) => {
+        if (!cancelled) setProviders(data)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [runnerId])
+
   const retryModels = useCallback(() => setModelAttempt((attempt) => attempt + 1), [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry starts a new request for the same session.
   useEffect(() => {
-    if (!agy || loading || loadError || readOnly || !visible || session?.id !== threadId) return
+    if (!composerProvider || loading || loadError || readOnly || !visible || session?.id !== threadId) return
     let cancelled = false
-    setModelStatus('loading')
+    setModelCatalog({ provider: composerProvider, models: [], status: 'loading' })
     void api
-      .models('antigravity')
+      .models(composerProvider)
       .then(({ data }) => {
         if (cancelled) return
-        setModels(data)
-        setModelStatus(data.length ? undefined : 'unavailable')
+        setModelCatalog({ provider: composerProvider, models: data, status: data.length ? undefined : 'unavailable' })
       })
       .catch(() => {
-        if (!cancelled) setModelStatus('unavailable')
+        if (!cancelled) setModelCatalog({ provider: composerProvider, models: [], status: 'unavailable' })
       })
     return () => {
       cancelled = true
     }
-  }, [agy, api, loading, loadError, readOnly, visible, session?.id, threadId, modelAttempt])
+  }, [composerProvider, api, loading, loadError, readOnly, visible, session?.id, threadId, modelAttempt])
 
   // -------------------------------------------------------------- events
 
   useEffect(() => {
     if (!threadId || loading || loadError || readOnly || loadedThread.current !== threadId) return
-    const unsubscribe = socket.onEvent((event) => chatStore.getState().applyEvent(event))
+    const unsubscribe = socket.onEvent((event) => {
+      chatStore.getState().applyEvent(event)
+      if (!('threadId' in event) || event.threadId !== threadId) return
+      if (event.kind === 'turn.started' || event.kind === 'turn.completed' || event.kind === 'session.status') {
+        conversationEventVersion.current++
+      }
+      if (event.kind === 'conversation.operation') {
+        conversationEventVersion.current++
+        setOperations((current) => updateConversationOperations(current, event.operation))
+      }
+      if (event.kind === 'conversation.agentChanged') {
+        conversationEventVersion.current++
+        if (!embedded) clearSessionLists(runnerId)
+        setSession((current) =>
+          current?.id === threadId
+            ? {
+                ...current,
+                conversationManaged: true,
+                provider: event.to.provider,
+                model: event.to.model ?? null,
+                ...(event.from.provider !== event.to.provider && {
+                  sandbox: event.sandbox ?? null,
+                  approvalPolicy: event.approvalPolicy ?? null,
+                }),
+                reasoningEffort: null,
+                updatedAt: Math.max(current.updatedAt, event.at),
+              }
+            : current,
+        )
+        if (!preferredTargets.current.get(event.to.provider)?.useDefaultModel) {
+          preferredTargets.current.set(event.to.provider, { ...event.to, model: event.to.model ?? undefined })
+        }
+      }
+    })
     socket.subscribe(threadId)
     return () => {
       unsubscribe()
       socket.unsubscribe(threadId)
     }
-  }, [chatStore, socket, threadId, loading, loadError, readOnly])
+  }, [chatStore, socket, threadId, loading, loadError, readOnly, runnerId, embedded])
 
   // ---------------------------------------------------------- re-sync
 
@@ -430,25 +522,33 @@ function ChatView({
   // text and avoids the full-screen "加载中…" that a phone would otherwise
   // flash every time its screen turned off and on.
   const mergeLatestTranscript = useCallback(
-    (transcript: Transcript, before: Set<string>, renameAtStart: SessionRename | undefined) => {
+    (
+      transcript: Transcript,
+      before: Set<string>,
+      renameAtStart: SessionRename | undefined,
+      eventVersion = conversationEventVersion.current,
+    ) => {
       if (!threadId || loadedThread.current !== threadId) return
       const items = transcript.turns.flatMap((turn) => turn.items)
       const open = transcript.turns.findLast((turn) => turn.status === 'inProgress')
       const gap = transcript.hasMore && before.size > 0 && !items.some((item) => before.has(item.id))
       const state = chatStore.getState()
+      const current = eventVersion === conversationEventVersion.current
       state.indexTurns(threadId, transcript.turns)
       state.mergeTurnTimes(threadId, transcript.turns)
       state.resyncTranscript(
         threadId,
         items,
-        {
-          turnId: open?.id ?? null,
-          turnStatus: open ? 'inProgress' : (transcript.turns.at(-1)?.status ?? null),
-        },
+        current
+          ? { turnId: open?.id ?? null, turnStatus: open ? 'inProgress' : (transcript.turns.at(-1)?.status ?? null) }
+          : { turnId: state.turnId, turnStatus: state.turnStatus },
         gap ? before : undefined,
       )
-      chatStore.setState({ status: transcript.session.status })
-      setLoadedSession(transcript.session, renameAtStart)
+      if (current) {
+        chatStore.setState({ status: transcript.session.status })
+        setLoadedSession(transcript.session, renameAtStart)
+        setOperations(transcript.operations ?? [])
+      }
       setCanForkFromTurn(Boolean(transcript.canForkFromTurn))
 
       // Preserve a deeper cursor already loaded by the reader unless the latest page has a gap.
@@ -468,8 +568,9 @@ function ChatView({
       if (!threadId || loadedThread.current !== threadId) return
       const before = new Set(chatStore.getState().items.map((item) => item.id))
       const renameAtStart = latestRename.current
+      const eventVersion = conversationEventVersion.current
       const transcript = await api.session(threadId, { items: PAGE_ITEMS })
-      if (!cancelled?.()) mergeLatestTranscript(transcript, before, renameAtStart)
+      if (!cancelled?.()) mergeLatestTranscript(transcript, before, renameAtStart, eventVersion)
     },
     [api, chatStore, mergeLatestTranscript, threadId],
   )
@@ -501,13 +602,6 @@ function ChatView({
         if (!writable) return
         setReadOnly(false)
         setReadOnlyMessage(null)
-        if (transcript.session.provider === 'antigravity') return
-        void api
-          .models(transcript.session.provider)
-          .then(({ data }) => {
-            if (loadedThread.current === threadId) setModels(data)
-          })
-          .catch(() => undefined)
       })
       .catch(() => undefined)
     return () => {
@@ -741,28 +835,78 @@ function ChatView({
 
   const send = useCallback(
     async (input: AgentInput[], opts?: TurnOptions) => {
-      if (!threadId || readOnly || busy.current) return false
+      if (!threadId || readOnly || busy.current || (crossingAgent && !canSwitchAgents)) return false
       // Two taps can land before React has disabled the button.
       busy.current = true
       setSendNotice(null)
       setSendStatus('发送中…')
-      const steerTurnId = running ? turnId : null
+      const pending = pendingConversationSend(draftId)
+      const retained =
+        pending?.threadId === threadId && 'input' in pending && sameConversationInput(pending.input, input)
+          ? pending
+          : undefined
+      const currentTarget: ConversationTarget | undefined = composerProvider
+        ? {
+            provider: composerProvider,
+            model: model || undefined,
+            effort: effort || undefined,
+            useDefaultModel: useDefaultModel || undefined,
+          }
+        : undefined
+      const samePendingSend =
+        retained &&
+        currentTarget &&
+        retained.target.provider === currentTarget.provider &&
+        retained.target.model === currentTarget.model &&
+        retained.target.effort === currentTarget.effort &&
+        retained.target.useDefaultModel === currentTarget.useDefaultModel &&
+        retained.approvalPolicy === opts?.approvalPolicy &&
+        retained.sandbox === opts?.sandbox
+      const steerTurnId = running && !queueOnSend && !pending && !currentTarget?.useDefaultModel ? turnId : null
       const noticeTimer =
         !steerTurnId && session?.provider === 'antigravity'
           ? window.setTimeout(() => setSendStatus('正在等待 AGY 启动回合…'), AGY_SEND_NOTICE_DELAY_MS)
           : undefined
+      let sendingId: string | undefined
       try {
+        if (pending?.threadId === threadId && (canConfirmSends || !('input' in pending))) {
+          const previous = await socket.confirmConversationSend(threadId, pending.clientMessageId)
+          forgetConversationSend(draftId, pending.clientMessageId)
+          if (previous) {
+            setOperations((current) => updateConversationOperations(current, previous))
+            if (samePendingSend) return true
+            setSendNotice({ kind: 'unconfirmed', message: '上一条消息已由执行机接收。请确认记录后再发送当前草稿。' })
+            return false
+          }
+        } else if (pending && !samePendingSend) {
+          setSendNotice({ kind: 'unconfirmed', message: '请先用原消息和原发送设置确认上一次发送结果。' })
+          return false
+        }
         if (steerTurnId) {
-          await socket.steer(threadId, steerTurnId, input)
+          await socket.steer(threadId, steerTurnId, input, managed && canConfirmSends ? currentTarget : undefined)
+        } else if (managed && currentTarget) {
+          const command = (!canConfirmSends ? retained : undefined) ?? {
+            threadId,
+            clientMessageId: conversationMessageId(),
+            input,
+            target: currentTarget,
+            approvalPolicy: opts?.approvalPolicy,
+            sandbox: opts?.sandbox,
+          }
+          sendingId = command.clientMessageId
+          rememberConversationSend(draftId, command, canConfirmSends)
+          await socket.sendConversationTurn(command)
+          forgetConversationSend(draftId, command.clientMessageId)
         } else {
           await socket.startTurn(threadId, input, {
             ...opts,
-            model: turnModel || undefined,
-            effort: turnEffort || undefined,
+            model: agy ? turnModel || undefined : model || undefined,
+            effort: agy ? turnEffort || undefined : effort || undefined,
           })
         }
         return true
       } catch (error) {
+        if (sendingId && !(error instanceof CommandOutcomeUnknownError)) forgetConversationSend(draftId, sendingId)
         showSendFailure(error)
         return false
       } finally {
@@ -771,7 +915,28 @@ function ChatView({
         busy.current = false
       }
     },
-    [socket, threadId, readOnly, running, turnId, turnModel, turnEffort, session?.provider, showSendFailure],
+    [
+      socket,
+      threadId,
+      readOnly,
+      running,
+      queueOnSend,
+      turnId,
+      managed,
+      canConfirmSends,
+      composerProvider,
+      crossingAgent,
+      canSwitchAgents,
+      draftId,
+      model,
+      effort,
+      agy,
+      turnModel,
+      turnEffort,
+      useDefaultModel,
+      session?.provider,
+      showSendFailure,
+    ],
   )
 
   const retryLastPrompt = useCallback(async () => {
@@ -792,9 +957,8 @@ function ChatView({
         })
       })
       const permission = PERMISSIONS[selectedPermission]
-      await socket.startTurn(threadId, input, {
-        model: turnModel || undefined,
-        effort: turnEffort || undefined,
+      busy.current = false
+      await send(input, {
         sandbox: permission.sandbox,
         approvalPolicy: permission.approvalPolicy,
       })
@@ -804,7 +968,27 @@ function ChatView({
       busy.current = false
       setRetrying(false)
     }
-  }, [api, socket, threadId, readOnly, running, lastPrompt, selectedPermission, turnModel, turnEffort, showSendFailure])
+  }, [api, threadId, readOnly, running, lastPrompt, selectedPermission, send, showSendFailure])
+
+  const queueAction = useCallback(
+    async (operationId: string, action: QueueAction) => {
+      if (!threadId || queueFlight.current === threadId || readOnly) return
+      queueFlight.current = threadId
+      setQueueBusy(true)
+      setSendNotice(null)
+      try {
+        if (action === 'cancel') await socket.cancelConversationTurn(threadId, operationId)
+        else if (action === 'retry') await socket.retryConversationTurn(threadId, operationId, conversationMessageId())
+        else await socket.resolveConversationTurn(threadId, operationId, action)
+      } catch (error) {
+        if (loadedThread.current === threadId) showSendFailure(error)
+      } finally {
+        if (queueFlight.current === threadId) queueFlight.current = null
+        if (loadedThread.current === threadId) setQueueBusy(false)
+      }
+    },
+    [readOnly, showSendFailure, socket, threadId],
+  )
 
   const stop = useCallback(async () => {
     if (readOnly || !threadId) return
@@ -896,11 +1080,45 @@ function ChatView({
 
   const changeModel = useCallback(
     (nextModel: string) => {
+      if (managed) setTurnProvider(composerProvider)
       setTurnModel(nextModel)
       const selected = models.find((item) => item.id === nextModel) ?? models[0]
       setTurnEffort(agy ? '' : (selected?.defaultEffort ?? selected?.efforts?.[0] ?? ''))
     },
-    [agy, models],
+    [agy, composerProvider, managed, models],
+  )
+
+  const changeEffort = useCallback(
+    (nextEffort: string) => {
+      if (managed) setTurnProvider(composerProvider)
+      setTurnEffort(nextEffort)
+    },
+    [composerProvider, managed],
+  )
+
+  const changeProvider = useCallback(
+    (nextProvider: string) => {
+      if (!composerProvider || nextProvider === composerProvider) return
+      preferredTargets.current.set(composerProvider, {
+        provider: composerProvider,
+        model: model || undefined,
+        effort: effort || undefined,
+        useDefaultModel: useDefaultModel || undefined,
+      })
+      const preferred = preferredTargets.current.get(nextProvider)
+      setTurnProvider(nextProvider)
+      setTurnModel(preferred?.useDefaultModel ? '' : preferred?.model)
+      setTurnEffort(preferred?.effort)
+      setTurnPermission(undefined)
+    },
+    [composerProvider, model, effort, useDefaultModel],
+  )
+
+  const changePermission = useCallback(
+    (permission: PermissionCard) => {
+      setTurnPermission({ provider: composerProvider, card: permission })
+    },
+    [composerProvider],
   )
 
   useEffect(() => {
@@ -1058,6 +1276,7 @@ function ChatView({
               items={items}
               chatStore={chatStore}
               turnTimes={turnTimes}
+              turnTargets={turnTargets}
               cwd={session?.cwd}
               running={
                 turnStatus === 'inProgress' ||
@@ -1113,7 +1332,7 @@ function ChatView({
         )}
       </div>
 
-      {!readOnly && !running && turnStatus === 'failed' && lastPrompt && (
+      {!readOnly && !running && turnStatus === 'failed' && lastPrompt && !pendingOperation && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2">
           <span className="text-xs text-muted-foreground">重新提交上一条指令</span>
           <Button
@@ -1143,6 +1362,18 @@ function ChatView({
         </div>
       )}
 
+      {!readOnly && (
+        <ConversationQueue
+          operations={operations}
+          busy={queueBusy}
+          onAction={(id, action) => void queueAction(id, action)}
+        />
+      )}
+      {canSwitchAgents && crossingAgent && composerProvider && (
+        <div role="status" className="shrink-0 px-4 py-1 text-xs text-muted-foreground lg:px-6">
+          下一条消息将发送给 {conversationTargetLabel({ provider: composerProvider, model })}
+        </div>
+      )}
       <Composer
         key={threadId}
         onSend={send}
@@ -1154,16 +1385,23 @@ function ChatView({
         visible={visible}
         desktopSessionId={compact ? threadId : undefined}
         models={models}
+        agent={
+          canSwitchAgents && composerProvider
+            ? { id: composerProvider, choices: composerChoices, onChange: changeProvider }
+            : undefined
+        }
+        queueOnSend={queueOnSend}
+        sendDisabled={crossingAgent && !canSwitchAgents}
         model={model}
         effort={effort}
-        modelStatus={agy ? modelStatus : undefined}
+        modelStatus={modelStatus}
         onRetryModels={retryModels}
         onModelChange={changeModel}
-        onEffortChange={setTurnEffort}
+        onEffortChange={changeEffort}
         permission={selectedPermission}
-        onPermissionChange={setTurnPermission}
+        onPermissionChange={changePermission}
         cards={permissionCards}
-        commands={commands}
+        commands={crossingAgent ? [] : commands}
         readOnly={
           readOnly
             ? {

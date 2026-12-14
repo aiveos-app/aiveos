@@ -8,7 +8,9 @@ import { formatClock, formatTokens, shortPath } from '../lib/format'
 import CopyButton from './CopyButton'
 import { planUpdateSteps, taskRequest, taskResults, type ToolItem } from '../lib/agyToolCards'
 import PlanCard from './PlanCard'
-import { ChevronRight } from 'lucide-react'
+import { ArrowRight, ChevronRight } from 'lucide-react'
+import { conversationTargetLabel } from '../lib/conversation'
+import ProviderIcon from './ProviderIcon'
 import {
   commandStepKind,
   isReadTool,
@@ -603,6 +605,17 @@ const ItemCard = memo(function ItemCard({
     // Codex sends no detail at all and Claude sends two numbers. What matters
     // is that the user can SEE that the conversation was summarized, because
     // everything before it is no longer in the agent's context.
+    case 'agentSwitch':
+      return (
+        <div className="flex flex-wrap items-center justify-center gap-1.5 border-y border-border/70 py-2 text-xs text-muted-foreground">
+          <ProviderIcon provider={item.from.provider} className="size-3.5" />
+          <span>{conversationTargetLabel(item.from)}</span>
+          <ArrowRight aria-label="切换到" className="size-3" />
+          <ProviderIcon provider={item.to.provider} className="size-3.5" />
+          <span className="font-medium text-foreground">{conversationTargetLabel(item.to)}</span>
+        </div>
+      )
+
     case 'compaction': {
       const detail = [
         item.trigger === 'manual' ? '手动' : item.trigger === 'auto' ? '自动' : null,

@@ -44,6 +44,10 @@ import { startMemoryPack } from './memory/pack.js'
 import { MemorySettings } from './memory/settings.js'
 import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
+import { ConversationService } from './conversations/service.js'
+import { ConversationStore } from './conversations/store.js'
+import { ImageStore } from './images/store.js'
+import { resolveNativeDirectory, workspaceAccessRoots } from './files/workspace.js'
 
 const config = loadConfig()
 const resolveAgyCli = () => findCli(config.antigravityBin)
@@ -52,6 +56,8 @@ const agentNetworkProxies = new AgentNetworkProxyStore(config.stateDir)
 // created, so each agent uses its configured credentials on the first probe.
 const agentProfiles = new AgentProfileStore(config.stateDir, {
   beforeApply: async (agent, profile) => {
+    if ((agent === 'claude' || agent === 'codex') && conversations.hasActiveProvider(agent))
+      throw new AgentProfileError('agent_profile_turn_running', 409)
     if (agent === 'antigravity' && antigravity.hasActiveTurn)
       throw new AgentProfileError('antigravity_turn_running', 409)
     if (agent === 'codex' && config.codex.attachUrl) throw new AgentProfileError('agent_profile_external_service', 409)
@@ -272,7 +278,20 @@ registerAgentProfileRoutes(
   }),
   new NativeAgentConfigStore(config.stateDir),
 )
-const hasActiveTasks = registerHub(app, config, lessonRecall)
+const conversationImages = new ImageStore(path.join(config.stateDir, 'images'))
+const conversations: ConversationService = new ConversationService(new ConversationStore(config.stateDir), {
+  provider: (id) => registry.get(id),
+  locate: (id) => registry.forSession(id),
+  handoffDirectory: path.join(config.stateDir, 'conversation-handoffs'),
+  imagePath: (token) => conversationImages.get(token)?.path,
+  checkDirectory: (cwd) =>
+    resolveNativeDirectory(workspaceAccessRoots(config.workspaceRoots, config.workspaceMountedAccess), cwd),
+  startTurn: (provider, id, input, options) =>
+    lessonRecall ? lessonRecall.startTurn(provider, id, input, options) : provider.startTurn(id, input, options),
+  warn: (err, message) => app.log.warn({ err }, message),
+})
+const hasActiveTasks = registerHub(app, config, lessonRecall, conversations)
+app.addHook('onClose', () => conversations.close())
 registerSystemRoutes(app, config, hasActiveTasks)
 const codexGlobal = new CodexGlobalStore({ skills: () => codex.listGlobalSkills() })
 registerCodexGlobalRoutes(
@@ -311,7 +330,7 @@ registerAgentGlobalRoutes(
     proxyEnv: () => agentNetworkProxies.env('antigravity'),
   }),
 )
-registerSessionRoutes(app, config, agentProfiles, lessonRecall)
+registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations)
 registerFileRoutes(app, config)
 registerImageRoutes(app, config)
 registerTerminal(app, config)

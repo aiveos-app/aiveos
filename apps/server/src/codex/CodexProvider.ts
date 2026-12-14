@@ -8,6 +8,8 @@ import { TurnRetryStore } from '../providers/turnRetries.js'
  * layer changes.
  */
 import { EventEmitter } from 'node:events'
+import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import type {
   AgentEvent,
@@ -27,6 +29,7 @@ import { AppServerClient, type ServerRequestContext } from './AppServerClient.js
 import { AppServerSupervisor } from './supervisor.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
 import { CodexGlobalError, type GlobalSkillLocation } from '../agents/codexGlobal.js'
+import { codexNativeModelProvider } from '../agents/codexNativeProvider.js'
 
 function contextWindowField(value: any): { contextWindow?: number } {
   const candidate = value?.contextWindow ?? value?.context_window ?? value?.context_length ?? value?.max_context_length
@@ -36,6 +39,7 @@ function contextWindowField(value: any): { contextWindow?: number } {
 }
 import {
   answersForQuestions,
+  codexHandoffText,
   mapNotification,
   mapThreadStatus,
   normalizeApproval,
@@ -51,6 +55,7 @@ import {
   type PermissionPair,
 } from './permission.js'
 import {
+  ProviderDispatchRejectedError,
   SessionInUseError,
   SessionNotFoundError,
   SessionProviderMismatchError,
@@ -182,6 +187,7 @@ export class CodexProvider extends EventEmitter {
   #pendingApprovals = new Map<string, PendingApproval>()
   /** threadId -> live status, maintained from status-changed notifications. */
   #status = new Map<string, SessionStatus>()
+  #acceptedDispatches = new Map<string, string>()
   /** Threads loaded in the current app-server process. */
   #attached = new Set<string>()
   #retryNotices = new Map<string, Extract<AgentEvent, { kind: 'error' }>>()
@@ -348,6 +354,17 @@ export class CodexProvider extends EventEmitter {
 
   #wire() {
     this.#client.on('notification', (method, params) => {
+      if (method === 'item/started' || method === 'item/completed') {
+        const dispatchId = params?.item?.clientId
+        if (
+          params?.item?.type === 'userMessage' &&
+          typeof dispatchId === 'string' &&
+          typeof params.threadId === 'string' &&
+          typeof params.turnId === 'string'
+        ) {
+          this.#rememberDispatch(params.threadId, dispatchId, params.turnId)
+        }
+      }
       if (
         method === 'warning' &&
         typeof params?.message === 'string' &&
@@ -480,6 +497,59 @@ export class CodexProvider extends EventEmitter {
     return this.ready && !!version && (Number(version[1]) > 0 || Number(version[2]) >= 174)
   }
 
+  historyScope(): string {
+    const profile = this.#connection?.()
+    const scope: (string | number | undefined)[] = []
+    if (this.#supervisor.isManaged) {
+      const home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'))
+      let modelProvider = this.#supervisor.modelProvider
+      if (!modelProvider) {
+        try {
+          modelProvider = codexNativeModelProvider(home, Boolean(profile?.baseUrl || profile?.apiKey))
+        } catch {
+          // An invalid config cannot supply a resumable scope until it is fixed.
+        }
+      }
+      scope.push(home, modelProvider, profile?.id, profile?.updatedAt)
+    } else {
+      scope.push(this.#supervisor.url)
+    }
+    return createHash('sha256').update(JSON.stringify(scope)).digest('hex')
+  }
+
+  hasPendingTurnWork(threadId: string): boolean {
+    const status = this.#status.get(threadId)
+    return status === 'working' || status === 'waitingApproval' || status === 'waitingInput'
+  }
+
+  #rememberDispatch(threadId: string, dispatchId: string, turnId: string): void {
+    const key = JSON.stringify([threadId, dispatchId])
+    if (!this.#acceptedDispatches.has(key) && this.#acceptedDispatches.size >= 256) {
+      const oldest = this.#acceptedDispatches.keys().next().value
+      if (oldest) this.#acceptedDispatches.delete(oldest)
+    }
+    this.#acceptedDispatches.set(key, turnId)
+  }
+
+  async findDispatchedTurn(threadId: string, dispatchId: string): Promise<{ turnId: string } | null> {
+    const cached = this.#acceptedDispatches.get(JSON.stringify([threadId, dispatchId]))
+    if (cached) return { turnId: cached }
+    try {
+      const result = await this.#client.request<{
+        data?: { id: string; items?: { type: string; clientId?: string }[] }[]
+      }>('thread/turns/list', { threadId, limit: 16, sortDirection: 'desc', itemsView: 'full' })
+      const turn = result.data?.find((entry) =>
+        entry.items?.some((item) => item.type === 'userMessage' && item.clientId === dispatchId),
+      )
+      if (typeof turn?.id !== 'string' || !turn.id) return null
+      this.#rememberDispatch(threadId, dispatchId, turn.id)
+      return { turnId: turn.id }
+    } catch (err) {
+      if (isUnmaterializedThreadError(err) || isUnknownThreadError(err)) return null
+      throw err
+    }
+  }
+
   // --------------------------------------------------------------- probing
 
   async probe() {
@@ -503,6 +573,18 @@ export class CodexProvider extends EventEmitter {
         detail: (err as Error).message,
       }
     }
+  }
+
+  async resolveDefaultModel(cwd: string): Promise<string> {
+    const profile = this.#connection?.()
+    if (profile?.model) return profile.model
+    if (!this.ready) await this.start()
+    const configured = await this.#client.request<{ config?: { model?: unknown } }>('config/read', { cwd })
+    if (typeof configured.config?.model === 'string' && configured.config.model) return configured.config.model
+    const catalog = await this.#client.request<{ data?: { id: string; isDefault?: boolean }[] }>('model/list', {})
+    const fallback = catalog.data?.find((model) => model.isDefault)?.id
+    if (!fallback) throw new Error('The Codex runtime did not report a default model')
+    return fallback
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -1051,7 +1133,11 @@ export class CodexProvider extends EventEmitter {
 
   // ----------------------------------------------------------------- turns
 
-  async startTurn(threadId: string, rawInput: AgentInput[], opts?: TurnOptions): Promise<{ turnId: string }> {
+  async startTurn(
+    threadId: string,
+    rawInput: AgentInput[],
+    opts?: TurnOptions,
+  ): Promise<{ turnId: string; nativeAccepted?: boolean }> {
     // A profile/model switch can leave an old saved thread readable but not
     // loaded after its first resume was rejected. Re-resume only when the
     // caller selected a model (to apply that choice) or when this app-server
@@ -1062,13 +1148,21 @@ export class CodexProvider extends EventEmitter {
     // a loaded thread. Preserve a resume failure (e.g. provider mismatch)
     // rather than replacing it with turn/start's misleading not-found error.
     if (opts?.model || !this.#attached.has(threadId)) {
-      const session = await this.resumeSession(threadId, { model: opts?.model, requireLoaded: true })
-      if (!session) throw new SessionNotFoundError(threadId)
+      try {
+        const session = await this.resumeSession(threadId, { model: opts?.model, requireLoaded: true })
+        if (!session) throw new SessionNotFoundError(threadId)
+      } catch (err) {
+        if (!opts?.dispatchId) throw err
+        throw new ProviderDispatchRejectedError(err instanceof Error ? err.message : String(err), { cause: err })
+      }
     }
     // The app-server will accept any number of images; the cap is ours, and it
     // has to be applied here rather than only when the transcript is read back,
     // or the phone shows a picture the agent never got.
     const input = capImages(rawInput)
+    const supportsContext = this.supportsLessonContext
+    const handoff = opts?.handoffContext
+    if (handoff && !supportsContext) input.unshift({ type: 'text', text: codexHandoffText(handoff) })
     // `threadId` is added by `#threadRpc` below, which needs it out of the
     // payload to name the thread in a not-found error.
     const payload: Record<string, any> = {
@@ -1077,11 +1171,15 @@ export class CodexProvider extends EventEmitter {
       // may emit an empty reasoning item, leaving the UI with a blank card.
       summary: 'detailed',
     }
-    if (opts?.lessonContext && this.supportsLessonContext) {
-      payload.additionalContext = {
-        'aiveos.lessons': { kind: 'untrusted', name: 'aiveos_lessons', value: opts.lessonContext },
+    if (supportsContext && (opts?.lessonContext || handoff)) {
+      const additionalContext: Record<string, { kind: 'untrusted'; name: string; value: string }> = {}
+      if (opts?.lessonContext) {
+        additionalContext['aiveos.lessons'] = { kind: 'untrusted', name: 'aiveos_lessons', value: opts.lessonContext }
       }
+      if (handoff) additionalContext['aiveos.handoff'] = { kind: 'untrusted', name: 'aiveos_handoff', value: handoff }
+      payload.additionalContext = additionalContext
     }
+    if (opts?.dispatchId) payload.clientUserMessageId = opts.dispatchId
     if (opts?.model) payload.model = opts.model
     if (opts?.effort) payload.effort = opts.effort
     // Same gate as `createSession`, and for the same reason: an unrecognized
@@ -1106,8 +1204,44 @@ export class CodexProvider extends EventEmitter {
       approvalPolicy: opts?.approvalPolicy,
     })
     if (pair) this.#prefs.set(threadId, { sandbox: pair.sandbox, approvalPolicy: pair.approvalPolicy })
-    const res = await this.#threadRpc<any>(threadId, 'turn/start', payload)
-    return { turnId: res.turn.id }
+    let turnId: string
+    try {
+      const response = await this.#startNativeTurn(threadId, payload)
+      if (typeof response?.turn?.id !== 'string' || !response.turn.id) {
+        throw new Error('Codex did not return a native turn ID')
+      }
+      turnId = response.turn.id
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      if (
+        opts?.dispatchId &&
+        (err instanceof SessionNotFoundError || code === -32600 || code === -32601 || code === -32602)
+      ) {
+        throw new ProviderDispatchRejectedError(err instanceof Error ? err.message : String(err), { cause: err })
+      }
+      throw err
+    }
+    if (!opts?.dispatchId) return { turnId }
+    this.#rememberDispatch(threadId, opts.dispatchId, turnId)
+    return { turnId, nativeAccepted: true }
+  }
+
+  async #startNativeTurn(threadId: string, payload: Record<string, unknown>): Promise<{ turn?: { id?: string } }> {
+    try {
+      return await this.#threadRpc(threadId, 'turn/start', payload)
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      if (
+        !payload.clientUserMessageId ||
+        (code !== -32600 && code !== -32602) ||
+        !(err instanceof Error) ||
+        !/(?:unknown|unrecognized|unexpected) (?:field|parameter).*\bclientUserMessageId\b/i.test(err.message)
+      )
+        throw err
+      // This old app-server rejected the parameter before accepting any turn.
+      const { clientUserMessageId: _receipt, ...compatiblePayload } = payload
+      return this.#threadRpc(threadId, 'turn/start', compatiblePayload)
+    }
   }
 
   async steer(threadId: string, turnId: string, rawInput: AgentInput[]): Promise<void> {

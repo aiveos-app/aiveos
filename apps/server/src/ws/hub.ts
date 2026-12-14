@@ -10,6 +10,7 @@ import type { WebSocket } from 'ws'
 import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '@aiveos/protocol'
 import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
 import type { Config } from '../config.js'
+import type { ConversationService } from '../conversations/service.js'
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import { registry } from '../providers/registry.js'
 import { UnknownApprovalError, type AgentProvider, type TurnOptions } from '../providers/types.js'
@@ -34,7 +35,12 @@ function isGlobal(event: AgentEvent): boolean {
   return event.kind === 'session.status' || event.kind === 'approval.requested' || event.kind === 'approval.resolved'
 }
 
-export function registerHub(app: FastifyInstance, config: Config, lessonRecall?: FirstTurnLessons): () => boolean {
+export function registerHub(
+  app: FastifyInstance,
+  config: Config,
+  lessonRecall?: FirstTurnLessons,
+  conversations?: ConversationService,
+): () => boolean {
   const clients = new Set<Client>()
   const activeSessions = new Set<string>()
   let startingTurns = 0
@@ -120,13 +126,14 @@ export function registerHub(app: FastifyInstance, config: Config, lessonRecall?:
         if (event.kind === 'approval.requested') {
           approvals.owner.set(event.approval.requestId, provider.id)
         }
-        broadcast(event)
+        if (!conversations?.capture(provider, event)) broadcast(event)
       }),
     )
     app.log.info({ provider: provider.id }, 'hub attached to provider')
   }
 
   for (const provider of registry.list()) wireProvider(provider)
+  conversations?.start(broadcast)
 
   // ---- liveness ----
   const heartbeat = setInterval(() => {
@@ -194,9 +201,9 @@ export function registerHub(app: FastifyInstance, config: Config, lessonRecall?:
         send(client, { type: 'nack', requestId: '', ok: false, error: 'malformed JSON' })
         return
       }
-      const starting = msg?.type === 'startTurn'
+      const starting = msg?.type === 'startTurn' || msg?.type === 'conversation.send'
       if (starting) startingTurns++
-      handleClientMessage(app, client, msg, send, approvals, discardApproval, lessonRecall)
+      handleClientMessage(app, client, msg, send, approvals, discardApproval, lessonRecall, conversations)
         .catch((err) => {
           send(client, {
             type: 'nack',
@@ -210,7 +217,8 @@ export function registerHub(app: FastifyInstance, config: Config, lessonRecall?:
         })
     })
   })
-  return () => startingTurns > 0 || activeSessions.size > 0 || approvals.pending.size > 0
+  return () =>
+    startingTurns > 0 || activeSessions.size > 0 || approvals.pending.size > 0 || conversations?.hasInFlight() === true
 }
 
 function threadIdOf(event: AgentEvent): string {
@@ -227,6 +235,7 @@ async function handleClientMessage(
   approvals: { pending: Map<string, ApprovalRequest>; owner: Map<string, string> },
   discardApproval: (requestId: string) => void,
   lessonRecall?: FirstTurnLessons,
+  conversations?: ConversationService,
 ): Promise<void> {
   // The id must be the one the client sent — echoing a literal command name
   // here would leave the client waiting on a reply it can never match. It is
@@ -241,6 +250,12 @@ async function handleClientMessage(
 
     case 'subscribe': {
       client.subscribed.add(msg.threadId)
+      if (conversations?.get(msg.threadId)) {
+        await conversations.attach(msg.threadId)
+        reply()
+        return
+      }
+      if (conversations?.isChild(msg.threadId)) throw new Error('Session not found')
       // Ensure the backend is actually streaming for this thread; for Codex
       // that re-establishes a server-side subscription after an app-server
       // restart, and for both providers it replays a turn that is still
@@ -261,14 +276,20 @@ async function handleClientMessage(
       return
 
     case 'startTurn': {
-      const provider = await registry.forSession(msg.threadId)
-      if (!provider) throw new Error('no provider available')
       const options: TurnOptions = {
         model: msg.model,
         effort: msg.effort,
         approvalPolicy: msg.approvalPolicy,
         sandbox: msg.sandbox,
       }
+      if (conversations?.get(msg.threadId)) {
+        client.subscribed.add(msg.threadId)
+        reply(await conversations.startLegacy(msg.threadId, msg.input, options))
+        return
+      }
+      if (conversations?.isChild(msg.threadId)) throw new Error('Session not found')
+      const provider = await registry.forSession(msg.threadId)
+      if (!provider) throw new Error('no provider available')
       const { turnId } = await (lessonRecall
         ? lessonRecall.startTurn(provider, msg.threadId, msg.input, options)
         : provider.startTurn(msg.threadId, msg.input, options))
@@ -277,7 +298,45 @@ async function handleClientMessage(
       return
     }
 
+    case 'conversation.send': {
+      if (!conversations) throw new Error('Conversation switching is unavailable')
+      client.subscribed.add(msg.threadId)
+      const operation = await conversations.enqueue(msg)
+      reply({ operationId: operation.id, status: operation.status })
+      return
+    }
+    case 'conversation.cancel': {
+      if (!conversations) throw new Error('Conversation switching is unavailable')
+      conversations.cancel(msg.threadId, msg.operationId)
+      reply()
+      return
+    }
+    case 'conversation.confirm': {
+      if (!conversations) throw new Error('Conversation switching is unavailable')
+      reply(await conversations.confirmSend(msg.threadId, msg.clientMessageId))
+      return
+    }
+    case 'conversation.resolve': {
+      if (!conversations) throw new Error('Conversation switching is unavailable')
+      await conversations.resolve(msg.threadId, msg.operationId, msg.action)
+      reply()
+      return
+    }
+    case 'conversation.retry': {
+      if (!conversations) throw new Error('Conversation switching is unavailable')
+      const operation = await conversations.retry(msg.threadId, msg.operationId, msg.clientMessageId)
+      reply({ operationId: operation.id, status: operation.status })
+      return
+    }
+
     case 'steer': {
+      if (conversations?.get(msg.threadId)) {
+        const route = conversations.nativeRoute(msg.threadId, msg.turnId, msg.target)
+        await route.provider.steer(route.threadId, route.turnId, msg.input)
+        reply()
+        return
+      }
+      if (conversations?.isChild(msg.threadId)) throw new Error('Session not found')
       const provider = await registry.forSession(msg.threadId)
       if (!provider) throw new Error('no provider available')
       await provider.steer(msg.threadId, msg.turnId, msg.input)
@@ -286,6 +345,13 @@ async function handleClientMessage(
     }
 
     case 'interrupt': {
+      if (conversations?.get(msg.threadId)) {
+        const route = conversations.nativeRoute(msg.threadId, msg.turnId)
+        await route.provider.interrupt(route.threadId, route.turnId)
+        reply()
+        return
+      }
+      if (conversations?.isChild(msg.threadId)) throw new Error('Session not found')
       const provider = await registry.forSession(msg.threadId)
       if (!provider) throw new Error('no provider available')
       await provider.interrupt(msg.threadId, msg.turnId)

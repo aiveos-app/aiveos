@@ -4,6 +4,9 @@ import type {
   ApprovalDecision,
   ApprovalPolicy,
   ClientMessage,
+  ConversationOperationSummary,
+  ConversationOperationStatus,
+  ConversationTarget,
   SandboxMode,
   ServerMessage,
 } from '@aiveos/protocol'
@@ -301,8 +304,35 @@ class AgentSocket {
     return this.#command({ type: 'startTurn', threadId, input, ...opts })
   }
 
-  steer(threadId: string, turnId: string, input: AgentInput[]) {
-    return this.#command({ type: 'steer', threadId, turnId, input })
+  sendConversationTurn(command: Omit<Extract<ClientMessage, { type: 'conversation.send' }>, 'type'>) {
+    return this.#command({ type: 'conversation.send', ...command }) as Promise<{
+      operationId: string
+      status: ConversationOperationStatus
+    }>
+  }
+
+  cancelConversationTurn(threadId: string, operationId: string) {
+    return this.#command({ type: 'conversation.cancel', threadId, operationId })
+  }
+
+  confirmConversationSend(threadId: string, clientMessageId: string) {
+    return this.#command({
+      type: 'conversation.confirm',
+      threadId,
+      clientMessageId,
+    }) as Promise<ConversationOperationSummary | null>
+  }
+
+  retryConversationTurn(threadId: string, operationId: string, clientMessageId: string) {
+    return this.#command({ type: 'conversation.retry', threadId, operationId, clientMessageId })
+  }
+
+  resolveConversationTurn(threadId: string, operationId: string, action: 'check' | 'discard') {
+    return this.#command({ type: 'conversation.resolve', threadId, operationId, action })
+  }
+
+  steer(threadId: string, turnId: string, input: AgentInput[], target?: ConversationTarget) {
+    return this.#command({ type: 'steer', threadId, turnId, input, ...(target ? { target } : {}) })
   }
 
   interrupt(threadId: string, turnId: string) {

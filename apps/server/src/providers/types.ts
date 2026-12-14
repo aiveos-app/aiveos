@@ -21,6 +21,7 @@ import type {
   SandboxMode,
   SessionSummary,
   Transcript,
+  TranscriptTurn,
 } from '@aiveos/protocol'
 
 export interface ProviderProbe {
@@ -63,6 +64,20 @@ export interface TurnOptions {
   approvalPolicy?: ApprovalPolicy
   sandbox?: SandboxMode
   lessonContext?: string
+  /** Scoped historical context consumed alongside this turn's user input. */
+  handoffContext?: string
+  /** Stable caller-generated identity for reconciling this native dispatch. */
+  dispatchId?: string
+  /** Called after the native agent confirms it consumed the corresponding submission. */
+  onDispatchAccepted?: (turnId: string) => void
+}
+
+/** The provider can prove that it did not dispatch the requested turn. */
+export class ProviderDispatchRejectedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'ProviderDispatchRejectedError'
+  }
 }
 
 export class SessionInUseError extends Error {
@@ -184,7 +199,24 @@ export interface AgentProvider {
    */
   pinSession?(sessionId: string, pinned: boolean): Promise<void>
 
-  startTurn(sessionId: string, input: AgentInput[], opts?: TurnOptions): Promise<{ turnId: string }>
+  /** The local profile and native history namespace used when resuming a session. */
+  historyScope?(): string
+  resolveDefaultModel?(cwd: string): Promise<string>
+  /** Whether the provider still owns queued, live or draining work for this session. */
+  hasPendingTurnWork?(sessionId: string): boolean
+  startTurn(
+    sessionId: string,
+    input: AgentInput[],
+    opts?: TurnOptions,
+  ): Promise<{ turnId: string; nativeAccepted?: boolean }>
+  /** Positive native evidence that a submission was accepted. Missing evidence leaves its outcome unknown. */
+  findDispatchedTurn?(sessionId: string, dispatchId: string): Promise<{ turnId: string } | null>
+  /** Read a dispatched turn, including any later inputs the native log stores separately. */
+  getDispatchedTranscriptTurn?(
+    sessionId: string,
+    dispatchId: string,
+    nativeTurnId: string,
+  ): Promise<TranscriptTurn | null>
   steer(sessionId: string, turnId: string, input: AgentInput[]): Promise<void>
   interrupt(sessionId: string, turnId: string): Promise<void>
 

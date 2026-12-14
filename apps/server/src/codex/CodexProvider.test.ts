@@ -1,14 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppServerClient } from './AppServerClient.js'
 import { CodexProvider } from './CodexProvider.js'
-import { SessionNotFoundError, SessionProviderMismatchError } from '../providers/types.js'
+import {
+  ProviderDispatchRejectedError,
+  SessionNotFoundError,
+  SessionProviderMismatchError,
+} from '../providers/types.js'
+import { normalizeItem } from './mapEvents.js'
 import { AppServerSupervisor } from './supervisor.js'
+import * as nativeProvider from '../agents/codexNativeProvider.js'
 
 describe('CodexProvider session listing', () => {
   beforeEach(() => {
     vi.spyOn(AppServerSupervisor.prototype, 'modelProvider', 'get').mockReturnValue('OpenAI')
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it('keeps the native history scope stable while the app-server starts', () => {
+    const native = vi.spyOn(nativeProvider, 'codexNativeModelProvider').mockReturnValue('openai')
+    const supervisor = vi.spyOn(AppServerSupervisor.prototype, 'modelProvider', 'get').mockReturnValue(undefined)
+    const provider = new CodexProvider({ workspaceRoots: [] })
+    const coldScope = provider.historyScope()
+    expect(native).toHaveBeenCalledOnce()
+    supervisor.mockReturnValue('openai')
+    expect(provider.historyScope()).toBe(coldScope)
+  })
 
   it('leaves sessions unloaded after a manual restart while retaining automatic recovery', async () => {
     let client: AppServerClient | undefined
@@ -285,6 +301,78 @@ describe('CodexProvider session listing', () => {
       summary: 'detailed',
     })
     await provider.stop()
+  })
+
+  it.each([true, false])(
+    'preserves the original message when handing off to Codex (native context: %s)',
+    async (native) => {
+      vi.spyOn(AppServerSupervisor.prototype, 'start').mockResolvedValue()
+      vi.spyOn(AppServerClient.prototype, 'start').mockImplementation(async function (this: AppServerClient) {
+        this.emit('ready', { userAgent: native ? 'aiveos/0.174.0' : 'older-server', platformOs: 'windows' })
+      })
+      vi.spyOn(AppServerClient.prototype, 'isReady', 'get').mockReturnValue(true)
+      const request = vi
+        .spyOn(AppServerClient.prototype, 'request')
+        .mockResolvedValueOnce({ thread: { id: 'thread-1', status: 'idle', cwd: 'C:/workspace' } })
+        .mockResolvedValueOnce({ turn: { id: 'turn-1' } })
+      const provider = new CodexProvider({ workspaceRoots: [] })
+      await provider.start()
+      try {
+        await expect(
+          provider.startTurn('thread-1', [{ type: 'text', text: 'Continue' }], {
+            dispatchId: 'send-1',
+            handoffContext: 'Previous steps',
+          }),
+        ).resolves.toEqual({ turnId: 'turn-1', nativeAccepted: true })
+        const params = request.mock.calls[1]?.[1] as {
+          clientUserMessageId: string
+          input: unknown[]
+          additionalContext?: unknown
+        }
+        expect(params.clientUserMessageId).toBe('send-1')
+        if (native) {
+          expect(params.additionalContext).toEqual({
+            'aiveos.handoff': { kind: 'untrusted', name: 'aiveos_handoff', value: 'Previous steps' },
+          })
+          expect(params.input).toHaveLength(1)
+        } else {
+          expect(params.additionalContext).toBeUndefined()
+          expect(params.input).toHaveLength(2)
+        }
+        expect(normalizeItem({ type: 'userMessage', id: 'item-1', content: params.input })).toMatchObject({
+          text: 'Continue',
+        })
+        await expect(provider.findDispatchedTurn('thread-1', 'send-1')).resolves.toEqual({ turnId: 'turn-1' })
+        expect(request).toHaveBeenCalledTimes(2)
+      } finally {
+        await provider.stop()
+      }
+    },
+  )
+
+  it('reconciles a lost response with a matching client ID in native history', async () => {
+    const request = vi
+      .spyOn(AppServerClient.prototype, 'request')
+      .mockResolvedValueOnce({ thread: { id: 'thread-1', status: 'idle', cwd: 'C:/workspace' } })
+      .mockRejectedValueOnce(new Error('app-server connection closed'))
+      .mockResolvedValueOnce({
+        data: [
+          { id: 'turn-unrelated', items: [{ type: 'userMessage', clientId: 'other-send' }] },
+          { id: 'turn-recovered', items: [{ type: 'userMessage', clientId: 'send-1' }] },
+        ],
+      })
+    const provider = new CodexProvider({ workspaceRoots: [] })
+    try {
+      await expect(provider.startTurn('thread-1', [], { dispatchId: 'send-1' })).rejects.toThrow('connection closed')
+      await expect(provider.findDispatchedTurn('thread-1', 'send-1')).resolves.toEqual({ turnId: 'turn-recovered' })
+      expect(request).toHaveBeenNthCalledWith(3, 'thread/turns/list', expect.objectContaining({ threadId: 'thread-1' }))
+      request.mockRejectedValueOnce(Object.assign(new Error('invalid params'), { code: -32602 }))
+      await expect(provider.startTurn('thread-1', [], { dispatchId: 'send-2' })).rejects.toBeInstanceOf(
+        ProviderDispatchRejectedError,
+      )
+    } finally {
+      await provider.stop()
+    }
   })
 
   it('preserves the resume failure when only durable metadata can be recovered', async () => {

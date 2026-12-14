@@ -2,12 +2,14 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   gitDiff,
   listDirectory,
   readFileText,
   resolveDirectory,
+  resolveNativeDirectory,
   writeFileText,
   WorkspaceError,
   workspaceAccessRoots,
@@ -44,6 +46,17 @@ describe('resolveDirectory', () => {
       expect.arrayContaining([expect.objectContaining({ name: 'file.txt' })]),
     )
     await expect(readFileText(roots, path.join(second, 'file.txt'))).resolves.toMatchObject({ text: 'content' })
+  })
+
+  it('allows a native session using the canonical name of a configured workspace alias', async () => {
+    const root = await fixture()
+    const alias = path.join(path.dirname(root), 'workspace-alias')
+    await fs.symlink(root, alias, 'junction')
+    const nativeRoot = realpathSync.native(root)
+    await expect(resolveNativeDirectory([alias], path.join(nativeRoot, 'src'))).resolves.toBe(
+      path.join(nativeRoot, 'src'),
+    )
+    await expect(resolveNativeDirectory([alias], path.dirname(nativeRoot))).rejects.toBeInstanceOf(WorkspaceError)
   })
 
   it('rejects files and paths outside the allowed roots', async () => {

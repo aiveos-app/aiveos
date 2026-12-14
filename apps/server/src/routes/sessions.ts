@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import type { ApprovalPolicy, SandboxMode, SessionSummary } from '@aiveos/protocol'
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import type { Config } from '../config.js'
+import type { ConversationService } from '../conversations/service.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
 import { probeCache } from '../providers/probeCache.js'
@@ -66,6 +67,7 @@ export function registerSessionRoutes(
   config: Config,
   profiles?: AgentProfileStore,
   lessonRecall?: FirstTurnLessons,
+  conversations?: ConversationService,
 ): void {
   const auth = { preHandler: requireAuth(config) }
 
@@ -84,7 +86,14 @@ export function registerSessionRoutes(
           probeCache.probe(provider, { force: req.query.refresh === 'antigravity' && provider.id === 'antigravity' }),
         ),
     )
-    return { data: statuses, default: registry.default?.id ?? null }
+    return {
+      data: statuses.map((status) =>
+        conversations?.supports(status.id)
+          ? { ...status, conversationSwitch: true, conversationReceipts: true }
+          : status,
+      ),
+      default: registry.default?.id ?? null,
+    }
   })
 
   app.get<{ Params: { provider: string } }>('/api/providers/:provider/models', auth, async (req) => {
@@ -206,7 +215,11 @@ export function registerSessionRoutes(
             }),
         ),
       )
-      return { data: lists.flat().sort((a, b) => b.updatedAt - a.updatedAt) }
+      const native = lists.flat().sort((a, b) => b.updatedAt - a.updatedAt)
+      return {
+        data:
+          conversations?.mergeList(native, { provider: ALL_PROVIDERS, cwd: req.query.cwd, search, archived }) ?? native,
+      }
     }
 
     // A named provider, or the default one — **not** every provider merged.
@@ -216,17 +229,25 @@ export function registerSessionRoutes(
     // want them all ask for `provider=all` explicitly.
     const provider = registry.get(req.query.provider ?? '') ?? registry.default
     if (!provider) return { data: [] }
-    const data = await provider.listSessions({
-      cwd: req.query.cwd,
-      limit,
-      archived,
-      search,
-    })
+    const data = await provider
+      .listSessions({
+        cwd: req.query.cwd,
+        limit,
+        archived,
+        search,
+      })
+      .catch((error) => {
+        if (!conversations?.supports(provider.id)) throw error
+        req.log.warn({ err: error, provider: provider.id }, 'listing native sessions failed')
+        return []
+      })
     // This is where the routing index gets populated for the common case: a
     // client lists sessions and then opens one by id, without ever naming the
     // provider again.
     for (const session of data) registry.bind(provider.id, session.id)
-    return { data }
+    return {
+      data: conversations?.mergeList(data, { ...req.query, provider: provider.id, limit, search, archived }) ?? data,
+    }
   })
 
   app.post<{
@@ -263,15 +284,13 @@ export function registerSessionRoutes(
     })
     registry.bind(provider.id, session.id)
     lessonRecall?.register(provider, session, cwd)
-    return reply.code(201).send(session)
+    return reply.code(201).send(conversations?.register(provider, session) ?? session)
   })
 
   app.get<{
     Params: { id: string }
     Querystring: { limit?: string; cursor?: string; items?: string }
   }>('/api/sessions/:id', auth, async (req, reply) => {
-    const provider = await registry.forSession(req.params.id)
-    if (!provider) return reply.code(503).send({ error: 'no provider available' })
     // Clamped rather than passed through: Claude's page size decides how much
     // of a possibly 200 MB JSONL the tail reader has to scan, and `limit` is
     // a query parameter a phone (or anything else) can set freely.
@@ -288,7 +307,7 @@ export function registerSessionRoutes(
         : req.query.limit === undefined
           ? DEFAULT_PAGE_ITEMS
           : undefined
-    const transcript = await provider.getTranscript(req.params.id, {
+    const page = {
       // 60 when the caller does not choose: a session that ran all day is
       // exactly the one worth reopening, and everything older is reachable
       // via `nextCursor` / `hasMore`. The web client asks for an item budget
@@ -296,7 +315,15 @@ export function registerSessionRoutes(
       limit,
       ...(targetItems ? { targetItems } : {}),
       ...(req.query.cursor ? { cursor: req.query.cursor } : {}),
-    })
+    }
+    if (conversations?.get(req.params.id)) {
+      const transcript = await conversations.transcript(req.params.id, page)
+      return transcript ?? reply.code(404).send({ error: 'session not found' })
+    }
+    if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
+    const provider = await registry.forSession(req.params.id)
+    if (!provider) return reply.code(503).send({ error: 'no provider available' })
+    const transcript = await provider.getTranscript(req.params.id, page)
     if (!transcript) return reply.code(404).send({ error: 'session not found' })
     return provider.forkSessionFromTurn ? { ...transcript, canForkFromTurn: true } : transcript
   })
@@ -305,6 +332,17 @@ export function registerSessionRoutes(
     Params: { id: string }
     Body: { name?: string; archived?: boolean; pinned?: boolean }
   }>('/api/sessions/:id', auth, async (req, reply) => {
+    const conversation = conversations?.get(req.params.id)
+    if (conversation && conversations) {
+      if (conversation.deleted) return reply.code(404).send({ error: 'session not found' })
+      conversations.store.updateSummary(req.params.id, {
+        ...(typeof req.body?.name === 'string' ? { title: req.body.name } : {}),
+        ...(typeof req.body?.archived === 'boolean' ? { archived: req.body.archived } : {}),
+        ...(typeof req.body?.pinned === 'boolean' ? { pinned: req.body.pinned } : {}),
+      })
+      return { ok: true }
+    }
+    if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
     const provider = await registry.forSession(req.params.id)
     if (!provider) return reply.code(503).send({ error: 'no provider available' })
     // A pin that silently does nothing is worse than a button that is not
@@ -333,6 +371,11 @@ export function registerSessionRoutes(
   })
 
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', auth, async (req, reply) => {
+    if (conversations?.get(req.params.id)) {
+      conversations.remove(req.params.id)
+      return { ok: true }
+    }
+    if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
     const provider = await registry.forSession(req.params.id)
     if (!provider) return reply.code(503).send({ error: 'no provider available' })
     try {
@@ -347,6 +390,11 @@ export function registerSessionRoutes(
 
   // Explicitly (re)open a session so the backend streams for it again.
   app.post<{ Params: { id: string } }>('/api/sessions/:id/open', auth, async (req, reply) => {
+    if (conversations?.get(req.params.id)) {
+      const session = await conversations.attach(req.params.id)
+      return session ?? reply.code(404).send({ error: 'session not found' })
+    }
+    if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
     const provider = await registry.forSession(req.params.id)
     if (!provider) return reply.code(503).send({ error: 'no provider available' })
     try {
@@ -363,6 +411,8 @@ export function registerSessionRoutes(
   })
 
   app.post<{ Params: { id: string } }>('/api/sessions/:id/fork', auth, async (req, reply) => {
+    if (conversations?.get(req.params.id)) return reply.code(201).send(conversations.fork(req.params.id))
+    if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
     const provider = await registry.forSession(req.params.id)
     if (!provider) return reply.code(503).send({ error: 'no provider available' })
     if (!provider.forkSession) {
@@ -387,6 +437,8 @@ export function registerSessionRoutes(
         return reply.code(400).send({ error: 'invalid_turn_id' })
       }
       const { id } = req.params
+      if (conversations?.get(id)) return reply.code(201).send(conversations.fork(id, turnId))
+      if (conversations?.isChild(id)) return reply.code(404).send({ error: 'session not found' })
       const provider = await registry.forSession(id)
       if (!provider) return reply.code(503).send({ error: 'no provider available' })
       if (!provider.forkSessionFromTurn) return reply.code(501).send({ error: 'session_fork_not_supported' })

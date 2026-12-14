@@ -1,5 +1,13 @@
 import { createStore, useStore } from 'zustand'
-import type { AgentEvent, AgentItem, PlanStep, SessionStatus, TurnStatus, Usage } from '@aiveos/protocol'
+import type {
+  AgentEvent,
+  AgentItem,
+  ConversationAgent,
+  PlanStep,
+  SessionStatus,
+  TurnStatus,
+  Usage,
+} from '@aiveos/protocol'
 import { createTurnIndex } from './turnIndex'
 import { runnerId } from './runner'
 import { useRunnerId } from './runnerScope'
@@ -57,12 +65,16 @@ interface ChatState {
    * away, and the end belongs to the group — the actions row under the turn.
    */
   turnTimes: Record<string, TurnTime>
+  turnTargets: Record<string, ConversationAgent>
   /** Bumped when `streams` changed, so effects can react without deep compare. */
   streamVersion: number
 
   reset: (threadId: string) => void
   setVisible: (visible: boolean) => void
-  indexTurns: (threadId: string, turns: { id: string; items: { id: string }[] }[]) => void
+  indexTurns: (
+    threadId: string,
+    turns: { id: string; items: { id: string }[]; provider?: string; model?: string | null }[],
+  ) => void
   turnIdOfItem: (itemId: string) => string | undefined
   applyEvent: (event: AgentEvent) => void
   loadTranscript: (threadId: string, items: AgentItem[], live?: LiveTurn) => void
@@ -360,6 +372,7 @@ export function createChatStore(initialThreadId: string | null = null) {
       usage: null,
       commands: [],
       turnTimes: {},
+      turnTargets: {},
       streamVersion: 0,
 
       setVisible(nextVisible) {
@@ -392,12 +405,23 @@ export function createChatStore(initialThreadId: string | null = null) {
           usage: null,
           commands: [],
           turnTimes: {},
+          turnTargets: {},
           streamVersion: 0,
         })
       },
 
       indexTurns(threadId, turns) {
-        if (get().threadId === threadId) turnIndex.indexTurns(turns)
+        const state = get()
+        if (state.threadId !== threadId) return
+        turnIndex.indexTurns(turns)
+        const attributed = turns.filter((turn) => turn.provider)
+        if (attributed.length) {
+          const turnTargets = { ...state.turnTargets }
+          for (const turn of attributed) {
+            if (turn.provider) turnTargets[turn.id] = { provider: turn.provider, model: turn.model }
+          }
+          set({ turnTargets })
+        }
       },
       turnIdOfItem: turnIndex.turnIdOfItem,
 
@@ -432,7 +456,21 @@ export function createChatStore(initialThreadId: string | null = null) {
           }
 
           case 'turn.started':
-            set({ turnId: event.turnId, turnStatus: 'inProgress', retryNotice: null })
+            set({
+              turnId: event.turnId,
+              turnStatus: 'inProgress',
+              retryNotice: null,
+              ...(event.provider && {
+                turnTargets: {
+                  ...get().turnTargets,
+                  [event.turnId]: { provider: event.provider, model: event.model },
+                },
+              }),
+            })
+            return
+
+          case 'conversation.agentChanged':
+            set({ commands: [], plan: [], diff: '', usage: null, retryNotice: null })
             return
 
           case 'turn.completed': {
@@ -446,10 +484,9 @@ export function createChatStore(initialThreadId: string | null = null) {
                 upsertItem({ kind: 'error', id, message })
               }
             }
+            const focused = state.turnId === null || state.turnId === event.turnId
             set({
-              retryNotice: null,
-              turnId: event.turnId,
-              turnStatus: event.status,
+              ...(focused ? { retryNotice: null, turnId: event.turnId, turnStatus: event.status } : {}),
               ...(event.status === 'inProgress'
                 ? {}
                 : {
@@ -463,7 +500,7 @@ export function createChatStore(initialThreadId: string | null = null) {
                     },
                   }),
             })
-            if (event.status !== 'inProgress') {
+            if (focused && event.status !== 'inProgress') {
               // A few app-server/model combinations finish the turn without a
               // useful item.completed payload. Preserve the last streamed text
               // in the already-started item before clearing its buffer.
@@ -479,10 +516,12 @@ export function createChatStore(initialThreadId: string | null = null) {
             return
 
           case 'plan.updated':
+            if (get().turnId && get().turnId !== event.turnId) return
             set({ plan: event.plan })
             return
 
           case 'diff.updated':
+            if (get().turnId && get().turnId !== event.turnId) return
             set({ diff: event.diff })
             return
 

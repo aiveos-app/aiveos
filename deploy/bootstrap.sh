@@ -34,7 +34,7 @@ verify() {
 
 node_ready() {
     command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 &&
-        node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' >/dev/null 2>&1
+        node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)' >/dev/null 2>&1
 }
 
 ensure_node() {
@@ -44,12 +44,12 @@ ensure_node() {
     case "$(uname -s)" in
         Linux) platform=linux ;;
         Darwin) platform=darwin ;;
-        *) die 'Install Node.js 22 or newer with npm first on this platform.' ;;
+        *) die 'Install Node.js 22.13 or newer with npm first on this platform.' ;;
     esac
     case "$(uname -m)" in
         x86_64|amd64) arch=x64 ;;
         aarch64|arm64) arch=arm64 ;;
-        *) die 'Install Node.js 22 or newer with npm first on this architecture.' ;;
+        *) die 'Install Node.js 22.13 or newer with npm first on this architecture.' ;;
     esac
 
     dist="node-$node_version-$platform-$arch"
@@ -72,7 +72,7 @@ ensure_node() {
     fi
     PATH="$runtime/$dist/bin:$PATH"
     export PATH
-    node_ready || die 'The downloaded Node.js runtime could not start. Install a compatible Node.js 22+ and npm.'
+    node_ready || die 'The downloaded Node.js runtime could not start. Install a compatible Node.js 22.13+ and npm.'
 
     mkdir -p "$HOME/.local/bin"
     for command in node npm npx; do

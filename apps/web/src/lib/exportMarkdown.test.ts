@@ -57,6 +57,34 @@ describe('Markdown export', () => {
     expect(text).toContain('````sh\necho ```\n````')
   })
 
+  it('includes the active agent for each turn and the switch in a dialogue export', () => {
+    const text = sessionMarkdown(
+      session,
+      [
+        { id: 'a', status: 'completed', provider: 'claude', model: 'claude1', items: [user] },
+        {
+          id: 'b',
+          status: 'completed',
+          provider: 'codex',
+          model: 'gpt-6',
+          items: [
+            {
+              kind: 'agentSwitch',
+              id: 'switch',
+              from: { provider: 'claude', model: 'claude1' },
+              to: { provider: 'codex', model: 'gpt-6' },
+            },
+            assistant,
+          ],
+        },
+      ],
+      'conversation',
+    )
+    expect(text).toContain('## 第 1 轮 · Claude Code · claude1')
+    expect(text).toContain('> Claude Code · claude1 → Codex · gpt-6')
+    expect(text).toContain('## 第 2 轮 · Codex · gpt-6')
+  })
+
   it('exports a running turn using the stream buffer and its label', () => {
     const streaming: AgentItem = { kind: 'message', id: 'live', role: 'assistant', text: '' }
     const text = turnMarkdown(session, [streaming], '修一下构建', {

@@ -13,7 +13,7 @@ import {
   Square,
   TriangleAlert,
 } from 'lucide-react'
-import type { AgentInput, ApprovalPolicy, ModelInfo, SandboxMode } from '@aiveos/protocol'
+import type { AgentInput, ApprovalPolicy, ModelInfo, ProviderStatus, SandboxMode } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
@@ -23,6 +23,7 @@ import { PERMISSIONS, type PermissionCard } from '../lib/permission'
 import { speechSupported, startDictation, type Dictation } from '../lib/speech'
 import { useRunnerId } from '../lib/runnerScope'
 import { chatDrafts } from '../lib/chatDrafts'
+import ProviderIcon from './ProviderIcon'
 
 export interface TurnOptions {
   approvalPolicy?: ApprovalPolicy
@@ -40,6 +41,9 @@ interface Props {
   visible?: boolean
   desktopSessionId?: string
   models: ModelInfo[]
+  agent?: { id: string; choices: ProviderStatus[]; onChange: (provider: string) => void }
+  queueOnSend?: boolean
+  sendDisabled?: boolean
   model: string
   effort: string
   modelStatus?: 'loading' | 'unavailable'
@@ -136,6 +140,9 @@ const Composer = memo(function Composer({
   visible = true,
   desktopSessionId,
   models,
+  agent,
+  queueOnSend,
+  sendDisabled,
   model,
   effort,
   modelStatus,
@@ -160,7 +167,7 @@ const Composer = memo(function Composer({
   const [dictating, setDictating] = useState(false)
   const [speechError, setSpeechError] = useState<string | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
-  const [openSelect, setOpenSelect] = useState<'permission' | 'model' | 'effort' | null>(null)
+  const [openSelect, setOpenSelect] = useState<'permission' | 'agent' | 'model' | 'effort' | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -170,12 +177,18 @@ const Composer = memo(function Composer({
   /** The highlighted row, so the list can be scrolled to follow the arrows. */
   const activeSlashRef = useRef<HTMLButtonElement>(null)
 
-  const selectedModel = models.find((item) => item.id === model) ?? models[0]
-  const modelLabel = model ? models.find((item) => item.id === model)?.displayName || model : '默认模型'
+  const matchedModel = models.find((item) => item.id === model)
+  const selectedModel = matchedModel ?? models[0]
+  const labelForModel = (item: ModelInfo) => {
+    const name = item.displayName || item.id
+    const hasDuplicate = models.some((other) => other.id !== item.id && (other.displayName || other.id) === name)
+    return hasDuplicate ? `${name} · ${item.id}` : name
+  }
+  const modelLabel = matchedModel ? labelForModel(matchedModel) : model || '默认模型'
   const effortOptions = selectedModel?.efforts ?? []
-  const canSend = !disabled && !sendStatus && (text.trim().length > 0 || images.length > 0)
+  const canSend = !disabled && !sendDisabled && !sendStatus && (text.trim().length > 0 || images.length > 0)
   const triggerClass = desktop ? DESKTOP_TRIGGER : BARE_TRIGGER
-  const sendLabel = sendStatus ? '发送中…' : running ? '追加指令' : '发送'
+  const sendLabel = sendStatus ? '发送中…' : queueOnSend ? '加入队列' : running ? '追加指令' : '发送'
   const sendShortcut = /Mac/i.test(globalThis.navigator?.platform ?? '') ? '⌘ ↵' : 'Ctrl ↵'
 
   // The command menu is derived from the text, not held as its own open flag:
@@ -569,7 +582,15 @@ const Composer = memo(function Composer({
               send()
             }
           }}
-          placeholder={running ? (desktop ? '追加指令…' : '追加指令（输入当前任务）…') : '给代理下达任务…'}
+          placeholder={
+            queueOnSend
+              ? '给下一轮代理下达任务…'
+              : running
+                ? desktop
+                  ? '追加指令…'
+                  : '追加指令（输入当前任务）…'
+                : '给代理下达任务…'
+          }
           // 16px, not 15px: below 16px iOS Safari zooms the viewport when the
           // field takes focus (the rule at the top of styles.css).
           className={`scroll-y max-h-[140px] w-full resize-none bg-transparent leading-relaxed text-foreground outline-none placeholder:text-muted-foreground ${desktop ? 'block min-h-13 px-3 py-3 text-sm' : 'min-h-[38px] px-2 py-1.5 text-[16px]'}`}
@@ -663,6 +684,44 @@ const Composer = memo(function Composer({
             </Select>
           </div>
 
+          {agent && (
+            <Select
+              open={visible && openSelect === 'agent'}
+              onOpenChange={(open) => setOpenSelect(open ? 'agent' : null)}
+              value={agent.id}
+              onValueChange={agent.onChange}
+            >
+              <SelectTrigger
+                aria-label="选择代理"
+                title={agent.choices.find((choice) => choice.id === agent.id)?.displayName}
+                disabled={disabled}
+                className={`${triggerClass} shrink-0 gap-1 px-2 text-foreground/90`}
+              >
+                <ProviderIcon provider={agent.id} />
+                <span className={desktop ? 'max-w-24 truncate' : 'sr-only'}>
+                  {agent.choices.find((choice) => choice.id === agent.id)?.displayName}
+                </span>
+              </SelectTrigger>
+              <SelectContent
+                position="popper"
+                side="top"
+                align="start"
+                className={desktop ? undefined : '[&_[data-slot=select-item]]:min-h-11'}
+              >
+                {agent.choices.map((choice) => (
+                  <SelectItem
+                    key={choice.id}
+                    value={choice.id}
+                    disabled={!choice.available || choice.authenticated === false}
+                  >
+                    <ProviderIcon provider={choice.id} />
+                    {choice.displayName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
           {/* Model and effort read as one chip: "GPT-5.6-Luna 极高" with a
               single chevron. They stay two <select>s because they are two
               independent choices -- merging them into one list would tie the
@@ -700,7 +759,7 @@ const Composer = memo(function Composer({
                 {model && !models.some((item) => item.id === model) && <SelectItem value={model}>{model}</SelectItem>}
                 {models.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
-                    {item.displayName || item.id}
+                    {labelForModel(item)}
                   </SelectItem>
                 ))}
               </SelectContent>

@@ -150,6 +150,13 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
           }
         } else if (event.kind === 'turn.completed' && event.threadId && event.status !== 'inProgress') {
           patchSession(event.threadId, { updatedAt: event.at ?? Date.now() })
+        } else if (event.kind === 'conversation.agentChanged') {
+          patchSession(event.threadId, {
+            conversationManaged: true,
+            provider: event.to.provider,
+            model: event.to.model,
+            updatedAt: event.at,
+          })
         }
       })
       void refreshSessions()

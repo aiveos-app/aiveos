@@ -85,8 +85,9 @@ export default function SessionActions({
         <div className="space-y-3 px-4 pt-3 pb-4">
           <h2 className="text-base font-medium text-foreground">删除这个会话？</h2>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            「{session.title || '未命名会话'}」的对话记录会被永久删除，
-            <span className="text-foreground/90">无法恢复</span>。工作目录里的文件不受影响。
+            「{session.title || '未命名会话'}」的{session.conversationManaged ? ' AiveOS ' : ''}对话记录会被永久删除，
+            <span className="text-foreground/90">无法恢复</span>。
+            {session.conversationManaged ? '各代理的原生记录可在对应 CLI 中管理。' : '工作目录里的文件不受影响。'}
           </p>
           {error && <div className="text-[12px] text-destructive">{error}</div>}
           <Button variant="destructive" onClick={onDelete} className="tap h-auto w-full py-3 text-[15px]">

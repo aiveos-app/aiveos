@@ -10,6 +10,9 @@
 
 // ------------------------------------------------------------------ basics
 
+import type { ApprovalPolicy, SandboxMode } from './api.js'
+import type { ConversationAgent, ConversationOperationSummary } from './conversations.js'
+
 export type ProviderId = string // 'codex' | 'claude' | ...
 
 export type SessionStatus = 'idle' | 'working' | 'waitingApproval' | 'waitingInput' | 'error'
@@ -84,6 +87,7 @@ export interface FileChange {
 
 /** A single unit of work shown as one card in the transcript. */
 export type AgentItem =
+  | { kind: 'agentSwitch'; id: string; from: ConversationAgent; to: ConversationAgent }
   | {
       kind: 'message'
       id: string
@@ -289,7 +293,18 @@ export interface ApprovalRequest {
 export type AgentEvent =
   | { kind: 'session.status'; threadId: string; status: SessionStatus }
   | { kind: 'thread.title'; threadId: string; title: string | null }
-  | { kind: 'turn.started'; threadId: string; turnId: string }
+  | { kind: 'turn.started'; threadId: string; turnId: string; provider?: ProviderId; model?: string | null }
+  | {
+      kind: 'conversation.agentChanged'
+      threadId: string
+      from: ConversationAgent
+      to: ConversationAgent
+      operationId: string
+      approvalPolicy?: ApprovalPolicy
+      sandbox?: SandboxMode
+      at: number
+    }
+  | { kind: 'conversation.operation'; threadId: string; operation: ConversationOperationSummary }
   | {
       kind: 'turn.completed'
       threadId: string

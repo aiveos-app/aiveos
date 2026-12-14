@@ -55,7 +55,8 @@ function Find-Node {
     $installed = Get-Command node.exe -ErrorAction SilentlyContinue
     if ($installed -and (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
         $version = & $installed.Source --version
-        if ($LASTEXITCODE -eq 0 -and $version -match '^v(\d+)\.' -and [int]$Matches[1] -ge 22) {
+        if ($LASTEXITCODE -eq 0 -and $version -match '^v(\d+)\.(\d+)\.' -and
+            ([int]$Matches[1] -gt 22 -or ([int]$Matches[1] -eq 22 -and [int]$Matches[2] -ge 13))) {
             return $installed.Source
         }
     }
@@ -69,7 +70,7 @@ function Find-Node {
     $arch = switch ([string]$osArchitecture) {
         'X64' { 'x64' }
         'Arm64' { 'arm64' }
-        default { throw 'Install Node.js 22 or newer with npm first on this architecture.' }
+        default { throw 'Install Node.js 22.13 or newer with npm first on this architecture.' }
     }
     $dist = "node-$nodeVersion-win-$arch"
     $runtime = Join-Path $env:LOCALAPPDATA 'aiveos\runtime'

@@ -10,6 +10,7 @@ import type {
   SessionStatus,
   TurnStatus,
 } from './events.js'
+import type { ConversationOperationSummary, ConversationTarget } from './conversations.js'
 
 // -------------------------------------------------------------- provider
 
@@ -19,6 +20,8 @@ export interface ProviderStatus {
   available: boolean
   version?: string
   authenticated?: boolean
+  conversationSwitch?: boolean
+  conversationReceipts?: boolean
   /** Permission choices reported by the agent runtime, when available. */
   permissionModes?: ApprovalPolicy[]
   /** Human-readable reason when `available` is false. */
@@ -332,6 +335,7 @@ export interface HealthResponse {
 export interface SessionSummary {
   id: string
   provider: ProviderId
+  conversationManaged?: boolean
   /** False when the provider cannot delete its native conversation history. */
   canDelete?: boolean
   title: string
@@ -407,6 +411,8 @@ export interface SessionSummary {
 
 export interface TranscriptTurn {
   id: string
+  provider?: ProviderId
+  model?: string | null
   status: TurnStatus
   items: AgentItem[]
   /** Earlier items in this same turn are reachable through the page's nextCursor. */
@@ -419,6 +425,7 @@ export interface TranscriptTurn {
 export interface Transcript {
   session: SessionSummary
   turns: TranscriptTurn[]
+  operations?: ConversationOperationSummary[]
   /** The session's provider can create a branch ending at a selected turn. */
   canForkFromTurn?: boolean
   /**
@@ -685,7 +692,20 @@ export type ClientMessage =
       approvalPolicy?: ApprovalPolicy
       sandbox?: SandboxMode
     }
-  | { type: 'steer'; threadId: string; turnId: string; input: AgentInput[] }
+  | { type: 'steer'; threadId: string; turnId: string; input: AgentInput[]; target?: ConversationTarget }
+  | {
+      type: 'conversation.send'
+      threadId: string
+      clientMessageId: string
+      input: AgentInput[]
+      target: ConversationTarget
+      approvalPolicy?: ApprovalPolicy
+      sandbox?: SandboxMode
+    }
+  | { type: 'conversation.cancel'; threadId: string; operationId: string }
+  | { type: 'conversation.confirm'; threadId: string; clientMessageId: string }
+  | { type: 'conversation.resolve'; threadId: string; operationId: string; action: 'check' | 'discard' }
+  | { type: 'conversation.retry'; threadId: string; operationId: string; clientMessageId: string }
   | { type: 'interrupt'; threadId: string; turnId: string }
   | {
       type: 'answerApproval'

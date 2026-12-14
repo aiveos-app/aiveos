@@ -69,6 +69,41 @@ beforeEach(() => {
   chatStore.getState().reset(THREAD)
 })
 
+it('preserves the current plan and focused turn when the previous agent sends late events', async () => {
+  const providerTurn = 'current-turn'
+  const plan = [{ step: 'New agent plan', status: 'inProgress' as const }]
+  apply({ kind: 'turn.started', threadId: THREAD, turnId: TURN, provider: 'claude' })
+  apply({ kind: 'diff.updated', threadId: THREAD, turnId: TURN, diff: 'previous diff' })
+  apply({
+    kind: 'conversation.agentChanged',
+    threadId: THREAD,
+    from: { provider: 'claude' },
+    to: { provider: 'codex' },
+    operationId: 'switch',
+    at: 10,
+  })
+  apply({ kind: 'turn.started', threadId: THREAD, turnId: providerTurn, provider: 'codex' })
+  apply({
+    kind: 'item.completed',
+    threadId: THREAD,
+    turnId: providerTurn,
+    item: { kind: 'plan', id: 'plan', text: 'Plan card' },
+  })
+  apply({ kind: 'plan.updated', threadId: THREAD, turnId: providerTurn, plan })
+  apply({ kind: 'diff.updated', threadId: THREAD, turnId: providerTurn, diff: 'current diff' })
+  apply({ kind: 'turn.completed', threadId: THREAD, turnId: TURN, status: 'completed', at: 20 })
+  apply({ kind: 'plan.updated', threadId: THREAD, turnId: TURN, plan: [] })
+  apply({ kind: 'diff.updated', threadId: THREAD, turnId: TURN, diff: 'late diff' })
+  await settled()
+  expect(chatStore.getState()).toMatchObject({
+    turnId: providerTurn,
+    turnStatus: 'inProgress',
+    plan,
+    diff: 'current diff',
+  })
+  expect(itemAt('plan')).toMatchObject({ kind: 'plan', text: 'Plan card' })
+})
+
 it('isolates transcript snapshots, turn indexes and streams belonging to two panes', async () => {
   const otherThread = 'thread-2'
   const otherTurn = 'turn-2'

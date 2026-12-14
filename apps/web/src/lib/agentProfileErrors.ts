@@ -7,6 +7,7 @@ const ERROR_LABELS: Record<string, string> = {
   agent_profile_not_found: '这份配置已不存在，请刷新后重试。',
   agent_profile_active: '请先切换到其他配置，再删除这份配置。',
   agent_profile_busy: '另一项配置操作正在进行，请稍后重试。',
+  agent_profile_turn_running: '代理还有未结束的回合，请在完成或中断后更改连接配置。',
   agent_profile_limit: '每个 Agent 最多保存 100 份配置。',
   agent_profile_opencode_required: 'OpenCode 的供应商需要填写接口地址和模型名称。',
   agent_profile_opencode_config_invalid: '执行机的 OPENCODE_CONFIG_CONTENT 必须是有效的 JSON 对象。',

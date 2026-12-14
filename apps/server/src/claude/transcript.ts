@@ -491,7 +491,7 @@ function frameItemId(kind: 'text' | 'reasoning', uuid: string, ordinal: number):
 
 export function buildTurns(
   messages: any[],
-  opts: { sliceAt?: string | null; images?: ImageStore } = {},
+  opts: { sliceAt?: string | null; images?: ImageStore; isSteerInput?: (uuid: string) => boolean } = {},
 ): TranscriptTurn[] {
   const turns: TranscriptTurn[] = []
   let current: TranscriptTurn | null = null
@@ -562,7 +562,8 @@ export function buildTurns(
     // message too and carries neither, so this still excludes them.
     const isPrompt = message.type === 'user' && content.some((c: any) => c.type === 'text' || c.type === 'image')
     if (isPrompt) {
-      current = startTurn(message.uuid, at)
+      if (!current || !opts.isSteerInput?.(message.uuid)) current = startTurn(message.uuid, at)
+      else if (at !== null) current.completedAt = at
       const text = content
         .filter((c: any) => c.type === 'text')
         .map((c: any) => c.text)

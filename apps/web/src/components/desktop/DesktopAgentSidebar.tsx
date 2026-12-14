@@ -716,11 +716,16 @@ function DesktopRunnerSessions({
   useEffect(
     () =>
       getRunnerSocket(scope).onEvent((event) => {
+        if (event.kind === 'conversation.agentChanged') {
+          clearSessionLists(scope)
+          void loadSessions(true)
+          return
+        }
         if (event.kind !== 'session.status') return
         updateSessionListsStatus(event.threadId, event.status, scope)
         updateSessions((sessions) => withSessionStatus(sessions, event.threadId, event.status))
       }),
-    [scope, updateSessions],
+    [loadSessions, scope, updateSessions],
   )
 
   const visible = result?.key === filterKey ? result : null

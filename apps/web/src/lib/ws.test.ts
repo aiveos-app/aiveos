@@ -125,3 +125,33 @@ it('waits for the runner handshake and applies backoff to offline upgrades', () 
   restored.receive({ type: 'hello', subscribed: [] })
   expect(runner.state).toBe('open')
 })
+
+it('retains the durable message id and target when sending again after reconnect', async () => {
+  connect('conversation')
+  const runner = getRunnerSocket('conversation')
+  const [first] = FakeWebSocket.sockets
+  first.open()
+  first.receive({ type: 'hello', subscribed: [] })
+  const command = {
+    threadId: 'chat',
+    clientMessageId: 'a6d849e8c56640978722ec0cde1d780f',
+    input: [{ type: 'text' as const, text: '继续' }],
+    target: { provider: 'codex', model: 'gpt-6' },
+  }
+  const pending = runner.sendConversationTurn(command)
+  const rejection = expect(pending).rejects.toThrow('connection closed')
+  first.close()
+  await rejection
+  vi.advanceTimersByTime(500)
+  const second = FakeWebSocket.sockets[1]
+  second.open()
+  second.receive({ type: 'hello', subscribed: [] })
+  const again = runner.sendConversationTurn(command)
+  const originalRequest = first.sent.at(-1)
+  const repeatedRequest = second.sent.at(-1)
+  expect(repeatedRequest).toMatchObject({ type: 'conversation.send', ...command })
+  expect(repeatedRequest?.clientRequestId).not.toBe(originalRequest?.clientRequestId)
+  const accepted = { operationId: command.clientMessageId, status: 'queued' }
+  second.receive({ type: 'ack', requestId: repeatedRequest?.clientRequestId ?? '', ok: true, data: accepted })
+  await expect(again).resolves.toEqual(accepted)
+})

@@ -32,7 +32,7 @@
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   deleteSession as sdkDeleteSession,
   forkSession as sdkForkSession,
@@ -63,7 +63,7 @@ import type {
   Transcript,
   TranscriptTurn,
 } from '@aiveos/protocol'
-import { UnknownApprovalError } from '../providers/types.js'
+import { ProviderDispatchRejectedError, UnknownApprovalError } from '../providers/types.js'
 import type {
   AgentProvider,
   CreateSessionOptions,
@@ -110,6 +110,21 @@ function contextWindowField(value: any): { contextWindow?: number } {
   return typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate > 0
     ? { contextWindow: candidate }
     : {}
+}
+
+function dispatchUuid(sessionId: string, dispatchId: string): string {
+  if (UUID_RE.test(dispatchId)) return dispatchId.toLowerCase()
+  const hex = createHash('sha256')
+    .update(JSON.stringify([sessionId, dispatchId]))
+    .digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+// Claude persists steered input as a normal user message. Keep a deterministic
+// prefix on those UUIDs so the original run can be reconstructed after restart.
+function steerUuidPrefix(openingUuid: string): string {
+  const hex = createHash('sha256').update(`aiveos:steer:${openingUuid}`).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-`
 }
 
 export interface ClaudeProviderOptions {
@@ -164,6 +179,9 @@ interface PendingPush {
   input: AgentInput[]
   turnInput: AgentInput[]
   lessonContext?: string
+  handoffContext?: string
+  dispatchId?: string
+  onDispatchAccepted?: (turnId: string) => void
 }
 
 interface LiveRun {
@@ -172,6 +190,7 @@ interface LiveRun {
   query: Query
   interrupted: boolean
   input: TurnInput
+  managed?: boolean
   /**
    * Every uuid this run has sent into the CLI: the opening prompt, plus each
    * message folded in by `steer`.
@@ -262,6 +281,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
   #onLog?: (line: string) => void
   #onNotice: (line: string) => void
   #sessions = new Map<string, LiveSession>()
+  #acceptedDispatches = new Set<string>()
   /**
    * Session id -> the CLI's JSONL transcript for it.
    *
@@ -1044,8 +1064,77 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
 
   // ----------------------------------------------------------------- turns
 
-  async startTurn(sessionId: string, rawInput: AgentInput[], opts?: TurnOptions): Promise<{ turnId: string }> {
-    const session = this.#requireSession(sessionId)
+  historyScope(): string {
+    const profile = this.#connection?.()
+    return createHash('sha256')
+      .update(JSON.stringify([claudeConfigDir(), profile?.id, profile?.updatedAt]))
+      .digest('hex')
+  }
+
+  async resolveDefaultModel(): Promise<string> {
+    return this.#connection?.()?.model || 'default'
+  }
+
+  hasPendingTurnWork(sessionId: string): boolean {
+    const session = this.#sessions.get(sessionId)
+    return Boolean(
+      session && (session.run || session.pending.length || session.draining.size || session.approvals.size),
+    )
+  }
+
+  async findDispatchedTurn(sessionId: string, dispatchId: string): Promise<{ turnId: string } | null> {
+    const uuid = dispatchUuid(sessionId, dispatchId)
+    const turnId = `claude:turn:${uuid}`
+    if (this.#acceptedDispatches.has(`${sessionId}:${uuid}`)) return { turnId }
+    const located = await this.#locateSessionFile(sessionId)
+    const messages = located
+      ? (await readTranscriptMessages(located.file, located.size, 16)).messages
+      : await getSessionMessages(sessionId)
+    return messages.some((message) => message.uuid === uuid && isUserPrompt(message)) ? { turnId } : null
+  }
+
+  async getDispatchedTranscriptTurn(
+    sessionId: string,
+    dispatchId: string,
+    nativeTurnId: string,
+  ): Promise<TranscriptTurn | null> {
+    const openingUuid = dispatchUuid(sessionId, dispatchId)
+    if (nativeTurnId !== `claude:turn:${openingUuid}`) return null
+    if (this.#sessions.get(sessionId)?.lastTurn?.turnId === nativeTurnId) {
+      const transcript = await this.getTranscript(sessionId, { limit: 2 })
+      const live = transcript?.turns.find((turn) => turn.id === nativeTurnId)
+      if (live) return live
+    }
+
+    const located = await this.#locateSessionFile(sessionId)
+    const prefix = steerUuidPrefix(openingUuid)
+    const isSteerInput = (uuid: string): boolean => typeof uuid === 'string' && uuid.startsWith(prefix)
+    for (let prompts = 16; ; prompts *= 2) {
+      const disk = located ? await readTranscriptMessages(located.file, located.size, prompts) : null
+      const messages = disk?.messages ?? (await getSessionMessages(sessionId))
+      const start = messages.findIndex((message) => message.uuid === openingUuid && isUserPrompt(message))
+      if (start === -1) {
+        if (disk?.truncated) continue
+        return null
+      }
+      const end = messages.findIndex(
+        (message, index) => index > start && isUserPrompt(message) && !isSteerInput(message.uuid),
+      )
+      const run = messages.slice(start, end === -1 ? undefined : end)
+      return buildTurns(run, { images: this.#images, isSteerInput })[0] ?? null
+    }
+  }
+
+  async startTurn(
+    sessionId: string,
+    rawInput: AgentInput[],
+    opts?: TurnOptions,
+  ): Promise<{ turnId: string; nativeAccepted?: boolean }> {
+    const session = this.#sessions.get(sessionId)
+    if (!session) {
+      const message = `unknown session ${sessionId}`
+      throw opts?.dispatchId ? new ProviderDispatchRejectedError(message) : new Error(message)
+    }
     // Trimmed once, at the one point this provider's turns all funnel through,
     // so the CLI, the transcript's echo and the image store cannot disagree
     // about how many pictures the message had.
@@ -1080,16 +1169,32 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       .map((i) => i.text)
       .join('\n\n')
 
-    const commandUuid = randomUUID()
+    const commandUuid = opts?.dispatchId ? dispatchUuid(sessionId, opts.dispatchId) : randomUUID()
     const { turnId, started } = session.mapper.beginTurn(text, commandUuid, this.#storeImages(input))
     // Newest turn wins, queued or not: `getTranscript` appends exactly this
     // turn from live state and cuts the replay where it begins.
     session.lastTurn = { turnId, commandUuid, status: 'inProgress', startedAt: Date.now(), completedAt: null }
     session.updatedAt = Date.now()
 
-    const push: PendingPush = { turnId, commandUuid, input, turnInput: input, lessonContext: opts?.lessonContext }
+    const push: PendingPush = {
+      turnId,
+      commandUuid,
+      input,
+      turnInput: input,
+      lessonContext: opts?.lessonContext,
+      handoffContext: opts?.handoffContext,
+      dispatchId: opts?.dispatchId,
+      onDispatchAccepted: opts?.onDispatchAccepted,
+    }
     if (started) {
-      this.#spawnTurn(session, push)
+      try {
+        this.#spawnTurn(session, push)
+      } catch (err) {
+        if (!opts?.dispatchId) throw err
+        const message = err instanceof Error ? err.message : String(err)
+        session.mapper.finish('failed', message, turnId)
+        throw new ProviderDispatchRejectedError(message, { cause: err })
+      }
     } else {
       // An explicit second `startTurn` means "another task", not "interject":
       // it waits for its own subprocess and its own turn. (The composer never
@@ -1098,7 +1203,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       // distinction or raced the turn's end.)
       session.pending.push(push)
     }
-    return { turnId }
+    return opts?.dispatchId ? { turnId, nativeAccepted: false } : { turnId }
   }
 
   async steer(sessionId: string, turnId: string, rawInput: AgentInput[]): Promise<void> {
@@ -1118,7 +1223,8 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     // guarantee Codex's `turn/steer` gives.
     const run = session.run
     if (run?.accepting) {
-      const steerUuid = randomUUID()
+      const random = randomUUID()
+      const steerUuid = run.managed ? steerUuidPrefix(run.commandUuid) + random.slice(24) : random
       const folded = session.mapper.interject(text, steerUuid, imageIds)
       if (folded.folded) {
         run.input.push(steerUuid, input)
@@ -1228,6 +1334,27 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     const input = new TurnInput()
     input.push(push.commandUuid, push.input)
 
+    if (push.handoffContext) {
+      const additionalContext = push.handoffContext
+      let delivered = false
+      options.hooks = {
+        ...options.hooks,
+        UserPromptSubmit: [
+          ...(options.hooks?.UserPromptSubmit ?? []),
+          {
+            hooks: [
+              async (hook) => {
+                if (delivered || hook.hook_event_name !== 'UserPromptSubmit') return {}
+                if (hook.source && hook.source !== 'sdk' && hook.source !== 'user') return {}
+                delivered = true
+                return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }
+              },
+            ],
+          },
+        ],
+      }
+    }
+
     const q = query({ prompt: input, options })
     session.started = true
     session.run = {
@@ -1236,6 +1363,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       query: q,
       interrupted: false,
       input,
+      managed: Boolean(push.dispatchId),
       uuids: new Set([push.commandUuid]),
       accepting: true,
     }
@@ -1243,6 +1371,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     void (async () => {
       try {
         for await (const msg of q as AsyncGenerator<SDKMessage>) {
+          this.#recordDispatch(session.id, push, msg)
           if (msg.type === 'system' && (msg as any).subtype === 'init') {
             session.sawInit = true
             const version = (msg as any).claude_code_version
@@ -1299,6 +1428,26 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
         this.#pump(session)
       }
     })()
+  }
+
+  #recordDispatch(sessionId: string, push: PendingPush, msg: SDKMessage): void {
+    if (!push.dispatchId) return
+    if (msg.type !== 'assistant' && msg.type !== 'stream_event' && msg.type !== 'result') return
+    // The SDK can also echo the supplied UUID on a synthetic delivery failure.
+    if ((msg.type === 'result' && msg.is_error) || (msg.type === 'assistant' && msg.error)) return
+    if (!resultEchoes(msg).includes(push.commandUuid)) return
+    const key = `${sessionId}:${push.commandUuid}`
+    if (this.#acceptedDispatches.has(key)) return
+    if (this.#acceptedDispatches.size >= 256) {
+      const oldest = this.#acceptedDispatches.values().next().value
+      if (oldest) this.#acceptedDispatches.delete(oldest)
+    }
+    this.#acceptedDispatches.add(key)
+    try {
+      push.onDispatchAccepted?.(push.turnId)
+    } catch (err) {
+      this.#log(`claude could not record dispatch receipt: ${String(err)}`)
+    }
   }
 
   /**

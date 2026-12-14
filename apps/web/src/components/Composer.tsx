@@ -580,7 +580,7 @@ const Composer = memo(function Composer({
           className={
             desktop
               ? 'flex flex-wrap items-center gap-1 border-t border-border/70 px-1.5 py-1'
-              : 'flex items-center gap-1'
+              : 'flex items-center gap-0.5'
           }
         >
           {/* Was a hand-rolled popover with no outside-click and no Escape;
@@ -622,7 +622,7 @@ const Composer = memo(function Composer({
               should not compete for attention. */}
           <div className="relative shrink-0">
             <span
-              className={`pointer-events-none absolute left-2 top-1/2 z-10 -translate-y-1/2 ${desktop ? '' : 'max-[359px]:left-3.5'}`}
+              className={`pointer-events-none absolute top-1/2 z-10 -translate-y-1/2 ${desktop ? 'left-2' : 'left-1 max-[359px]:left-3.5'}`}
             >
               {permissionGlyph}
             </span>
@@ -635,7 +635,7 @@ const Composer = memo(function Composer({
               <SelectTrigger
                 aria-label="权限"
                 title={permission ? PERMISSIONS[permission].label : '选择权限'}
-                className={`${triggerClass} ${desktop ? 'w-fit pr-1 pl-6' : 'w-[6rem] px-0 pl-6 max-[359px]:w-11 max-[359px]:px-0'} ${
+                className={`${triggerClass} ${desktop ? 'w-fit pr-1 pl-6' : 'max-w-24 pr-1 pl-5 max-[359px]:w-11 max-[359px]:px-0'} ${
                   permissionWarns ? 'text-warning' : 'text-muted-foreground'
                 }`}
               >
@@ -699,7 +699,7 @@ const Composer = memo(function Composer({
               type="button"
               size="icon"
               onClick={onStop}
-              className={desktop ? 'ml-auto size-7 shrink-0 rounded-md' : 'tap shrink-0 rounded-full'}
+              className={desktop ? 'ml-auto size-7 shrink-0 rounded-md' : 'tap ml-3.5 shrink-0 rounded-full'}
               title={desktop ? '中断当前任务' : undefined}
               aria-label="中断当前任务"
             >
@@ -714,7 +714,7 @@ const Composer = memo(function Composer({
               className={
                 desktop
                   ? 'ml-auto size-7 shrink-0 rounded-md disabled:opacity-35'
-                  : 'tap shrink-0 rounded-full disabled:opacity-25'
+                  : 'tap ml-3.5 shrink-0 rounded-full disabled:opacity-25'
               }
               title={desktop ? (sendStatus ? sendStatus : `${sendLabel} (${sendShortcut})`) : undefined}
               aria-label={sendLabel}

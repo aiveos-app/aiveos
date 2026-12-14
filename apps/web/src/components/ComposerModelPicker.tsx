@@ -1,15 +1,6 @@
 import type { ModelInfo, ProviderStatus } from '@aiveos/protocol'
 import { cn } from 'cn'
-import {
-  ChartNoAxesColumnIncreasing,
-  Check,
-  ChevronDown,
-  Grid2X2,
-  LoaderCircle,
-  RefreshCw,
-  Search,
-  Star,
-} from 'lucide-react'
+import { Check, ChevronDown, Grid2X2, LoaderCircle, RefreshCw, Search, Star } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { runnerStorageKey } from '../lib/runner'
@@ -353,7 +344,7 @@ export default function ComposerModelPicker({
     'z-50 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-xl outline-none'
 
   return (
-    <div className={cn('flex min-w-0 flex-1 items-center gap-0.5', desktop ? 'justify-start' : 'justify-end')}>
+    <div className="flex min-w-0 flex-1 items-center gap-0.5">
       <Popover.Root open={panel === 'model'} onOpenChange={(open) => onPanelChange('model', open)}>
         <Popover.Trigger asChild>
           <Button
@@ -365,7 +356,8 @@ export default function ComposerModelPicker({
             aria-keyshortcuts="Control+Shift+M Meta+Shift+M"
             title={`${agentName} · ${label}`}
             className={cn(
-              'max-w-64 min-w-0 shrink gap-1.5 px-1.5 font-medium data-[state=open]:bg-accent',
+              'max-w-64 min-w-0 shrink font-medium data-[state=open]:bg-accent',
+              desktop ? 'gap-1.5 px-1.5' : 'gap-1 px-1 has-[>svg]:px-1',
               triggerHeight,
             )}
           >
@@ -595,7 +587,7 @@ export default function ComposerModelPicker({
       </Popover.Root>
 
       {efforts.length > 0 && (
-        <Popover.Root open={panel === 'effort'} onOpenChange={(open) => onPanelChange('effort', open)}>
+        <Popover.Root modal={!desktop} open={panel === 'effort'} onOpenChange={(open) => onPanelChange('effort', open)}>
           <Popover.Trigger asChild>
             <Button
               type="button"
@@ -604,9 +596,12 @@ export default function ComposerModelPicker({
               disabled={disabled}
               aria-label={`思考强度 · ${effortLabel}`}
               title="思考强度"
-              className={cn('shrink-0 gap-1 px-1.5 text-muted-foreground data-[state=open]:bg-accent', triggerHeight)}
+              className={cn(
+                'shrink-0 gap-1 px-1.5 text-muted-foreground data-[state=open]:bg-accent',
+                !desktop && 'min-w-11 has-[>svg]:px-1.5',
+                triggerHeight,
+              )}
             >
-              <ChartNoAxesColumnIncreasing aria-hidden="true" className="size-3.5" />
               {effortLabel}
               <ChevronDown aria-hidden="true" className="hidden size-3 min-[601px]:block" />
             </Button>

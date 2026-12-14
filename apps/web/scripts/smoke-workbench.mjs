@@ -614,7 +614,11 @@ async function checkTurnFork(browser, origin, width) {
 }
 
 async function checkChatSend(browser, origin) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' })
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    serviceWorkers: 'block',
+  })
   const session = {
     ...summary(runners[1]),
     id: 'agy:send-smoke',
@@ -626,6 +630,7 @@ async function checkChatSend(browser, origin) {
   const endpoint = `/r/build/api/sessions/${encodeURIComponent(session.id)}`
   const history = []
   const commands = []
+  const interrupts = []
   const transport = new EventEmitter()
   let modelRequests = 0
   try {
@@ -648,6 +653,7 @@ async function checkChatSend(browser, origin) {
         const message = JSON.parse(raw)
         if (message.type === 'ping') route.send(JSON.stringify({ type: 'pong' }))
         if (message.type === 'subscribe' && message.threadId === session.id) transport.emit('subscribed')
+        if (message.type === 'interrupt') interrupts.push(message)
         if (message.type !== 'startTurn') return
         commands.push(message)
         transport.emit('send', {
@@ -675,6 +681,20 @@ async function checkChatSend(browser, origin) {
     await retryModels.click()
     await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Mock', exact: true }).waitFor()
     await modelPanel.getByRole('button', { name: '关闭模型选择', exact: true }).click()
+    const effortPicker = page.getByRole('button', { name: /^思考强度 · / })
+    const effortPanel = page.getByRole('dialog', { name: '思考强度', exact: true })
+    async function dismissEffortAt(action) {
+      const [target, effortTarget] = await Promise.all([action.boundingBox(), effortPicker.boundingBox()])
+      assert.ok(target && effortTarget && (await action.isEnabled()))
+      const gapStart = effortTarget.x + effortTarget.width
+      assert.ok(target.x - gapStart >= 16)
+      await page.touchscreen.tap((gapStart + target.x) / 2, target.y + target.height / 2)
+      assert.equal(await effortPanel.isVisible(), false)
+      await effortPicker.tap()
+      await effortPanel.waitFor()
+      await page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2)
+      await effortPanel.waitFor({ state: 'hidden' })
+    }
     async function send(text) {
       await draft.fill(text)
       const [[command]] = await Promise.all([
@@ -685,6 +705,10 @@ async function checkChatSend(browser, origin) {
     }
 
     const sentText = '延迟确认的指令'
+    await draft.fill(sentText)
+    await dismissEffortAt(sendButton)
+    assert.equal(commands.length, 0, 'dismissing thinking effort must keep the draft unsent')
+    assert.equal(await draft.inputValue(), sentText)
     const confirmed = await send(sentText)
     const sending = page.getByRole('button', { name: '发送中…', exact: true })
     await sending.waitFor()
@@ -702,9 +726,11 @@ async function checkChatSend(browser, origin) {
     sendEvent(confirmed.route, { ...event, kind: 'turn.started' })
     sendEvent(confirmed.route, { ...event, kind: 'item.completed', item: prompt })
     confirmed.reply({ type: 'ack', ok: true, data: { turnId } })
-    sendEvent(confirmed.route, { ...event, kind: 'turn.completed', status: 'completed' })
     await page.getByText(sentText, { exact: true }).waitFor()
     await page.waitForFunction(() => document.querySelector('textarea')?.value === '')
+    await dismissEffortAt(page.getByRole('button', { name: '中断当前任务', exact: true }))
+    assert.equal(interrupts.length, 0, 'dismissing thinking effort must keep the turn running')
+    sendEvent(confirmed.route, { ...event, kind: 'turn.completed', status: 'completed' })
     assert.equal(await sending.count(), 0)
 
     await page
@@ -714,11 +740,8 @@ async function checkChatSend(browser, origin) {
     await attachment.waitFor()
     await modelPicker.click()
     await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Second', exact: true }).click()
-    await page.getByRole('button', { name: /^思考强度 · / }).click()
-    await page
-      .getByRole('dialog', { name: '思考强度', exact: true })
-      .getByRole('button', { name: '高', exact: true })
-      .click()
+    await effortPicker.tap()
+    await effortPanel.getByRole('button', { name: '高', exact: true }).tap()
     const rejected = await send('被 AGY 拒绝的指令')
     assert.equal(commands[1].model, 'gemini-second')
     assert.equal(commands[1].effort, 'high')
@@ -766,8 +789,10 @@ async function checkModelPicker(browser, origin) {
     ...summary(runners[1]),
     conversationManaged: true,
     status: 'working',
-    model: 'gpt-6.2-sol',
+    model: 'gpt-6.3-astra',
     reasoningEffort: 'high',
+    sandbox: 'danger-full-access',
+    approvalPolicy: 'never',
   }
   const agentNames = {
     codex: 'Codex',
@@ -789,7 +814,7 @@ async function checkModelPicker(browser, origin) {
     conversationReceipts: true,
   }))
   const catalogues = {
-    codex: [{ id: 'gpt-6.2-sol', displayName: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh'] }],
+    codex: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', efforts: ['low', 'medium', 'high', 'xhigh'] }],
     claude: [
       { id: 'claude-opus-4.7', displayName: 'Claude Opus 4.7', efforts: ['low', 'high'], defaultEffort: 'high' },
     ],
@@ -835,10 +860,10 @@ async function checkModelPicker(browser, origin) {
     await filters.getByRole('button', { name: /^Kilo Code/ }).waitFor()
     assert.equal(await filters.getByRole('button').count(), 11)
     assert.equal(await search.evaluate((input) => document.activeElement === input), true)
-    const currentModel = recent.getByRole('button', { name: 'Codex · GPT-6.2-Sol', exact: true })
+    const currentModel = recent.getByRole('button', { name: 'Codex · GPT-6.3-Astra', exact: true })
     await currentModel.waitFor()
     assert.equal(await currentModel.getAttribute('aria-pressed'), 'true')
-    assert.equal(await modelList.getByRole('button', { name: 'Codex · GPT-6.2-Sol', exact: true }).count(), 1)
+    assert.equal(await modelList.getByRole('button', { name: 'Codex · GPT-6.3-Astra', exact: true }).count(), 1)
     await search.press('ArrowRight')
     assert.equal(await filters.getByRole('button', { name: /^Codex/ }).getAttribute('aria-pressed'), 'true')
     await search.fill('op4')
@@ -858,9 +883,29 @@ async function checkModelPicker(browser, origin) {
     await effort.getByRole('button', { name: '低', exact: true }).click()
     await page.getByRole('status').filter({ hasText: '下一轮 · Claude Code · Claude Opus 4.7 · 低' }).waitFor()
     await page.getByRole('button', { name: '撤销模型切换', exact: true }).click()
-    await page.getByRole('button', { name: '选择模型 · Codex · GPT-6.2-Sol', exact: true }).waitFor()
+    await page.getByRole('button', { name: '选择模型 · Codex · GPT-6.3-Astra', exact: true }).waitFor()
 
     await page.reload()
+    const effortTrigger = page.getByRole('button', { name: '思考强度 · 高', exact: true })
+    const stop = page.getByRole('button', { name: '中断当前任务', exact: true })
+    const permission = page.getByRole('combobox', { name: '权限', exact: true })
+    const fits = (label) => label.evaluate((element) => element.scrollWidth <= element.clientWidth)
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 820 })
+      await effortTrigger.waitFor()
+      const [modelTarget, effortTarget, stopTarget, permissionTarget] = await Promise.all(
+        [picker, effortTrigger, stop, permission].map((control) => control.boundingBox()),
+      )
+      assert.equal(effortTarget.y, modelTarget.y)
+      assert.equal(effortTarget.y, stopTarget.y)
+      assert.equal(effortTarget.y, permissionTarget.y)
+      assert.ok(effortTarget.width >= 44 && effortTarget.height >= 44)
+      assert.equal(modelTarget.x - (permissionTarget.x + permissionTarget.width), 2)
+      assert.ok(stopTarget.x - (effortTarget.x + effortTarget.width) >= 16)
+      assert.equal(await effortTrigger.locator('svg:visible').count(), 0)
+      if (width >= 360) assert.ok(await fits(permission.getByText('完全访问', { exact: true })))
+      if (width >= 390) assert.ok(await fits(picker.getByText(/GPT-6\.3-Astra/)))
+    }
     await page.setViewportSize({ width: 390, height: 820 })
     await picker.click()
     await recent.getByRole('button', { name: '取消收藏 Claude Code · Claude Opus 4.7', exact: true }).waitFor()

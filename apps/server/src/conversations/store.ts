@@ -23,7 +23,15 @@ export type ConversationOperation = typeof operations.$inferSelect
 export type ConversationOperationPatch = Partial<
   Pick<
     ConversationOperation,
-    'status' | 'bindingId' | 'nativeTurnId' | 'turnId' | 'error' | 'handoff' | 'handoffThrough' | 'effectiveModel'
+    | 'status'
+    | 'bindingId'
+    | 'nativeTurnId'
+    | 'turnId'
+    | 'error'
+    | 'handoff'
+    | 'handoffThrough'
+    | 'effectiveModel'
+    | 'target'
   >
 >
 

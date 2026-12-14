@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fetchTranscript, messagesToTurns, type MessagePageFetcher } from './transcript.js'
+import { fetchTranscript, findTranscriptTurn, messagesToTurns, type MessagePageFetcher } from './transcript.js'
 import type { OpencodeMessage } from './types.js'
 
 function must<T>(value: T | undefined | null): T {
@@ -51,6 +51,15 @@ function shellTool(id: string, at: number): OpencodeMessage {
 }
 
 describe('messagesToTurns', () => {
+  it('uses the execution idle marker to distinguish a failed attempt from a finished dispatch', async () => {
+    const reply = { ...assistant('a1', 2, 'Retrying'), error: { type: 'provider', message: 'Try again' } }
+    const records = [reply, user('u1', 1, 'one')]
+    const page = async () => ({ data: records, cursor: { next: null, previous: null } })
+    await expect(findTranscriptTurn(page, 'oc:turn:u1')).resolves.toMatchObject({ status: 'inProgress' })
+    records.unshift(idle('i1', 4, 'failed'))
+    await expect(findTranscriptTurn(page, 'oc:turn:u1')).resolves.toMatchObject({ status: 'failed' })
+  })
+
   it('groups a user message through its idle marker', () => {
     const turns = messagesToTurns([
       user('u1', 1, 'one'),

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, lstatSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -87,6 +87,45 @@ export function nativeApiKeyConnection(homeDir = os.homedir(), env = process.env
   return { apiKey: apiKey.trim(), baseUrl: env.GOOGLE_GEMINI_BASE_URL ?? nativeEnv.GOOGLE_GEMINI_BASE_URL }
 }
 
+/** Selecting Gemini API Key in ACP can leave a cached method that overrides native Google login. */
+export function clearStaleNativeAcpAuth(homeDir = os.homedir(), env = process.env): void {
+  if (env.GEMINI_API_KEY?.trim() || env.AGY_ADC_AUTH?.trim() || env.AGY_LLM_GATEWAY_URL?.trim()) return
+  const geminiDir = path.join(homeDir, '.gemini')
+  const cliDir = path.join(geminiDir, 'antigravity-cli')
+  const cachedMethod = path.join(cliDir, 'cache', 'acp-auth-state.json')
+  try {
+    const stat = lstatSync(cachedMethod)
+    if (!stat.isFile() || stat.size > 4096) return
+    const selection = JSON.parse(readFileSync(cachedMethod, 'utf8'))
+    if (selection?.methodId !== 'gemini-api-key' || Object.keys(selection).length !== 1) return
+
+    const settings = readNativeAuthConfig(path.join(cliDir, 'settings.json'))
+    const legacy = settings === null ? readNativeAuthConfig(path.join(geminiDir, 'settings.json')) : null
+    const config = readNativeAuthConfig(path.join(geminiDir, 'config', 'config.json'))
+    const mode = settings?.auth?.type ?? legacy?.security?.auth?.selectedType
+    if (
+      settings?.modelProvider ||
+      (mode && !['oauth-personal', 'oauth-business'].includes(mode)) ||
+      (config?.gateway?.enabled !== false && (config?.gateway?.url || config?.gateway?.baseUrl))
+    )
+      return
+
+    // This file selects a method. agy keeps the underlying Google credentials separately.
+    unlinkSync(cachedMethod)
+  } catch {
+    // Leave absent, unrecognized or inaccessible native configuration to agy.
+  }
+}
+
+function readNativeAuthConfig(file: string) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
 /** AGY's session/list summary can lag behind the persisted conversation. */
 export function nativeHistoryRevision(nativeId: string, homeDir = os.homedir()): string | undefined {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(nativeId)) return undefined
@@ -125,7 +164,9 @@ export async function connectCli(
   const args = ['acp']
   if (workerMode) args.push('--process-per-session')
   if (unattended) args.push('--dangerously-skip-permissions')
-  const child = spawn(bin, args, { cwd, env: { ...env, ...proxyEnv }, windowsHide: true })
+  const childEnv = { ...env, ...proxyEnv }
+  if (!gateway && !apiKey && !baseUrl) clearStaleNativeAcpAuth(undefined, childEnv)
+  const child = spawn(bin, args, { cwd, env: childEnv, windowsHide: true })
   const exited = new Promise<void>((resolve) => child.once('close', () => resolve()))
   child.stderr.resume()
   try {

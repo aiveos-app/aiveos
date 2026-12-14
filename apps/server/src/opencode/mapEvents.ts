@@ -16,7 +16,8 @@
  *    runs hidden title/summary/compaction sessions and every subagent; letting
  *    their `session.status` through would put ghost "working" rows on the phone.
  */
-import type { AgentEvent, AgentItem, ApprovalRequest, SessionStatus, Usage } from '@aiveos/protocol'
+import type { AgentEvent, AgentItem, ApprovalRequest, SessionStatus, TranscriptTurn, Usage } from '@aiveos/protocol'
+import type { ImageStore } from '../images/store.js'
 import { liveReplayTail } from '../providers/page.js'
 import {
   answersToForm,
@@ -27,6 +28,7 @@ import {
   permissionToApproval,
 } from './permission.js'
 import { toolItem } from './tools.js'
+import { userItem } from './transcript.js'
 import type {
   OpencodeEventFrame,
   OpencodeForm,
@@ -82,6 +84,7 @@ export interface MapperOptions {
   emit: (event: AgentEvent) => void
   cwdOf: (sessionID: string) => string | undefined
   contextWindowOf: (model: OpencodeModelRef | null) => number | undefined
+  images?: ImageStore
   onLog?: (line: string) => void
 }
 
@@ -225,27 +228,61 @@ export class OpencodeEventMapper {
     }
   }
 
-  /** Called by the provider before a prompt, so the first delta has a turn. */
-  beginTurn(sessionID: string, inbox: OpencodeInboxUser): string {
+  /** The conversation queue records managed receipts while live state follows native execution events. */
+  beginTurn(sessionID: string, inbox: OpencodeInboxUser, { startOnReceipt = true } = {}): string {
     this.track(sessionID)
     const session = this.#state(sessionID)
-    session.userMessageID = inbox.id
+    const turnId = `oc:turn:${inbox.id}`
+    if (!startOnReceipt) {
+      this.#emitUserItem(session, inbox.id, inbox.payload, inbox.time.created, turnId)
+      return turnId
+    }
+    // The HTTP receipt can arrive after SSE has already started or completed the turn.
+    if (!session.running && session.turnId === turnId) return turnId
     if (session.running && session.turnId) {
       // The execution may have started from the inbox event before the HTTP
       // response arrived. If it is this message's turn, re-upserting the user
       // item is harmless (items are keyed by id); a queued message belongs to a
       // later turn and must not be folded into this one.
-      if (session.turnId === `oc:turn:${inbox.id}`) {
-        this.#emitUserItem(session, inbox.id, inbox.payload.text, inbox.time.created, session.turnId, 'started')
+      if (session.turnId === turnId) {
+        this.#emitUserItem(session, inbox.id, inbox.payload, inbox.time.created, turnId)
         return session.turnId
       }
       // A queued prompt: its own turn starts when opencode delivers it.
-      return `oc:turn:${inbox.id}`
+      return turnId
     }
+    session.userMessageID = inbox.id
     this.#startTurn(session, inbox.id, inbox.time.created)
-    const turnId = session.turnId ?? `oc:turn:${inbox.id}`
-    this.#emitUserItem(session, inbox.id, inbox.payload.text, inbox.time.created, turnId, 'started')
+    this.#emitUserItem(session, inbox.id, inbox.payload, inbox.time.created, turnId)
     return turnId
+  }
+
+  /** Rebuild the identity of a native execution that started before this connection. */
+  restoreRunning(sessionID: string, turn: TranscriptTurn): void {
+    this.track(sessionID)
+    const session = this.#state(sessionID)
+    if (session.running) return
+    session.turnId = turn.id
+    session.running = true
+    session.status = 'working'
+    session.items = new Map(turn.items.map((item) => [item.id, item]))
+  }
+
+  clearInactive(active: ReadonlySet<string>): void {
+    for (const session of this.#sessions.values()) {
+      if (session.turnId && !active.has(session.id)) this.clearFinishedTurn(session.id, session.turnId)
+    }
+  }
+
+  clearFinishedTurn(sessionID: string, turnId: string): void {
+    const session = this.#sessions.get(sessionID)
+    if (!session?.running || session.turnId !== turnId) return
+    session.running = false
+    session.userMessageID = null
+    session.status = 'idle'
+    for (const entry of session.pending.values()) {
+      if (entry.approval.turnId === turnId) this.resolve(entry.requestId)
+    }
   }
 
   /** Replay a still-running turn after a reconnect. */
@@ -292,9 +329,8 @@ export class OpencodeEventMapper {
 
     switch (type) {
       case 'session.execution.started':
-        if (!session.running) this.#startTurn(session, session.userMessageID, frame.created)
-        session.status = 'working'
-        this.#emitStatus(session, 'working')
+        if (!session.running && session.userMessageID) this.#startTurn(session, session.userMessageID, frame.created)
+        else this.#emitStatus(session, 'working')
         return
       case 'session.execution.succeeded':
         this.#endTurn(session, frame.created, 'completed')
@@ -316,7 +352,7 @@ export class OpencodeEventMapper {
         if (providerID && id) {
           session.model = { id, providerID, ...(variant ? { variant } : {}) }
         }
-        if (!session.running) this.#startTurn(session, session.userMessageID, frame.created)
+        if (!session.running && session.userMessageID) this.#startTurn(session, session.userMessageID, frame.created)
         return
       }
       case 'session.step.ended':
@@ -405,6 +441,7 @@ export class OpencodeEventMapper {
         this.#inbox(session, data, true)
         return
       case 'session.inbox.cancelled':
+        if (!session.running && session.userMessageID === asString(data.inboxID)) session.userMessageID = null
         return
       case 'permission.replied':
         this.#resolveById(session, asString(data.requestID), PERMISSION_REQUEST_PREFIX)
@@ -495,8 +532,12 @@ export class OpencodeEventMapper {
 
   #endTurn(session: LiveSession, at: number, status: 'completed' | 'failed' | 'interrupted', error?: string): void {
     const turnId = session.turnId
-    if (!turnId) return
+    if (!turnId || !session.running) {
+      this.#settleStatus(session)
+      return
+    }
     session.running = false
+    session.userMessageID = null
     session.status = status === 'failed' ? 'error' : 'idle'
     this.#opts.emit({
       kind: 'turn.completed',
@@ -546,13 +587,23 @@ export class OpencodeEventMapper {
     if (!inboxID) return
     const item = asRecord(data.item)
     const payload = item ? asRecord(item.payload) : null
-    const text = payload ? asString(payload.text) : null
     const delivery = item ? asString(item.delivery) : null
     const at = item ? (asNumber(asRecord(item.time)?.created) ?? Date.now()) : Date.now()
     if (!delivered) {
-      if (text === null) return
+      if (item?.type !== 'user' || typeof payload?.text !== 'string') return
+      if (!session.running) session.userMessageID ??= inboxID
       const turnId = delivery === 'steer' && session.running && session.turnId ? session.turnId : `oc:turn:${inboxID}`
-      this.#emitUserItem(session, inboxID, text, at, turnId, 'started')
+      this.#emitUserItem(
+        session,
+        inboxID,
+        {
+          text: payload.text,
+          files: Array.isArray(payload.files) ? payload.files : undefined,
+          metadata: asRecord(payload.metadata) ?? undefined,
+        },
+        at,
+        turnId,
+      )
       return
     }
     // Delivered starts the execution. For a queued message the item was already
@@ -564,12 +615,12 @@ export class OpencodeEventMapper {
   #emitUserItem(
     session: LiveSession,
     inboxID: string,
-    text: string,
+    payload: OpencodeInboxUser['payload'],
     at: number,
     turnId: string,
-    kind: 'started' | 'updated',
   ): void {
-    this.#emitItem(session, turnId, { kind: 'message', id: `oc:user:${inboxID}`, role: 'user', text, at }, kind)
+    const item = userItem({ ...payload, type: 'user', id: inboxID, time: { created: at } }, this.#opts.images)
+    this.#emitItem(session, turnId, item, 'started')
   }
 
   // -------------------------------------------------------------- approvals
@@ -649,12 +700,12 @@ export class OpencodeEventMapper {
     const sessionID = asString(data.sessionID)
     if (!messageID || !sessionID) return null
     const session = this.#state(sessionID)
-    if (!session.turnId) return null
+    if (!session.running || !session.turnId) return null
     return { messageID, turnId: session.turnId }
   }
 
   #emitItem(session: LiveSession, turnId: string, item: AgentItem, kind: 'started' | 'updated' | 'completed'): void {
-    session.items.set(item.id, item)
+    if (session.turnId === turnId) session.items.set(item.id, item)
     this.#opts.emit({
       kind: `item.${kind}` as 'item.started' | 'item.updated' | 'item.completed',
       threadId: session.id,

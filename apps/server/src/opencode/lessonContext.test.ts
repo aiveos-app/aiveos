@@ -10,12 +10,16 @@ const lessonContext = 'Reference only. Apply the existing acceptance criteria wh
 
 afterEach(() => vi.restoreAllMocks())
 
-async function setup(fault?: 'unsupported' | 'prompt') {
+async function setup(fault?: 'unsupported' | 'prompt' | 'lost-response') {
   vi.spyOn(OpencodeService.prototype, 'ensure').mockResolvedValue('http://127.0.0.1:12345')
   vi.spyOn(OpencodeService.prototype, 'mode', 'get').mockReturnValue('managed')
   vi.spyOn(OpencodeService.prototype, 'stop').mockResolvedValue(undefined)
   const calls: { method: string; path: string; body: unknown }[] = []
+  let delivered:
+    | { id: string; type: 'user'; time: { created: number }; text: string; metadata: Record<string, unknown> }
+    | undefined
   let stream: ((frame: unknown) => void) | undefined
+  let defaultQueries = 0
   vi.spyOn(OpencodeClient.prototype, 'streamEvents').mockImplementation((onFrame, signal, onOpen) => {
     stream = onFrame
     onOpen?.()
@@ -25,10 +29,32 @@ async function setup(fault?: 'unsupported' | 'prompt') {
     async <T>(method: string, path: string, body?: unknown): Promise<T> => {
       calls.push({ method, path, body })
       if (path === '/api/model?types=chat') return { data: [{ modelID: 'fixture', providerID: 'fixture' }] } as T
+      if (path.startsWith('/api/model/default?')) {
+        return { data: { providerID: 'fixture', modelID: 'global-default' } } as T
+      }
+      if (path.startsWith('/api/agent/build?')) {
+        if (++defaultQueries === 1) throw new OpencodeHttpError(method, path, 404, '')
+        return { data: { model: { providerID: 'fixture', id: 'build-default', variant: 'high' } } } as T
+      }
+      if (path.startsWith(`/api/session/${sessionId}/message?`)) {
+        return { data: delivered ? [delivered] : [], cursor: { next: null } } as T
+      }
       if (method === 'GET') return { data: [] } as T
       if (method === 'PUT' && fault === 'unsupported') throw new OpencodeHttpError(method, path, 404, '')
       if (path === promptPath) {
         if (fault === 'prompt') throw new Error('prompt failed')
+        if (fault === 'lost-response') {
+          const payload = body as { text: string; metadata: Record<string, unknown> }
+          const item = { id: 'msg_test', type: 'user', delivery: 'queue', time: { created: 1 }, payload }
+          delivered = { id: item.id, type: 'user', time: item.time, ...payload }
+          stream?.({
+            id: 'enqueued',
+            type: 'session.inbox.enqueued',
+            created: 1,
+            data: { sessionID: sessionId, inboxID: item.id, item },
+          })
+          throw new Error('HTTP response lost')
+        }
         return { data: { id: 'msg_test', payload: body, time: { created: 1 } } } as T
       }
       return undefined as T
@@ -43,6 +69,40 @@ async function setup(fault?: 'unsupported' | 'prompt') {
       stream?.({ id: 'ev_test', type: 'session.execution.succeeded', created: 2, data: { sessionID: sessionId } }),
   }
 }
+
+it('waits for the location to load and uses the build agent model and variant before the global default', async () => {
+  const { provider } = await setup()
+  try {
+    await expect(provider.resolveDefaultModel(process.cwd())).resolves.toEqual({
+      model: 'fixture/build-default',
+      effort: 'high',
+    })
+  } finally {
+    await provider.stop()
+  }
+})
+
+it('matches a lost HTTP response to the inbox event and persisted dispatch id', async () => {
+  const { provider, calls } = await setup('lost-response')
+  const accept = vi.fn()
+  try {
+    await expect(
+      provider.startTurn(sessionId, [{ type: 'text', text: 'Continue' }], {
+        dispatchId: 'same-conversation-send',
+        handoffContext: 'Historical messages',
+        onDispatchAccepted: accept,
+      }),
+    ).rejects.toThrow('HTTP response lost')
+    expect(accept).toHaveBeenCalledExactlyOnceWith('oc:turn:msg_test')
+    expect(calls()).toEqual([expect.objectContaining({ method: 'POST', path: promptPath })])
+    await expect(provider.findDispatchedTurn(sessionId, 'same-conversation-send')).resolves.toEqual({
+      turnId: 'oc:turn:msg_test',
+    })
+    await expect(provider.findDispatchedTurn(sessionId, 'different-send')).resolves.toBeNull()
+  } finally {
+    await provider.stop()
+  }
+})
 
 it('sets and removes a session-scoped reference around the original queued prompt', async () => {
   const { provider, calls, complete } = await setup()

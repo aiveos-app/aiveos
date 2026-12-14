@@ -10,7 +10,9 @@
  * It never writes opencode's session files or database: sessions, messages and
  * permissions live there, and this is a client.
  */
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import type {
   AgentEvent,
@@ -22,7 +24,7 @@ import type {
   SessionSummary,
   Transcript,
 } from '@aiveos/protocol'
-import { capImages } from '../images/store.js'
+import { capImages, ImageStore } from '../images/store.js'
 import { AgentProfileError } from '../agents/profiles.js'
 import { CodexGlobalError } from '../agents/codexGlobal.js'
 import {
@@ -33,6 +35,7 @@ import {
 } from '../agents/profileRuntime.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
 import {
+  ProviderDispatchRejectedError,
   SessionNotFoundError,
   UnknownApprovalError,
   type AgentProvider,
@@ -45,7 +48,7 @@ import { OpencodeClient, OpencodeHttpError } from './client.js'
 import { OpencodeEventMapper } from './mapEvents.js'
 import { cardFromPair, pairFor, rulesetFor } from './permission.js'
 import { OpencodeService } from './server.js'
-import { fetchTranscript } from './transcript.js'
+import { fetchTranscript, findDispatchMessage, findTranscriptTurn, promptBody } from './transcript.js'
 import {
   asEventFrame,
   asModelRef,
@@ -67,6 +70,13 @@ interface LessonEntry {
   completedTurnId?: string
   cleanupPending?: boolean
   removal?: Promise<void>
+}
+
+type PendingDispatch = {
+  id: string
+  accepted?: TurnOptions['onDispatchAccepted']
+  turnId?: string
+  submitted?: boolean
 }
 
 const LESSON_ENTRY_TIMEOUT_MS = 500
@@ -106,9 +116,13 @@ function splitComposite(value: string): { providerID: string; id: string } | nul
   return { providerID: value.slice(0, index), id: value.slice(index + 1) }
 }
 
-function dataUrl(value: string): { mime: string; base64: string } | null {
-  const match = /^data:([^;,]+);base64,(.*)$/s.exec(value)
-  return match ? { mime: match[1] ?? '', base64: match[2] ?? '' } : null
+function promptFiles(input: AgentInput[]) {
+  return capImages(input)
+    .filter(
+      (part): part is { type: 'image'; url: string } =>
+        part.type === 'image' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(part.url),
+    )
+    .map(({ url }, index) => ({ uri: url, source: { type: 'inline' as const }, name: `image-${index + 1}` }))
 }
 
 function joinText(input: AgentInput[]): string {
@@ -131,6 +145,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   #client: OpencodeClient | null = null
   #mapper: OpencodeEventMapper
   #prefs: SessionPrefsStore
+  #images?: ImageStore
   #started = false
   #stopped = false
   #loopStarted = false
@@ -146,6 +161,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   #activeAt = 0
   #noticed = new Set<string>()
   #lessonEntries = new Map<string, LessonEntry>()
+  #dispatches = new Map<string, PendingDispatch>()
 
   constructor(opts: OpencodeProviderOptions) {
     super()
@@ -166,10 +182,12 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
       opts.stateDir ? path.join(opts.stateDir, 'opencode-sessions.json') : undefined,
       (line) => this.#log(line),
     )
+    if (opts.stateDir) this.#images = new ImageStore(path.join(opts.stateDir, 'images'))
     this.#mapper = new OpencodeEventMapper({
       emit: (event) => this.#emit(event),
       cwdOf: (sessionID) => this.#cwd.get(sessionID),
       contextWindowOf: (model) => this.#contextWindow(model),
+      images: this.#images,
       onLog: (line) => this.#log(line),
     })
     this.#service.on('exit', () => {
@@ -329,7 +347,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     const items = this.#mapper.isRunning(sessionId) ? this.#mapper.itemsFor(sessionId) : []
     const fetched = await fetchTranscript(
       (request) => this.#messagePage(sessionId, request),
-      { ...opts, sessionId },
+      { ...opts, sessionId, cwd: session.cwd, images: this.#images },
       items.length ? { id: this.#mapper.currentTurnId(sessionId), status: 'inProgress', items } : undefined,
     )
     return {
@@ -456,7 +474,135 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
 
   // ------------------------------------------------------------------ turns
 
+  historyScope(): string {
+    const profile = this.#opts.connection?.()
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          this.#opts.attachUrl,
+          this.#opts.serviceFile,
+          process.env.OPENCODE_DATA,
+          process.env.OPENCODE_DB,
+          homedir(),
+          profile?.id,
+          profile?.updatedAt,
+        ]),
+      )
+      .digest('hex')
+  }
+
+  async resolveDefaultModel(cwd: string): Promise<string | { model: string; effort?: string } | null> {
+    await this.#ensureService()
+    const configured = opencodeProfileModelRef(this.#opts.connection?.()?.model)
+    if (configured && !this.profileLimitation) return configured
+    const query = new URLSearchParams({ 'location[directory]': cwd })
+    const client = this.#requireClient()
+    const get = (route: string) =>
+      client.get<{ data?: unknown }>(`${route}?${query}`).catch((error: unknown) => {
+        if (error instanceof OpencodeHttpError && [404, 405, 503].includes(error.status)) return null
+        throw error
+      })
+    // The location can answer before it finishes loading custom models and agents.
+    for (const delay of [0, ...MODEL_STARTUP_RETRY_DELAYS]) {
+      if (delay) await sleep(delay)
+      const fallback = asRecord((await get('/api/model/default'))?.data)
+      const agent = asRecord((await get('/api/agent/build'))?.data)
+      const buildModel = asModelRef(agent?.model)
+      if (buildModel) return { model: composite(buildModel), effort: buildModel.variant }
+      const providerID = asString(fallback?.providerID)
+      const id = asString(fallback?.modelID)
+      if (agent && providerID && id) return composite({ providerID, id })
+    }
+    return null
+  }
+
+  hasPendingTurnWork(sessionId: string): boolean {
+    return (
+      this.#dispatches.has(sessionId) ||
+      this.#mapper.isRunning(sessionId) ||
+      this.#mapper.pendingFor(sessionId).length > 0 ||
+      (Date.now() - this.#activeAt < ACTIVE_TTL_MS && this.#active.has(sessionId))
+    )
+  }
+
+  async findDispatchedTurn(sessionId: string, dispatchId: string): Promise<{ turnId: string } | null> {
+    await this.#ensureService()
+    const inFlight = this.#dispatches.get(sessionId)
+    if (inFlight?.id === dispatchId && inFlight.turnId) return { turnId: inFlight.turnId }
+    try {
+      const inbox = await this.#requireClient()
+        .get<{ data: OpencodeInboxUser[] }>(`/api/session/${encodeURIComponent(sessionId)}/inbox`)
+        .catch((error: unknown) => {
+          if (error instanceof OpencodeHttpError && [404, 405].includes(error.status)) return null
+          throw error
+        })
+      const queued = inbox?.data?.find(
+        (entry) => entry.type === 'user' && entry.payload?.metadata?.aiveosDispatchId === dispatchId,
+      )
+      const id = queued?.id ?? (await findDispatchMessage((page) => this.#messagePage(sessionId, page), dispatchId))
+      return id ? { turnId: `oc:turn:${id}` } : null
+    } catch (error) {
+      if (error instanceof OpencodeHttpError && error.status === 404) return null
+      throw error
+    }
+  }
+
+  async getDispatchedTranscriptTurn(
+    sessionId: string,
+    _dispatchId: string,
+    nativeTurnId: string,
+    input?: AgentInput[],
+  ) {
+    await this.#ensureService()
+    const cwd = this.#cwd.get(sessionId) ?? (await this.getSession(sessionId))?.cwd
+    const turn = await findTranscriptTurn((page) => this.#messagePage(sessionId, page), nativeTurnId, {
+      cwd,
+      images: this.#images,
+    })
+    if (turn && turn.status !== 'inProgress') this.#mapper.clearFinishedTurn(sessionId, turn.id)
+    if (!turn || !input || !this.#images) return turn
+    const user = turn.items.find((item) => item.kind === 'message' && item.role === 'user')
+    if (!user || user.kind !== 'message' || user.images?.length) return turn
+    const images = this.#images
+    const tokens = capImages(input)
+      .map((part) => (part.type === 'image' ? images.put(part.url) : null))
+      .filter((token): token is string => token !== null)
+    return tokens.length
+      ? { ...turn, items: turn.items.map((item) => (item === user ? { ...user, images: tokens } : item)) }
+      : turn
+  }
+
   async startTurn(sessionId: string, input: AgentInput[], opts: TurnOptions = {}): Promise<{ turnId: string }> {
+    if (!opts.dispatchId) return this.#submitTurn(sessionId, input, opts)
+    if (
+      opts.sandbox === 'read-only' ||
+      (opts.approvalPolicy && !['on-request', 'never'].includes(opts.approvalPolicy)) ||
+      (opts.sandbox &&
+        opts.approvalPolicy &&
+        (opts.sandbox === 'danger-full-access') !== (opts.approvalPolicy === 'never'))
+    ) {
+      throw new ProviderDispatchRejectedError('请为 OpenCode 选择支持的权限模式。')
+    }
+    if (this.hasPendingTurnWork(sessionId))
+      throw new ProviderDispatchRejectedError('OpenCode 会话仍在运行，请待结束后重试。')
+    const dispatch: PendingDispatch = { id: opts.dispatchId, accepted: opts.onDispatchAccepted }
+    this.#dispatches.set(sessionId, dispatch)
+    try {
+      return await this.#submitTurn(sessionId, input, opts, dispatch)
+    } catch (error) {
+      const rejected = error instanceof OpencodeHttpError && [400, 401, 404, 409, 422].includes(error.status)
+      if (!dispatch.turnId && (!dispatch.submitted || rejected)) {
+        throw new ProviderDispatchRejectedError(error instanceof Error ? error.message : String(error), {
+          cause: error,
+        })
+      }
+      throw error
+    } finally {
+      this.#dispatches.delete(sessionId)
+    }
+  }
+
+  async #submitTurn(sessionId: string, input: AgentInput[], opts: TurnOptions, dispatch?: PendingDispatch) {
     await this.#ensureService()
     await this.#waitConnected(2_000)
     const previousEntry = this.#lessonEntries.get(sessionId)
@@ -489,27 +635,24 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
       approvalPolicy: pairFor(card).approvalPolicy,
     })
 
-    const files = capImages(input)
-      .filter((part): part is { type: 'image'; url: string } => part.type === 'image')
-      .map((part) => dataUrl(part.url))
-      .filter((value): value is { mime: string; base64: string } => value !== null)
-      .map((value, index) => ({
-        data: value.base64,
-        mime: value.mime,
-        source: { type: 'inline' as const },
-        name: `image-${index + 1}`,
-      }))
+    const files = promptFiles(input)
 
     const entry =
       opts.lessonContext && this.supportsLessonContext
         ? await this.#attachLessonEntry(sessionId, opts.lessonContext)
         : undefined
     try {
+      if (dispatch) dispatch.submitted = true
       const response = await this.#requireClient().post<{ data: OpencodeInboxUser }>(
         `/api/session/${encodeURIComponent(sessionId)}/prompt`,
-        { text: joinText(input), ...(files.length > 0 ? { files } : {}), delivery: 'queue' },
+        {
+          ...promptBody(joinText(input), opts.dispatchId, opts.handoffContext),
+          ...(files.length > 0 ? { files } : {}),
+          delivery: 'queue',
+        },
       )
-      const turnId = this.#mapper.beginTurn(sessionId, response.data)
+      const turnId = this.#mapper.beginTurn(sessionId, response.data, { startOnReceipt: !dispatch })
+      if (dispatch) this.#confirmDispatch(dispatch, turnId)
       if (entry) {
         entry.turnId = turnId
         if (entry.completedTurnId === turnId) void this.#clearLessonEntry(sessionId, entry)
@@ -518,6 +661,16 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     } catch (err) {
       if (entry) await this.#clearLessonEntry(sessionId, entry)
       throw err
+    }
+  }
+
+  #confirmDispatch(dispatch: PendingDispatch, turnId: string): void {
+    if (dispatch.turnId) return
+    dispatch.turnId = turnId
+    try {
+      dispatch.accepted?.(turnId)
+    } catch (error) {
+      this.#log(`could not save OpenCode dispatch receipt: ${(error as Error).message}`)
     }
   }
 
@@ -567,16 +720,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     await this.#ensureService()
     await this.#waitConnected(2_000)
     this.#mapper.track(sessionId)
-    const files = capImages(input)
-      .filter((part): part is { type: 'image'; url: string } => part.type === 'image')
-      .map((part) => dataUrl(part.url))
-      .filter((value): value is { mime: string; base64: string } => value !== null)
-      .map((value, index) => ({
-        data: value.base64,
-        mime: value.mime,
-        source: { type: 'inline' as const },
-        name: `image-${index + 1}`,
-      }))
+    const files = promptFiles(input)
     await this.#requireClient().post(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
       text: joinText(input),
       ...(files.length > 0 ? { files } : {}),
@@ -747,6 +891,25 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
       if (info && !this.#sessions.has(info.id)) this.#remember(info)
     }
     this.#mapper.handle(frame)
+    if (sessionID && this.#mapper.tracked(sessionID)) {
+      if (frame.type === 'session.execution.started') this.#active.add(sessionID)
+      if (
+        ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'].includes(
+          frame.type,
+        )
+      ) {
+        this.#active.delete(sessionID)
+      }
+    }
+    if (sessionID && frame.type === 'session.inbox.enqueued') {
+      const dispatch = this.#dispatches.get(sessionID)
+      const item = asRecord(frame.data.item)
+      const metadata = asRecord(asRecord(item?.payload)?.metadata)
+      const messageId = asString(frame.data.inboxID)
+      if (dispatch && item?.type === 'user' && metadata?.aiveosDispatchId === dispatch.id && messageId) {
+        this.#confirmDispatch(dispatch, `oc:turn:${messageId}`)
+      }
+    }
     if (frame.type === 'session.renamed') {
       const id = asString(frame.data.sessionID)
       const title = asString(frame.data.title)
@@ -776,7 +939,29 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
 
   async #resync(): Promise<void> {
     this.#activeAt = 0
-    await this.#refreshActive().catch((err) => this.#log(`active sessions failed: ${(err as Error).message}`))
+    try {
+      await this.#refreshActive()
+      this.#mapper.clearInactive(new Set([...this.#active, ...this.#dispatches.keys()]))
+      await Promise.all(
+        [...this.#active].map(async (id) => {
+          this.#mapper.track(id)
+          if (this.#mapper.isRunning(id)) return
+          try {
+            const { turns } = await fetchTranscript((page) => this.#messagePage(id, page), {
+              limit: 1,
+              sessionId: id,
+              cwd: this.#cwd.get(id),
+              images: this.#images,
+            })
+            if (turns[0]?.status === 'inProgress') this.#mapper.restoreRunning(id, turns[0])
+          } catch (error) {
+            this.#log(`active OpenCode history for ${id} failed: ${(error as Error).message}`)
+          }
+        }),
+      )
+    } catch (error) {
+      this.#log(`active sessions failed: ${(error as Error).message}`)
+    }
     await this.#refreshPending().catch((err) => this.#log(`pending approvals failed: ${(err as Error).message}`))
     for (const id of this.#active) {
       this.#mapper.track(id)

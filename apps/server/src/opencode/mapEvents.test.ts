@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentEvent } from '@aiveos/protocol'
 import { OpencodeEventMapper } from './mapEvents.js'
 import { FORM_REQUEST_PREFIX, PERMISSION_REQUEST_PREFIX } from './permission.js'
+import { promptBody } from './transcript.js'
 import type { OpencodeEventFrame, OpencodeInboxUser } from './types.js'
 
 function harness() {
@@ -30,6 +31,64 @@ function harness() {
 }
 
 describe('opencode event mapper', () => {
+  it('waits for the native message id if the connection missed the enqueue event', () => {
+    const { events, mapper, frame, inbox } = harness()
+    const { sessionID } = inbox
+    mapper.track(sessionID)
+    mapper.handle(frame('session.execution.started', { sessionID }))
+    mapper.handle(frame('session.inbox.delivered', { sessionID, inboxID: inbox.id }))
+    expect(events.filter((event) => event.kind === 'turn.started')).toEqual([
+      expect.objectContaining({ turnId: `oc:turn:${inbox.id}` }),
+    ])
+  })
+
+  it('does not create a second turn when both inbox events were lost before the HTTP receipt', () => {
+    const { events, mapper, frame, inbox } = harness()
+    const { sessionID } = inbox
+    mapper.track(sessionID)
+    mapper.handle(frame('session.execution.started', { sessionID }))
+    mapper.handle(frame('session.step.started', { sessionID, assistantMessageID: 'msg_a' }))
+    mapper.handle(frame('session.text.ended', { sessionID, assistantMessageID: 'msg_a', text: 'reply' }))
+    expect(events.some((event) => 'turnId' in event)).toBe(false)
+
+    expect(mapper.beginTurn(sessionID, inbox, { startOnReceipt: false })).toBe(`oc:turn:${inbox.id}`)
+    mapper.handle(frame('session.execution.succeeded', { sessionID }))
+    expect(events.filter((event) => 'turnId' in event)).toEqual([
+      expect.objectContaining({ kind: 'item.started', turnId: `oc:turn:${inbox.id}` }),
+    ])
+  })
+
+  it('keeps the native turn id when execution starts before inbox delivery and the HTTP reply arrives after completion', () => {
+    const { events, mapper, frame, inbox } = harness()
+    const receipt = {
+      ...inbox,
+      delivery: 'queue' as const,
+      payload: promptBody('visible input', 'dispatch-a', 'prior context'),
+    }
+    const { sessionID } = receipt
+    mapper.track(sessionID)
+    mapper.handle(frame('session.inbox.enqueued', { sessionID, inboxID: receipt.id, item: receipt }))
+    mapper.handle(frame('session.execution.started', { sessionID }))
+    mapper.handle(frame('session.inbox.delivered', { sessionID, inboxID: receipt.id }))
+    mapper.handle(frame('session.execution.succeeded', { sessionID }))
+
+    const turnId = `oc:turn:${receipt.id}`
+    expect(mapper.beginTurn(sessionID, receipt)).toBe(turnId)
+    expect(mapper.isRunning(sessionID)).toBe(false)
+    expect(events.filter((event) => event.kind === 'turn.started')).toEqual([expect.objectContaining({ turnId })])
+    expect(events.filter((event) => event.kind === 'turn.completed')).toEqual([
+      expect.objectContaining({ turnId, status: 'completed' }),
+    ])
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: 'item.started',
+        turnId,
+        item: expect.objectContaining({ text: 'visible input' }),
+      }),
+    )
+    expect(JSON.stringify(events)).not.toContain('prior context')
+  })
+
   it('replays only the newest page of an active turn on reconnect', () => {
     const { events, mapper, frame, inbox } = harness()
     mapper.track('ses_1')

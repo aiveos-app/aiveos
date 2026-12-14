@@ -127,7 +127,8 @@ const ACP_CATALOG_LIMIT = 32
 const publicId = (nativeId: string) => `agy:${nativeId}`
 // agy can return a file URL's pathname ("/D:/work") in session/list on Windows.
 const workspacePath = (cwd: string) => (process.platform === 'win32' ? cwd.replace(/^\/(?=[A-Za-z]:\/)/, '') : cwd)
-const loginHint = '请在设置的 Antigravity 页面保存 Gemini API Key，或在执行机上运行 agy acp --login。'
+const loginHint =
+  'Antigravity 无法验证登录。请检查执行机的网络代理和 agy 登录状态。需要登录时可运行 agy acp --login，或在设置中保存 Gemini API Key。'
 const authRequired = (err: unknown) => err instanceof RequestError && err.code === -32000
 const unknownModelKey = /\bunknown model key [^:\s]+:\s*model not found\b/i
 const unknownModelWarning =

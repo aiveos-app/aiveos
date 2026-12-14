@@ -561,21 +561,26 @@ export class ConversationService {
     operation: Operation,
     provider: AgentProvider,
     cwd: string,
-    model?: string,
+    model?: string | null,
   ): Promise<{ binding: Binding; nativeModel?: string | null }> {
     const scope = this.#scope(provider)
     const existing = this.store.findBinding(conversation.id, provider.id, scope)
     if (existing) {
       try {
         const resumed = await provider.resumeSession(existing.nativeSessionId)
-        if (resumed) return { binding: existing, nativeModel: resumed.model }
+        if (resumed && (model !== null || resumed.model == null)) {
+          if (ACTIVE.has(resumed.status) || provider.hasPendingTurnWork?.(existing.nativeSessionId)) {
+            throw new SessionInUseError(existing.nativeSessionId)
+          }
+          return { binding: existing, nativeModel: resumed.model }
+        }
       } catch (error) {
         if (!(error instanceof SessionNotFoundError || error instanceof SessionProviderMismatchError)) throw error
       }
     }
     const created = await provider.createSession({
       cwd,
-      model,
+      model: model ?? undefined,
       ...this.#permissions(conversation, operation),
     })
     return {
@@ -595,10 +600,17 @@ export class ConversationService {
         throw new Error('The selected agent configuration changed while this message was queued')
       }
       const cwd = await this.options.checkDirectory(conversation.summary.cwd)
-      let model = operation.target.model
+      let model: string | null | undefined = operation.target.model
+      let resolvedEffort: string | undefined
       if (operation.target.useDefaultModel) {
         if (!provider.resolveDefaultModel) throw new Error('The selected agent cannot reset its model')
-        model = await provider.resolveDefaultModel(cwd)
+        const resolved = await provider.resolveDefaultModel(cwd)
+        if (resolved && typeof resolved === 'object') {
+          model = resolved.model
+          resolvedEffort = resolved.effort
+        } else {
+          model = resolved
+        }
       }
       const permissions = this.#permissions(conversation, operation)
       // Move out of queued before asynchronous creation, making cancel and a
@@ -646,14 +658,15 @@ export class ConversationService {
         handoffThrough: checkpoint,
         handoff: context ?? null,
         effectiveModel: model ?? nativeModel ?? null,
+        ...(operation.target.useDefaultModel ? { target: { ...operation.target, resolvedEffort } } : {}),
       })
       this.#dispatch.set(id, { id: operation.id, binding, events: [] })
       this.#receiptSince.set(id, Date.now())
       invoked = true
       const result = await this.options.startTurn(provider, binding.nativeSessionId, operation.input, {
         ...permissions,
-        model,
-        effort: operation.target.effort,
+        model: model ?? undefined,
+        effort: operation.target.effort ?? resolvedEffort,
         handoffContext: context,
         dispatchId: operation.id,
         onDispatchAccepted: (turnId) => this.#accept(id, operation.id, binding, turnId, permissions),
@@ -702,7 +715,9 @@ export class ConversationService {
     const to = {
       provider: binding.provider,
       model:
-        operation.effectiveModel ?? operation.target.model ?? (binding.provider === from.provider ? from.model : null),
+        operation.effectiveModel ??
+        operation.target.model ??
+        (!operation.target.useDefaultModel && binding.provider === from.provider ? from.model : null),
     }
     const now = Date.now()
     const changed = !sameTarget(from, to)
@@ -712,7 +727,7 @@ export class ConversationService {
         ...to,
         approvalPolicy: permissions.approvalPolicy,
         sandbox: permissions.sandbox,
-        reasoningEffort: operation.target.effort ?? null,
+        reasoningEffort: operation.target.effort ?? operation.target.resolvedEffort ?? null,
         status: 'working',
         updatedAt: now,
         ...(from.provider === to.provider ? {} : { contextWindow: undefined, permissionModes: undefined }),

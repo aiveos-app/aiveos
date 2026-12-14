@@ -56,7 +56,7 @@ class FakeProvider implements AgentProvider {
   historyScope() {
     return this.scope
   }
-  async resolveDefaultModel() {
+  async resolveDefaultModel(): ReturnType<NonNullable<AgentProvider['resolveDefaultModel']>> {
     return 'default-model'
   }
 
@@ -201,6 +201,87 @@ async function runQueue() {
 describe('ConversationService', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it('starts a fresh provider binding for a native default that cannot reset an overridden model', async () => {
+    const store = new ConversationStore()
+    const opencode = new FakeProvider('opencode')
+    const codex = new FakeProvider('codex')
+    const { service, close } = openService(store, opencode, codex)
+    try {
+      vi.spyOn(opencode, 'resolveDefaultModel').mockResolvedValue(null)
+      const { id } = service.register(opencode, await opencode.createSession({ cwd: '/worktree', model: 'explicit' }))
+      await service.enqueue(send(id, 'first', 'opencode', 'explicit', 'Original input'))
+      await runQueue()
+      opencode.finish('Original reply')
+      await runQueue()
+
+      const request = send(id, 'reset', 'opencode', '', 'Use the default')
+      request.target = { provider: 'opencode', useDefaultModel: true }
+      await service.enqueue(request)
+      await runQueue()
+      const next = opencode.starts[1]
+      expect(next.sessionId).not.toBe(id)
+      expect(next.options?.model).toBeUndefined()
+      expect(next.options?.handoffContext).toContain('Original input')
+      expect(service.get(id)?.summary.model).toBeNull()
+
+      opencode.finish('Default reply')
+      await runQueue()
+      await service.enqueue({ ...request, clientMessageId: 'use-default-again' })
+      await runQueue()
+      expect(opencode.starts[2]?.sessionId).toBe(next.sessionId)
+    } finally {
+      await close()
+    }
+  })
+
+  it('records the resolved native default effort without changing the queued selection', async () => {
+    const store = new ConversationStore()
+    const opencode = new FakeProvider('opencode')
+    const claude = new FakeProvider('claude')
+    const { service, close } = openService(store, claude, opencode)
+    try {
+      const { id } = service.register(claude, await claude.createSession({ cwd: '/worktree', model: 'claude1' }))
+      vi.spyOn(opencode, 'resolveDefaultModel').mockResolvedValue({ model: 'fixture/default', effort: 'high' })
+      const request = send(id, 'default-choice', 'opencode', '', 'Use the default')
+      request.target = { provider: 'opencode', useDefaultModel: true }
+      await service.enqueue(request)
+      await runQueue()
+      expect(opencode.starts[0]?.options).toMatchObject({ model: 'fixture/default', effort: 'high' })
+      expect(service.get(id)?.summary).toMatchObject({ model: 'fixture/default', reasoningEffort: 'high' })
+      const transcript = await service.transcript(id, {})
+      expect(transcript?.operations[0]?.target).toEqual(request.target)
+    } finally {
+      await close()
+    }
+  })
+
+  it('waits for work from another client before resuming a previous native binding', async () => {
+    const store = new ConversationStore()
+    const opencode = new FakeProvider('opencode')
+    const codex = new FakeProvider('codex')
+    const { service, close } = openService(store, opencode, codex)
+    try {
+      const { id } = service.register(opencode, await opencode.createSession({ cwd: '/worktree', model: 'first' }))
+      await service.enqueue(send(id, 'switch', 'codex', 'gpt-6', 'Switch to Codex'))
+      await runQueue()
+      codex.finish('Codex reply')
+      await runQueue()
+
+      opencode.pendingWork.add(id)
+      await service.enqueue(send(id, 'return', 'opencode', 'first', 'Switch back'))
+      await runQueue()
+      expect(store.getOperation(id, 'return')?.status).toBe('queued')
+      expect(service.get(id)?.summary.provider).toBe('codex')
+      expect(opencode.starts).toHaveLength(0)
+
+      opencode.pendingWork.delete(id)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(opencode.starts[0]?.sessionId).toBe(id)
+    } finally {
+      await close()
+    }
+  })
 
   it('pauses at a failed send and gives concurrent retries one native execution at the original queue position', async () => {
     const store = new ConversationStore()

@@ -6,13 +6,13 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.115` / `web 0.1.197`。
+当前 workspace 版本：`server 0.1.116` / `web 0.1.197`。
 
 开发、GitHub Actions、Docker 镜像及发布包默认使用 Node.js 24 LTS。
 
 ### Added
 
-- 聊天输入区支持在同一会话中切换 Claude Code、Codex 和 Antigravity 的模型。Runner 用 SQLite 保存会话历史、发送队列和原生会话绑定，切回时恢复可用的原生线程并补充它错过的上下文。选择 Antigravity 模型时，界面按该模型报告的思考档位更新选项。
+- 聊天输入区支持在同一会话中切换 Claude Code、Codex、Antigravity 和 OpenCode 的模型。Runner 用 SQLite 保存会话历史、发送队列和原生会话绑定，切回时恢复可用的原生线程并补充它错过的上下文。选择 Antigravity 模型时，界面按该模型报告的思考档位更新选项。OpenCode 的默认选择沿用工作区 `build` Agent 的模型和思考档位，并使用原生队列和历史中的发送标识核对断线前的发送结果。
 
 - Runner 与 Hub 为记忆学习传递脱敏的工具操作、文件类别和执行状态，区分构建、检查、安装等操作。
 
@@ -124,6 +124,7 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ### Fixed
 
+- Antigravity 切回原生 Google 登录时清理遗留的 ACP API Key 认证选择，沿用已有登录凭据。
 - OpenCode 启动失败时标记该代理不可用，Runner 继续运行。日志记录启动失败时的工作目录。
 - 安装管理器在升级或重启已有实例前核对原安装账户，避免以其他账户替换 PM2 进程和配置文件。
 - 更新源响应较慢时，网页保持检查中并在同一检查结束后显示结果。

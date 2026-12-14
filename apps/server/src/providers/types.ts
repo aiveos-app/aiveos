@@ -203,7 +203,8 @@ export interface AgentProvider {
 
   /** The local profile and native history namespace used when resuming a session. */
   historyScope?(): string
-  resolveDefaultModel?(cwd: string): Promise<string>
+  /** Null requests a fresh native session when the runtime only selects its default on creation. */
+  resolveDefaultModel?(cwd: string): Promise<string | { model: string; effort?: string } | null>
   /** Whether the provider still owns queued, live or draining work for this session. */
   hasPendingTurnWork?(sessionId: string): boolean
   startTurn(

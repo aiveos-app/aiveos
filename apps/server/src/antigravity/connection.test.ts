@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { findCli } from './connection.js'
+import { clearStaleNativeAcpAuth, findCli } from './connection.js'
 
 const windows = process.platform === 'win32'
 const executableName = windows ? 'agy.exe' : 'agy'
@@ -70,5 +70,38 @@ describe('Antigravity CLI discovery', () => {
     chmodSync(binary, 0o600)
     vi.stubEnv('PATH', profile)
     expect(findCli()).toBeUndefined()
+  })
+})
+
+describe('Antigravity native ACP authentication', () => {
+  let cache: string
+  let settings: string
+
+  beforeEach(() => {
+    profile = mkdtempSync(path.join(os.tmpdir(), 'aiveos-agy-auth-'))
+    const cli = path.join(profile, '.gemini', 'antigravity-cli')
+    settings = path.join(cli, 'settings.json')
+    cache = path.join(cli, 'cache', 'acp-auth-state.json')
+    mkdirSync(path.dirname(cache), { recursive: true })
+    writeFileSync(cache, JSON.stringify({ methodId: 'gemini-api-key' }))
+  })
+
+  afterEach(() => rmSync(profile, { recursive: true, force: true }))
+
+  it('clears the stale key selection for an existing native Google login', () => {
+    const credentials = path.join(profile, '.gemini', 'oauth_creds.json')
+    writeFileSync(credentials, '{}')
+    writeFileSync(settings, '{}')
+    clearStaleNativeAcpAuth(profile, {})
+    expect(existsSync(cache)).toBe(false)
+    expect(existsSync(credentials)).toBe(true)
+  })
+
+  it('keeps an API key explicitly requested by the launch environment or native settings', () => {
+    clearStaleNativeAcpAuth(profile, { GEMINI_API_KEY: 'example' })
+    expect(existsSync(cache)).toBe(true)
+    writeFileSync(settings, JSON.stringify({ modelProvider: 'gemini' }))
+    clearStaleNativeAcpAuth(profile, {})
+    expect(existsSync(cache)).toBe(true)
   })
 })

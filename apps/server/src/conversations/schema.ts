@@ -14,6 +14,7 @@ export interface ConversationTarget extends ProtocolConversationTarget {
   sandbox?: SandboxMode
   approvalPolicy?: ApprovalPolicy
   scope?: string
+  resolvedEffort?: string
 }
 
 export const conversations = sqliteTable('conversations', {

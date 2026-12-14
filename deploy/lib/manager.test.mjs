@@ -152,6 +152,39 @@ export function register${platform}Startup({ target, name, node }) {
   return { directory, target, source, calls, release, run }
 }
 
+test('upgrade and startup require the existing installation account before changing files', async (t) => {
+  const f = await fixture(t)
+  f.release('latest', '111111111111')
+  const stateDir = path.join(f.target, 'data', 'hub')
+  fs.mkdirSync(stateDir, { recursive: true })
+  const envFile = path.join(f.target, 'aiveos.env')
+  writeEnvFile(envFile, {
+    AIVEOS_ROLE: 'hub',
+    AIVEOS_MANAGER: manager,
+    AIVEOS_STATE_DIR: stateDir,
+    AIVEOS_UPDATE_SOURCE: f.source,
+  })
+  const owner = fs.statSync(stateDir).uid
+  const preload = path.join(f.directory, 'different-user.mjs')
+  fs.writeFileSync(preload, `process.getuid = () => ${owner + 1}\n`)
+  const environment = { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` }
+  const journal = path.join(f.target, 'transaction.json')
+  fs.writeFileSync(journal, JSON.stringify({ old: { 'aiveos.env': null }, previous: null }))
+  const before = fs.readdirSync(f.target)
+
+  for (const args of [['install', '--role=hub', '--allow-root'], ['update'], ['startup']]) {
+    const result = await f.run(manager, [...args, `--target=${f.target}`], environment)
+    assert.notEqual(result.code, 0)
+    assert.match(result.output, new RegExp(`original AiveOS installation account \\(UID ${owner}\\)`))
+    assert.deepEqual(fs.readdirSync(f.target), before)
+    assert.equal(readEnvFile(envFile).AIVEOS_ROLE, 'hub')
+  }
+
+  const check = await f.run(manager, ['check', `--target=${f.target}`, '--channel=latest'], environment)
+  assert.equal(check.code, 0, check.output)
+  assert.equal(JSON.parse(check.output).commit, '111111111111')
+})
+
 test('manager installs a compiled app once and reuses its dependency cache for same-version main builds', async (t) => {
   const f = await fixture(t)
   const first = f.release('stable', '111111111111')

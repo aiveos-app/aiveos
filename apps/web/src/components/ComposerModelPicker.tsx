@@ -72,9 +72,9 @@ export default function ComposerModelPicker({
   const current = groups.find((group) => group.id === provider)
   const selected = current?.models.find((item) => item.id === model)
   const label = selected ? modelDisplayName(selected, current?.models ?? []) : model || '默认模型'
-  const effortLabel = effort ? (EFFORT_LABELS[effort] ?? effort) : '自动'
-  const efforts = (selected ?? current?.models[0])?.efforts ?? []
-  const effortOptions = effort && !efforts.includes(effort) ? [effort, ...efforts] : efforts
+  const efforts = selected?.efforts ?? []
+  const activeEffort = efforts.includes(effort) ? effort : ''
+  const effortLabel = activeEffort ? (EFFORT_LABELS[activeEffort] ?? activeEffort) : '自动'
   const optionHeight = desktop ? '' : 'min-h-11'
 
   return (
@@ -159,11 +159,11 @@ export default function ComposerModelPicker({
                   <span className="text-muted-foreground">{effortLabel}</span>
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto">
-                  <DropdownMenuRadioGroup value={effort} onValueChange={onEffortChange}>
+                  <DropdownMenuRadioGroup value={activeEffort} onValueChange={onEffortChange}>
                     <DropdownMenuRadioItem value="" className={optionHeight}>
                       自动
                     </DropdownMenuRadioItem>
-                    {effortOptions.map((value) => (
+                    {efforts.map((value) => (
                       <DropdownMenuRadioItem key={value} value={value} className={optionHeight}>
                         {EFFORT_LABELS[value] ?? value}
                       </DropdownMenuRadioItem>

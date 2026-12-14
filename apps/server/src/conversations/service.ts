@@ -148,9 +148,7 @@ export class ConversationService {
   }
 
   isChild(id: string): boolean {
-    return (
-      !this.get(id) && Boolean(this.store.findNativeBinding('codex', id) || this.store.findNativeBinding('claude', id))
-    )
+    return !this.get(id) && this.store.hasNativeBinding(id)
   }
 
   register(provider: AgentProvider, summary: SessionSummary): SessionSummary {
@@ -175,7 +173,7 @@ export class ConversationService {
       )
     const merged = [
       ...own,
-      ...native.filter((summary) => !this.store.findNativeBinding(summary.provider, summary.id)),
+      ...native.filter((summary) => !this.store.hasNativeBinding(summary.id, summary.provider)),
     ].sort((a, b) => b.updatedAt - a.updatedAt)
     return query.limit && query.limit > 0 ? merged.slice(0, query.limit) : merged
   }
@@ -550,6 +548,11 @@ export class ConversationService {
     // A cross-agent full-access grant must come from the send targeting that agent.
     if (requested === 'never' && requestedSandbox === 'danger-full-access') return { approvalPolicy: 'never', sandbox }
     if (sandbox === 'read-only') return { approvalPolicy: 'untrusted', sandbox }
+    if (
+      requestedSandbox === 'workspace-write' &&
+      (requested === 'accept-edits' || requested === 'plan' || requested === 'auto')
+    )
+      return { approvalPolicy: requested, sandbox }
     return { approvalPolicy: 'on-request', sandbox: sandbox === 'danger-full-access' ? 'workspace-write' : sandbox }
   }
 
@@ -654,6 +657,15 @@ export class ConversationService {
         handoffContext: context,
         dispatchId: operation.id,
         onDispatchAccepted: (turnId) => this.#accept(id, operation.id, binding, turnId, permissions),
+        onDispatchRejected: (reason) => {
+          if (this.#stopping) return
+          const stored = this.store.getOperation(id, operation.id)
+          if (!stored || (stored.status !== 'dispatching' && stored.status !== 'uncertain') || stored.turnId) return
+          this.#dispatch.delete(id)
+          this.#receiptSince.delete(id)
+          this.#update(stored, { status: 'failed', error: reason })
+          this.#schedule(id)
+        },
       })
       if (result.nativeAccepted !== false) this.#accept(id, operation.id, binding, result.turnId, permissions)
       else if (this.store.getOperation(id, operation.id)?.status === 'dispatching') {
@@ -766,7 +778,12 @@ export class ConversationService {
         )
       }
       const adapted = provider.getDispatchedTranscriptTurn
-        ? await provider.getDispatchedTranscriptTurn(binding.nativeSessionId, operation.id, nativeTurnId)
+        ? await provider.getDispatchedTranscriptTurn(
+            binding.nativeSessionId,
+            operation.id,
+            nativeTurnId,
+            operation.input,
+          )
         : null
       const turn =
         adapted ??
@@ -788,9 +805,22 @@ export class ConversationService {
       if (adapted) {
         const turnId = logicalId(binding, turn.id)
         this.store.transaction(() => {
-          const divider = this.store.getTurn(id, turnId)?.turn.items.filter((item) => item.kind === 'agentSwitch') ?? []
+          const recorded = this.store.getTurn(id, turnId)?.turn.items ?? []
+          const divider = recorded.filter((item) => item.kind === 'agentSwitch')
+          const users = recorded.filter(
+            (item): item is Extract<AgentItem, { kind: 'message' }> => item.kind === 'message' && item.role === 'user',
+          )
+          let userIndex = 0
+          const items = turn.items.map((item) => {
+            if (item.kind === 'message' && item.role === 'user') {
+              const previous = users[userIndex++]
+              if (!item.images?.length && previous?.text === item.text && previous.images?.length)
+                return publicItem(binding, { ...item, images: previous.images })
+            }
+            return publicItem(binding, item)
+          })
           this.#saveNativeTurn(binding, { ...turn, items: [] })
-          this.store.replaceTurnItems(id, turnId, [...divider, ...turn.items.map((item) => publicItem(binding, item))])
+          this.store.replaceTurnItems(id, turnId, [...divider, ...items])
         })
       } else {
         this.#saveNativeTurn(binding, turn)

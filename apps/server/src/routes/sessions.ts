@@ -23,6 +23,8 @@ import { ProjectNameStore, projectNameKey } from '../providers/projectNames.js'
  */
 const ALL_PROVIDERS = 'all'
 
+type ProviderModelsRequest = { Params: { provider: string }; Querystring: { model?: string } }
+
 /**
  * How much of a `?search=` is looked at.
  *
@@ -96,9 +98,12 @@ export function registerSessionRoutes(
     }
   })
 
-  app.get<{ Params: { provider: string } }>('/api/providers/:provider/models', auth, async (req) => {
+  app.get<ProviderModelsRequest>('/api/providers/:provider/models', auth, async (req, reply) => {
     const provider = registry.require(req.params.provider)
-    const detected = await provider.listModels()
+    const model = req.query.model
+    if (model !== undefined && (typeof model !== 'string' || model.length > 256))
+      return reply.code(400).send({ error: 'Invalid model' })
+    const detected = await provider.listModels(model)
     const profile = isAgentRuntimeId(provider.id) ? profiles?.current(provider.id) : undefined
     const saved = profile?.models ?? []
     const configured = profile?.model ?? ''

@@ -12,6 +12,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+$/
 const COMMIT_RE = /^[a-f0-9]{12,40}$/
 const SHA_RE = /^[a-f0-9]{64}$/
 const FILE_RE = /^[A-Za-z0-9._-]+$/
+const ERROR_TTL_MS = 15_000
 
 export class FeedError extends Error {
   constructor(
@@ -53,6 +54,7 @@ async function managerCheck(config: Config, channel: UpdateChannel): Promise<unk
  */
 export class UpdateFeed {
   #cache = new Map<UpdateChannel, { at: number; source: string; release: FeedRelease }>()
+  #errors = new Map<UpdateChannel, { at: number; source: string; error: unknown }>()
   #inflight = new Map<string, Promise<FeedRelease>>()
   readonly #check: ManagerCheck
 
@@ -72,20 +74,25 @@ export class UpdateFeed {
     if (!this.configured()) throw new FeedError('update_not_configured', 'update feed is not configured')
     const source = this.#sourceKey()
     const cached = this.#cache.get(channel)
+    const failure = this.#errors.get(channel)
     const requestKey = `${source}:${channel}`
     const pending = this.#inflight.get(requestKey)
     if (pending) return pending
     if (!force && cached?.source === source && Date.now() - cached.at < this.config.update.ttlMs) return cached.release
+    if (!force && failure?.source === source && Date.now() - failure.at < ERROR_TTL_MS) throw failure.error
     const request = this.#check(channel)
       .then((raw) => {
         const release = parseRelease(raw, channel)
         if (this.#sourceKey() !== source) throw new FeedError('feed_unreachable', 'update source changed during check')
         this.#cache.set(channel, { at: Date.now(), source, release })
+        this.#errors.delete(channel)
         this.#persist(channel, source, raw)
         return release
       })
       .catch((error) => {
         if (cached && cached.source === source) cached.at = -Infinity
+        // The next poll should see the result of this check before starting another one.
+        if (this.#sourceKey() === source) this.#errors.set(channel, { at: Date.now(), source, error })
         throw error
       })
       .finally(() => this.#inflight.delete(requestKey))

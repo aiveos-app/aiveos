@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import {
   ClientApp,
@@ -24,10 +26,11 @@ import type {
   TurnStatus,
 } from '@aiveos/protocol'
 import { resolveDirectory, resolveInside, workspaceAccessRoots } from '../files/workspace.js'
-import { ImageStore } from '../images/store.js'
+import { capImages, ImageStore } from '../images/store.js'
 import { readGitInfo } from '../providers/git.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
 import {
+  ProviderDispatchRejectedError,
   SessionNotFoundError,
   type AgentProvider,
   type CreateSessionOptions,
@@ -45,7 +48,7 @@ import {
 } from './connection.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
 import { acpModelId, startModelGateway, supplierModels } from './modelGateway.js'
-import { AgyTranscript, promptBlocks } from './transcript.js'
+import { AgyTranscript, conversationPromptBlock, promptBlocks } from './transcript.js'
 import { AgyTurnJournal } from './turnJournal.js'
 
 type AcpClient = {
@@ -65,13 +68,21 @@ type Controls = {
 }
 type TurnOptions = NonNullable<Parameters<AgentProvider['startTurn']>[2]>
 type PageOptions = NonNullable<Parameters<AgentProvider['getTranscript']>[1]>
-type PromptOutcome = { status: 'completed' | 'interrupted' | 'failed'; error?: string; reported?: boolean }
+type PromptOutcome = {
+  status: 'completed' | 'interrupted' | 'failed'
+  error?: string
+  reported?: boolean
+  rejected?: boolean
+}
 interface ActiveTurn {
   submitted: number
   pending: number
   latestOutcome?: PromptOutcome
   cancelling: boolean
   cancelled: boolean
+  dispatchId?: string
+  onDispatchAccepted?: TurnOptions['onDispatchAccepted']
+  onDispatchRejected?: TurnOptions['onDispatchRejected']
 }
 interface OpenSession {
   client: AcpClient
@@ -278,6 +289,7 @@ export class AntigravityProvider implements AgentProvider {
         const turn = session?.history.turn
         if (!session?.history.live || session.client.connection !== connection || !turn)
           return { outcome: { outcome: 'cancelled' } }
+        if (session.activeTurn) this.#confirmDispatch(session, session.activeTurn)
         return this.#approvals.request(id, turn.id, params, signal, () => this.interrupt(id, turn.id))
       })
     const cwd = this.opts.workspaceRoots[0]
@@ -483,15 +495,9 @@ export class AntigravityProvider implements AgentProvider {
     if (!client.info.agentCapabilities?.sessionCapabilities?.close) return
     // An empty probe session is closed immediately. Share it between status and model requests.
     this.#controlProbe ??= (async () => {
-      const { connection } = client
       const catalogue = this.#models
-      const result = await connection.agent.request(
-        'session/new',
-        { cwd: this.opts.workspaceRoots[0], mcpServers: [] },
-        deadline(),
-      )
-      await connection.agent.request('session/close', { sessionId: result.sessionId }, deadline())
-      if (connection.signal.aborted || this.#stopping) return
+      const result = await this.#inspectControls(client, this.opts.workspaceRoots[0])
+      if (client.connection.signal.aborted || this.#stopping) return
       this.#permissionModes ??= permissionModes(result, client)
       if (!client.gateway && catalogue === this.#models) this.#rememberModels(result)
     })()
@@ -502,14 +508,60 @@ export class AntigravityProvider implements AgentProvider {
     return this.#controlProbe
   }
 
-  async listModels() {
+  async #inspectControls(client: AcpClient, cwd: string, model?: string): Promise<Controls> {
+    const { agent } = client.connection
+    if (!client.info.agentCapabilities?.sessionCapabilities?.close)
+      throw clientError('当前 Antigravity CLI 不支持探测新会话的模型配置，请更新 agy。', 409)
+    const result = await agent.request('session/new', { cwd, mcpServers: [] }, deadline())
+    try {
+      if (!model) return result
+      const current = modelControl(result.configOptions ?? [], (result as Controls).models)
+      if (current?.current === model) return result
+      if (!current?.configId || !current.choices.some(({ value }) => value === model)) {
+        throw clientError('Antigravity 当前无法获取选定模型的思考档位。', 400)
+      }
+      const selected = await agent.request(
+        'session/set_config_option',
+        { sessionId: result.sessionId, configId: current.configId, value: model },
+        deadline(),
+      )
+      if (modelControl(selected.configOptions ?? [])?.current !== model)
+        throw clientError('Antigravity CLI 未应用选定的模型。', 502)
+      return selected
+    } finally {
+      await agent.request('session/close', { sessionId: result.sessionId }, deadline())
+    }
+  }
+
+  async resolveDefaultModel(cwd: string): Promise<string> {
+    const supplierDefault = supplierModels(this.opts.profile?.())[0]
+    if (supplierDefault) return supplierDefault
+    const client = await this.#client()
+    const result = await this.#inspectControls(client, cwd)
+    const model = modelControl(result.configOptions ?? [], result.models)
+    if (!model?.choices.some(({ value }) => value === model.current))
+      throw clientError('Antigravity CLI 未报告可用的默认模型。', 503)
+    return model.current
+  }
+
+  async listModels(model?: string): Promise<ModelInfo[]> {
     const profile = this.opts.profile?.()
     const models = supplierModels(profile)
     if (models.length)
-      return models.map((id) => ({ id, displayName: id, contextWindow: profile?.modelContextWindows?.[id] }))
+      return models.map((id) => ({
+        id,
+        displayName: id,
+        efforts: [],
+        contextWindow: profile?.modelContextWindows?.[id],
+      }))
     if (!this.#models.length) {
       const client = await this.#client()
       if (!this.#models.length) await this.#probeControls(client)
+    }
+    if (model && this.#models.some((entry) => entry.id === model && entry.efforts === undefined)) {
+      const client = await this.#client()
+      const result = await this.#inspectControls(client, this.opts.workspaceRoots[0], model)
+      if (!client.connection.signal.aborted && !this.#stopping) this.#rememberModels(result)
     }
     return this.#models
   }
@@ -647,10 +699,15 @@ export class AntigravityProvider implements AgentProvider {
   }
 
   #rememberModels(data: Controls) {
-    const choices = modelControl(data.configOptions ?? [], data.models)?.choices
-    if (!choices?.length) return
+    const model = modelControl(data.configOptions ?? [], data.models)
+    if (!model?.choices.length) return
     const efforts = values(selectOption(data.configOptions ?? [], 'thought_level')).map((entry) => entry.value)
-    this.#models = choices.map(({ value, name }) => ({ id: value, displayName: name, efforts }))
+    const previous = new Map(this.#models.map((entry) => [entry.id, entry.efforts]))
+    this.#models = model.choices.map(({ value, name }) => ({
+      id: value,
+      displayName: name,
+      efforts: value === model.current ? efforts : previous.get(value),
+    }))
   }
 
   #controls(session: OpenSession, data: Controls) {
@@ -1035,6 +1092,15 @@ export class AntigravityProvider implements AgentProvider {
     const id = publicId(sessionId)
     const session = this.#opened.get(id)
     if (!session || session.client.connection !== connection) return
+    if (
+      session.activeTurn &&
+      (update.sessionUpdate === 'user_message_chunk' ||
+        update.sessionUpdate === 'agent_message_chunk' ||
+        update.sessionUpdate === 'agent_thought_chunk' ||
+        update.sessionUpdate === 'tool_call')
+    ) {
+      this.#confirmDispatch(session, session.activeTurn)
+    }
     switch (update.sessionUpdate) {
       case 'session_info_update':
         if (update.title && !this.#prefs.get(id)?.title) {
@@ -1080,17 +1146,39 @@ export class AntigravityProvider implements AgentProvider {
     this.#status(session.summary.id)
   }
 
-  #submitPrompt(session: OpenSession, turn: ActiveTurn, prompt: ContentBlock[], lessonContext?: string) {
+  #confirmDispatch(session: OpenSession, turn: ActiveTurn) {
+    const { dispatchId, onDispatchAccepted } = turn
+    if (!dispatchId || session.history.dispatchedTurn(dispatchId)) return
+    const current = session.history.turn
+    if (!current) return
+    session.history.confirmDispatch(dispatchId)
+    try {
+      onDispatchAccepted?.(current.id)
+    } catch {
+      // Reconciliation can still use the native receipt if saving it failed.
+    }
+  }
+
+  #submitPrompt(
+    session: OpenSession,
+    turn: ActiveTurn,
+    prompt: ContentBlock[],
+    context?: { lesson?: string; handoff?: string },
+  ) {
     session.history.userInput(prompt)
-    const content: ContentBlock[] = lessonContext
-      ? [
-          ...prompt,
-          {
-            type: 'resource',
-            resource: { uri: 'aivememory://context/lessons', mimeType: 'text/plain', text: lessonContext },
-          },
-        ]
-      : prompt
+    const resource = conversationPromptBlock(
+      Boolean(session.client.info.agentCapabilities?.promptCapabilities?.embeddedContext),
+      turn.dispatchId,
+      context?.handoff,
+      turn.submitted > 0,
+    )
+    const content = resource ? [resource, ...prompt] : [...prompt]
+    if (context?.lesson) {
+      content.push({
+        type: 'resource',
+        resource: { uri: 'aivememory://context/lessons', mimeType: 'text/plain', text: context.lesson },
+      })
+    }
     const sequence = ++turn.submitted
     turn.pending++
     // AGY steers via a concurrent session/prompt. An earlier request may
@@ -1099,15 +1187,35 @@ export class AntigravityProvider implements AgentProvider {
     void session.client.connection.agent
       .request('session/prompt', { sessionId: session.nativeId, prompt: content })
       .then(
-        ({ stopReason }) =>
+        ({ stopReason }) => {
+          if (session.activeTurn === turn) this.#confirmDispatch(session, turn)
           this.#settlePrompt(session, turn, sequence, {
             status: stopReason === 'cancelled' ? 'interrupted' : 'completed',
-          }),
-        (err: unknown) =>
+          })
+        },
+        (err: unknown) => {
+          const error = err instanceof Error ? err.message : String(err)
+          const rejected = Boolean(
+            sequence === 1 &&
+              turn.pending === 1 &&
+              turn.dispatchId &&
+              !session.history.dispatchedTurn(turn.dispatchId) &&
+              err instanceof RequestError &&
+              err.code === -32602,
+          )
           this.#settlePrompt(session, turn, sequence, {
             status: 'failed',
-            error: err instanceof Error ? err.message : String(err),
-          }),
+            error,
+            rejected,
+          })
+          if (rejected) {
+            try {
+              turn.onDispatchRejected?.(error)
+            } catch {
+              // The conversation service can still resolve the unconfirmed operation.
+            }
+          }
+        },
       )
   }
 
@@ -1134,7 +1242,7 @@ export class AntigravityProvider implements AgentProvider {
         (item) => item.kind === 'message' && item.role === 'assistant' && unknownModelWarning.test(item.text),
       )
     if (modelLookupFailed) session.modelLookupFailed = true
-    if (result.status !== 'failed' || modelLookupFailed) {
+    if (result.status !== 'failed' || modelLookupFailed || result.rejected) {
       try {
         this.#journal.clear(session.summary.id)
       } catch {
@@ -1225,17 +1333,55 @@ export class AntigravityProvider implements AgentProvider {
     return false
   }
 
-  async startTurn(id: string, input: AgentInput[], opts: TurnOptions = {}) {
-    if (this.#stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
-    permissionFor(opts)
-    const startedAt = performance.now()
-    const previousSession = this.#opened.get(id)
+  historyScope(): string {
+    const profile = this.opts.profile?.()
+    return createHash('sha256')
+      .update(JSON.stringify([homedir(), profile?.id, profile?.updatedAt]))
+      .digest('hex')
+  }
+
+  hasPendingTurnWork(id: string): boolean {
+    const session = this.#opened.get(id)
+    return Boolean(session && (session.starting || session.history.live))
+  }
+
+  async findDispatchedTurn(id: string, dispatchId: string): Promise<{ turnId: string } | null> {
+    if (!(await this.getSession(id))) return null
     const session = await this.#load(id)
-    if (session.starting || session.history.live) throw clientError('此 Antigravity 会话正在运行。', 409)
-    if (this.#recovering || this.#closing.has(id) || this.#loading.has(id) || this.#opened.get(id) !== session)
-      throw clientError('此 Antigravity 会话正在重新连接，请重试。', 409)
-    session.starting = true
+    const turn = session.history.dispatchedTurn(dispatchId)
+    return turn ? { turnId: turn.id } : null
+  }
+
+  async getDispatchedTranscriptTurn(id: string, dispatchId: string, nativeTurnId: string, input?: AgentInput[]) {
+    if (!(await this.getSession(id))) return null
+    const session = await this.#load(id)
+    const turn = session.history.dispatchedTurn(dispatchId)
+    if (turn?.id !== nativeTurnId) return null
+    const firstUser = turn.items.find((item) => item.kind === 'message' && item.role === 'user')
+    if (!firstUser || firstUser.kind !== 'message' || firstUser.images?.length || !this.#images || !input) return turn
+    // AGY 1.x sends images to the model but drops them from ACP history replay.
+    const store = this.#images
+    const images = capImages(input)
+      .map((part) => (part.type === 'image' ? store.put(part.url) : null))
+      .filter((token): token is string => token !== null)
+    if (!images.length) return turn
+    return { ...turn, items: turn.items.map((item) => (item === firstUser ? { ...firstUser, images } : item)) }
+  }
+
+  async startTurn(id: string, input: AgentInput[], opts: TurnOptions = {}) {
+    let starting: OpenSession | undefined
+    let submitted = false
     try {
+      if (this.#stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
+      permissionFor(opts)
+      const startedAt = performance.now()
+      const previousSession = this.#opened.get(id)
+      const session = await this.#load(id)
+      if (session.starting || session.history.live) throw clientError('此 Antigravity 会话正在运行。', 409)
+      if (this.#recovering || this.#closing.has(id) || this.#loading.has(id) || this.#opened.get(id) !== session)
+        throw clientError('此 Antigravity 会话正在重新连接，请重试。', 409)
+      session.starting = true
+      starting = session
       const configurationStartedAt = performance.now()
       const previousClient = session.client
       await this.#selectForTurn(session, opts)
@@ -1250,14 +1396,23 @@ export class AntigravityProvider implements AgentProvider {
       this.#journal.mark(id)
       session.client.gateway?.enableGeneration()
       session.history.live = true
-      const turnId = session.history.begin()
-      const turn: ActiveTurn = { submitted: 0, pending: 0, cancelling: false, cancelled: false }
+      const turnId = session.history.begin(opts.dispatchId)
+      const turn: ActiveTurn = {
+        submitted: 0,
+        pending: 0,
+        cancelling: false,
+        cancelled: false,
+        dispatchId: opts.dispatchId,
+        onDispatchAccepted: opts.onDispatchAccepted,
+        onDispatchRejected: opts.onDispatchRejected,
+      }
       session.activeTurn = turn
       session.summary.updatedAt = Date.now()
       session.summary.preview = input.find((p) => p.type === 'text')?.text.slice(0, 180) ?? ''
       if (!session.summary.title) session.summary.title = session.summary.preview.slice(0, 80)
       this.#status(id)
-      this.#submitPrompt(session, turn, prompt, lessonContext)
+      submitted = true
+      this.#submitPrompt(session, turn, prompt, { lesson: lessonContext, handoff: opts.handoffContext })
       this.opts.onTurnTiming?.({
         threadId: id,
         turnId,
@@ -1267,9 +1422,16 @@ export class AntigravityProvider implements AgentProvider {
         reusedSession: session === previousSession,
         switchedProcess: session.client !== previousClient,
       })
-      return { turnId }
+      return { turnId, ...(opts.dispatchId ? { nativeAccepted: false } : {}) }
+    } catch (error) {
+      if (opts.dispatchId && !submitted) {
+        throw new ProviderDispatchRejectedError(error instanceof Error ? error.message : String(error), {
+          cause: error,
+        })
+      }
+      throw error
     } finally {
-      session.starting = false
+      if (starting) starting.starting = false
     }
   }
 

@@ -70,6 +70,8 @@ export interface TurnOptions {
   dispatchId?: string
   /** Called after the native agent confirms it consumed the corresponding submission. */
   onDispatchAccepted?: (turnId: string) => void
+  /** Called when a deferred native dispatch is proven to have been rejected before execution. */
+  onDispatchRejected?: (reason: string) => void
 }
 
 /** The provider can prove that it did not dispatch the requested turn. */
@@ -151,7 +153,7 @@ export interface AgentProvider {
   /** Subscribe to normalized events. Returns an unsubscribe function. */
   subscribe(listener: (event: AgentEvent) => void): () => void
 
-  listModels(): Promise<ModelInfo[]>
+  listModels(model?: string): Promise<ModelInfo[]>
   listProjects(): Promise<Project[]>
 
   listSessions(opts?: ListSessionsOptions): Promise<SessionSummary[]>
@@ -216,6 +218,7 @@ export interface AgentProvider {
     sessionId: string,
     dispatchId: string,
     nativeTurnId: string,
+    input?: AgentInput[],
   ): Promise<TranscriptTurn | null>
   steer(sessionId: string, turnId: string, input: AgentInput[]): Promise<void>
   interrupt(sessionId: string, turnId: string): Promise<void>

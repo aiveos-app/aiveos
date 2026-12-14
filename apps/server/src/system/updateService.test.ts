@@ -98,9 +98,16 @@ describe('web upgrade manager integration', () => {
       latest: target,
       updateAvailable: true,
       latestFromCache: true,
+      checking: true,
       feedError: 'feed_timeout',
     })
     await vi.advanceTimersByTimeAsync(1_000)
+    await expect(service.status(false, 'latest')).resolves.toMatchObject({
+      latest: { commit: nextCommit },
+      checking: false,
+      feedError: null,
+    })
+    expect(check).toHaveBeenCalledTimes(2)
     check.mockRejectedValue(new FeedError('feed_unreachable', 'offline'))
     await expect(service.status(true, 'latest')).resolves.toMatchObject({
       latest: { commit: nextCommit, serverVersion: '0.3.0' },
@@ -109,6 +116,30 @@ describe('web upgrade manager integration', () => {
       feedError: 'feed_unreachable',
     })
     await expect(service.start(target)).rejects.toMatchObject({ code: 'feed_unavailable' })
+  })
+
+  it('reports a late failure on the next poll and allows an explicit retry', async () => {
+    vi.useFakeTimers()
+    const { service, check } = fixture()
+    check.mockImplementationOnce(
+      () => new Promise((_, reject) => setTimeout(() => reject(new FeedError('feed_unreachable', 'offline')), 9_000)),
+    )
+    const slow = service.status(true, 'latest')
+    await vi.advanceTimersByTimeAsync(8_000)
+    await expect(slow).resolves.toMatchObject({ checking: true, latest: null })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await expect(service.status(false, 'latest')).resolves.toMatchObject({
+      checking: false,
+      latest: null,
+      feedError: 'feed_unreachable',
+    })
+    expect(check).toHaveBeenCalledOnce()
+    await expect(service.status(true, 'latest')).resolves.toMatchObject({
+      checking: false,
+      latest: target,
+      feedError: null,
+    })
+    expect(check).toHaveBeenCalledTimes(2)
   })
 
   it.each(['0.2.0', '0.3.0'])('hides cached releases when the installed server is already %s', async (version) => {

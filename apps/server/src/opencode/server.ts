@@ -349,13 +349,12 @@ export class OpencodeService extends EventEmitter {
 
     let startupError: Error | undefined
     child.on('error', (err) => {
-      // spawn() reports ENOENT asynchronously; without this the readiness loop
-      // would spin for its full 30 s on a machine with no binary.
-      this.#log(`opencode spawn failed: ${err.message}`)
+      this.#log(`opencode child error in ${this.#opts.cwd ?? process.cwd()}: ${err.message}`)
+      if (this.#child !== child || this.#mode === 'managed') return
+      // Reject startup through ensure() so the Runner can mark OpenCode unavailable.
       startupError = err
       this.#lastError = err.message
-      if (this.#child === child) this.#child = undefined
-      this.emit('error', err)
+      this.#child = undefined
       this.emit('exit', null, null)
     })
 
@@ -447,7 +446,7 @@ export class OpencodeService extends EventEmitter {
   }
 
   #kill(child: ChildProcess): Promise<void> {
-    if (child.exitCode != null || child.signalCode != null) return Promise.resolve()
+    if (child.pid === undefined || child.exitCode != null || child.signalCode != null) return Promise.resolve()
     return new Promise((resolve) => {
       let done = false
       const finish = () => {

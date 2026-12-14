@@ -819,6 +819,24 @@ function servicePorts(env) {
   ]
 }
 
+function requireInstallationAccount(target, env) {
+  const uid = process.getuid?.()
+  if (uid === undefined) return
+  // Updates atomically replace aiveos.env. The data directory retains the
+  // installation's owner even if a previous attempt rewrote that file.
+  const state =
+    env.AIVEOS_STATE_DIR && path.isAbsolute(env.AIVEOS_STATE_DIR)
+      ? fs.statSync(env.AIVEOS_STATE_DIR, { throwIfNoEntry: false })
+      : undefined
+  const owner =
+    state?.uid ??
+    fs.statSync(path.join(target, 'data'), { throwIfNoEntry: false })?.uid ??
+    fs.statSync(path.join(target, 'aiveos.env'), { throwIfNoEntry: false })?.uid
+  if (owner !== undefined && owner !== uid) {
+    fail(`Run this command as the original AiveOS installation account (UID ${owner}).`)
+  }
+}
+
 function preparePm2(target, env) {
   const prefix = path.join(target, 'manager', 'tools')
   process.env.npm_config_prefix = prefix
@@ -1032,8 +1050,9 @@ try {
 async function startInstalledService(target) {
   if (typeof option('target') !== 'string' || !fs.existsSync(target))
     fail('--target must identify an existing installation')
-  lockInstall(target)
   const envFile = path.join(target, 'aiveos.env')
+  requireInstallationAccount(target, readEnvFile(envFile))
+  lockInstall(target)
   await recover(target, undefined, false)
   const env = readEnvFile(envFile)
   const release = readJson(path.join(target, 'active-release.json'))
@@ -1122,6 +1141,7 @@ async function main() {
     console.log(JSON.stringify(manifest))
     return
   }
+  if (installed) requireInstallationAccount(target, env)
   if (
     !installed &&
     fs.existsSync(target) &&

@@ -974,6 +974,8 @@ function SystemUpdateSection({
   const currentLabel = inRunner ? `Runner · ${runnerName || runnerId}` : 'AiveOS 灵舵'
   const runnerRunning = showCurrent && jobRunning(current?.job)
   const hubRunning = showHubUpdate && jobRunning(hub?.job)
+  const pollRunner = runnerRunning || (active && showCurrent && current?.checking === true)
+  const pollHub = hubRunning || (active && showHubUpdate && hub?.checking === true)
 
   useEffect(() => {
     if (!active) return
@@ -982,13 +984,13 @@ function SystemUpdateSection({
   }, [active, load, showCurrent, showHubUpdate])
 
   useEffect(() => {
-    if (!runnerRunning && !hubRunning) return
+    if (!pollRunner && !pollHub) return
     const timer = setInterval(() => {
-      if (runnerRunning) void load()
-      if (hubRunning) void load({ hub: true })
+      if (pollRunner) void load()
+      if (pollHub) void load({ hub: true })
     }, 1500)
     return () => clearInterval(timer)
-  }, [runnerRunning, hubRunning, load])
+  }, [pollRunner, pollHub, load])
 
   async function confirm() {
     if (!confirming) return
@@ -1144,12 +1146,15 @@ function UpdateRow({
   }
   const job = status.job
   const running = jobRunning(job)
+  const checking = (loading || status.checking) && !running
   const failed = job?.status === 'failed' || job?.status === 'rolled_back'
   const currentVersion = `${status.current.serverVersion} / ${status.current.webVersion ?? '—'}${status.current.commit ? ` · ${status.current.commit.slice(0, 12)}` : ''}`
   const latest = status.latest ? releaseLabel(status.latest) : null
   const selection = releaseSelection(status.latest)
   const errors = new Set<string>()
-  if (status.feedError && status.feedError !== 'update_not_configured') errors.add(errorLabel(status.feedError))
+  if (status.feedError && !status.checking && status.feedError !== 'update_not_configured') {
+    errors.add(errorLabel(status.feedError))
+  }
   if (error) errors.add(error)
   if (failed && job?.error) errors.add(errorLabel(job.error))
 
@@ -1159,6 +1164,7 @@ function UpdateRow({
   else if (status.sharedInstall) line = '跟随 Hub 更新'
   else if (!status.supported) line = UPDATE_REASONS[status.reason ?? ''] ?? '不支持一键升级'
   else if (running) line = phaseLabel(job?.phase)
+  else if (checking) line = '正在检查更新'
   else if (failed) line = job?.status === 'rolled_back' ? '已回滚' : '升级失败'
   else if (status.latestFromCache && status.updateAvailable && latest) line = '可更新 · 缓存'
   else if (status.feedError === 'update_not_configured') line = '未配置更新源'
@@ -1187,9 +1193,9 @@ function UpdateRow({
           retry ||
           (status.supported &&
             !status.sharedInstall &&
-            (running || submitting ? (
+            (running || submitting || checking ? (
               <LoaderCircle
-                aria-label={submitting ? '正在提交升级' : '升级中'}
+                aria-label={submitting ? '正在提交升级' : checking ? '正在检查更新' : '升级中'}
                 className="size-4 shrink-0 animate-spin text-muted-foreground"
               />
             ) : status.updateAvailable && selection ? (

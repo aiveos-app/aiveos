@@ -180,6 +180,22 @@ export class ConversationStore {
     return matches.length === 1 ? matches[0] : undefined
   }
 
+  hasNativeBinding(nativeSessionId: string, provider?: string): boolean {
+    return Boolean(
+      this.#db
+        .select({ id: bindings.id })
+        .from(bindings)
+        .where(
+          and(
+            eq(bindings.nativeSessionId, nativeSessionId),
+            provider === undefined ? undefined : eq(bindings.provider, provider),
+          ),
+        )
+        .limit(1)
+        .get(),
+    )
+  }
+
   addBinding(conversationId: string, binding: NewBinding): ConversationBinding {
     const current = this.#requireConversation(conversationId)
     const { provider, nativeSessionId, scope } = binding

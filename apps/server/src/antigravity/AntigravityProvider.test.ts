@@ -7,12 +7,13 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type ClientConnection,
+  type ContentBlock,
   type SessionConfigOption,
   type PromptResponse,
   type SessionUpdate,
   type RequestPermissionOutcome,
 } from '@agentclientprotocol/sdk'
-import type { AgentEvent } from '@aiveos/protocol'
+import type { AgentEvent, AgentInput } from '@aiveos/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AntigravityProvider } from './AntigravityProvider.js'
 import { loadConfig } from '../config.js'
@@ -21,6 +22,7 @@ import { registerSessionRoutes } from '../routes/sessions.js'
 import { nativeApiKeyConnection, nativeHistoryRevision, type connectCli } from './connection.js'
 import { acpModelId } from './modelGateway.js'
 import { AgyTurnJournal } from './turnJournal.js'
+import { ProviderDispatchRejectedError } from '../providers/types.js'
 
 let cwd: string
 let agent: AgentApp
@@ -381,7 +383,14 @@ describe('Antigravity ACP session lifecycle', () => {
     const create = vi.fn(() => ({ sessionId: 'models', configOptions: choices }))
     const close = vi.fn(() => ({}))
     const configure = vi.fn(({ params }: { params: { configId: string; value: unknown } }) => ({
-      configOptions: [{ ...effort, currentValue: String(params.value) }],
+      configOptions:
+        params.configId === 'model'
+          ? [
+              { ...configOptions[0], currentValue: String(params.value) },
+              { ...effort, currentValue: 'medium', options: [{ value: 'medium', name: 'Medium' }] },
+              modes,
+            ]
+          : [{ ...effort, currentValue: String(params.value) }],
     }))
     agent
       .onRequest('session/new', create)
@@ -391,11 +400,15 @@ describe('Antigravity ACP session lifecycle', () => {
     const [catalogue, concurrent] = await Promise.all([provider.listModels(), provider.listModels()])
     expect(catalogue).toEqual([
       { id: 'gemini-a', displayName: 'Gemini A', efforts: ['low', 'high'] },
-      { id: 'gemini-b', displayName: 'Gemini B', efforts: ['low', 'high'] },
+      { id: 'gemini-b', displayName: 'Gemini B' },
     ])
     expect(concurrent).toEqual(catalogue)
     expect(create).toHaveBeenCalledTimes(1)
     expect(close).toHaveBeenCalledTimes(1)
+    const inspected = await provider.listModels('gemini-b')
+    expect(inspected).toEqual([catalogue[0], { id: 'gemini-b', displayName: 'Gemini B', efforts: ['medium'] }])
+    expect(close).toHaveBeenCalledTimes(2)
+    await expect(provider.resolveDefaultModel(cwd)).resolves.toBe('gemini-a')
     const session = await provider.createSession({ cwd })
     await provider.startTurn(session.id, [{ type: 'text', text: 'apply effort' }], { effort: 'high' })
     await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
@@ -403,7 +416,121 @@ describe('Antigravity ACP session lifecycle', () => {
       expect.objectContaining({ params: { sessionId: 'models', configId: 'effort', value: 'high' } }),
     )
     expect((await provider.getSession(session.id))?.reasoningEffort).toBe('high')
-    expect(await provider.listModels()).toEqual(catalogue)
+    expect(await provider.listModels()).toEqual(inspected)
+  })
+
+  it('recovers a managed dispatch and its steering from native replay without exposing handoff text', async () => {
+    const submissions: ContentBlock[][] = []
+    const finishers: ((response: PromptResponse) => void)[] = []
+    let stream: (() => Promise<void>) | undefined
+    agent = mockAgent(false, true, true)
+      .onRequest('session/new', () => ({ sessionId: 'receipt' }))
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/list', () => ({ sessions: [{ sessionId: 'receipt', cwd }] }))
+      .onRequest('session/prompt', ({ params, client }) => {
+        submissions.push(params.prompt)
+        stream ??= () =>
+          client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } },
+          })
+        return new Promise<PromptResponse>((resolve) => finishers.push(resolve))
+      })
+      .onRequest('session/load', async ({ params, client }) => {
+        for (const prompt of submissions) {
+          for (const block of prompt) {
+            if (block.type === 'image') continue
+            const content =
+              block.type === 'resource' && 'text' in block.resource
+                ? { type: 'text' as const, text: `\nContent of ${block.resource.uri}:\n${block.resource.text}\n` }
+                : block
+            await client.notify('session/update', {
+              sessionId: params.sessionId,
+              update: { sessionUpdate: 'user_message_chunk', content },
+            })
+          }
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } },
+          })
+        }
+        return {}
+      })
+    const { id } = await provider.createSession({ cwd })
+    const dispatchId = 'managed-123'
+    const accept = vi.fn()
+    const text = 'User input'
+    const handoff = 'Prior Claude conversation'
+    const input: AgentInput[] = [
+      { type: 'text', text },
+      { type: 'image', url: 'data:image/png;base64,AQID' },
+    ]
+    const { turnId, nativeAccepted } = await provider.startTurn(id, input, {
+      dispatchId,
+      handoffContext: handoff,
+      onDispatchAccepted: accept,
+    })
+    expect(nativeAccepted).toBe(false)
+    await vi.waitFor(() => expect(submissions).toHaveLength(1))
+    expect(accept).not.toHaveBeenCalled()
+    await expect(provider.findDispatchedTurn(id, dispatchId)).resolves.toBeNull()
+    expect(submissions[0][0]).toMatchObject({ type: 'resource', resource: { text: handoff } })
+    await stream?.()
+    await vi.waitFor(() => expect(accept).toHaveBeenCalledExactlyOnceWith(turnId))
+    await provider.steer(id, turnId, [{ type: 'text', text: 'Follow-up input' }])
+    await vi.waitFor(() => expect(finishers).toHaveLength(2))
+    for (const finish of finishers) finish({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(provider.hasPendingTurnWork(id)).toBe(false))
+    await expect(provider.findDispatchedTurn(id, dispatchId)).resolves.toEqual({ turnId })
+    await provider.stop()
+    const restored = await provider.getDispatchedTranscriptTurn(id, dispatchId, turnId, input)
+    expect(restored).toMatchObject({ id: turnId, status: 'completed' })
+    expect(restored?.items.filter((item) => item.kind === 'message' && item.role === 'user')).toEqual([
+      expect.objectContaining({ text, images: [expect.stringMatching(/\.png$/)] }),
+      expect.objectContaining({ text: 'Follow-up input' }),
+    ])
+    expect(JSON.stringify(restored)).not.toContain(handoff)
+    await expect(provider.findDispatchedTurn(id, 'other-dispatch')).resolves.toBeNull()
+  })
+
+  it('rejects invalid managed turn options before any ACP prompt is sent', async () => {
+    const prompt = vi.fn(() => ({ stopReason: 'end_turn' as const }))
+    agent
+      .onRequest('session/new', () => ({ sessionId: 'invalid', configOptions }))
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/prompt', prompt)
+    const { id } = await provider.createSession({ cwd })
+    const accept = vi.fn()
+    await expect(
+      provider.startTurn(id, [{ type: 'text', text: 'unstarted' }], {
+        dispatchId: 'invalid-model',
+        model: 'unavailable',
+        onDispatchAccepted: accept,
+      }),
+    ).rejects.toBeInstanceOf(ProviderDispatchRejectedError)
+    expect(prompt).not.toHaveBeenCalled()
+    expect(accept).not.toHaveBeenCalled()
+  })
+
+  it('reports a native invalid-prompt response as a definitive rejection', async () => {
+    agent
+      .onRequest('session/new', () => ({ sessionId: 'corrupt-image' }))
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/prompt', () => {
+        throw new RequestError(-32602, 'Invalid prompt: corrupt image')
+      })
+    const { id } = await provider.createSession({ cwd })
+    const accept = vi.fn()
+    const reject = vi.fn()
+    await provider.startTurn(id, [{ type: 'image', url: 'data:image/png;base64,AQID' }], {
+      dispatchId: 'native-invalid',
+      onDispatchAccepted: accept,
+      onDispatchRejected: reject,
+    })
+    await vi.waitFor(() => expect(reject).toHaveBeenCalledExactlyOnceWith('Invalid prompt: corrupt image'))
+    expect(accept).not.toHaveBeenCalled()
+    expect(new AgyTurnJournal(path.join(cwd, 'antigravity-active-turns.json')).pending()).toEqual([])
+    await expect(provider.findDispatchedTurn(id, 'native-invalid')).resolves.toBeNull()
   })
 
   it('uses the legacy native model picker when AGY sends no model config option', async () => {

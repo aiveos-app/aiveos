@@ -287,8 +287,10 @@ function createRunnerApi(scope: string) {
       request<{ data: ProviderStatus[]; default: string | null }>(
         refresh ? '/api/providers?refresh=antigravity' : '/api/providers',
       ),
-    models: (provider: string) =>
-      request<{ data: ModelInfo[] }>(`/api/providers/${encodeURIComponent(provider)}/models`),
+    models: (provider: string, model?: string) =>
+      request<{ data: ModelInfo[] }>(
+        `/api/providers/${encodeURIComponent(provider)}/models${model ? `?model=${encodeURIComponent(model)}` : ''}`,
+      ),
 
     // ---- projects & sessions ----
     projects: () =>

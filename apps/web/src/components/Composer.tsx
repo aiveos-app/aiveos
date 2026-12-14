@@ -58,7 +58,7 @@ interface Props {
    * silently reset it to the safe card — and the next message then ran
    * guarded for a user who had just chosen 完全访问.
    */
-  permission: PermissionCard
+  permission?: PermissionCard
   onPermissionChange: (permission: PermissionCard) => void
   /**
    * The cards this session's provider can actually be driven with, from
@@ -254,7 +254,7 @@ const Composer = memo(function Composer({
   }
 
   async function send() {
-    if (!canSend) return
+    if (!canSend || !permission) return
     const input: AgentInput[] = images.map(({ dataUrl }) => ({ type: 'image' as const, url: dataUrl }))
     if (text.trim()) input.push({ type: 'text', text: text.trim() })
 
@@ -638,18 +638,20 @@ const Composer = memo(function Composer({
             <Select
               open={visible && openSelect === 'permission'}
               onOpenChange={(open) => setOpenSelect(open ? 'permission' : null)}
-              value={permission}
+              value={permission ?? ''}
               onValueChange={(value) => onPermissionChange(value as PermissionCard)}
             >
               <SelectTrigger
                 aria-label="权限"
-                title={`权限：${PERMISSIONS[permission].label}`}
+                title={permission ? PERMISSIONS[permission].label : '选择权限'}
                 className={`${triggerClass} ${desktop ? 'w-fit pr-1 pl-6' : 'w-[6rem] px-0 pl-6 max-[359px]:w-11 max-[359px]:px-0'} ${
                   permissionWarns ? 'text-warning' : 'text-muted-foreground'
                 }`}
               >
-                <SelectValue>
-                  <span className={desktop ? '' : 'max-[359px]:sr-only'}>{PERMISSIONS[permission].label}</span>
+                <SelectValue placeholder="选择权限">
+                  {permission && (
+                    <span className={desktop ? '' : 'max-[359px]:sr-only'}>{PERMISSIONS[permission].label}</span>
+                  )}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent

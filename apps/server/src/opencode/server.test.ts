@@ -131,10 +131,31 @@ describe('OpencodeService', () => {
         throw new Error('offline')
       }) as typeof fetch,
     })
-    service.on('error', () => {})
     await expect(service.ensure()).rejects.toThrow(/ENOENT/)
     expect(service.isOwned).toBe(false)
     expect(service.lastError).toContain('ENOENT')
+    await service.stop()
+  })
+
+  it('reports denied execution without making the Runner handle an uncaught error', async () => {
+    const child = new EventEmitter()
+    const workingDirectory = temp()
+    const error = Object.assign(new Error('spawn opencode EACCES'), { code: 'EACCES' })
+    const logs = vi.fn()
+    const service = new OpencodeService({
+      port: 1,
+      noAttach: true,
+      cwd: workingDirectory,
+      onLog: logs,
+      fetchImpl: (async () => new Response(null, { status: 503 })) as typeof fetch,
+      spawnImpl: (() => {
+        queueMicrotask(() => child.emit('error', error))
+        return child
+      }) as unknown as typeof spawn,
+    })
+    await expect(service.status()).resolves.toMatchObject({ available: false, detail: error.message, mode: 'none' })
+    expect(service.isOwned).toBe(false)
+    expect(logs).toHaveBeenCalledWith(expect.stringContaining(workingDirectory))
     await service.stop()
   })
 

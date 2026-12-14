@@ -121,9 +121,15 @@ export default function RunnerUpdateSheet({
           result = { runner, error: submissionError ?? undefined }
         } else {
           const channel = runner.id === preferredId ? preferredChannel : undefined
-          const status = await checkWithTimeout(signal, (requestSignal) =>
-            getRunnerApi(runner.id).systemUpdate(channel, requestSignal, includeDisabled),
-          )
+          const read = () =>
+            checkWithTimeout(signal, (requestSignal) =>
+              getRunnerApi(runner.id).systemUpdate(channel, requestSignal, includeDisabled),
+            )
+          let status = await read()
+          while (status.checking) {
+            await new Promise((resolve) => setTimeout(resolve, 1500))
+            status = await read()
+          }
           result = { runner, status, error: jobRunning(status.job) ? undefined : (submissionError ?? undefined) }
         }
       } catch (error) {

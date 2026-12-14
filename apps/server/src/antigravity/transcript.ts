@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { ContentBlock, SessionUpdate, ToolCallUpdate } from '@agentclientprotocol/sdk'
 import type { AgentEvent, AgentInput, AgentItem, TranscriptTurn, TurnStatus } from '@aiveos/protocol'
 import { capImages, type ImageStore } from '../images/store.js'
@@ -13,12 +14,31 @@ export function promptBlocks(input: AgentInput[], supportsImage: boolean): Conte
   })
 }
 
+const CONVERSATION_RESOURCE = 'aiveos://conversation/'
+const dispatchResource = /^aiveos:\/\/conversation\/(turn|steer)\/([a-zA-Z0-9_-]{1,128})$/
+const replayedResource = /^(?:\r?\n)?Content of ([^\s]+?):\r?\n/
+
+export function conversationPromptBlock(
+  embedded: boolean,
+  dispatchId?: string,
+  context?: string,
+  steering = false,
+): ContentBlock | undefined {
+  if (!context && !dispatchId) return undefined
+  const uri = CONVERSATION_RESOURCE + (dispatchId ? `${steering ? 'steer' : 'turn'}/${dispatchId}` : 'context')
+  const text = context ?? 'AiveOS conversation continuation. Respond to the accompanying user message.'
+  return embedded
+    ? { type: 'resource', resource: { uri, mimeType: 'text/plain', text } }
+    : { type: 'text', text: `\nContent of ${uri}:\n${text}\n` }
+}
+
 export const toolItemId = (turnId: string, callId: string) => `${turnId}:tool:${callId}`
 
 /** ACP replays the same update stream on load. Only an active prompt publishes it to the hub. */
 export class AgyTranscript {
   readonly turns: TranscriptTurn[] = []
   live = false
+  #dispatches = new Map<string, TranscriptTurn>()
   #lastMessage: { type: string; native?: string | null; item: AgentItem } | undefined
   #tools = new Map<string, { index: number; call: ToolCallUpdate }>()
 
@@ -32,9 +52,23 @@ export class AgyTranscript {
     return this.turns.at(-1)
   }
 
-  begin() {
+  #dispatchTurnId(dispatchId: string) {
+    const digest = createHash('sha256').update(dispatchId).digest('base64url')
+    return `${this.threadId}:dispatch:${digest}`
+  }
+
+  confirmDispatch(dispatchId: string) {
+    const turn = this.turn
+    if (turn?.id === this.#dispatchTurnId(dispatchId)) this.#dispatches.set(dispatchId, turn)
+  }
+
+  dispatchedTurn(dispatchId: string) {
+    return this.#dispatches.get(dispatchId)
+  }
+
+  begin(dispatchId?: string) {
     this.finish('completed')
-    const id = `${this.threadId}:turn:${this.turns.length}`
+    const id = dispatchId ? this.#dispatchTurnId(dispatchId) : `${this.threadId}:turn:${this.turns.length}`
     this.turns.push({ id, items: [], status: 'inProgress', ...(this.live ? { startedAt: Date.now() } : {}) })
     if (this.live) this.emit({ kind: 'turn.started', threadId: this.threadId, turnId: id })
     return id
@@ -83,6 +117,7 @@ export class AgyTranscript {
     const type = update.sessionUpdate
     if (type === 'user_message_chunk' || type === 'agent_thought_chunk' || type === 'agent_message_chunk') {
       if (this.live && type === 'user_message_chunk') return // Prompt and steer already inserted the user's input.
+      if (type === 'user_message_chunk' && this.#replayConversationResource(update.content, update.messageId)) return
       let message = this.#lastMessage
       if (!message || message.type !== type || message.native !== update.messageId) {
         if (!this.turn || (type === 'user_message_chunk' && !this.live)) this.begin()
@@ -126,6 +161,32 @@ export class AgyTranscript {
     turn.items[index] = item
     this.#tools.set(call.toolCallId, { index, call })
     this.#item(item.status !== 'running' ? 'item.completed' : existing ? 'item.updated' : 'item.started', item)
+  }
+
+  #replayConversationResource(block: ContentBlock, messageId?: string | null) {
+    // AGY 1.x replays embedded resources as a separate text chunk containing the URI.
+    const uri =
+      block.type === 'resource'
+        ? block.resource.uri
+        : block.type === 'text'
+          ? replayedResource.exec(block.text)?.[1]
+          : undefined
+    if (uri === 'aivememory://context/lessons') return true
+    if (!uri?.startsWith(CONVERSATION_RESOURCE)) return false
+    const match = dispatchResource.exec(uri)
+    if (!match) return uri === `${CONVERSATION_RESOURCE}context`
+    const [, kind, dispatchId] = match
+    if (kind === 'turn') {
+      this.begin(dispatchId)
+      this.confirmDispatch(dispatchId)
+    } else if (this.turn?.id !== this.#dispatchTurnId(dispatchId)) {
+      return true
+    }
+    this.#endMessage()
+    const item: AgentItem = { kind: 'message', id: this.#id(), role: 'user', text: '' }
+    this.#currentTurn().items.push(item)
+    this.#lastMessage = { type: 'user_message_chunk', native: messageId, item }
+    return true
   }
 
   finish(status: TurnStatus, error?: string) {

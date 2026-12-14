@@ -162,20 +162,23 @@ function ChatView({
   const composerProvider = turnProvider ?? session?.provider
   const crossingAgent = !!session && composerProvider !== session.provider
   const catalogProvider = providers.find(({ id }) => id === composerProvider)
+  const permissionModes = (crossingAgent ? undefined : session?.permissionModes) ?? catalogProvider?.permissionModes
   const permissionCards = useMemo(
-    () =>
-      permissionCardsFor(composerProvider, crossingAgent ? catalogProvider?.permissionModes : session?.permissionModes),
-    [composerProvider, crossingAgent, catalogProvider?.permissionModes, session?.permissionModes],
+    () => permissionCardsFor(composerProvider, permissionModes),
+    [composerProvider, permissionModes],
   )
+  const retainedReadOnly = crossingAgent && session?.sandbox === 'read-only'
   const defaultPermission = crossingAgent
-    ? session?.sandbox === 'read-only'
+    ? retainedReadOnly && permissionCards.includes('readonly')
       ? 'readonly'
       : 'ask'
     : permissionCardFor(session?.sandbox, session?.approvalPolicy, permissionCards)
-  const selectedPermission =
+  const chosenPermission =
     turnPermission && turnPermission.provider === composerProvider && permissionCards.includes(turnPermission.card)
       ? turnPermission.card
-      : defaultPermission
+      : undefined
+  const selectedPermission = chosenPermission ?? defaultPermission
+  const needsPermission = retainedReadOnly && !permissionCards.includes('readonly') && !chosenPermission
   const [modelCatalogs, setModelCatalogs] = useState<Partial<Record<string, ComposerModelCatalog>>>({})
   const [modelAttempt, setModelAttempt] = useState(0)
   const modelCatalog = composerProvider ? modelCatalogs[composerProvider] : undefined
@@ -198,13 +201,16 @@ function ChatView({
   const nativeModel =
     !crossingAgent && (!agy || models.some(({ id }) => id === session?.model)) ? session?.model : undefined
   const model = turnModel ?? nativeModel ?? ''
-  const selectedModel = models.find(({ id }) => id === model) ?? models[0]
+  const selectedModel = models.find(({ id }) => id === model)
   const effortOptions = selectedModel?.efforts
+  const agyModelToInspect = agy && selectedModel && effortOptions === undefined ? selectedModel.id : undefined
   const nativeEffort =
-    !crossingAgent && (!agy || effortOptions?.includes(session?.reasoningEffort ?? ''))
+    !crossingAgent && model && (!effortOptions || effortOptions.includes(session?.reasoningEffort ?? ''))
       ? session?.reasoningEffort
       : undefined
-  const effort = turnEffort ?? nativeEffort ?? (agy ? '' : (selectedModel?.defaultEffort ?? effortOptions?.[0] ?? ''))
+  const selectedEffort = turnEffort && effortOptions && !effortOptions.includes(turnEffort) ? '' : turnEffort
+  const effort =
+    selectedEffort ?? nativeEffort ?? (agy ? '' : (selectedModel?.defaultEffort ?? effortOptions?.[0] ?? ''))
   const [sendStatus, setSendStatus] = useState<string>()
   const [sendNotice, setSendNotice] = useState<SendNotice | null>(null)
   const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null)
@@ -475,6 +481,32 @@ function ChatView({
       cancelled = true
     }
   }, [api, loading, loadError, readOnly, visible, session?.id, threadId, modelAttempt, singleProvider, switchChoices])
+
+  useEffect(() => {
+    if (!agyModelToInspect || !visible) return
+    let cancelled = false
+    void api.models('antigravity', agyModelToInspect).then(
+      ({ data }) => {
+        const inspected = data.find(({ id, efforts }) => id === agyModelToInspect && efforts !== undefined)
+        if (!inspected || cancelled) return
+        setModelCatalogs((current) => {
+          const catalog = current.antigravity
+          if (!catalog?.models.some(({ id }) => id === inspected.id)) return current
+          return {
+            ...current,
+            antigravity: {
+              ...catalog,
+              models: catalog.models.map((item) => (item.id === inspected.id ? inspected : item)),
+            },
+          }
+        })
+      },
+      () => undefined,
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [agyModelToInspect, api, visible])
 
   // -------------------------------------------------------------- events
 
@@ -848,7 +880,7 @@ function ChatView({
 
   const send = useCallback(
     async (input: AgentInput[], opts?: TurnOptions) => {
-      if (!threadId || readOnly || busy.current || (crossingAgent && !canSwitchAgents)) return false
+      if (!threadId || readOnly || busy.current || needsPermission || (crossingAgent && !canSwitchAgents)) return false
       // Two taps can land before React has disabled the button.
       busy.current = true
       setSendNotice(null)
@@ -861,8 +893,8 @@ function ChatView({
       const currentTarget: ConversationTarget | undefined = composerProvider
         ? {
             provider: composerProvider,
-            model: model || undefined,
-            effort: effort || undefined,
+            model: (agy ? turnModel : model) || undefined,
+            effort: (agy ? selectedEffort : effort) || undefined,
             useDefaultModel: useDefaultModel || undefined,
           }
         : undefined
@@ -877,7 +909,7 @@ function ChatView({
         retained.sandbox === opts?.sandbox
       const steerTurnId = running && !queueOnSend && !pending && !currentTarget?.useDefaultModel ? turnId : null
       const noticeTimer =
-        !steerTurnId && session?.provider === 'antigravity'
+        !steerTurnId && agy && !managed
           ? window.setTimeout(() => setSendStatus('正在等待 AGY 启动回合…'), AGY_SEND_NOTICE_DELAY_MS)
           : undefined
       let sendingId: string | undefined
@@ -914,7 +946,7 @@ function ChatView({
           await socket.startTurn(threadId, input, {
             ...opts,
             model: agy ? turnModel || undefined : model || undefined,
-            effort: agy ? turnEffort || undefined : effort || undefined,
+            effort: agy ? selectedEffort || undefined : effort || undefined,
           })
         }
         return true
@@ -940,14 +972,14 @@ function ChatView({
       composerProvider,
       crossingAgent,
       canSwitchAgents,
+      needsPermission,
       draftId,
       model,
       effort,
       agy,
       turnModel,
-      turnEffort,
+      selectedEffort,
       useDefaultModel,
-      session?.provider,
       showSendFailure,
     ],
   )
@@ -1107,11 +1139,13 @@ function ChatView({
       if (managed) setTurnProvider(nextProvider)
       setTurnModel(nextModel)
       const catalog = modelCatalogs[nextProvider]?.models ?? EMPTY_MODELS
-      const selected = catalog.find((item) => item.id === nextModel) ?? catalog[0]
+      const selected = catalog.find((item) => item.id === nextModel)
       const savedEffort =
         (preferred?.useDefaultModel ? '' : preferred?.model) === nextModel ? preferred?.effort : undefined
+      const validEffort = savedEffort && selected?.efforts?.includes(savedEffort) ? savedEffort : undefined
       setTurnEffort(
-        nextProvider === 'antigravity' ? '' : (savedEffort ?? selected?.defaultEffort ?? selected?.efforts?.[0] ?? ''),
+        validEffort ??
+          (nextProvider === 'antigravity' ? '' : (selected?.defaultEffort ?? selected?.efforts?.[0] ?? '')),
       )
     },
     [composerProvider, effort, managed, model, modelCatalogs, useDefaultModel],
@@ -1389,7 +1423,9 @@ function ChatView({
       )}
       {canSwitchAgents && crossingAgent && composerProvider && (
         <div role="status" className="shrink-0 px-4 py-1 text-xs text-muted-foreground lg:px-6">
-          下一条消息将发送给 {conversationTargetLabel({ provider: composerProvider, model })}
+          {needsPermission
+            ? '请选择目标代理的权限后发送。'
+            : `下一条消息将发送给 ${conversationTargetLabel({ provider: composerProvider, model })}`}
         </div>
       )}
       <Composer
@@ -1409,14 +1445,14 @@ function ChatView({
             : undefined
         }
         queueOnSend={queueOnSend}
-        sendDisabled={crossingAgent && !canSwitchAgents}
+        sendDisabled={needsPermission || (crossingAgent && !canSwitchAgents)}
         model={model}
         effort={effort}
         modelStatus={modelStatus}
         onRetryModels={retryModels}
         onModelChange={changeModel}
         onEffortChange={changeEffort}
-        permission={selectedPermission}
+        permission={needsPermission ? undefined : selectedPermission}
         onPermissionChange={changePermission}
         cards={permissionCards}
         commands={crossingAgent ? [] : commands}

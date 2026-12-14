@@ -32,18 +32,15 @@ import { cachedUpdateAvailable, readWebVersion, updateAvailable } from './versio
 
 const STATUS_FEED_TIMEOUT_MS = 8_000
 
-async function previewRelease(feed: UpdateFeed, force: boolean, channel: UpdateChannel): Promise<FeedRelease> {
+async function previewRelease(feed: UpdateFeed, force: boolean, channel: UpdateChannel): Promise<FeedRelease | null> {
   let timeout: ReturnType<typeof setTimeout> | undefined
   // Give the response a shorter deadline than the shared manager check, which
   // can still finish and refresh the cache for the next status request.
   try {
     return await Promise.race([
       feed.latest(force, channel),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new FeedError('feed_timeout', 'release check timed out')),
-          STATUS_FEED_TIMEOUT_MS,
-        )
+      new Promise<null>((resolve) => {
+        timeout = setTimeout(() => resolve(null), STATUS_FEED_TIMEOUT_MS)
       }),
     ])
   } finally {
@@ -108,6 +105,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     let feedError: string | null = null
     let latestFromCache = false
     let available = false
+    let checking = false
 
     // Polling an active job must not wait for another network request.
     if (deployment.supported && (!job || isTerminal(job.status))) {
@@ -115,10 +113,19 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
         feedError = 'update_not_configured'
       } else {
         try {
-          latest = (await previewRelease(feed, force, channel)).info
-          available = updateAvailable(current, latest)
+          const result = await previewRelease(feed, force, channel)
+          if (result) {
+            latest = result.info
+            available = updateAvailable(current, latest)
+          } else {
+            checking = true
+            // Older Web builds read feedError to avoid treating a pending check as up to date.
+            feedError = 'feed_timeout'
+          }
         } catch (error) {
           feedError = error instanceof FeedError ? error.code : 'feed_unreachable'
+        }
+        if (feedError) {
           const cached = feed.cached(channel)?.info
           if (cached && cachedUpdateAvailable(current, cached)) {
             latest = cached
@@ -142,7 +149,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       latest,
       ...(latestFromCache ? { latestFromCache: true } : {}),
       updateAvailable: available,
-      checking: false,
+      checking,
       feedError,
       job,
       logTail: readLogTail(config.stateDir),

@@ -1,3 +1,4 @@
+import { runnerRead } from './runnerReads'
 import type {
   AgentsResponse,
   AgentNetworkProxyId,
@@ -71,6 +72,23 @@ export function requestRunnerHttp(scope: string, path: string, init: RequestInit
 }
 
 async function requestForRunner<T>(
+  scope: string,
+  path: string,
+  init: RequestInit = {},
+  options: RequestOptions = {},
+): Promise<T> {
+  if (
+    scope &&
+    !options.management &&
+    !options.hub &&
+    (!init.method || init.method === 'GET') &&
+    (path === '/api/providers' || path === '/api/projects' || path.split('?')[0] === '/api/sessions')
+  )
+    return runnerRead(scope, init.signal, (signal) => performRequest<T>(scope, path, { ...init, signal }, options))
+  return performRequest<T>(scope, path, init, options)
+}
+
+async function performRequest<T>(
   scope: string,
   path: string,
   init: RequestInit = {},
@@ -283,9 +301,10 @@ function createRunnerApi(scope: string) {
       ),
 
     // ---- providers ----
-    providers: (refresh?: 'antigravity') =>
+    providers: (refresh?: 'antigravity', signal?: AbortSignal) =>
       request<{ data: ProviderStatus[]; default: string | null }>(
         refresh ? '/api/providers?refresh=antigravity' : '/api/providers',
+        { signal },
       ),
     models: (provider: string, model?: string) =>
       request<{ data: ModelInfo[] }>(
@@ -299,8 +318,10 @@ function createRunnerApi(scope: string) {
       ),
     renameProject: (path: string, name: string) =>
       request<ProjectName>('/api/projects', { method: 'PATCH', body: JSON.stringify({ path, name }) }),
-    sessions: (params: { provider?: string; cwd?: string; limit?: number; archived?: boolean; search?: string } = {}) =>
-      request<{ data: SessionSummary[] }>(`/api/sessions${qs(params)}`),
+    sessions: (
+      params: { provider?: string; cwd?: string; limit?: number; archived?: boolean; search?: string } = {},
+      signal?: AbortSignal,
+    ) => request<{ data: SessionSummary[] }>(`/api/sessions${qs(params)}`, { signal }),
     session: (id: string, opts: { limit?: number; cursor?: string; items?: number } = {}) =>
       sessionRequest<Transcript>(id, qs({ limit: opts.limit, cursor: opts.cursor, items: opts.items })),
     createSession: (opts: CreateSessionOptions) =>

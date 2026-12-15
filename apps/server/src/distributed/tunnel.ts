@@ -22,6 +22,7 @@ export class RunnerOfflineError extends Error {
 }
 
 export class RunnerTunnel {
+  supportsLease = false
   private pending = new Map<
     string,
     { resolve: (value: Response) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
@@ -44,12 +45,29 @@ export class RunnerTunnel {
     socket.on('error', () => this.dispose())
   }
 
-  request(method: string, path: string, body?: string, range?: string): Promise<Response> {
-    return this.sendRequest(crypto.randomUUID(), method, path, body, range)
+  request(method: string, path: string, body?: string, range?: string, signal?: AbortSignal): Promise<Response> {
+    const id = crypto.randomUUID()
+    if (!signal) return this.sendRequest(id, method, path, body, range)
+    signal.throwIfAborted()
+    const cancel = () => {
+      const pending = this.pending.get(id)
+      if (!pending) return
+      clearTimeout(pending.timer)
+      this.pending.delete(id)
+      sendFrame(this.socket, { type: 'close', id })
+      pending.reject(signal.reason)
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    return this.sendRequest(id, method, path, body, range).finally(() => signal.removeEventListener('abort', cancel))
   }
 
-  openWorkbenchPeer(id: string, sdp: string): Promise<Response> {
-    return this.sendRequest(id, 'POST', WORKBENCH_PEER_PATH, Buffer.from(JSON.stringify({ sdp })).toString('base64'))
+  openWorkbenchPeer(id: string, sdp: string, lease = false): Promise<Response> {
+    return this.sendRequest(
+      id,
+      'POST',
+      WORKBENCH_PEER_PATH,
+      Buffer.from(JSON.stringify({ sdp, lease: lease ? 1 : undefined })).toString('base64'),
+    )
   }
 
   closeWorkbenchPeer(id: string): void {

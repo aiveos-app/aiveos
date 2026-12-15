@@ -46,7 +46,12 @@ import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { getRunnerSnapshot, preferredRunner, publishRunnerSnapshot, useRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
-import { workbenchNamespace, workbenchRuntime, type WorkbenchRunnerSnapshot } from '../../lib/runtime'
+import {
+  useRunnerConnectionRevision,
+  workbenchNamespace,
+  workbenchRuntime,
+  type WorkbenchRunnerSnapshot,
+} from '../../lib/runtime'
 import { useDocumentTitle } from '../../lib/title'
 import { shortPath } from '../../lib/format'
 import { getRunnerWorkspaceStore, parentPath, useWorkspaceStore } from '../../lib/workspace'
@@ -310,9 +315,18 @@ function WorkbenchShell({
   const snapshot = useRunnerSnapshot()
   const runnerSnapshot = initialRunners && (snapshot ?? initialRunners)
   const scopedRunnerName = snapshot?.data.find((runner) => runner.id === urlRunnerId)?.name ?? (urlRunnerId || '本机')
+  const connectionRevision = useRunnerConnectionRevision()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: peer changes affect availability even when the Hub snapshot is unchanged.
   const enabledRunners = useMemo(
-    () => runnerSnapshot?.data.filter((runner) => runner.workbenchEnabled !== false),
-    [runnerSnapshot],
+    () =>
+      runnerSnapshot?.data
+        .filter((runner) => runner.workbenchEnabled !== false)
+        .map((runner) =>
+          !runner.online && workbenchRuntime().transport?.hasLeasedPeer?.(runner.id)
+            ? { ...runner, online: true }
+            : runner,
+        ),
+    [runnerSnapshot, connectionRevision],
   )
   const knownRunnerIds = useMemo(
     () => enabledRunners && new Set(enabledRunners.map((runner) => runner.id)),

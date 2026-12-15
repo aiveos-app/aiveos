@@ -23,6 +23,7 @@ type PeerAttempt = {
   controller?: AbortController
   retry?: number
   failures: number
+  leaseId?: string
   link?: WorkbenchPeer
   latencyMs?: number
 }
@@ -93,7 +94,8 @@ async function probe(scope: string, attempt: PeerAttempt) {
         }).catch(() => {})
       }
       if (wasActive && attempts.get(scope) === attempt) changed()
-      retry(scope, attempt)
+      if (supportedRunners.has(scope)) retry(scope, attempt)
+      else if (attempts.get(scope) === attempt) attempts.delete(scope)
     },
     { once: true },
   )
@@ -120,11 +122,11 @@ async function probe(scope: string, attempt: PeerAttempt) {
     signal.throwIfAborted()
     const response = await requestRunnerHttp(scope, signalPath, {
       method: 'POST',
-      body: JSON.stringify({ sdp: connection.localDescription?.sdp }),
+      body: JSON.stringify({ lease: 1, sdp: connection.localDescription?.sdp }),
       signal,
     })
     if (!response.ok) throw new Error('runner_signaling_failed')
-    const answer = (await response.json()) as { id: string; sdp: string }
+    const answer = (await response.json()) as { id: string; sdp: string; lease?: number }
     if (typeof answer.id !== 'string' || typeof answer.sdp !== 'string') throw new Error('runner_signaling_failed')
     peerId = answer.id
     signal.throwIfAborted()
@@ -142,6 +144,7 @@ async function probe(scope: string, attempt: PeerAttempt) {
     signal.throwIfAborted()
     if (!stable) throw new Error('runner_probe_failed')
     window.clearTimeout(deadline)
+    attempt.leaseId = answer.lease === 1 ? peerId : undefined
     attempt.link = peer
     attempt.latencyMs = stable.latencyMs
     attempt.failures = 0
@@ -213,12 +216,17 @@ export const communityTransport: NonNullable<WorkbenchRuntime['transport']> = {
   openSocket,
   mediaUrl: (scope, path) => runnerPath(path, scope),
   uploadChunkFallback: 'http',
+  hasLeasedPeer: (scope) => Boolean(attempts.get(scope)?.leaseId && availablePeer(scope)),
   syncRunners(runners) {
     supportedRunners.clear()
     for (const runner of runners ?? []) {
       if (runner.workbenchP2p && runner.online && runner.workbenchEnabled !== false) supportedRunners.add(runner.id)
     }
-    for (const scope of attempts.keys()) if (!supportedRunners.has(scope)) stop(scope)
+    for (const [scope, attempt] of attempts) {
+      if (supportedRunners.has(scope)) continue
+      const offline = runners?.find((r) => r.id === scope && !r.online && r.workbenchEnabled !== false)
+      if (!attempt.leaseId || !offline?.offlinePeerIds?.includes(attempt.leaseId) || !availablePeer(scope)) stop(scope)
+    }
     for (const scope of forwardedSockets.keys()) start(scope)
   },
   trySendOnUploadPeer: (scope, send) => availablePeer(scope)?.tryUpload(send),

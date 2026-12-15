@@ -69,26 +69,37 @@ export default function CommandPalette({
 
   useEffect(() => {
     if (!open || !needle) return
-    let active = true
+    const controller = new AbortController()
     const timeout = window.setTimeout(() => {
       const ids = JSON.parse(sources) as string[]
-      void Promise.allSettled(
-        ids.map(async (id) => {
-          const { data } = await getRunnerApi(id).sessions({ provider: 'all', search: needle, limit: 30 })
-          return data.map((session) => ({ ...session, runnerId: unified ? id : undefined }))
-        }),
-      ).then((results) => {
-        if (!active) return
-        const sessions = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
-        setRemote({
-          query: needle,
-          sessions,
-          error: results.length > 0 && results.every((result) => result.status === 'rejected'),
-        })
-      })
+      const results = new Map<string, WorkbenchSession[]>()
+      let failures = 0
+      const publish = () => {
+        if (!controller.signal.aborted)
+          setRemote({
+            query: needle,
+            sessions: ids.flatMap((id) => results.get(id) ?? []),
+            error: ids.length > 0 && failures === ids.length,
+          })
+      }
+      if (!ids.length) publish()
+      for (const id of ids) {
+        void getRunnerApi(id)
+          .sessions({ provider: 'all', search: needle, limit: 30 }, controller.signal)
+          .then(({ data }) =>
+            results.set(
+              id,
+              data.map((session) => ({ ...session, runnerId: unified ? id : undefined })),
+            ),
+          )
+          .catch(() => {
+            failures++
+          })
+          .finally(publish)
+      }
     }, 250)
     return () => {
-      active = false
+      controller.abort()
       window.clearTimeout(timeout)
     }
   }, [open, needle, sources, unified])

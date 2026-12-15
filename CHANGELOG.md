@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.118` / `web 0.1.203`。
+当前 workspace 版本：`server 0.1.120` / `web 0.1.204`。
+
+- PC 工作台按执行机隔离列表请求，分批展示搜索结果。社区版直连可在控制通道中断时保留至最近一次授权的 300 秒期限，兼容旧版执行机。
 
 开发、GitHub Actions、Docker 镜像及发布包默认使用 Node.js 24 LTS。
 

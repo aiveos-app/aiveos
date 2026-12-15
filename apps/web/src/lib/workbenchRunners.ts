@@ -58,6 +58,13 @@ export function useWorkbenchApprovals(scopes: string[]) {
   return approvals
 }
 
+type SessionSubscription = {
+  enabled: boolean
+  unified: boolean
+  status: 'pending' | 'ok' | 'failed'
+  dispose: () => void
+}
+
 export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified: boolean) {
   const key = JSON.stringify(scopes)
   const [sessions, setSessions] = useState<WorkbenchSession[]>([])
@@ -66,18 +73,48 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
   // A list request can return before the Runner has indexed a new session.
   const pendingCreations = useRef(new Map<string, Map<string, SessionSummary>>())
 
+  const subscriptions = useRef(new Map<string, SessionSubscription>())
   useEffect(() => {
-    let cancelled = false
-    const ids = JSON.parse(key) as string[]
-    let pending = ids.length
-    let failures = 0
-    const scopeOf = (session: WorkbenchSession) => session.runnerId ?? ''
-    if (enabled) {
-      setLoading(Boolean(ids.length))
-      setError(false)
-      setSessions((current) => current.filter((session) => !unified || ids.includes(scopeOf(session))))
+    const current = subscriptions.current
+    return () => {
+      for (const item of current.values()) item.dispose()
+      current.clear()
     }
-    const detach = ids.map((id) => {
+  }, [])
+  useEffect(() => {
+    const ids = JSON.parse(key) as string[]
+    const current = subscriptions.current
+    for (const [id, item] of current) {
+      if (ids.includes(id) && item.enabled === enabled && item.unified === unified) continue
+      item.dispose()
+      current.delete(id)
+    }
+    function updateStatus() {
+      const items = [...current.values()]
+      setLoading(enabled && items.some((item) => item.status === 'pending'))
+      setError(enabled && items.length > 0 && items.every((item) => item.status === 'failed'))
+    }
+    const scopeOf = (session: WorkbenchSession) => session.runnerId ?? ''
+    if (enabled) setSessions((sessions) => sessions.filter((session) => !unified || ids.includes(scopeOf(session))))
+    for (const id of ids) {
+      if (current.has(id)) continue
+      const controller = new AbortController()
+      let cancelled = false
+      const entry: SessionSubscription = {
+        enabled,
+        unified,
+        status: 'pending',
+        dispose: () => {
+          cancelled = true
+          controller.abort()
+          stopRenames()
+          stopCreations()
+          stopMutations()
+          unsubscribe?.()
+        },
+      }
+      let unsubscribe: (() => void) | undefined
+      current.set(id, entry)
       const scope = unified ? id : ''
       const patches = new Map<string, Partial<SessionSummary>>()
       const knownStatuses = new Map<string, SessionStatus>()
@@ -126,19 +163,13 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
         }
         patchSession(threadId, change)
       })
-      if (!enabled) {
-        return () => {
-          stopRenames()
-          stopCreations()
-          stopMutations()
-        }
-      }
-
+      if (!enabled) continue
       async function refreshSessions() {
         fetching = true
         try {
-          const { data } = await getRunnerApi(id).sessions({ provider: 'all', limit: 80 })
+          const { data } = await getRunnerApi(id).sessions({ provider: 'all', limit: 80 }, controller.signal)
           if (cancelled) return
+          entry.status = 'ok'
           for (const session of data) created.delete(session.id)
           const next = [...created.values(), ...data]
             .filter((session) => !deleted.has(session.id))
@@ -152,13 +183,10 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
           for (const session of next) knownStatuses.set(session.id, session.status)
           setSessions((current) => [...current.filter((session) => scopeOf(session) !== scope), ...next])
         } catch {
-          if (initial) failures++
+          if (initial) entry.status = 'failed'
         } finally {
           fetching = false
-          if (!cancelled && initial && --pending === 0) {
-            setLoading(false)
-            setError(failures === ids.length)
-          }
+          if (!cancelled && initial) updateStatus()
           initial = false
           // Activity during a request may be newer than the returned list.
           const stillMissing = [...missingDuringRequest].some((id) => !knownStatuses.has(id) && !created.has(id))
@@ -167,7 +195,7 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
         }
       }
 
-      const unsubscribe = getRunnerSocket(id).onEvent((event) => {
+      unsubscribe = getRunnerSocket(id).onEvent((event) => {
         if (event.kind === 'session.status' && event.threadId) {
           const { threadId, status } = event
           if (deleted.has(threadId)) return
@@ -192,17 +220,8 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
         }
       })
       void refreshSessions()
-      return () => {
-        stopRenames()
-        stopCreations()
-        stopMutations()
-        unsubscribe()
-      }
-    })
-    return () => {
-      cancelled = true
-      for (const unsubscribe of detach) unsubscribe()
     }
+    updateStatus()
   }, [enabled, key, unified])
 
   return { sessions, setSessions, loading, error }

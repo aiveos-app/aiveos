@@ -45,6 +45,7 @@ export interface WorkbenchRuntime {
   }
   transport?: {
     request(scope: string, path: string, init: RequestInit, management?: boolean): Promise<Response>
+    hasLeasedPeer?(scope: string): boolean
     syncRunners?(runners: RunnerInfo[] | undefined): void
     setRunnerWorkbenchEnabled?(scope: string, enabled: boolean): void
     uploadChunkFallback?: 'http' | 'json'
@@ -172,12 +173,16 @@ const subscribeEmpty = () => () => {}
 const emptyRevision = () => 0
 const selfHostedLabel = () => '自建 Hub'
 
-export function useRunnerConnectionLabel() {
+export function useRunnerConnectionRevision() {
   const transport = runtime.transport
-  useSyncExternalStore(
+  return useSyncExternalStore(
     transport?.subscribeConnections ?? subscribeEmpty,
     transport?.connectionRevision ?? emptyRevision,
     emptyRevision,
   )
-  return transport?.connectionLabel ?? selfHostedLabel
+}
+
+export function useRunnerConnectionLabel() {
+  useRunnerConnectionRevision()
+  return runtime.transport?.connectionLabel ?? selfHostedLabel
 }

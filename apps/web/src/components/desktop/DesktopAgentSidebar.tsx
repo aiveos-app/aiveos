@@ -183,8 +183,9 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
     setProviderError(null)
     if (!targetOnline) return
     let active = true
+    const controller = new AbortController()
     void getRunnerApi(toolbarScope)
-      .providers()
+      .providers(undefined, controller.signal)
       .then(({ data }) => {
         if (active) setProviderLists((current) => ({ ...current, [toolbarScope]: data }))
       })
@@ -193,6 +194,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
       })
     return () => {
       active = false
+      controller.abort()
     }
   }, [toolbarScope, refresh, targetOnline])
 

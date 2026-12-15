@@ -119,8 +119,9 @@ export async function createHub(
   const localEntry = remoteIds.has(defaultRunner) ? undefined : entries.get(defaultRunner)
   const localSettings = localEntry && runnerStore?.localSettings(defaultRunner)
   if (localEntry && localSettings) localEntry.spec = { ...localEntry.spec, ...localSettings }
-  const workbenchPeers = new Map<string, { tunnel: RunnerTunnel; session: string | undefined }>()
-  function closeWorkbenchPeers(match: (peer: { tunnel: RunnerTunnel; session: string | undefined }) => boolean) {
+  type Peer = { runner: string; tunnel: RunnerTunnel; session: string | undefined; lease: boolean; expires: number }
+  const workbenchPeers = new Map<string, Peer>()
+  function closeWorkbenchPeers(match: (peer: Peer) => boolean) {
     for (const [id, peer] of workbenchPeers) {
       if (!match(peer)) continue
       workbenchPeers.delete(id)
@@ -128,6 +129,7 @@ export async function createHub(
     }
   }
   const peerSessions = setInterval(() => {
+    closeWorkbenchPeers((peer) => peer.lease && peer.expires <= Date.now())
     if (!config.authDisabled) closeWorkbenchPeers((peer) => !verifySession(config, peer.session))
   }, 5000).unref()
   app.addHook('onClose', async () => clearInterval(peerSessions))
@@ -161,7 +163,14 @@ export async function createHub(
       defaultRunnerOnline: entries.get(defaultRunner)?.tunnel?.socket.readyState === 1,
     }
   })
-  app.get('/api/runners', auth, (_req, reply) => {
+  app.get('/api/runners', auth, (req, reply) => {
+    const retained = new Map<string, string[]>()
+    for (const [id, peer] of workbenchPeers) {
+      if (!peer.lease || peer.session !== req.cookies[COOKIE_NAME] || peer.expires <= Date.now()) continue
+      const ids = retained.get(peer.runner) ?? []
+      ids.push(id)
+      retained.set(peer.runner, ids)
+    }
     reply.header('cache-control', 'no-store')
     return {
       default: defaultRunner,
@@ -172,6 +181,9 @@ export async function createHub(
           id: spec.id,
           name: spec.name,
           online: tunnel?.socket.readyState === 1,
+          ...(tunnel?.socket.readyState !== 1 && retained.has(spec.id)
+            ? { offlinePeerIds: retained.get(spec.id) }
+            : {}),
           lastSeen,
           ...(tunnel?.socket.readyState === 1 && tunnel.workbenchP2p ? { workbenchP2p: true } : {}),
           ...(managed ? { managed: true } : {}),
@@ -220,7 +232,8 @@ export async function createHub(
       entry.spec = rotated.spec
       // The old token is dead from here. Drop a live runner so a revoked
       // credential cannot keep executing work until it happens to reconnect.
-      entry.tunnel?.socket.terminate()
+      closeWorkbenchPeers((peer) => peer.runner === id)
+      entry.tunnel?.socket.close(1008, 'credential rotated')
       entry.uploads?.socket.terminate()
       app.log.info({ runner: id }, 'runner credential rotated')
       reply.header('cache-control', 'no-store')
@@ -259,7 +272,7 @@ export async function createHub(
             ? store.setLocalWorkbenchEnabled(entry.spec, workbenchEnabled)
             : store.setWorkbenchEnabled(id, workbenchEnabled),
         )
-        if (!workbenchEnabled && entry.tunnel) closeWorkbenchPeers((peer) => peer.tunnel === entry.tunnel)
+        if (!workbenchEnabled) closeWorkbenchPeers((peer) => peer.runner === id)
         return { workbenchEnabled }
       },
     )
@@ -273,7 +286,8 @@ export async function createHub(
       if (id === defaultRunner) throw Object.assign(new Error('runner_default'), { statusCode: 409 })
       write(() => store.remove(id))
       const entry = entries.get(id)
-      entry?.tunnel?.socket.terminate()
+      closeWorkbenchPeers((peer) => peer.runner === id)
+      entry?.tunnel?.socket.close(1008, 'runner deleted')
       entry?.uploads?.socket.terminate()
       entries.delete(id)
       remoteIds.delete(id)
@@ -317,8 +331,28 @@ export async function createHub(
             if (workbenchPeers.get(id)?.tunnel === tunnel) workbenchPeers.delete(id)
           })
           entry.tunnel = tunnel
+          tunnel.supportsLease = req.headers['x-aiveos-peer-lease'] === '1'
+          if (tunnel.supportsLease)
+            socket.on('ping', (raw) => {
+              const match = /^lease:([a-f0-9-]{36}):([a-f0-9-]{36})$/.exec(raw.toString())
+              if (!match || entry.tunnel !== tunnel) return
+              const [, id, nonce] = match
+              const peer = workbenchPeers.get(id)
+              const allowed =
+                peer?.lease &&
+                peer.runner === entry.spec.id &&
+                peer.expires > Date.now() &&
+                entry.spec.workbenchEnabled !== false &&
+                (config.authDisabled || verifySession(config, peer.session))
+              if (allowed && peer) {
+                peer.tunnel = tunnel
+                peer.expires = Date.now() + 300_000
+              }
+              socket.pong((allowed ? 'grant:' : 'deny:') + id + ':' + nonce)
+            })
           socket.on('close', () => {
-            for (const [id, peer] of workbenchPeers) if (peer.tunnel === tunnel) workbenchPeers.delete(id)
+            for (const [id, peer] of workbenchPeers)
+              if (peer.tunnel === tunnel && !peer.lease) workbenchPeers.delete(id)
           })
           entry.lastSeen = Date.now()
         }
@@ -364,7 +398,7 @@ export async function createHub(
       return { status: result.status, body: JSON.parse(Buffer.from(result.body, 'base64').toString('utf8')) }
     },
   })
-  app.post<{ Params: { runner: string }; Body: { sdp?: unknown } }>(
+  app.post<{ Params: { runner: string }; Body: { sdp?: unknown; lease?: number } }>(
     `/r/:runner${WORKBENCH_PEER_PATH}`,
     { ...auth, bodyLimit: WORKBENCH_PEER_BODY_LIMIT },
     async (req, reply) => {
@@ -377,7 +411,8 @@ export async function createHub(
       const sdp = req.body?.sdp
       if (!validWorkbenchOffer(sdp)) return reply.code(400).send({ error: 'workbench_bad_offer' })
       const id = crypto.randomUUID()
-      const peer = { tunnel, session: req.cookies[COOKIE_NAME] }
+      const lease = tunnel.supportsLease && req.body?.lease === 1
+      const peer = { runner, tunnel, session: req.cookies[COOKIE_NAME], lease, expires: Date.now() + 300_000 }
       workbenchPeers.set(id, peer)
       const cancel = () => {
         if (workbenchPeers.delete(id)) tunnel.closeWorkbenchPeer(id)
@@ -387,7 +422,7 @@ export async function createHub(
       }
       reply.raw.once('close', onResponseClose)
       try {
-        const response = await tunnel.openWorkbenchPeer(id, sdp)
+        const response = await tunnel.openWorkbenchPeer(id, sdp, lease)
         const body = Buffer.from(response.body, 'base64')
         if (response.status >= 400) {
           cancel()
@@ -396,7 +431,7 @@ export async function createHub(
         if (workbenchPeers.get(id) !== peer) return reply.code(410).send({ error: 'workbench_peer_closed' })
         const answer: { sdp?: unknown } | null = JSON.parse(body.toString())
         if (typeof answer?.sdp !== 'string') throw new Error('invalid workbench answer')
-        return reply.code(201).send({ id, sdp: answer.sdp })
+        return reply.code(201).send({ id, sdp: answer.sdp, lease: lease ? 1 : undefined })
       } catch (error) {
         cancel()
         throw error
@@ -409,7 +444,7 @@ export async function createHub(
     async (req, reply) => {
       const { runner, id } = req.params
       const peer = workbenchPeers.get(id)
-      if (peer && entries.get(runner)?.tunnel === peer.tunnel && req.cookies[COOKIE_NAME] === peer.session) {
+      if (peer && peer.runner === runner && req.cookies[COOKIE_NAME] === peer.session) {
         workbenchPeers.delete(id)
         peer.tunnel.closeWorkbenchPeer(id)
       }
@@ -484,7 +519,12 @@ export async function createHub(
       if (path.startsWith('/api/memory-source/') || !allowedPath(path))
         return reply.code(404).send({ error: 'path_not_allowed' })
       const body = req.body === undefined ? undefined : Buffer.from(JSON.stringify(req.body)).toString('base64')
-      const response = await tunnelFor(req.params.runner).request(req.method, path, body)
+      const controller = req.method === 'GET' ? new AbortController() : undefined
+      if (controller)
+        reply.raw.once('close', () => {
+          if (!reply.raw.writableFinished) controller.abort()
+        })
+      const response = await tunnelFor(req.params.runner).request(req.method, path, body, undefined, controller?.signal)
       for (const name of RESPONSE_HEADERS) if (response.headers[name]) reply.header(name, response.headers[name])
       // Failures must never become permanent cached image misses.
       if (response.status >= 400) reply.header('cache-control', 'no-store')

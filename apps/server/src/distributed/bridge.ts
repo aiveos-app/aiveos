@@ -66,6 +66,9 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
   let timer: NodeJS.Timeout | undefined
   let attempts = 0
 
+  const workbenchPeers = new WorkbenchPeers((peer, onOpen, onClose) =>
+    bindWorkbenchPeer(options, peer, onOpen, onClose),
+  )
   const connect = () => {
     if (stopped) return
     const channel = new WebSocket(hub, PROTOCOL, {
@@ -74,7 +77,7 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
       headers: {
         authorization: `Bearer ${options.token}`,
         'x-runner-id': options.runnerId,
-        ...(!uploading ? { [WORKBENCH_P2P_HEADER]: '1' } : {}),
+        ...(!uploading ? { [WORKBENCH_P2P_HEADER]: '1', 'x-aiveos-peer-lease': '1' } : {}),
       },
       maxPayload: MAX_FRAME,
       handshakeTimeout: 10_000,
@@ -82,11 +85,12 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
     socket = channel
     if (uploading) bindUploadBridge(options, channel)
     else {
-      const workbenchPeers = new WorkbenchPeers((peer, onOpen, onClose) =>
-        bindWorkbenchPeer(options, peer, onOpen, onClose),
-      )
-      channel.on('close', () => workbenchPeers.close())
-      const send = (frame: Frame) => sendFrame(channel, frame)
+      workbenchPeers.leases.bind(channel)
+      channel.on('close', (code) => {
+        if (code === 1008) workbenchPeers.revoke()
+        else workbenchPeers.disconnected()
+      })
+      const send = (frame: Frame) => sendFrame(frame.type === 'close' ? (socket ?? channel) : channel, frame)
       const receive = bindExecutionBridge(
         { ...options, allowUploadPeer: true },
         {
@@ -134,6 +138,7 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
   connect()
   return () => {
     stopped = true
+    workbenchPeers.close()
     clearTimeout(timer)
     socket?.terminate()
   }

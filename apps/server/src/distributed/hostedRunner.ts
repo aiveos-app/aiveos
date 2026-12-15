@@ -1,3 +1,4 @@
+import { PeerLeases } from './peerLease.js'
 import { HOSTED_VERSION, type HostedPairing } from '@aiveos/protocol/hosted'
 import { type RTCIceCandidateInit, RTCPeerConnection } from 'werift'
 import { WebSocket } from 'ws'
@@ -33,6 +34,8 @@ export function connectHostedRunner(
   const endpoint = new URL('/api/hosted/runner', options.pairing.endpoint)
   endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
   endpoint.searchParams.set('trickle', 'true')
+  endpoint.searchParams.set('lease', '1')
+  const leases = new PeerLeases(60_000, 15_000)
   let socket: WebSocket | undefined
   let retry: NodeJS.Timeout | undefined
   let stopped = false
@@ -47,6 +50,7 @@ export function connectHostedRunner(
       handshakeTimeout: 10_000,
     })
     socket = signal
+    leases.bind(signal)
     let lastPing = Date.now()
     const watchdog = setInterval(() => {
       if (Date.now() - lastPing > 70_000) signal.terminate()
@@ -97,6 +101,7 @@ export function connectHostedRunner(
           const stop = (error?: ConnectionError) => {
             if (peers.get(id) !== session) return
             peers.delete(id)
+            leases.remove(id)
             clearTimeout(deadline)
             clearTimeout(disconnectedTimer)
             if (error) {
@@ -109,7 +114,7 @@ export function connectHostedRunner(
             }
             cleanup?.()
             void peer.close().catch(() => {})
-            send({ type: 'close', id, error })
+            if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'close', id, error }))
           }
           const deadline = setTimeout(() => stop('runner_connection_timeout'), 35_000)
           deadline.unref()
@@ -147,7 +152,15 @@ export function connectHostedRunner(
             }
             if (state === 'closed') stop()
           })
-          cleanup = bindWorkbenchPeer(options, peer, () => clearTimeout(deadline), stop)
+          cleanup = bindWorkbenchPeer(
+            options,
+            peer,
+            () => {
+              clearTimeout(deadline)
+              if (!value.relay && value.lease === 1) leases.start(id, stop)
+            },
+            stop,
+          )
           void (async () => {
             await peer.setRemoteDescription({ type: 'offer', sdp: value.sdp })
             const answer = await peer.createAnswer()
@@ -169,9 +182,9 @@ export function connectHostedRunner(
       }
     })
     signal.on('error', () => {})
-    signal.on('close', () => {
+    signal.on('close', (code) => {
       clearInterval(watchdog)
-      for (const peer of peers.values()) peer.stop()
+      for (const [id, peer] of peers) if (code === 1008 || !leases.valid(id)) peer.stop()
       options.onStatus?.('disconnected')
       if (!stopped) retry = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5)))
     })

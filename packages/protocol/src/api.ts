@@ -632,6 +632,8 @@ export type CodexHooksChange =
 
 export interface RunnerInfo {
   workbenchP2p?: boolean
+  /** Existing direct peers authorized for this login while the Runner control link is offline. */
+  offlinePeerIds?: string[]
   id: string
   name: string
   online: boolean

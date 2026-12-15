@@ -46,6 +46,7 @@ export function publishRunnerSnapshot(result: RunnerSnapshot | undefined) {
         runner.lastSeen === previous.lastSeen &&
         runner.managed === previous.managed &&
         runner.workbenchEnabled === previous.workbenchEnabled &&
+        runner.offlinePeerIds?.join() === previous.offlinePeerIds?.join() &&
         runner.workbenchP2p === previous.workbenchP2p
       )
     })

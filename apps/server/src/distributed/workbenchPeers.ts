@@ -1,3 +1,4 @@
+import { PeerLeases } from './peerLease.js'
 import type { RTCPeerConnection } from 'werift'
 import { loadWebRtc } from '../files/uploadPeer.js'
 import { validWorkbenchOffer, WORKBENCH_PEER_BODY_LIMIT, type Frame } from './wire.js'
@@ -10,6 +11,7 @@ type AttachPeer = (peer: RTCPeerConnection, onOpen: () => void, onClose: () => v
 export class WorkbenchPeers {
   private readonly peers = new Map<string, () => void>()
   private closed = false
+  readonly leases = new PeerLeases(300_000, 30_000)
 
   constructor(private readonly attachPeer: AttachPeer) {}
 
@@ -23,9 +25,12 @@ export class WorkbenchPeers {
         body: Buffer.from(JSON.stringify(body)).toString('base64'),
       })
     let offer: unknown
+    let leased = false
     if (frame.method === 'POST' && frame.body && Buffer.byteLength(frame.body, 'base64') <= WORKBENCH_PEER_BODY_LIMIT) {
       try {
-        offer = (JSON.parse(Buffer.from(frame.body, 'base64').toString()) as { sdp?: unknown } | null)?.sdp
+        const body = JSON.parse(Buffer.from(frame.body, 'base64').toString())
+        offer = body?.sdp
+        leased = body?.lease === 1
       } catch {
         // An invalid offer receives a response without affecting the runner tunnel.
       }
@@ -45,6 +50,7 @@ export class WorkbenchPeers {
     const close = () => {
       if (this.peers.get(frame.id) !== close) return
       this.peers.delete(frame.id)
+      this.leases.remove(frame.id)
       clearTimeout(deadline)
       clearTimeout(disconnected)
       cleanup?.()
@@ -63,7 +69,14 @@ export class WorkbenchPeers {
         return
       }
       peer = new rtc.RTCPeerConnection({ iceServers: [], iceUseDefaultStunServer: false })
-      cleanup = this.attachPeer(peer, () => clearTimeout(deadline), close)
+      cleanup = this.attachPeer(
+        peer,
+        () => {
+          clearTimeout(deadline)
+          if (leased) this.leases.start(frame.id, close)
+        },
+        close,
+      )
       peer.connectionStateChange.subscribe((state) => {
         if (state === 'disconnected') {
           disconnected ??= setTimeout(close, 5000).unref()
@@ -95,8 +108,16 @@ export class WorkbenchPeers {
     return close !== undefined
   }
 
+  disconnected() {
+    for (const [id, close] of this.peers) if (!this.leases.valid(id)) close()
+  }
+
+  revoke() {
+    for (const close of this.peers.values()) close()
+  }
+
   close(): void {
     this.closed = true
-    for (const close of this.peers.values()) close()
+    this.revoke()
   }
 }

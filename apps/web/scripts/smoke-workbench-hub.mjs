@@ -202,7 +202,7 @@ async function send(pane, input, expected) {
   await pane.getByText(expected, { exact: true }).waitFor()
 }
 
-async function verifyPeerHandoff(browser, url, runner) {
+async function verifyPeerHandoff(browser, url, runner, interrupt) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   const page = await context.newPage()
   page.setDefaultTimeout(15_000)
@@ -210,6 +210,7 @@ async function verifyPeerHandoff(browser, url, runner) {
   const gate = Promise.withResolvers()
   let blockOffers = false
   let peerId
+  let readyChat
   let chatOnHub
   let terminalOnHub
   const terminalReady = []
@@ -221,6 +222,9 @@ async function verifyPeerHandoff(browser, url, runner) {
   page.on('websocket', (socket) => {
     const pathname = new URL(socket.url()).pathname
     if (pathname === `/r/${runner.id}/ws`) {
+      socket.on('framereceived', ({ payload }) => {
+        if (JSON.parse(payload.toString()).type === 'hello') readyChat = socket
+      })
       socket.on('framesent', ({ payload }) => {
         if (JSON.parse(payload.toString()).type === 'startTurn') chatOnHub = socket
       })
@@ -284,6 +288,7 @@ async function verifyPeerHandoff(browser, url, runner) {
     await send(pane, prompts[1], `${runner.name} 回复 ${prompts[1]}`)
     assert.equal(chatOnHub, initialChat, 'chat command used WebRTC')
     await writeMarker('over-direct')
+    await interrupt(async () => writeMarker('during-control-outage'))
     assert.equal(terminalReady.length, 1, 'terminal stayed off the HTTP/WS tunnel')
 
     blockOffers = true
@@ -292,6 +297,7 @@ async function verifyPeerHandoff(browser, url, runner) {
     await until(() => terminalReady.length > 1, 'terminal returned to Hub', 20_000)
     assert.equal(terminalReady.at(-1).id, initialPty.id)
     assert.equal(terminalReady.at(-1).pid, initialPty.pid)
+    await until(() => readyChat && readyChat !== initialChat && !readyChat.isClosed(), 'chat returned to Hub', 20_000)
     await send(pane, prompts[2], `${runner.name} 回复 ${prompts[2]}`)
     assert.notEqual(chatOnHub, initialChat, 'chat command used the Hub tunnel after disconnect')
     await writeMarker('after-direct')
@@ -618,7 +624,9 @@ async function verify() {
     await page.goto(`${url}/workbench?runner=build&thread=${threadId}`)
     await page.getByRole('heading', { name: '工作台没有已启用的执行机' }).waitFor()
     await page.getByRole('button', { name: '管理执行机' }).click()
-    await page.getByRole('region', { name: '更新', exact: true }).getByRole('button', { name: '批量更新' }).click()
+    await page.getByRole('button', { name: '返回设置' }).click()
+    await page.locator('[data-settings-section="updates"]').click()
+    await page.getByRole('button', { name: '批量更新' }).click()
     await buildUpdate.getByText('空闲', { exact: true }).waitFor()
     await updater.getByRole('button', { name: '重新检查', exact: true }).click()
     await updater.getByRole('button', { name: '更新所选 (1)', exact: true }).click()
@@ -629,13 +637,34 @@ async function verify() {
     assert.equal(runners[1].sockets.size, 0)
     assert.ok(buildTraffic.every((pathname) => pathname === '/r/build/api/system/update'))
     await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '返回设置' }).click()
+    await page.locator('[data-settings-section="runners"]').click()
     await buildStatus.waitFor()
     await buildSwitch.click()
     await until(() => runners[1].sockets.size > 0, 'build workbench reconnected after switching on')
     assert.equal(runners[0].sockets.size, 0)
     assert.deepEqual(errors, [])
     await context.close()
-    await verifyPeerHandoff(browser, url, runners[1])
+    await verifyPeerHandoff(browser, url, runners[1], async (check) => {
+      const runner = runners[1]
+      const controls = [...hub.websocketServer.clients].filter((socket) => socket.protocol === 'aiveos-runner-v1')
+      assert.ok(controls.length)
+      const block = (request, socket) => {
+        if (request.url === '/runner/connect' && request.headers['x-runner-id'] === runner.id) socket.destroy()
+      }
+      hub.server.prependListener('upgrade', block)
+      try {
+        for (const socket of controls) socket.terminate()
+        await until(async () => !(await online(runner.id)), 'Runner control link offline')
+        await delay(5500)
+        await check()
+      } finally {
+        hub.server.off('upgrade', block)
+      }
+      await until(() => online(runner.id), 'control link recovered', 15_000)
+      await delay(250)
+      console.log('Direct terminal survived loss and recovery of the Runner control link.')
+    })
   } finally {
     await browser?.close()
     for (const runner of runners) runner.stop?.()

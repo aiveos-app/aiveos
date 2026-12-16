@@ -685,6 +685,9 @@ describe('distributed Hub and two reverse runners', () => {
   it('allows the agent-runtime and app-update endpoints through the tunnel', () => {
     for (const path of [
       '/api/agents',
+      '/api/providers/codex/quota',
+      '/api/providers/claude/quota?refresh=1',
+      '/api/providers/antigravity/quota',
       '/api/agents/codex/update',
       '/api/agents/claude/check',
       '/api/codex/global',
@@ -699,6 +702,8 @@ describe('distributed Hub and two reverse runners', () => {
     }
     for (const path of [
       '/api/agents/codex',
+      '/api/providers/unknown/quota',
+      '/api/providers/codex/quota/private',
       '/api/agents/x/delete',
       '/api/system/other',
       '/api/codex/global/auth.json',

@@ -3,7 +3,7 @@ import { cn } from 'cn'
 import { RefreshCw } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useRunnerApi } from '../lib/api'
+import { ApiError, useRunnerApi } from '../lib/api'
 import { onProviderChange } from '../lib/providerSnapshot'
 import { useRunnerId } from '../lib/runnerScope'
 import { Button } from './ui/button'
@@ -37,6 +37,7 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
   const api = useRunnerApi()
   const [quota, setQuota] = useState<AccountQuota | null>(null)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const runner = useRunnerId()
   const generation = useRef(0)
   const pending = useRef(false)
@@ -47,11 +48,21 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
       const request = ++generation.current
       pending.current = true
       setLoading(true)
+      setError(null)
       try {
         const { data } = await api.accountQuota(provider, refresh)
         if (request === generation.current) setQuota(data)
-      } catch {
-        if (request === generation.current) setQuota((last) => last && { ...last, stale: true })
+      } catch (cause) {
+        if (request !== generation.current) return
+        const unavailable =
+          (cause instanceof ApiError && (cause.status === 404 || cause.code === 'path_not_allowed')) ||
+          (cause instanceof Error && cause.message.includes('path_not_allowed'))
+        setError(
+          unavailable
+            ? '额度接口不可用，请检查 Hub 和 Runner 是否已更新。'
+            : '额度请求失败，请检查 Runner 连接后重试。',
+        )
+        setQuota((last) => last && { ...last, stale: true })
       } finally {
         if (request === generation.current) {
           pending.current = false
@@ -69,6 +80,7 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
         generation.current++
         pending.current = false
         setQuota(null)
+        setError(null)
         setLoading(false)
         if (visible) void read(true)
       }),
@@ -204,7 +216,7 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
               {loading
                 ? '正在读取额度…'
                 : supported
-                  ? '当前供应商未返回额度，请检查登录状态、代理或用量接口。'
+                  ? (error ?? '当前供应商未返回额度，请检查登录状态、代理或用量接口。')
                   : '当前 Agent 暂不支持查询账号额度。'}
             </p>
           )}

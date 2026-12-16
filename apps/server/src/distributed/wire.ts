@@ -44,6 +44,7 @@ export function allowedPath(value: string, ws = false): boolean {
   if (value.length > 16_384 || /[\\#\r\n\0]/.test(value)) return false
   const pathname = value.split('?')[0]
   if (ws) return pathname === '/ws' || pathname === '/ws/terminal'
+  if (/^\/api\/providers\/(?:codex|claude|antigravity)\/quota$/.test(pathname)) return true
   if (pathname === '/api/agent-profiles/antigravity/key') return true
   if (/^\/api\/memory-source\/(?:locate|import|status|skill)$/.test(pathname)) return true
   if (

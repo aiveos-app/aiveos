@@ -110,6 +110,9 @@ async function startFixture(runner) {
   app.get(`/api/sessions/${threadId}`, () => ({ session: session(runner), turns: runner.turns }))
   app.post(`/api/sessions/${threadId}/open`, () => session(runner))
   app.get('/api/providers', () => ({ default: 'codex', data: [{ id: 'codex', name: 'Codex', available: true }] }))
+  app.get('/api/providers/codex/quota', (req) => ({
+    data: { updatedAt: Date.now(), windows: [{ minutes: 300, remaining: req.query.refresh === '1' ? 61 : 73 }] },
+  }))
   app.get('/api/providers/codex/models', () => ({
     data: [{ id: 'fixture-model', displayName: 'Fixture model', efforts: [] }],
   }))
@@ -288,6 +291,15 @@ async function verifyPeerHandoff(browser, url, runner, interrupt) {
     await send(pane, prompts[1], `${runner.name} 回复 ${prompts[1]}`)
     assert.equal(chatOnHub, initialChat, 'chat command used WebRTC')
     await writeMarker('over-direct')
+    const quotaRequests = []
+    page.on('request', (request) => {
+      if (request.url().includes('/providers/codex/quota?refresh=1')) quotaRequests.push(request.url())
+    })
+    await pane.getByRole('button', { name: '账号剩余额度 73%' }).click()
+    await page.getByRole('button', { name: '刷新额度' }).click()
+    await page.getByRole('dialog', { name: '账号额度' }).getByText('61%', { exact: true }).waitFor()
+    assert.equal(quotaRequests.length, 0, 'quota refresh used WebRTC')
+    await page.keyboard.press('Escape')
     await interrupt(async () => writeMarker('during-control-outage'))
     assert.equal(terminalReady.length, 1, 'terminal stayed off the HTTP/WS tunnel')
 
@@ -389,6 +401,8 @@ async function verify() {
     const local = panes.getByRole('region', { name: '会话 · 本机 · 本机', exact: true })
     const build = panes.getByRole('region', { name: '会话 · 构建机 · 构建机', exact: true })
     await local.locator('textarea').waitFor()
+    await local.getByRole('button', { name: '账号剩余额度 73%' }).waitFor()
+    assert.equal(await local.getByRole('button', { name: /^选择模型 · Codex/ }).innerText(), 'Fixture model')
     assert.equal(new URL(page.url()).searchParams.get('thread'), threadId)
     await sidebar.getByRole('button', { name: '分屏打开 会话 · 构建机', exact: true }).click()
     await build.locator('textarea').waitFor()

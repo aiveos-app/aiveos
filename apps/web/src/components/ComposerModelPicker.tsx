@@ -364,10 +364,7 @@ export default function ComposerModelPicker({
             )}
           >
             <ProviderIcon provider={provider} />
-            <span className="min-w-0 truncate">
-              <span className="hidden text-muted-foreground min-[691px]:inline">{agentName} · </span>
-              {label}
-            </span>
+            <span className="min-w-0 truncate">{label}</span>
             <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
           </Button>
         </Popover.Trigger>

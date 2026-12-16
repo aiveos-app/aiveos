@@ -440,17 +440,40 @@ describe('multi-runner workbench', () => {
 
     actions.openSettingsTab('build')
     actions.openSettingsTab('remote')
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([...original.paneIds, settingsTabId('remote')])
     actions.switchSettingsRunner('local')
-    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([
-      ...original.paneIds,
-      settingsTabId('build'),
-      settingsTabId('local'),
-    ])
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([...original.paneIds, settingsTabId('local')])
     actions.switchSettingsRunner('build')
     expect(store.getState().tabs.map((tab) => tab.id)).toEqual([...original.paneIds, settingsTabId('build')])
     expect(store.getState().activeTabId).toBe(settingsTabId('build'))
     actions.closeTab(settingsTabId('build'))
     expect(store.getState()).toMatchObject({ paneIds: original.paneIds, focusedPane: original.focusedPane })
+  })
+
+  it('reuses the background settings tab in place when opening settings from another runner', () => {
+    const store = createWorkbenchStore('local')
+    const actions = store.getState()
+    actions.openSettingsTab('local')
+    actions.openChatTab({ threadId: 'chat', runnerId: 'build' })
+    actions.openSettingsTab('build')
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([settingsTabId('build'), chatTabId('chat', 'build')])
+    actions.closeTab(settingsTabId('build'))
+    expect(store.getState().activeTabId).toBe(chatTabId('chat', 'build'))
+  })
+
+  it('keeps the active settings target when restoring a layout with duplicate settings tabs', () => {
+    const tabs = ['local', 'build'].map((runnerId) => ({ kind: 'settings', runnerId, id: settingsTabId(runnerId) }))
+    const saved = JSON.stringify({ tabs, activeTabId: settingsTabId('build') })
+    vi.stubGlobal('localStorage', { getItem: () => saved })
+    try {
+      expect(createWorkbenchStore('local').getState()).toMatchObject({
+        tabs: [tabs[1]],
+        activeTabId: settingsTabId('build'),
+        paneIds: [settingsTabId('build')],
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('removes only the deleted runner’s settings and replaces active settings with the fallback', () => {

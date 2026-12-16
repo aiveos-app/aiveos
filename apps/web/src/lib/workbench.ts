@@ -233,7 +233,12 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
     const activeTerminalId = terminals.some((t) => t.id === parsed.activeTerminalId)
       ? (parsed.activeTerminalId as string)
       : terminals[0].id
-    const tabs = Array.isArray(parsed.tabs) ? parsed.tabs : []
+    const savedTabs = Array.isArray(parsed.tabs) ? parsed.tabs : []
+    // Older workbenches could keep a separate settings tab for each runner.
+    const settings =
+      savedTabs.find((tab) => tab.kind === 'settings' && tab.id === parsed.activeTabId) ??
+      savedTabs.find((tab) => tab.kind === 'settings')
+    const tabs = savedTabs.filter((tab) => tab.kind !== 'settings' || tab === settings)
     const active =
       tabs.find((tab) => tab.id === parsed.activeTabId) ?? (Array.isArray(parsed.paneIds) ? undefined : tabs[0])
     const secondaryTabId = parsed.splitEnabled
@@ -506,13 +511,12 @@ function settingsTab(scope?: string): WorkbenchTab {
   return { id: settingsTabId(scope), kind: 'settings', runnerId: scope, title: '设置' }
 }
 
-function replaceActiveSettings(state: WorkbenchState, activeId: string, target: WorkbenchTab): Partial<WorkbenchState> {
-  if (activeId === target.id) return {}
-  const targetExists = state.tabs.some((tab) => tab.id === target.id)
-  const tabs = targetExists
-    ? state.tabs.filter((tab) => tab.id !== activeId)
-    : state.tabs.map((tab) => (tab.id === activeId ? target : tab))
-  return { tabs, ...tabSelection([target.id], 0) }
+function showSettings(state: WorkbenchState, target: WorkbenchTab): Partial<WorkbenchState> {
+  if (state.activeTabId === target.id) return {}
+  const tabs = state.tabs.some((tab) => tab.kind === 'settings')
+    ? state.tabs.map((tab) => (tab.kind === 'settings' ? target : tab))
+    : [...state.tabs, target]
+  return { tabs, ...selectTab(state, target) }
 }
 
 function selectionAfterClose(previousTabs: WorkbenchTab[], tabs: WorkbenchTab[], current: TabSelection) {
@@ -630,6 +634,9 @@ function initializeWorkbench(
     })
   }
 
+  const openSettingsTab = (requested?: string) =>
+    commit((state) => showSettings(state, settingsTab(scopeFor(requested))))
+
   return {
     ...initial,
     terminalMaximized: false,
@@ -677,16 +684,8 @@ function initializeWorkbench(
         return openOrFocusTab(state, { id, kind: 'diff', runnerId: scope, path, title, directory }, opts)
       }),
 
-    openSettingsTab: (requested) => commit((state) => openOrFocusTab(state, settingsTab(scopeFor(requested)))),
-
-    switchSettingsRunner: (requested) =>
-      commit((state) => {
-        const target = settingsTab(scopeFor(requested))
-        const activeId = state.activeTabId
-        return activeId && isSettingsTabId(activeId)
-          ? replaceActiveSettings(state, activeId, target)
-          : openOrFocusTab(state, target)
-      }),
+    openSettingsTab,
+    switchSettingsRunner: openSettingsTab,
 
     removeRunnerSettings: (requested, fallback) =>
       commit((state) => {
@@ -694,7 +693,7 @@ function initializeWorkbench(
         if (!state.tabs.some((tab) => tab.id === id)) return {}
 
         const target = settingsTab(scopeFor(fallback))
-        if (state.activeTabId === id && target.id !== id) return replaceActiveSettings(state, id, target)
+        if (state.activeTabId === id && target.id !== id) return showSettings(state, target)
 
         const tabs = state.tabs.filter((tab) => tab.id !== id)
         return state.activeTabId === id

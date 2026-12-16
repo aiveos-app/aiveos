@@ -48,6 +48,7 @@ export default function WorkbenchTabs({
   onSelect,
   onClose,
   onCloseTabs,
+  onRevealSession,
   onCloseAll,
   onSplit,
   compact = false,
@@ -63,6 +64,7 @@ export default function WorkbenchTabs({
   onSelect: (id: string) => void
   onClose: (id: string) => void
   onCloseTabs: (ids: string[]) => void
+  onRevealSession: (threadId: string, runnerId?: string) => void
   onCloseAll: (id: string) => void
   onSplit?: (id: string) => void
   compact?: boolean
@@ -250,6 +252,20 @@ export default function WorkbenchTabs({
                     collisionPadding={8}
                     className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
                   >
+                    {tab.kind === 'chat' && (
+                      <>
+                        <ContextMenu.Item
+                          className={menuItemClass}
+                          onSelect={() => {
+                            onSelect(tab.id)
+                            onRevealSession(tab.threadId, tab.runnerId)
+                          }}
+                        >
+                          在左侧定位会话
+                        </ContextMenu.Item>
+                        <ContextMenu.Separator className="my-1 h-px bg-border" />
+                      </>
+                    )}
                     <ContextMenu.Item className={menuItemClass} onSelect={() => onClose(tab.id)}>
                       关闭标签页
                     </ContextMenu.Item>

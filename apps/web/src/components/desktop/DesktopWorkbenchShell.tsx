@@ -405,6 +405,11 @@ function WorkbenchShell({
   const [creatingSession, setCreatingSession] = useState(false)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const [filesVisited, setFilesVisited] = useState(sidebarTab === 'files')
+  const [revealTarget, setRevealTarget] = useState<{ runnerId: string; threadId: string }>()
+  function revealSession(threadId: string, runnerId = primaryRunner) {
+    setSidebarTab('agents')
+    setRevealTarget({ runnerId, threadId })
+  }
   const [recentPaneIds, setRecentPaneIds] = useState<string[]>([])
   const sidebarRef = useRef<HTMLElement>(null)
   const sidebarDrag = useRef<{ x: number; width: number; next: number } | null>(null)
@@ -886,6 +891,10 @@ function WorkbenchShell({
         container={portalContainer}
         isOnline={isRunnerOnline}
         split={handleSplitSession}
+        reveal={(session, scope) => {
+          handleSelectSession(session, scope)
+          revealSession(session.id, scope)
+        }}
       >
         {workbenchRuntime().hubUpdates !== false && (
           <UpdateBanner
@@ -1023,6 +1032,7 @@ function WorkbenchShell({
             </div>
             <div hidden={sidebarTab !== 'agents'} className="min-h-0 flex-1 overflow-hidden">
               <DesktopAgentSidebar
+                revealTarget={revealTarget}
                 menuContainer={portalContainer}
                 runners={enabledRunners}
                 defaultRunnerId={primaryRunner}
@@ -1161,6 +1171,7 @@ function WorkbenchShell({
                             onSelect={setActiveTab}
                             onClose={closeTab}
                             onCloseTabs={handleCloseTabs}
+                            onRevealSession={revealSession}
                             onCloseAll={handleCloseAllTabs}
                             onSplit={canAddPane ? splitTab : undefined}
                             menuContainer={portalContainer}
@@ -1242,6 +1253,7 @@ function WorkbenchShell({
                                 onSelect={(id) => (paneIds.length === 1 ? setActiveTab(id) : showTabInPane(index, id))}
                                 onClose={closeTab}
                                 onCloseTabs={handleCloseTabs}
+                                onRevealSession={revealSession}
                                 onCloseAll={handleCloseAllTabs}
                                 onSplit={canAddPane ? splitTab : undefined}
                                 menuContainer={portalContainer}

@@ -71,6 +71,7 @@ interface SessionTarget {
 }
 
 interface SidebarProps {
+  revealTarget?: SessionTarget
   menuContainer: HTMLElement | null
   activeThreadId: string | null
   visibleThreadIds: string[]
@@ -162,6 +163,21 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
     .filter(Boolean)
     .join(' ? ')
   const searchInput = useRef<HTMLInputElement>(null)
+  const { revealTarget } = props
+  const [pendingReveal, setPendingReveal] = useState<SessionTarget>()
+  const finishReveal = useCallback(() => setPendingReveal(undefined), [])
+
+  useEffect(() => {
+    if (!revealTarget) return
+    setQuery('')
+    setSearch('')
+    setFilter('all')
+    setRunnerFilter('')
+    setProjectValue(undefined)
+    setShowArchived(false)
+    setRunnerCollapsed((current) => ({ ...current, [revealTarget.runnerId]: false }))
+    setPendingReveal(revealTarget)
+  }, [revealTarget])
 
   useEffect(() => {
     const timeout = setTimeout(() => setSearch(query.trim()), 250)
@@ -447,6 +463,9 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
                   className={showRunnerHeadings ? 'workbench-tree-children mt-1' : undefined}
                 >
                   <DesktopRunnerSessions
+                    reveal={pendingReveal?.runnerId === runner.id ? pendingReveal : undefined}
+                    onRevealed={finishReveal}
+                    setShowArchived={setShowArchived}
                     menuContainer={props.menuContainer}
                     online={runner.online}
                     scoped={Boolean(runners)}
@@ -593,6 +612,9 @@ function DesktopSessionCreation({
 }
 
 function DesktopRunnerSessions({
+  reveal,
+  onRevealed,
+  setShowArchived,
   menuContainer,
   activeThreadId,
   visibleThreadIds,
@@ -608,6 +630,9 @@ function DesktopRunnerSessions({
   refresh,
 }: Pick<SidebarProps, 'menuContainer' | 'activeThreadId' | 'visibleThreadIds' | 'onSelectSession'> & {
   online: boolean
+  reveal?: SessionTarget
+  onRevealed: () => void
+  setShowArchived: (archived: boolean) => void
   onFetching: (id: string, fetching: boolean) => void
   onCreateSession: (id: string, cwd: string) => void
   scoped: boolean
@@ -729,6 +754,64 @@ function DesktopRunnerSessions({
   )
   const selectedGroupKey = groups.find((group) => group.sessions.some((session) => session.id === activeThreadId))?.key
   const searching = Boolean(visible?.search)
+  const revealRow = useRef<HTMLButtonElement>(null)
+  const revealGroup = reveal && groups.find((group) => group.sessions.some((item) => item.id === reveal.threadId))
+  const collapsed = revealGroup && groupExpansion[revealGroup.key] === false
+
+  useEffect(() => {
+    if (!reveal || search || filter !== 'all' || cwd || sessionRequest.current || fetching) return
+    if (revealGroup) {
+      if (collapsed || !revealRow.current) {
+        setGroupExpansion((current) => ({ ...current, [revealGroup.key]: true }))
+        return
+      }
+      revealRow.current.scrollIntoView({ block: 'center', inline: 'nearest' })
+      onRevealed()
+      return
+    }
+    if (!online || !visible || visible.search) {
+      setError('无法定位该会话')
+      onRevealed()
+      return
+    }
+    // The session may be older than the first page of results.
+    let cancelled = false
+    void api
+      .session(reveal.threadId, { limit: 1, items: 1 })
+      .then(({ session }) => {
+        if (cancelled) return
+        if (Boolean(session.archived) !== showArchived) {
+          setShowArchived(Boolean(session.archived))
+          return
+        }
+        updateSessions((sessions) =>
+          sessions.some((item) => item.id === session.id) ? sessions : [...sessions, session],
+        )
+      })
+      .catch(() => {
+        if (cancelled) return
+        setError('无法定位该会话')
+        onRevealed()
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    reveal,
+    search,
+    filter,
+    cwd,
+    fetching,
+    revealGroup,
+    collapsed,
+    online,
+    visible,
+    api,
+    showArchived,
+    setShowArchived,
+    updateSessions,
+    onRevealed,
+  ])
 
   useEffect(() => {
     if (!activeThreadId || selectedGroupKey === undefined) return
@@ -903,6 +986,7 @@ function DesktopRunnerSessions({
                 <ul className="workbench-tree-children space-y-0.5">
                   {group.sessions.map((session) => (
                     <DesktopSessionRow
+                      revealRef={session.id === reveal?.threadId ? revealRow : undefined}
                       key={session.id}
                       scope={scope}
                       session={session}
@@ -935,6 +1019,7 @@ function DesktopRunnerSessions({
 }
 
 const DesktopSessionRow = memo(function DesktopSessionRow({
+  revealRef,
   scope,
   session,
   selected,
@@ -944,6 +1029,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
   scope: string
   session: SessionSummary
   selected: boolean
+  revealRef?: React.Ref<HTMLButtonElement>
   secondary: boolean
   onSelectSession: (session: SessionSummary, scope: string) => void
 }) {
@@ -968,6 +1054,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
         >
           <button
             type="button"
+            ref={revealRef}
             aria-current={selected || undefined}
             title={title}
             onClick={() => onSelectSession(session, scope)}

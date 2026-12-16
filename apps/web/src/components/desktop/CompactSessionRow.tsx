@@ -24,6 +24,7 @@ export default function CompactSessionRow({
   return (
     <li>
       <DesktopSessionMenu
+        showReveal
         session={session}
         scope={scope}
         trigger={

@@ -128,6 +128,7 @@ export default function InspectorPane({
               {activeAgents.map((agent) => (
                 <li key={sessionKey(agent)}>
                   <DesktopSessionMenu
+                    showReveal
                     scope={agent.runnerId}
                     session={agent}
                     trigger={

@@ -1307,6 +1307,9 @@ async function checkInspectorSessionActivity(browser, origin) {
     sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'working' })
     const activeAgy = active.getByRole('button', { name: agy.title, exact: true })
     await activeAgy.locator('img[src*="antigravity.png"]').waitFor()
+    await activeAgy.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '在左侧定位会话', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
     assert.equal(buildLists, initialBuildLists + 1)
     assert.equal(localLists, initialLocalLists)
     sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'idle' })
@@ -1376,6 +1379,7 @@ async function checkSessionFavorites(browser, origin) {
     await recentRow(buildTitle).click({ button: 'right' })
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), [
       '分屏打开',
+      '在左侧定位会话',
       '重命名',
       '收藏',
       '置顶',
@@ -1397,6 +1401,14 @@ async function checkSessionFavorites(browser, origin) {
     await favoriteRow(localTitle).waitFor()
     await favoriteRow(buildTitle).getByText('same-path', { exact: true }).waitFor()
     assert.equal(await favorites.getByRole('listitem').count(), 2)
+    await choose(favoriteRow(localTitle), '在左侧定位会话')
+    await sidebar.getByTitle(localTitle, { exact: true }).waitFor()
+    assert.equal(await sidebar.getByTitle(localTitle, { exact: true }).getAttribute('aria-current'), 'true')
+    await sidebar.getByRole('button', { name: '构建机 的项目', exact: true }).click()
+    await choose(recentRow(buildTitle), '在左侧定位会话')
+    await sidebar.getByTitle(buildTitle, { exact: true }).waitFor()
+    assert.equal(await sidebar.getByTitle(buildTitle, { exact: true }).getAttribute('aria-current'), 'true')
+    await nav.getByRole('button', { name: '收藏', exact: true }).click()
     await choose(favoriteRow(buildTitle), '重命名')
     const rename = page.getByRole('dialog', { name: '重命名会话' })
     await rename.getByRole('textbox').fill(renamedTitle)
@@ -2417,6 +2429,13 @@ try {
   await build.locator('textarea').waitFor()
   await local.getByRole('tab', { selected: true }).getByText('本机', { exact: true }).waitFor()
   await build.getByRole('tab', { selected: true }).getByText('构建机', { exact: true }).waitFor()
+  await buildProjects.click()
+  await buildSession.waitFor({ state: 'hidden' })
+  await page.keyboard.press('ControlOrMeta+b')
+  await build.getByRole('tab', { selected: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '在左侧定位会话', exact: true }).click()
+  await buildSession.waitFor()
+  assert.equal(await buildSession.getAttribute('aria-current'), 'true')
   const footer = page.getByRole('contentinfo', { name: '焦点分屏状态栏', exact: true })
   await local.locator('textarea').click()
   await footer.getByText('本机 已连接', { exact: true }).waitFor()

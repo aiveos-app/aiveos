@@ -27,6 +27,7 @@ interface Actions {
   isOnline: (scope: string) => boolean
   open: (target: SessionTarget, mode?: ActionMode) => void
   split: (session: SessionSummary, scope: string) => void
+  reveal: (session: SessionSummary, scope: string) => void
   toggleFavorite: (target: SessionTarget) => void
   save: (target: SessionTarget, change: NonNullable<SessionMutation>) => void
 }
@@ -57,8 +58,9 @@ export function DesktopSessionActionsProvider({
   container,
   isOnline,
   split,
+  reveal,
   children,
-}: Pick<Actions, 'canSplit' | 'container' | 'isOnline' | 'split'> & { children: ReactNode }) {
+}: Pick<Actions, 'canSplit' | 'container' | 'isOnline' | 'split' | 'reveal'> & { children: ReactNode }) {
   const storageKey = 'aiveos.workbench.favorites.v1.' + workbenchNamespace()
   const [favorites, setFavorites] = useState(() => readFavorites(storageKey))
   const [selected, setSelected] = useState<{ target: SessionTarget; mode: ActionMode }>()
@@ -142,8 +144,8 @@ export function DesktopSessionActionsProvider({
   )
 
   const actions = useMemo(
-    () => ({ favorites, canSplit, container, isOnline, open, split, toggleFavorite, save }),
-    [favorites, canSplit, container, isOnline, open, split, toggleFavorite, save],
+    () => ({ favorites, canSplit, container, isOnline, open, split, reveal, toggleFavorite, save }),
+    [favorites, canSplit, container, isOnline, open, split, reveal, toggleFavorite, save],
   )
   const target = selected?.target
   return (
@@ -194,10 +196,12 @@ export function DesktopSessionActionsProvider({
 export function DesktopSessionMenu({
   scope: runner,
   session,
+  showReveal,
   trigger,
 }: {
   scope?: string
   session: SessionSummary
+  showReveal?: boolean
   trigger: ReactElement
 }) {
   const currentScope = useRunnerId()
@@ -215,6 +219,11 @@ export function DesktopSessionMenu({
       >
         分屏打开
       </ContextMenu.Item>
+      {showReveal && (
+        <ContextMenu.Item className={MENU_ITEM} onSelect={() => actions.reveal(session, scope)}>
+          在左侧定位会话
+        </ContextMenu.Item>
+      )}
       <ContextMenu.Separator className="my-1 h-px bg-border" />
       <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => actions.open(target, 'rename')}>
         重命名

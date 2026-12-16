@@ -62,7 +62,7 @@ export default memo(function SessionRow({
 
           <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             <span className="inline-flex shrink-0 items-center gap-1.5">
-              <ProviderIcon provider={session.provider} className="size-3.5 grayscale" />
+              <ProviderIcon provider={session.provider} />
               {providerName}
             </span>
             {status && <StatusLabel {...status} pulse={session.status === 'working'} />}

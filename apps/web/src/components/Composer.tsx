@@ -145,7 +145,7 @@ const Composer = memo(function Composer({
   const [dictating, setDictating] = useState(false)
   const [speechError, setSpeechError] = useState<string | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
-  const [openSelect, setOpenSelect] = useState<'permission' | 'model' | 'effort' | null>(null)
+  const [openSelect, setOpenSelect] = useState<'permission' | 'model' | 'quota' | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -671,6 +671,7 @@ const Composer = memo(function Composer({
               key={runnerId}
               provider={agent.id}
               groups={agent.choices}
+              visible={visible}
               model={model}
               effort={effort}
               desktop={desktop}

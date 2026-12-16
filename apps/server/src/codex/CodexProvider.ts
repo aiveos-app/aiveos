@@ -1,3 +1,4 @@
+import { CodexQuota } from './quota.js'
 import { TurnRetryStore } from '../providers/turnRetries.js'
 /**
  * AgentProvider implementation backed by `codex app-server`.
@@ -181,6 +182,15 @@ export class CodexProvider extends EventEmitter {
   readonly id = 'codex' as const
   readonly displayName = 'Codex'
 
+  #quota = new CodexQuota(() => this.#client.request('account/rateLimits/read', {}))
+
+  async accountQuota(refresh: boolean) {
+    const profile = this.#connection?.()
+    const provider = this.#supervisor.modelProvider
+    if (profile?.baseUrl || profile?.apiKey || (provider && provider !== 'openai')) return null
+    return this.#quota.read(refresh)
+  }
+
   #client: AppServerClient
   #supervisor: AppServerSupervisor
   #roots: string[]
@@ -354,6 +364,8 @@ export class CodexProvider extends EventEmitter {
 
   #wire() {
     this.#client.on('notification', (method, params) => {
+      if (method === 'account/updated') this.#quota.clear()
+      if (method === 'account/rateLimits/updated') this.#quota.update(params?.rateLimits)
       if (method === 'item/started' || method === 'item/completed') {
         const dispatchId = params?.item?.clientId
         if (
@@ -428,6 +440,7 @@ export class CodexProvider extends EventEmitter {
     this.#client.setServerRequestHandler((ctx) => this.#onServerRequest(ctx))
 
     this.#client.on('ready', (info) => {
+      this.#quota.clear()
       this.#userAgent = info.userAgent
       this.emit('ready', info)
     })
@@ -464,6 +477,7 @@ export class CodexProvider extends EventEmitter {
   /** Respawn with the current runtime/profile and wait for an authenticated connection. */
   restartAppServer(releaseSessions = false): Promise<void> {
     const restart = this.#restartQueue.then(async () => {
+      this.#quota.clear()
       if (releaseSessions) {
         this.#releaseOnReconnect = this.#started
         this.#attached.clear()

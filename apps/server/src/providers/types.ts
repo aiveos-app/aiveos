@@ -16,6 +16,7 @@ import type {
   AgentInput,
   ApprovalDecision,
   ApprovalPolicy,
+  AccountQuota,
   ModelInfo,
   Project,
   SandboxMode,
@@ -158,6 +159,7 @@ export interface AgentProvider {
   subscribe(listener: (event: AgentEvent) => void): () => void
 
   listModels(model?: string): Promise<ModelInfo[]>
+  accountQuota?(refresh: boolean): Promise<AccountQuota | null>
   listProjects(): Promise<Project[]>
 
   listSessions(opts?: ListSessionsOptions): Promise<SessionSummary[]>

@@ -5,6 +5,7 @@ import { Popover } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { runnerStorageKey } from '../lib/runner'
 import { useRunnerId } from '../lib/runnerScope'
+import AccountQuotaButton from './AccountQuotaButton'
 import ProviderIcon from './ProviderIcon'
 import { Button } from './ui/button'
 
@@ -31,13 +32,14 @@ export type ComposerModelCatalog = {
 export type ComposerModelGroup = Pick<ProviderStatus, 'id' | 'displayName' | 'available' | 'authenticated' | 'detail'> &
   ComposerModelCatalog
 
-export type ModelPickerPanel = 'model' | 'effort'
+export type ModelPickerPanel = 'model' | 'quota'
 
 interface Props {
   provider: string
   groups: ComposerModelGroup[]
   model: string
   effort: string
+  visible: boolean
   desktop: boolean
   panel: ModelPickerPanel | null
   disabled?: boolean
@@ -181,6 +183,7 @@ export default function ComposerModelPicker({
   groups,
   model,
   effort,
+  visible,
   desktop,
   panel,
   disabled,
@@ -209,7 +212,6 @@ export default function ComposerModelPicker({
   const agentName = current?.displayName ?? provider
   const efforts = selected?.efforts ?? []
   const activeEffort = efforts.includes(effort) ? effort : ''
-  const effortLabel = effortDisplayName(activeEffort)
   const selectedKey = modelKey(provider, model)
 
   const choices = useMemo(
@@ -354,7 +356,7 @@ export default function ComposerModelPicker({
             disabled={disabled}
             aria-label={`选择模型 · ${agentName} · ${label}`}
             aria-keyshortcuts="Control+Shift+M Meta+Shift+M"
-            title={`${agentName} · ${label}`}
+            title={`${agentName} · ${label}${efforts.length ? ` · 思考强度 ${effortDisplayName(activeEffort)}` : ''}`}
             className={cn(
               'max-w-64 min-w-0 shrink font-medium data-[state=open]:bg-accent',
               desktop ? 'gap-1.5 px-1.5' : 'gap-1 px-1 has-[>svg]:px-1',
@@ -586,53 +588,15 @@ export default function ComposerModelPicker({
         </Popover.Portal>
       </Popover.Root>
 
-      {efforts.length > 0 && (
-        <Popover.Root modal={!desktop} open={panel === 'effort'} onOpenChange={(open) => onPanelChange('effort', open)}>
-          <Popover.Trigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={disabled}
-              aria-label={`思考强度 · ${effortLabel}`}
-              title="思考强度"
-              className={cn(
-                'shrink-0 gap-1 px-1.5 text-muted-foreground data-[state=open]:bg-accent',
-                !desktop && 'min-w-11 has-[>svg]:px-1.5',
-                triggerHeight,
-              )}
-            >
-              {effortLabel}
-              <ChevronDown aria-hidden="true" className="hidden size-3 min-[601px]:block" />
-            </Button>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              aria-label="思考强度"
-              side="top"
-              align="end"
-              sideOffset={8}
-              collisionPadding={8}
-              className={cn(popoverClass, 'w-64 max-w-[calc(100vw-1rem)] px-3.5 py-3')}
-            >
-              <div className="mb-2 flex items-center gap-2 text-xs">
-                <span>思考强度</span>
-                <span className="min-w-0 flex-1 truncate text-right text-muted-foreground" title={label}>
-                  {label}
-                </span>
-              </div>
-              <EffortOptions
-                options={efforts}
-                value={activeEffort}
-                onChange={(value) => {
-                  onEffortChange(value)
-                  onPanelChange('effort', false)
-                }}
-              />
-            </Popover.Content>
-          </Popover.Portal>
-        </Popover.Root>
-      )}
+      <AccountQuotaButton
+        key={provider}
+        provider={provider}
+        name={agentName}
+        visible={visible}
+        desktop={desktop}
+        open={panel === 'quota'}
+        onOpenChange={(open) => onPanelChange('quota', open)}
+      />
     </div>
   )
 }

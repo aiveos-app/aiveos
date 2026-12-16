@@ -31,6 +31,7 @@ import type {
   GlobalSettingsAgent,
   HealthResponse,
   LoginResponse,
+  AccountQuota,
   ModelInfo,
   Project,
   ProjectName,
@@ -305,6 +306,10 @@ function createRunnerApi(scope: string) {
       request<{ data: ProviderStatus[]; default: string | null }>(
         refresh ? '/api/providers?refresh=antigravity' : '/api/providers',
         { signal },
+      ),
+    accountQuota: (provider: string, refresh = false) =>
+      request<{ data: AccountQuota | null }>(
+        `/api/providers/${encodeURIComponent(provider)}/quota${refresh ? '?refresh=1' : ''}`,
       ),
     models: (provider: string, model?: string) =>
       request<{ data: ModelInfo[] }>(

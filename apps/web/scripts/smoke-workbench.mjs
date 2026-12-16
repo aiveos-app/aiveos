@@ -167,6 +167,18 @@ async function routeHttp(route, mode = 'multi', settings) {
   if (created && endpoint === `/api/sessions/${newThreadId}/open`) return route.fulfill({ json: created.session })
   if (created && endpoint === `/api/sessions/${newThreadId}`)
     return route.fulfill({ json: { session: created.session, turns: [] } })
+  if (endpoint === '/api/providers/codex/quota')
+    return route.fulfill({
+      json: {
+        data: {
+          updatedAt: Date.now(),
+          windows: [
+            { minutes: 300, remaining: 87 },
+            { minutes: 10080, remaining: route.request().url().includes('refresh=1') ? 17 : 28 },
+          ],
+        },
+      },
+    })
   if (endpoint === '/api/providers/codex/models')
     return route.fulfill({ json: { data: [{ id: 'codex-mock', displayName: 'Codex mock', efforts: [] }] } })
   if (mode === 'single' && endpoint === '/api/agent-profiles')
@@ -681,19 +693,19 @@ async function checkChatSend(browser, origin) {
     await retryModels.click()
     await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Mock', exact: true }).waitFor()
     await modelPanel.getByRole('button', { name: '关闭模型选择', exact: true }).click()
-    const effortPicker = page.getByRole('button', { name: /^思考强度 · / })
-    const effortPanel = page.getByRole('dialog', { name: '思考强度', exact: true })
-    async function dismissEffortAt(action) {
-      const [target, effortTarget] = await Promise.all([action.boundingBox(), effortPicker.boundingBox()])
-      assert.ok(target && effortTarget && (await action.isEnabled()))
-      const gapStart = effortTarget.x + effortTarget.width
+    const quotaPicker = page.getByRole('button', { name: /^账号额度/ })
+    const quotaPanel = page.getByRole('dialog', { name: '账号额度', exact: true })
+    async function dismissQuotaAt(action) {
+      const [target, quotaTarget] = await Promise.all([action.boundingBox(), quotaPicker.boundingBox()])
+      assert.ok(target && quotaTarget && (await action.isEnabled()))
+      const gapStart = quotaTarget.x + quotaTarget.width
       assert.ok(target.x - gapStart >= 16)
       await page.touchscreen.tap((gapStart + target.x) / 2, target.y + target.height / 2)
-      assert.equal(await effortPanel.isVisible(), false)
-      await effortPicker.tap()
-      await effortPanel.waitFor()
+      assert.equal(await quotaPanel.isVisible(), false)
+      await quotaPicker.tap()
+      await quotaPanel.waitFor()
       await page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2)
-      await effortPanel.waitFor({ state: 'hidden' })
+      await quotaPanel.waitFor({ state: 'hidden' })
     }
     async function send(text) {
       await draft.fill(text)
@@ -706,8 +718,8 @@ async function checkChatSend(browser, origin) {
 
     const sentText = '延迟确认的指令'
     await draft.fill(sentText)
-    await dismissEffortAt(sendButton)
-    assert.equal(commands.length, 0, 'dismissing thinking effort must keep the draft unsent')
+    await dismissQuotaAt(sendButton)
+    assert.equal(commands.length, 0, 'dismissing quota must keep the draft unsent')
     assert.equal(await draft.inputValue(), sentText)
     const confirmed = await send(sentText)
     const sending = page.getByRole('button', { name: '发送中…', exact: true })
@@ -728,8 +740,8 @@ async function checkChatSend(browser, origin) {
     confirmed.reply({ type: 'ack', ok: true, data: { turnId } })
     await page.getByText(sentText, { exact: true }).waitFor()
     await page.waitForFunction(() => document.querySelector('textarea')?.value === '')
-    await dismissEffortAt(page.getByRole('button', { name: '中断当前任务', exact: true }))
-    assert.equal(interrupts.length, 0, 'dismissing thinking effort must keep the turn running')
+    await dismissQuotaAt(page.getByRole('button', { name: '中断当前任务', exact: true }))
+    assert.equal(interrupts.length, 0, 'dismissing quota must keep the turn running')
     sendEvent(confirmed.route, { ...event, kind: 'turn.completed', status: 'completed' })
     assert.equal(await sending.count(), 0)
 
@@ -740,8 +752,9 @@ async function checkChatSend(browser, origin) {
     await attachment.waitFor()
     await modelPicker.click()
     await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Second', exact: true }).click()
-    await effortPicker.tap()
-    await effortPanel.getByRole('button', { name: '高', exact: true }).tap()
+    await modelPicker.tap()
+    await modelPanel.getByRole('button', { name: '高', exact: true }).tap()
+    await modelPanel.getByRole('button', { name: '关闭模型选择', exact: true }).tap()
     const rejected = await send('被 AGY 拒绝的指令')
     assert.equal(commands[1].model, 'gemini-second')
     assert.equal(commands[1].effort, 'high')
@@ -877,32 +890,45 @@ async function checkModelPicker(browser, origin) {
     await search.press('Enter')
     await dialog.waitFor({ state: 'hidden' })
     await page.getByRole('status').filter({ hasText: '下一轮 · Claude Code · Claude Opus 4.7 · 高' }).waitFor()
-    await page.getByRole('button', { name: '思考强度 · 高', exact: true }).click()
-    const effort = page.getByRole('dialog', { name: '思考强度', exact: true })
+    await picker.click()
+    const effort = dialog.getByRole('group', { name: '思考强度', exact: true })
     assert.equal(await effort.getByRole('button', { name: '中', exact: true }).count(), 0)
     await effort.getByRole('button', { name: '低', exact: true }).click()
+    await page.keyboard.press('Escape')
     await page.getByRole('status').filter({ hasText: '下一轮 · Claude Code · Claude Opus 4.7 · 低' }).waitFor()
     await page.getByRole('button', { name: '撤销模型切换', exact: true }).click()
     await page.getByRole('button', { name: '选择模型 · Codex · GPT-6.3-Astra', exact: true }).waitFor()
 
     await page.reload()
-    const effortTrigger = page.getByRole('button', { name: '思考强度 · 高', exact: true })
+    const quotaTrigger = page.getByRole('button', { name: /^账号剩余额度/ })
+    await page.getByRole('button', { name: '账号剩余额度 28%' }).waitFor()
+    assert.equal(await quotaTrigger.innerText(), '28%')
+    const ringColor = () => quotaTrigger.locator('[aria-hidden]').evaluate((ring) => getComputedStyle(ring).color)
+    const warningColor = await ringColor()
+    await quotaTrigger.click()
+    const quota = page.getByRole('dialog', { name: '账号额度' })
+    await quota.getByText('5 小时').waitFor()
+    await quota.getByText('每周').waitFor()
+    await quota.getByRole('button', { name: '刷新额度' }).click()
+    await quota.getByText('17%').waitFor()
+    assert.notEqual(await ringColor(), warningColor)
+    await page.keyboard.press('Escape')
     const stop = page.getByRole('button', { name: '中断当前任务', exact: true })
     const permission = page.getByRole('combobox', { name: '权限', exact: true })
     const fits = (label) => label.evaluate((element) => element.scrollWidth <= element.clientWidth)
     for (const width of [320, 360, 390, 430]) {
       await page.setViewportSize({ width, height: 820 })
-      await effortTrigger.waitFor()
-      const [modelTarget, effortTarget, stopTarget, permissionTarget] = await Promise.all(
-        [picker, effortTrigger, stop, permission].map((control) => control.boundingBox()),
+      await page.getByRole('button', { name: /^账号剩余额度/ }).and(page.locator('.size-11')).waitFor()
+      const [modelTarget, quotaTarget, stopTarget, permissionTarget] = await Promise.all(
+        [picker, quotaTrigger, stop, permission].map((control) => control.boundingBox()),
       )
-      assert.equal(effortTarget.y, modelTarget.y)
-      assert.equal(effortTarget.y, stopTarget.y)
-      assert.equal(effortTarget.y, permissionTarget.y)
-      assert.ok(effortTarget.width >= 44 && effortTarget.height >= 44)
+      assert.equal(quotaTarget.y, modelTarget.y)
+      assert.equal(quotaTarget.y, stopTarget.y)
+      assert.equal(quotaTarget.y, permissionTarget.y)
+      assert.ok(quotaTarget.width >= 44 && quotaTarget.height >= 44)
       assert.equal(modelTarget.x - (permissionTarget.x + permissionTarget.width), 2)
-      assert.ok(stopTarget.x - (effortTarget.x + effortTarget.width) >= 16)
-      assert.equal(await effortTrigger.locator('svg:visible').count(), 0)
+      assert.ok(stopTarget.x - (quotaTarget.x + quotaTarget.width) >= 16)
+      assert.equal(await quotaTrigger.locator('svg:visible').count(), 0)
       if (width >= 360) assert.ok(await fits(permission.getByText('完全访问', { exact: true })))
       if (width >= 390) assert.ok(await fits(picker.getByText(/GPT-6\.3-Astra/)))
     }

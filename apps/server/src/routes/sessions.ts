@@ -98,6 +98,16 @@ export function registerSessionRoutes(
     }
   })
 
+  app.get<{ Params: { provider: string }; Querystring: { refresh?: string } }>(
+    '/api/providers/:provider/quota',
+    auth,
+    async (req, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const provider = registry.require(req.params.provider)
+      return { data: (await provider.accountQuota?.(req.query.refresh === '1')) ?? null }
+    },
+  )
+
   app.get<ProviderModelsRequest>('/api/providers/:provider/models', auth, async (req, reply) => {
     const provider = registry.require(req.params.provider)
     const model = req.query.model

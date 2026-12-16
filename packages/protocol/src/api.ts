@@ -254,6 +254,13 @@ export interface UpdateSelection {
   requireIdle?: boolean
 }
 
+export interface AccountQuota {
+  /** Unix milliseconds, including resetsAt. */
+  updatedAt: number
+  windows: { remaining: number; minutes?: number; resetsAt?: number }[]
+  stale?: boolean
+}
+
 export interface ModelInfo {
   id: string
   displayName: string

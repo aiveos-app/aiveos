@@ -970,7 +970,13 @@ async function checkModelPicker(browser, origin) {
     conversationReceipts: true,
   }))
   const catalogues = {
-    codex: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', efforts: ['low', 'medium', 'high', 'xhigh'] }],
+    codex: [
+      {
+        id: 'gpt-6.3-astra',
+        displayName: 'GPT-6.3-Astra',
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+      },
+    ],
     claude: [
       { id: 'claude-opus-4.7', displayName: 'Claude Opus 4.7', efforts: ['low', 'high'], defaultEffort: 'high' },
     ],
@@ -1018,6 +1024,12 @@ async function checkModelPicker(browser, origin) {
     assert.equal(await search.evaluate((input) => document.activeElement === input), true)
     const currentModel = recent.getByRole('button', { name: 'Codex · GPT-6.3-Astra', exact: true })
     await currentModel.waitFor()
+    const persistent = dialog.getByRole('button', { name: '持续推理', exact: true })
+    const hint = persistent.getByRole('tooltip')
+    await persistent.hover()
+    await hint.waitFor()
+    await page.mouse.move(0, 0)
+    await hint.waitFor({ state: 'hidden' })
     assert.equal(await currentModel.getAttribute('aria-pressed'), 'true')
     assert.equal(await modelList.getByRole('button', { name: 'Codex · GPT-6.3-Astra', exact: true }).count(), 1)
     await search.press('ArrowRight')
@@ -1086,6 +1098,19 @@ async function checkModelPicker(browser, origin) {
     await page.setViewportSize({ width: 390, height: 820 })
     await picker.click()
     await recent.getByRole('button', { name: '取消收藏 Claude Code · Claude Opus 4.7', exact: true }).waitFor()
+    assert.equal(await persistent.innerText().then((text) => text.trim()), '∞')
+    assert.equal(
+      await effort.evaluate((group) => new Set([...group.querySelectorAll('button')].map((b) => b.offsetTop)).size),
+      1,
+    )
+    await persistent.dispatchEvent('pointerdown', { pointerType: 'touch' })
+    await hint.waitFor()
+    await persistent.dispatchEvent('pointerup', { pointerType: 'touch' })
+    await hint.waitFor({ state: 'hidden' })
+    await persistent.dispatchEvent('click', { detail: 1 })
+    assert.equal(await persistent.getAttribute('aria-pressed'), 'false')
+    await persistent.click()
+    assert.equal(await persistent.getAttribute('aria-pressed'), 'true')
     const scope = dialog.getByRole('button', { name: /全部 Agent · 10.*切换 Agent/ })
     await scope.click()
     await modelList.waitFor({ state: 'hidden' })

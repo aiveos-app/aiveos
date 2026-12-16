@@ -19,6 +19,7 @@ const EFFORT_LABELS: Record<string, string> = {
   xhigh: '极高',
   max: '最大',
   ultra: '超高',
+  persistent: '持续推理',
 }
 
 export const effortDisplayName = (value: string) => (value ? (EFFORT_LABELS[value] ?? value) : '自动')
@@ -100,6 +101,50 @@ function readPreferences(key: string, fallback = EMPTY_PREFERENCES): Preferences
   return fallback
 }
 
+function PersistentEffort({ selected, select }: { selected: boolean; select: () => void }) {
+  const timer = useRef<number | undefined>(undefined)
+  const held = useRef(false)
+  const [hint, setHint] = useState(false)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  function release() {
+    window.clearTimeout(timer.current)
+    setHint(false)
+  }
+  return (
+    <button
+      type="button"
+      aria-label={EFFORT_LABELS.persistent}
+      aria-pressed={selected}
+      className="group relative min-h-10 flex-1 select-none rounded-md px-1 text-xl leading-none text-muted-foreground hover:bg-background/60 aria-pressed:bg-success/15 aria-pressed:text-success min-[601px]:min-h-8"
+      onPointerDown={(event) => {
+        held.current = false
+        if (event.pointerType !== 'touch') return
+        timer.current = window.setTimeout(() => {
+          held.current = true
+          setHint(true)
+        }, 450)
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onContextMenu={(event) => event.preventDefault()}
+      onClick={(event) => {
+        if (!held.current || event.detail === 0) select()
+      }}
+    >
+      ∞
+      <span
+        role="tooltip"
+        className={cn(
+          'pointer-events-none absolute right-0 bottom-full z-10 mb-1 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-sm',
+          !hint && 'invisible group-hover:visible group-focus-visible:visible',
+        )}
+      >
+        {EFFORT_LABELS.persistent}
+      </span>
+    </button>
+  )
+}
+
 function EffortOptions({
   options,
   value,
@@ -111,17 +156,21 @@ function EffortOptions({
 }) {
   return (
     <fieldset aria-label="思考强度" className="flex min-w-0 flex-1 flex-wrap gap-0.5 rounded-lg bg-muted/70 p-0.5">
-      {['', ...options].map((option) => (
-        <button
-          key={option}
-          type="button"
-          aria-pressed={value === option}
-          onClick={() => onChange(option)}
-          className="min-h-10 flex-1 whitespace-nowrap rounded-md px-1.5 text-xs text-muted-foreground hover:bg-background/60 aria-pressed:bg-success/15 aria-pressed:font-medium aria-pressed:text-success min-[601px]:min-h-8"
-        >
-          {effortDisplayName(option)}
-        </button>
-      ))}
+      {['', ...options].map((option) =>
+        option === 'persistent' ? (
+          <PersistentEffort key={option} selected={value === option} select={() => onChange(option)} />
+        ) : (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={value === option}
+            onClick={() => onChange(option)}
+            className="min-h-10 flex-1 whitespace-nowrap rounded-md px-0.5 text-xs text-muted-foreground hover:bg-background/60 aria-pressed:bg-success/15 aria-pressed:font-medium aria-pressed:text-success min-[601px]:min-h-8 min-[601px]:px-1.5"
+          >
+            {effortDisplayName(option)}
+          </button>
+        ),
+      )}
     </fieldset>
   )
 }

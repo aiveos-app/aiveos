@@ -1,4 +1,4 @@
-import { runnerRead } from './runnerReads'
+import { discoveryRead, runnerRead } from './runnerReads'
 import type {
   AgentsResponse,
   AgentNetworkProxyId,
@@ -78,6 +78,14 @@ async function requestForRunner<T>(
   init: RequestInit = {},
   options: RequestOptions = {},
 ): Promise<T> {
+  // Scoped mobile navigation reloads the page. Bound Hub boot reads as well
+  // as Runner discovery, without sharing the Runner's congestion/backoff.
+  if (
+    (!init.method || init.method === 'GET') &&
+    ['/api/auth/mode', '/api/auth/me', '/api/hub', '/api/runners'].includes(path)
+  ) {
+    return discoveryRead(init.signal, (signal) => performRequest<T>(scope, path, { ...init, signal }, options), 'Hub')
+  }
   if (
     scope &&
     !options.management &&

@@ -98,7 +98,16 @@ export default function RunnerSelector({
                   {runner.name}
                 </span>
                 <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                  {open && (selected ? <RunnerConnectionStatus runner={runner} /> : '连接中')}
+                  {open &&
+                    (!selected ? (
+                      '连接中'
+                    ) : runner.id === runnerId ? (
+                      <RunnerConnectionStatus runner={runner} />
+                    ) : runner.online ? (
+                      '在线'
+                    ) : (
+                      '离线'
+                    ))}
                 </span>
               </SelectItem>
             ))}

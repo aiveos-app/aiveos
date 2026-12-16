@@ -28,6 +28,18 @@ type PeerAttempt = {
   latencyMs?: number
 }
 
+// A slow endpoint alone is not evidence of a dead data channel.
+const checking = new WeakSet<WorkbenchPeer>()
+function checkLink(peer: WorkbenchPeer) {
+  if (peer.closed || checking.has(peer)) return
+  checking.add(peer)
+  void requestWorkbenchPeer(peer, '/api/features', {}, 4000)
+    .catch(() => {
+      if (!peer.closed && !document.hidden) peer.close()
+    })
+    .finally(() => checking.delete(peer))
+}
+
 const supportedRunners = new Set<string>()
 const attempts = new Map<string, PeerAttempt>()
 const forwardedSockets = new Map<string, Set<ForwardedSocket>>()
@@ -157,7 +169,14 @@ async function probe(scope: string, attempt: PeerAttempt) {
 
 function openSocket(scope: string, path: string) {
   const peer = availablePeer(scope)
-  if (peer) return openWorkbenchPeerSocket(() => peer, path)
+  if (peer) {
+    const socket = openWorkbenchPeerSocket(() => peer, path)
+    return Object.assign(socket, {
+      onStall: () => {
+        if (availablePeer(scope) === peer) peer.close()
+      },
+    })
+  }
   const native = openRunnerWebSocket(scope, path)
   const socket = watchWorkbenchSocket(
     path,
@@ -206,6 +225,7 @@ export const communityTransport: NonNullable<WorkbenchRuntime['transport']> = {
     try {
       return await requestWorkbenchPeer(peer, path, init)
     } catch (error) {
+      if (init.signal?.reason?.name === 'TimeoutError') checkLink(peer)
       init.signal?.throwIfAborted()
       if (!peer.closed) throw error
       const method = init.method?.toUpperCase() ?? 'GET'

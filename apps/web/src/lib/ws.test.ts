@@ -47,7 +47,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('WebSocket', FakeWebSocket)
   vi.stubGlobal('location', { protocol: 'https:', host: 'hub.test' })
-  vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
+  vi.stubGlobal('document', { hidden: false })
+  vi.stubGlobal('window', { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval })
 })
 
 afterEach(async () => {
@@ -154,4 +155,36 @@ it('retains the durable message id and target when sending again after reconnect
   const accepted = { operationId: command.clientMessageId, status: 'queued' }
   second.receive({ type: 'ack', requestId: repeatedRequest?.clientRequestId ?? '', ok: true, data: accepted })
   await expect(again).resolves.toEqual(accepted)
+})
+
+it('recovers a silent handshake and ignores late messages from the previous socket', () => {
+  connect('silent')
+  const runner = getRunnerSocket('silent')
+  const [first] = FakeWebSocket.sockets
+  first.open()
+  vi.advanceTimersByTime(20500)
+  expect(FakeWebSocket.sockets).toHaveLength(2)
+  first.receive({ type: 'hello', subscribed: [] })
+  expect(runner.state).toBe('connecting')
+  const second = FakeWebSocket.sockets[1]
+  second.open()
+  second.receive({ type: 'hello', subscribed: [] })
+  expect(runner.state).toBe('open')
+})
+
+it('reconnects only the unresponsive runner even without a latency indicator', () => {
+  connect('silent-peer')
+  connect('healthy-peer')
+  const [silent, healthy] = FakeWebSocket.sockets
+  for (const socket of [silent, healthy]) {
+    socket.open()
+    socket.receive({ type: 'hello', subscribed: [] })
+  }
+  vi.advanceTimersByTime(20000)
+  healthy.receive({ type: 'pong' })
+  vi.advanceTimersByTime(12500)
+  expect(silent.sent).toEqual([{ type: 'ping' }, { type: 'ping' }])
+  expect(FakeWebSocket.sockets).toHaveLength(3)
+  expect(FakeWebSocket.sockets[2].url).toBe(silent.url)
+  expect(getRunnerSocket('healthy-peer').state).toBe('open')
 })

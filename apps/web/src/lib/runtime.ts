@@ -11,6 +11,7 @@ export interface RunnerSocket {
   onerror: ((event: Event) => void) | null
   send(message: string): void
   close(): void
+  onStall?(): void
 }
 
 export interface WorkbenchRunnerSnapshot {
@@ -145,6 +146,9 @@ export function openRunnerSocket(scope: string, path: string): RunnerSocket | un
     onerror: null,
     send(message) {
       if (!signal?.aborted) connection.send(message)
+    },
+    onStall() {
+      if ('onStall' in connection) connection.onStall?.()
     },
     close() {
       signal?.removeEventListener('abort', close)

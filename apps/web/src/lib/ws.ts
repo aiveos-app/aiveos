@@ -44,7 +44,9 @@ class AgentSocket {
   #stateListeners = new Set<StateListener>()
   #latencyListeners = new Set<LatencyListener>()
   #latency?: number
-  #latencyInterval?: number
+  #heartbeat?: number
+  #handshake?: number
+  #missed = 0
   #pingAt?: number
   #pingTimeout?: number
   /** Resolvers for in-flight commands, keyed by our own correlation id. */
@@ -82,13 +84,9 @@ class AgentSocket {
     listener(this.#latency)
     if (this.#latencyListeners.size === 1) {
       this.#ping()
-      this.#latencyInterval = window.setInterval(() => this.#ping(), 30_000)
     }
     return () => {
       this.#latencyListeners.delete(listener)
-      if (this.#latencyListeners.size === 0) {
-        clearInterval(this.#latencyInterval)
-      }
     }
   }
 
@@ -123,6 +121,9 @@ class AgentSocket {
     const socket = openRunnerSocket(this.scope, '/ws')
     if (!socket) return
     this.#socket = socket
+    this.#handshake = window.setTimeout(() => {
+      if (this.#socket === socket && this.#state === 'connecting') this.#recover(socket)
+    }, 20_000)
 
     socket.onmessage = (ev) => {
       if (this.#socket !== socket) return
@@ -140,6 +141,8 @@ class AgentSocket {
           // The Hub can upgrade the browser socket before an offline runner is rejected.
           // Only the runner's handshake confirms readiness and resets the backoff.
           this.#attempt = 0
+          clearTimeout(this.#handshake)
+          this.#heartbeat = window.setInterval(() => this.#ping(), 20_000)
           this.#setState('open')
           for (const threadId of this.#subscribed.keys()) {
             this.#raw({ type: 'subscribe', threadId })
@@ -184,14 +187,29 @@ class AgentSocket {
   #setState(state: ConnectionState) {
     if (this.#state === state) return
     this.#state = state
-    if (state === 'open') this.#ping()
-    else this.#finishPing()
+    this.#missed = 0
+    if (state === 'open') {
+      if (this.#latencyListeners.size) this.#ping()
+    } else {
+      clearTimeout(this.#handshake)
+      clearInterval(this.#heartbeat)
+      this.#finishPing()
+    }
     for (const listener of this.#stateListeners) listener(state)
+  }
+
+  #recover(socket: RunnerSocket) {
+    if (this.#socket !== socket) return
+    this.#socket = undefined
+    this.#setState('closed')
+    this.#failPending('connection closed')
+    socket.onStall?.()
+    socket.close()
+    this.#scheduleReconnect()
   }
 
   #ping() {
     if (
-      !this.#latencyListeners.size ||
       document.hidden ||
       this.#pingAt !== undefined ||
       this.#state !== 'open' ||
@@ -199,11 +217,18 @@ class AgentSocket {
     )
       return
     this.#pingAt = performance.now()
-    this.#pingTimeout = window.setTimeout(() => this.#finishPing(), 5_000)
+    const socket = this.#socket
+    this.#pingTimeout = window.setTimeout(() => {
+      this.#finishPing()
+      if (document.hidden || this.#socket !== socket) return
+      if (++this.#missed >= 2) this.#recover(socket)
+      else this.#ping()
+    }, 6_000)
     this.#raw({ type: 'ping' })
   }
 
   #finishPing(latency?: number) {
+    if (latency !== undefined) this.#missed = 0
     clearTimeout(this.#pingTimeout)
     this.#pingAt = undefined
     if (latency === this.#latency) return

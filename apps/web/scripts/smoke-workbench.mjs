@@ -337,6 +337,66 @@ async function openFile(page, sidebar, runner, name, split = false) {
   return page.getByRole('region', { name: `${name} · ${runner}`, exact: true })
 }
 
+async function checkMobileRunnerSwitch(browser, origin) {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 820 },
+    hasTouch: true,
+    isMobile: true,
+    serviceWorkers: 'block',
+  })
+  const opened = []
+  const machines = [
+    ...runners,
+    ...Array.from({ length: 7 }, (_, i) => ({ ...runners[0], id: 'extra-' + i, name: '备用' + i, workbenchP2p: true })),
+  ]
+  try {
+    let failed = false
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/runners') {
+        if (!failed) {
+          failed = true
+          return route.abort('connectionreset')
+        }
+        return route.fulfill({ json: { default: 'local', data: machines } })
+      }
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, (route) => {
+      opened.push(new URL(route.url()).pathname)
+      route.onMessage((raw) => {
+        if (JSON.parse(raw).type === 'ping') route.send(JSON.stringify({ type: 'pong' }))
+      })
+      route.send(JSON.stringify({ type: 'hello', subscribed: [] }))
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(origin + '/r/local/')
+    for (let i = 0; i < 8; i++) {
+      const current = runners[i % 2]
+      const next = runners[1 - (i % 2)]
+      await page.getByText('会话 · ' + current.name, { exact: true }).waitFor()
+      await page.getByRole('combobox', { name: /执行机器/ }).tap()
+      await page.getByRole('option', { name: /备用6/ }).waitFor()
+      await page.getByRole('option', { name: new RegExp(next.name) }).tap()
+      await page.waitForURL(origin + '/r/' + next.id + '/')
+    }
+    await page.getByText('会话 · 本机', { exact: true }).waitFor()
+    assert.equal(
+      opened.some((path) => path.includes('extra-')),
+      false,
+    )
+    assert.deepEqual(
+      opened,
+      Array.from({ length: 9 }, (_, i) => '/r/' + runners[i % 2].id + '/ws'),
+    )
+    console.log('Mobile Runner switching passed with 9 online machines and an interrupted Hub read.')
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkSplitPanes(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 960 }, serviceWorkers: 'block' })
   try {
@@ -2451,6 +2511,7 @@ try {
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
+  await checkMobileRunnerSwitch(browser, origin)
   await checkSplitPanes(browser, origin)
   await checkMemoryExperienceFilters(browser, origin)
   await checkModelPicker(browser, origin)

@@ -21,7 +21,10 @@ export default function RunnerConnectionStatus({
 
 function RunnerLatency({ scope }: { scope: string }) {
   const [latency, setLatency] = useState<number>()
-  useEffect(() => measureRunnerLatency(scope, setLatency), [scope])
+  useEffect(() => {
+    const socket = getRunnerSocket(scope)
+    return socket.started ? socket.onLatency(setLatency) : measureRunnerLatency(scope, setLatency)
+  }, [scope])
   return formatLatency(latency)
 }
 

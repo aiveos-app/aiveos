@@ -1,5 +1,5 @@
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
-import { Ellipsis, Folder, GitFork, Info } from 'lucide-react'
+import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info } from 'lucide-react'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
@@ -20,6 +20,7 @@ const STATUS_PRESENTATION: Record<SessionStatus, { label: string; tone: string }
 }
 
 export default function ChatHeader({
+  runnerName,
   session,
   readOnly,
   status,
@@ -36,6 +37,7 @@ export default function ChatHeader({
   onBack,
   onShowDiff,
 }: {
+  runnerName?: string
   session: SessionSummary | null
   readOnly: boolean
   status: SessionStatus
@@ -55,6 +57,7 @@ export default function ChatHeader({
   // The live plan block behaves like a `plan` item for this preference.
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
   const [showSessionInfo, setShowSessionInfo] = useState(false)
+  const [settings, setSettings] = useState(false)
   const title = session?.title || '会话'
   const compact = embedded && !touchLayout
   const merged = embedded && toolbarHost !== undefined
@@ -63,7 +66,11 @@ export default function ChatHeader({
     ? { label: '只读', tone: 'text-warning' }
     : failedTurn
       ? { label: '本轮失败', tone: 'text-destructive' }
-      : STATUS_PRESENTATION[status]
+      : !embedded && status === 'idle' && turnStatus === 'completed'
+        ? { label: '已完成', tone: 'text-success' }
+        : !embedded && status === 'idle' && turnStatus === 'interrupted'
+          ? { label: '已中断', tone: 'text-muted-foreground' }
+          : STATUS_PRESENTATION[status]
   const sessionInfo = {
     provider: session?.provider,
     usage,
@@ -98,7 +105,23 @@ export default function ChatHeader({
           {statusText}
         </span>
       )}
-      <DisplaySettings compact={compact} />
+      {embedded ? (
+        <DisplaySettings compact={compact} />
+      ) : (
+        <span role="status" className={'flex items-center gap-1 text-[13px] ' + statusTone}>
+          {statusText === '已完成' ? (
+            <Check aria-hidden className="size-4" />
+          ) : (
+            <span
+              aria-hidden
+              className={
+                'size-1.5 rounded-full bg-current ' + (status === 'working' ? 'motion-safe:animate-pulse' : '')
+              }
+            />
+          )}
+          {statusText}
+        </span>
+      )}
       {compact ? (
         <>
           <SessionInfo {...sessionInfo} />
@@ -127,6 +150,12 @@ export default function ChatHeader({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" collisionPadding={8}>
+            {!embedded && (
+              <DropdownMenuItem className="min-h-11" onSelect={() => setSettings(true)}>
+                <SlidersHorizontal aria-hidden />
+                显示设置
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => setShowSessionInfo(true)} className="min-h-11">
               <Info aria-hidden="true" /> 会话运行信息
             </DropdownMenuItem>
@@ -144,6 +173,7 @@ export default function ChatHeader({
   return (
     <>
       {merged && toolbarHost && createPortal(actions, toolbarHost)}
+      {settings && <DisplaySettings onDismiss={() => setSettings(false)} />}
       {showSessionInfo && (
         <Sheet title="会话运行信息" closeLabel="关闭" onClose={() => setShowSessionInfo(false)}>
           <div className="px-4 pb-4">
@@ -152,15 +182,13 @@ export default function ChatHeader({
         </Sheet>
       )}
       {(!merged || (plan.length > 0 && !hidePlan)) && (
-        <header
-          className={`shrink-0 border-b border-border ${embedded ? 'bg-card/40' : 'safe-top bg-card/90 backdrop-blur-md'}`}
-        >
+        <header className={`shrink-0 border-b border-border ${embedded ? 'bg-card/40' : 'safe-top bg-background'}`}>
           {!merged && (
             <div
               className={
                 embedded
                   ? 'flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-0.5'
-                  : 'flex items-center gap-1 px-2 pt-1'
+                  : 'flex items-center gap-1 px-1 py-2.5'
               }
             >
               {!embedded && (
@@ -187,18 +215,25 @@ export default function ChatHeader({
               <div className={`min-w-0 flex-1 ${embedded ? 'flex basis-28 items-center gap-2' : ''}`}>
                 {(!embedded || showPaneTitle) && (
                   <div
-                    className={`truncate font-semibold text-foreground ${embedded ? 'max-w-[55%] shrink border-r border-border pr-2 text-xs' : 'text-[15px]'}`}
+                    className={`truncate font-semibold text-foreground ${embedded ? 'max-w-[55%] shrink border-r border-border pr-2 text-xs' : 'text-[17px]'}`}
                     title={title}
                   >
                     {title}
                   </div>
                 )}
-                {embedded && statusLine}
+                {embedded ? (
+                  statusLine
+                ) : (
+                  <div title={session?.cwd} className="truncate text-[13px] text-muted-foreground">
+                    {[runnerName, session?.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || session?.cwd]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
               </div>
               {actions}
             </div>
           )}
-          {!embedded && <div className="min-h-7 pb-1">{statusLine}</div>}
 
           {plan.length > 0 && !hidePlan && (
             <div className="px-3 py-1.5">

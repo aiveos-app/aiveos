@@ -584,7 +584,7 @@ try {
 
         const accepted = await evaluate(`
         (() => {
-          const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('允许'))
+          const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '仅允许这一次')
           if (!btn) return false
           btn.click()
           return true

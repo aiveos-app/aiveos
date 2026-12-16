@@ -159,7 +159,7 @@ async function record(browser, mock, staging) {
     delayMs: 3200,
     still: 'approval.png',
   })
-  await phone.getByRole('button', { name: /允许.*执行这一次/ }).click()
+  await phone.getByRole('button', { name: /仅允许这一次|允许.*执行这一次/ }).click()
   await phone.getByText('已修复空购物车总价。', { exact: true }).waitFor()
   await frame(phone, {
     title: '同一会话收到测试结果',

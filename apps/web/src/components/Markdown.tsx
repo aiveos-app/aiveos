@@ -3,6 +3,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkGfm from 'remark-gfm'
 import { parseFileRef, type FileRef } from '../lib/fileLink'
 import { splitFrontmatter, type FrontmatterEntry } from '../lib/frontmatter'
+import MarkdownImage, { ImageScope, InsideLink } from './MarkdownImage'
 import CopyButton from './CopyButton'
 import Mermaid from './Mermaid'
 
@@ -122,9 +123,10 @@ const Markdown = memo(
     return (
       <div className="md">
         {doc && (doc.meta ? <Frontmatter entries={doc.meta} /> : <CodeBlock language="yaml" code={doc.raw} />)}
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          /* react-markdown blanks any destination whose first colon comes
+        <ImageScope.Provider value={{ cwd, onOpenFile }}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            /* react-markdown blanks any destination whose first colon comes
              before its first slash unless the scheme is http/https/irc/mailto/
              xmpp — and `D:/code/x.md` has no scheme at all, so it arrived here
              as `href=""` and the reference was unreachable even before the
@@ -133,10 +135,27 @@ const Markdown = memo(
              file reference keeps its text (it is never navigated to), and
              everything else goes through the default transform, so
              `javascript:` is still stripped. */
-          urlTransform={(url) => (parseFileRef(url, cwd) ? url : defaultUrlTransform(url))}
-          components={{
-            ...codeComponents,
-            /* The agents link their file references the way a webpage links a
+            urlTransform={(url) => (parseFileRef(url, cwd) ? url : defaultUrlTransform(url))}
+            components={{
+              ...codeComponents,
+              img: MarkdownImage,
+              p: ({ node, children, ...props }) => {
+                // Only standalone action links get larger touch targets. Keep prose inline.
+                const linksOnly =
+                  node?.children.some((child) => child.type === 'element' && child.tagName === 'a') &&
+                  node.children.every((child) =>
+                    child.type === 'element'
+                      ? child.tagName === 'a' &&
+                        !child.children.some((part) => part.type === 'element' && part.tagName === 'img')
+                      : child.type === 'text' && /^[\s·|]*$/.test(child.value),
+                  )
+                return (
+                  <p {...props} className={linksOnly ? 'md-actions' : undefined}>
+                    {children}
+                  </p>
+                )
+              },
+              /* The agents link their file references the way a webpage links a
                page — `[testing.md](rules/testing.md)`,
                `[测试规范](/D:/code/…/testing.md:10)` — and a browser resolves
                both against this origin, so tapping one asked the AiveOS
@@ -144,37 +163,38 @@ const Markdown = memo(
                instead; everything else (real http links, anchors, and any
                relative link we cannot resolve) keeps the old behaviour of
                going to a new tab rather than navigating the PWA away. */
-            a: ({ node, href, children, ...props }) => {
-              // `open` is held in a const so the narrowing survives into the
-              // handler, where TypeScript would otherwise widen it again.
-              const open = onOpenFile
-              if (open && typeof href === 'string') {
-                const ref = parseFileRef(href, cwd)
-                if (ref) {
-                  return (
-                    <a
-                      {...props}
-                      href={href}
-                      onClick={(event) => {
-                        event.preventDefault()
-                        open(ref)
-                      }}
-                    >
-                      {children}
-                    </a>
-                  )
+              a: ({ node, href, children, ...props }) => {
+                // `open` is held in a const so the narrowing survives into the
+                // handler, where TypeScript would otherwise widen it again.
+                const open = onOpenFile
+                if (open && typeof href === 'string') {
+                  const ref = parseFileRef(href, cwd)
+                  if (ref) {
+                    return (
+                      <a
+                        {...props}
+                        href={href}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          open(ref)
+                        }}
+                      >
+                        <InsideLink.Provider value>{children}</InsideLink.Provider>
+                      </a>
+                    )
+                  }
                 }
-              }
-              return (
-                <a {...props} href={href} target="_blank" rel="noreferrer noopener">
-                  {children}
-                </a>
-              )
-            },
-          }}
-        >
-          {doc ? doc.body : text}
-        </ReactMarkdown>
+                return (
+                  <a {...props} href={href} target="_blank" rel="noreferrer noopener">
+                    <InsideLink.Provider value>{children}</InsideLink.Provider>
+                  </a>
+                )
+              },
+            }}
+          >
+            {doc ? doc.body : text}
+          </ReactMarkdown>
+        </ImageScope.Provider>
       </div>
     )
   },

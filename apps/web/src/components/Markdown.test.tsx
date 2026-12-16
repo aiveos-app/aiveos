@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { RunnerScopeContext } from '../lib/runnerScope'
 import Markdown from './Markdown'
 
 /**
@@ -86,5 +87,31 @@ describe('markdown links', () => {
 
   it('leaves a schemeless web link alone', () => {
     expect(render('[docs](example.com/docs)')).toContain('target="_blank"')
+  })
+})
+
+describe('workspace Markdown images', () => {
+  it.each([
+    ['./output/playwright/preview/new-small.png', 'D:/code/aidlux/playbook/output/playwright/preview/new-small.png'],
+    ['../截图%201.png', 'D:/code/aidlux/截图 1.png'],
+    ['D:/work/page.PNG', 'D:/work/page.PNG'],
+    ['file:///D:/preview.webp', 'D:/preview.webp'],
+    ['/tmp/preview.jpg?v=1#test', '/tmp/preview.jpg'],
+  ])('resolves %s through the current runner', (src, path) => {
+    const html = renderToStaticMarkup(
+      <RunnerScopeContext.Provider value="studio">
+        <Markdown cwd={CWD} text={'![截图](' + src + ')'} onOpenFile={() => {}} />
+      </RunnerScopeContext.Provider>,
+    )
+    expect(html).toContain('/r/studio/api/files/image?' + new URLSearchParams({ path }))
+    expect(html).toContain('预览图片 截图')
+  })
+  it('preserves remote images and linked thumbnails', () => {
+    expect(render('![remote](https://example.org/a.png)')).toContain('src="https://example.org/a.png"')
+    const linked = render('[![thumbnail](./image.png)](./notes.md)')
+    expect(linked).toContain('/api/files/image?')
+    expect(linked).not.toContain('<button')
+    expect(linked).not.toContain('md-actions')
+    expect(render('![blocked](javascript:alert.png)')).not.toContain('javascript:')
   })
 })

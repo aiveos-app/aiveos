@@ -29,6 +29,10 @@ import { exportTurns } from '../lib/transcriptPages'
 import { useDocumentTitle } from '../lib/title'
 import { Button } from '../components/ui/button'
 import ApprovalSheet from '../components/ApprovalSheet'
+import { useDisplayPrefs } from '../lib/displayPrefs'
+import { useRunnerSnapshot } from '../lib/runnerSnapshot'
+import PlanCard from '../components/PlanCard'
+import { MessagesSquare } from 'lucide-react'
 import ChatHeader from '../components/ChatHeader'
 import ChatItemList from '../components/ChatItemList'
 import ChatLoadError from '../components/ChatLoadError'
@@ -116,6 +120,8 @@ function ChatView({
 }: ChatProps = {}) {
   const compact = embedded && !touchLayout
   const runnerId = useRunnerId()
+  const runnerName = useRunnerSnapshot()?.data.find((r) => r.id === runnerId)?.name ?? runnerId
+  const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
   const draftId = JSON.stringify([runnerId, threadId])
   const api = useRunnerApi()
   const socket = useRunnerSocket()
@@ -1327,6 +1333,11 @@ function ChatView({
     )
   }
 
+  const settledPlan =
+    !embedded &&
+    !running &&
+    plan.length > 0 &&
+    (turnStatus === 'completed' || turnStatus === 'failed' || turnStatus === 'interrupted')
   const paneApprovals = embedded && !readOnly ? approvals.filter((approval) => approval.threadId === threadId) : []
   const conversation = (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
@@ -1337,7 +1348,8 @@ function ChatView({
           status={status}
           turnStatus={turnStatus}
           usage={usage}
-          plan={plan}
+          runnerName={runnerName ?? undefined}
+          plan={settledPlan ? [] : plan}
           hasDiff={Boolean(diff)}
           downloading={exporting}
           embedded={embedded}
@@ -1362,15 +1374,26 @@ function ChatView({
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className={`scroll-y h-full ${embedded ? 'workbench-chat-scroll px-4 py-5 lg:px-6' : 'px-3.5 py-4'}`}
+          className={`scroll-y h-full ${embedded ? 'workbench-chat-scroll px-4 py-5 lg:px-6' : 'mobile-transcript px-4 py-5'}`}
         >
           <div className={embedded ? 'w-full min-w-0' : undefined}>
-            {items.length === 0 && !loading && (
-              <div className={`text-center text-sm text-muted-foreground ${embedded ? 'px-3 pt-14' : 'mt-16'}`}>
-                {readOnly
-                  ? '还没有可查看的历史消息。'
-                  : `还没有消息。在下面输入任务，代理会在 ${session?.cwd ?? '工作目录'} 中执行。`}
+            {items.length === 0 && !loading && !embedded && !readOnly ? (
+              <div className="mx-auto flex max-w-sm flex-col items-center gap-2 px-4 pt-[18dvh] text-center">
+                <MessagesSquare aria-hidden className="mb-2 size-8 text-muted-foreground" strokeWidth={1.5} />
+                <h2 className="text-lg font-semibold">想先处理什么任务？</h2>
+                <p className="max-w-full text-sm leading-6 break-all text-muted-foreground">
+                  {session?.cwd || '在下方输入任务，开始会话'}
+                </p>
               </div>
+            ) : (
+              items.length === 0 &&
+              !loading && (
+                <div className={`text-center text-sm text-muted-foreground ${embedded ? 'px-3 pt-14' : 'mt-16'}`}>
+                  {readOnly
+                    ? '还没有可查看的历史消息。'
+                    : `还没有消息。在下面输入任务，代理会在 ${session?.cwd ?? '工作目录'} 中执行。`}
+                </div>
+              )
             )}
             {/* Above the transcript, at the very top, because that is where the
               missing turns would have been — a notice at the bottom would read
@@ -1404,6 +1427,16 @@ function ChatView({
               forking={forking}
               desktop={compact}
             />
+            {settledPlan && !hidePlan && (
+              <div className="mt-4">
+                <PlanCard
+                  title={plan.every((step) => step.status === 'completed') ? '计划已完成' : '本轮计划'}
+                  steps={plan}
+                  compact
+                  collapsible
+                />
+              </div>
+            )}
           </div>
         </div>
 

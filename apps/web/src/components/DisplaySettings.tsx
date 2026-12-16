@@ -10,7 +10,7 @@ import { COMPACT_PREFS, DISPLAY_OPTIONS, useDisplayPrefs } from '../lib/displayP
  * The choices live in localStorage without a runner suffix, so they survive
  * switching runners.
  */
-export default function DisplaySettings({ compact = false }: { compact?: boolean }) {
+export default function DisplaySettings({ compact = false, onDismiss }: { compact?: boolean; onDismiss?: () => void }) {
   const [open, setOpen] = useState(false)
   const prefs = useDisplayPrefs((state) => state.prefs)
   const toggle = useDisplayPrefs((state) => state.toggle)
@@ -30,18 +30,20 @@ export default function DisplaySettings({ compact = false }: { compact?: boolean
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        title="显示设置"
-        aria-label="显示设置"
-        className={`shrink-0 text-muted-foreground/60 active:bg-secondary ${compact ? 'grid size-6 place-items-center rounded-md hover:bg-secondary [&_svg]:size-3.5' : 'tap rounded-xl'}`}
-      >
-        <SlidersHorizontal aria-hidden="true" className="size-[18px]" strokeWidth={1.7} />
-      </button>
+      {!onDismiss && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          title="显示设置"
+          aria-label="显示设置"
+          className={`shrink-0 text-muted-foreground/60 active:bg-secondary ${compact ? 'grid size-6 place-items-center rounded-md hover:bg-secondary [&_svg]:size-3.5' : 'tap rounded-xl'}`}
+        >
+          <SlidersHorizontal aria-hidden="true" className="size-[18px]" strokeWidth={1.7} />
+        </button>
+      )}
 
-      {open && (
-        <Sheet title="显示设置" onClose={() => setOpen(false)}>
+      {(open || onDismiss) && (
+        <Sheet title="显示设置" onClose={onDismiss ?? (() => setOpen(false))}>
           <div className="px-4 pt-1 pb-4">
             <div className="mb-3 grid grid-cols-3 gap-1 rounded-lg bg-secondary p-1">
               {presets.map(({ label, selected, apply }) => (

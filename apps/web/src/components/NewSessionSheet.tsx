@@ -65,6 +65,7 @@ export default function NewSessionSheet({
   onCwdChange,
   onClose,
   onCreated,
+  mobile = false,
   runnerName,
 }: {
   provider: ProviderId
@@ -78,6 +79,7 @@ export default function NewSessionSheet({
   onCwdChange?: (cwd: string) => void
   onClose: () => void
   onCreated: (session: SessionSummary) => void
+  mobile?: boolean
   runnerName?: string
 }) {
   const api = useRunnerApi()
@@ -97,6 +99,11 @@ export default function NewSessionSheet({
   const showProviderStatus = unavailable || selectedProvider?.authenticated === false
   const cards = permissionCardsFor(provider, selectedProvider?.permissionModes)
   const fullAccessUnavailable = selectedProvider?.permissionModes !== undefined && !cards.includes('unattended')
+  function permissionHint(card: PermissionCard) {
+    if (provider === 'antigravity' && card === 'auto') return '自动接受编辑，安全命令由 CLI 判断，风险操作仍可要求确认'
+    if (provider === 'antigravity' && card === 'unattended') return '使用 CLI 的免审批模式，仍遵循执行机的权限规则'
+    return PERMISSION_HINTS[card]
+  }
   const selectedCard = cards.includes(cardPermission) ? cardPermission : 'ask'
 
   useEffect(() => {
@@ -179,6 +186,7 @@ export default function NewSessionSheet({
 
   return (
     <Sheet
+      wrapTitle={mobile}
       title={runnerName ? `新建会话 · ${runnerName}` : '新建会话'}
       onClose={onClose}
       dismissable={!busy}
@@ -193,16 +201,22 @@ export default function NewSessionSheet({
             type="button"
             onClick={create}
             disabled={!cwd || busy || checkingProvider || unavailable}
-            className="tap h-auto w-full py-3 text-[15px]"
+            className={mobile ? 'tap min-h-12 w-full rounded-xl text-[15px]' : 'tap h-auto w-full py-3 text-[15px]'}
           >
             {busy ? '创建中…' : '开始'}
           </Button>
         </>
       }
     >
-      <div className="space-y-5 px-4 pt-2 pb-4">
+      <div className={mobile ? 'divide-y divide-border/70 px-4 pb-2' : 'space-y-5 px-4 pt-2 pb-4'}>
         {((providers?.length ?? 0) > 1 || (provider === 'antigravity' && showProviderStatus)) && (
-          <Field label="代理">
+          <Choice
+            mobile={mobile}
+            label="代理"
+            value={selectedProvider?.displayName ?? provider}
+            warning={showProviderStatus}
+            hint={showProviderStatus ? (unavailable ? '不可用' : '未登录') : undefined}
+          >
             <div className="grid grid-cols-2 gap-1.5">
               {providers?.map((p) => (
                 <Option
@@ -211,7 +225,7 @@ export default function NewSessionSheet({
                   onClick={() => onProviderChange?.(p.id)}
                   label={p.displayName}
                   providerIcon={p.id}
-                  hint={p.available ? (p.authenticated === false ? '未登录' : '可用') : '不可用'}
+                  hint={p.available ? (p.authenticated === false ? '未登录' : mobile ? undefined : '可用') : '不可用'}
                   danger={!p.available || p.authenticated === false}
                 />
               ))}
@@ -231,32 +245,58 @@ export default function NewSessionSheet({
                 {checkingProvider ? '检测中…' : '重新检测代理'}
               </Button>
             )}
+          </Choice>
+        )}
+
+        {mobile ? (
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 py-3 text-left"
+            disabled={!initialCwd && !projects.length}
+            onClick={() => setPickingDirectory(true)}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px]">工作目录</span>
+              <span className="mt-1 block text-[13px] break-all text-muted-foreground">{cwd || '未选择目录'}</span>
+            </span>
+            <ChevronRight className="size-4 text-muted-foreground" />
+          </button>
+        ) : (
+          <Field label="工作目录">
+            <button
+              type="button"
+              onClick={() => setPickingDirectory(true)}
+              disabled={!initialCwd && !projects.length}
+              className="tap flex min-h-12 w-full items-center justify-start gap-3 rounded-xl bg-secondary px-3.5 py-3 text-left disabled:opacity-50"
+            >
+              <FolderOpen className="size-5 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1 truncate text-[15px] text-foreground">
+                {cwd ? cwd.split(/[\\/]/).filter(Boolean).at(-1) : '未配置工作区'}
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+            <div className="mt-1.5 flex min-w-0 items-start gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <span className="mt-0.5 shrink-0 text-primary">●</span>
+              <span className="min-w-0">
+                <span className="block truncate font-mono text-muted-foreground">{cwd || '未选择目录'}</span>
+                <span className="block">{cwdHint}</span>
+              </span>
+            </div>
           </Field>
         )}
 
-        <Field label="工作目录">
-          <button
-            type="button"
-            onClick={() => setPickingDirectory(true)}
-            disabled={!initialCwd && !projects.length}
-            className="tap flex min-h-12 w-full items-center justify-start gap-3 rounded-xl bg-secondary px-3.5 py-3 text-left disabled:opacity-50"
-          >
-            <FolderOpen className="size-5 shrink-0 text-primary" />
-            <span className="min-w-0 flex-1 truncate text-[15px] text-foreground">
-              {cwd ? cwd.split(/[\\/]/).filter(Boolean).at(-1) : '未配置工作区'}
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-          <div className="mt-1.5 flex min-w-0 items-start gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            <span className="mt-0.5 shrink-0 text-primary">●</span>
-            <span className="min-w-0">
-              <span className="block truncate font-mono text-muted-foreground">{cwd || '未选择目录'}</span>
-              <span className="block">{cwdHint}</span>
-            </span>
-          </div>
-        </Field>
-
-        <Field label="模型">
+        <div
+          className={
+            mobile
+              ? 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 py-1 [&>div]:col-span-2 [&>button]:justify-end [&>button]:border-0 [&>button]:bg-transparent! [&>button>svg]:-rotate-90 [&>button>svg]:opacity-100 [&>button]:px-0 [&>button]:shadow-none'
+              : ''
+          }
+        >
+          {mobile ? (
+            <span className="text-[15px]">模型</span>
+          ) : (
+            <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">模型</div>
+          )}
           {models.length > 0 ? (
             <SelectField
               value={model}
@@ -280,7 +320,7 @@ export default function NewSessionSheet({
               className="h-12 rounded-xl font-mono text-base md:text-base"
             />
           )}
-          {!unavailable && (
+          {!unavailable && (!mobile || !models.length) && (
             <div className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
               {modelsLoading
                 ? '正在读取可用模型…'
@@ -289,10 +329,16 @@ export default function NewSessionSheet({
                   : '服务端未返回模型列表，将使用默认模型'}
             </div>
           )}
-        </Field>
+        </div>
 
         {usesPermissionCards(provider) ? (
-          <Field label="权限">
+          <Choice
+            mobile={mobile}
+            label="权限"
+            value={PERMISSIONS[selectedCard].label}
+            hint={permissionHint(selectedCard)}
+            warning={selectedCard === 'unattended'}
+          >
             <div className="space-y-1.5">
               {cards.map((card) => (
                 <Option
@@ -300,13 +346,7 @@ export default function NewSessionSheet({
                   selected={selectedCard === card}
                   onClick={() => setCardPermission(card)}
                   label={PERMISSIONS[card].label}
-                  hint={
-                    provider === 'antigravity' && card === 'auto'
-                      ? '自动接受编辑，安全命令由 CLI 判断，风险操作仍可要求确认'
-                      : provider === 'antigravity' && card === 'unattended'
-                        ? '使用 CLI 的免审批模式，仍遵循执行机的权限规则'
-                        : PERMISSION_HINTS[card]
-                  }
+                  hint={permissionHint(card)}
                   danger={card === 'unattended'}
                 />
               ))}
@@ -314,10 +354,16 @@ export default function NewSessionSheet({
                 <Option disabled selected={false} label={PERMISSIONS.unattended.label} hint="当前执行机不可用" />
               )}
             </div>
-          </Field>
+          </Choice>
         ) : (
           <>
-            <Field label="权限范围">
+            <Choice
+              mobile={mobile}
+              label="权限范围"
+              value={SANDBOXES.find((o) => o.value === sandbox)?.label}
+              hint={SANDBOXES.find((o) => o.value === sandbox)?.hint}
+              warning={sandbox === 'danger-full-access'}
+            >
               <div className="space-y-1.5">
                 {SANDBOXES.map((option) => (
                   <Option
@@ -330,9 +376,15 @@ export default function NewSessionSheet({
                   />
                 ))}
               </div>
-            </Field>
+            </Choice>
 
-            <Field label="授权策略">
+            <Choice
+              mobile={mobile}
+              label="授权策略"
+              value={POLICIES.find((o) => o.value === approvalPolicy)?.label}
+              hint={POLICIES.find((o) => o.value === approvalPolicy)?.hint}
+              warning={approvalPolicy === 'never'}
+            >
               <div className="space-y-1.5">
                 {POLICIES.map((option) => (
                   <Option
@@ -344,7 +396,7 @@ export default function NewSessionSheet({
                   />
                 ))}
               </div>
-            </Field>
+            </Choice>
           </>
         )}
       </div>
@@ -383,7 +435,14 @@ function Option({
       type="button"
       aria-pressed={selected}
       disabled={disabled}
-      onClick={onClick}
+      onClick={(event) => {
+        onClick?.()
+        const group = event.currentTarget.closest('details')
+        if (group && !danger) {
+          group.open = false
+          group.querySelector('summary')?.focus({ preventScroll: true })
+        }
+      }}
       className={`flex w-full items-start gap-2 rounded-lg border px-3 py-2.5 text-left disabled:opacity-60 ${
         selected ? 'border-primary bg-primary/10' : 'border-border bg-secondary active:bg-raised'
       }`}
@@ -399,5 +458,41 @@ function Option({
       </span>
       {selected && <span className="mt-0.5 shrink-0 text-primary">✓</span>}
     </button>
+  )
+}
+
+function Choice({
+  mobile,
+  label,
+  value,
+  hint,
+  warning,
+  children,
+}: {
+  mobile: boolean
+  label: string
+  value?: string
+  hint?: string
+  warning?: boolean
+  children: React.ReactNode
+}) {
+  if (!mobile) return <Field label={label}>{children}</Field>
+  return (
+    <details className="group" name="new-session-choice">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 py-3 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center justify-between gap-3 text-[15px]">
+            <span className="shrink-0">{label}</span>
+            <span className={warning ? 'text-warning' : 'truncate text-foreground/85'}>{value}</span>
+          </span>
+          {hint && <span className="mt-1 block text-[13px] text-muted-foreground">{hint}</span>}
+        </span>
+        <ChevronRight
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-90"
+        />
+      </summary>
+      <div className="pb-3">{children}</div>
+    </details>
   )
 }

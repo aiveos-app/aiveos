@@ -227,6 +227,36 @@ select {
   word-break: break-word;
 }
 
+.mobile-transcript .md {
+  font-size: 1rem;
+  line-height: 1.75;
+}
+.mobile-transcript .md a {
+  text-decoration-color: var(--muted-foreground);
+  text-underline-offset: 4px;
+}
+.mobile-transcript .md .md-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0;
+}
+.mobile-transcript .md .md-actions a {
+  display: grid;
+  flex: 1 1 7rem;
+  min-width: 0;
+  min-height: 44px;
+  place-items: center;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--secondary);
+  font-size: 14px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.mobile-transcript .md .md-actions a:active {
+  background: var(--accent);
+}
 .plan-markdown .md {
   font-size: 13px;
   line-height: 1.5;

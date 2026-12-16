@@ -1,5 +1,13 @@
-import { ChevronDown, MessagesSquare, Plus, TriangleAlert } from 'lucide-react'
-import ToolbarRow, { ToolbarIdentity } from '../components/ToolbarRow'
+import { Archive, Ellipsis, RefreshCw, ChevronDown, Plus, TriangleAlert } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '../components/ui/dropdown-menu'
+import { useRunnerSnapshot } from '../lib/runnerSnapshot'
+import { runnerId } from '../lib/runner'
+import ToolbarRow from '../components/ToolbarRow'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type {
@@ -105,6 +113,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   // This preference belongs to the creation form, not to the global workspace
   // used by Files, Git diff, and Terminal.
+  const runnerName = useRunnerSnapshot()?.data.find((r) => r.id === runnerId)?.name
   const lastSessionCwd = useWorkspaceStore((state) => state.lastSessionCwd)
   const setLastSessionCwd = useWorkspaceStore((state) => state.setLastSessionCwd)
   const [filter, setFilter] = useState<ProviderFilter>(readStoredFilter)
@@ -293,7 +302,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
   )
 
   // Debounced so the list follows the typing rather than racing it. Note what
-  // this effect does NOT do: set `loading`. `加载中…` is a short block, so
+  // this effect does NOT do: set `loading`. `正在加载会话…` is a short block, so
   // putting it up on every keystroke would collapse the scroll container to its
   // new height on each one — see the note in `rememberScroll`.
   useEffect(() => {
@@ -463,8 +472,8 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
       <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
         {/* Keep the runner and provider selectors in the same header row. */}
         <ToolbarRow>
-          <ToolbarIdentity icon={MessagesSquare} label="会话" />
-          <RunnerSelector compact />
+          <h1 className="mr-2 ml-2 shrink-0 text-[22px] font-semibold">会话</h1>
+          <RunnerSelector compact showName />
 
           {providers.length > 1 ? (
             <Select
@@ -476,9 +485,12 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
               <SelectTrigger
                 aria-label="筛选代理"
                 title={`筛选代理：${filter === 'all' ? '全部' : (providers.find((p) => p.id === filter)?.displayName ?? filter)}`}
-                className="relative h-11 w-11 shrink-0 justify-center gap-1.5 rounded-xl border-0 bg-transparent px-2 text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11 dark:bg-transparent dark:hover:bg-transparent [&>svg:last-child]:hidden"
+                className="relative h-11 min-w-11 shrink-0 justify-center gap-1.5 rounded-xl border-0 bg-transparent px-2 text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11 dark:bg-transparent dark:hover:bg-transparent [&>svg:last-child]:hidden"
               >
-                <ProviderIcon provider={filter} className="size-6" />
+                <ProviderIcon provider={filter} className="size-4" />
+                <span className="hidden min-[370px]:inline text-[13px] text-muted-foreground">
+                  {filter === 'all' ? '代理' : '已筛选'}
+                </span>
                 {filter !== 'all' && (
                   <span aria-hidden="true" className="absolute right-2 top-2 size-1.5 rounded-full bg-primary" />
                 )}
@@ -542,24 +554,23 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
             </svg>
           </button>
 
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={refreshing}
-            className="tap rounded-xl text-muted-foreground active:bg-white/5"
-            aria-label="刷新"
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              className={`h-5 w-5 ${refreshing ? 'animate-spin' : ''}`}
-            >
-              <path d="M21 12a9 9 0 11-3-6.7M21 4v5h-5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label="更多列表操作" className="tap rounded-xl text-muted-foreground">
+                <Ellipsis className="size-5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" collisionPadding={8}>
+              <DropdownMenuItem className="min-h-11" disabled={refreshing} onSelect={() => void refresh()}>
+                <RefreshCw />
+                刷新
+              </DropdownMenuItem>
+              <DropdownMenuItem className="min-h-11" onSelect={() => setShowArchived((v) => !v)}>
+                <Archive />
+                {showArchived ? '隐藏已归档会话' : '显示已归档会话'}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </ToolbarRow>
 
         {/* Second row, only while searching: this is the field the magnifier
@@ -643,6 +654,16 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
           </div>
         )}
 
+        {showArchived && (
+          <button
+            type="button"
+            className="tap gap-2 px-4 text-sm text-muted-foreground"
+            onClick={() => setShowArchived(false)}
+          >
+            <Archive className="size-4" />
+            已包含归档会话 · 隐藏
+          </button>
+        )}
         {loading ? (
           <div className="py-20 text-center text-sm text-muted-foreground/70">加载中…</div>
         ) : visible.length === 0 ? (
@@ -650,14 +671,6 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
         ) : (
           <SessionList sessions={visible} providerName={providerName} onOpen={openSession} onActions={setActionsFor} />
         )}
-        <button
-          type="button"
-          onClick={() => setShowArchived((v) => !v)}
-          aria-pressed={showArchived}
-          className="tap w-full py-4 text-xs text-muted-foreground"
-        >
-          {showArchived ? '隐藏已归档会话' : '显示已归档会话'}
-        </button>
       </div>
 
       <button
@@ -673,6 +686,8 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
 
       {creating && (
         <NewSessionSheet
+          mobile
+          runnerName={runnerName}
           provider={createWith?.id ?? 'codex'}
           providers={providers}
           onProviderChange={setNewSessionProvider}

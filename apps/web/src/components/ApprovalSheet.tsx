@@ -1,3 +1,5 @@
+import { useRunnerId } from '../lib/runnerScope'
+import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import { useState } from 'react'
 import type { ApprovalDecision, ApprovalQuestion, ApprovalRequest } from '@aiveos/protocol'
 import { Button } from './ui/button'
@@ -64,6 +66,8 @@ export default function ApprovalSheet({
   inline?: boolean
   touchLayout?: boolean
 }) {
+  const runnerId = useRunnerId()
+  const runnerName = useRunnerSnapshot()?.data.find((r) => r.id === runnerId)?.name ?? runnerId
   const socket = useRunnerSocket()
   const compact = inline && !touchLayout
   const [busy, setBusy] = useState<ApprovalDecision | null>(null)
@@ -135,7 +139,9 @@ export default function ApprovalSheet({
         {/* For a question, the first question is the header and the form below
             repeats it — showing it twice reads as two questions. */}
         {!isQuestion && (
-          <h2 className={`mb-2 font-semibold leading-snug text-foreground ${inline ? 'text-sm' : 'mb-3 text-base'}`}>
+          <h2
+            className={`mb-2 font-semibold leading-snug text-foreground ${inline ? 'text-sm' : 'mb-3 text-xl break-words'}`}
+          >
             {approval.title}
           </h2>
         )}
@@ -155,25 +161,43 @@ export default function ApprovalSheet({
           </div>
         )}
 
-        {approval.detail && (
-          <div className="mb-3">
-            <div className="mb-1 text-xs font-medium text-muted-foreground">
-              {isCommand ? '即将执行的命令' : '详情'}
+        {!inline && !isQuestion && (
+          <div className="mb-3 space-y-3">
+            {approval.reason && <p className="text-[15px] leading-6 break-words">{approval.reason}</p>}
+            <div className="space-y-2 rounded-xl bg-background/80 p-3.5">
+              <div className="text-[13px] break-all text-muted-foreground">
+                {[runnerName, approval.cwd].filter(Boolean).join(' · ') || (isCommand ? '即将执行的命令' : '详情')}
+              </div>
+              {approval.detail && (
+                <pre className="font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-all">
+                  {approval.detail}
+                </pre>
+              )}
             </div>
-            <pre className="scroll-x rounded-xl border border-border bg-secondary px-3.5 py-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-foreground">
-              {approval.detail}
-            </pre>
           </div>
         )}
+        {(inline || isQuestion) && (
+          <>
+            {approval.detail && (
+              <div className="mb-3">
+                <div className="mb-1 text-xs font-medium text-muted-foreground">
+                  {isCommand ? '即将执行的命令' : '详情'}
+                </div>
+                <pre className="scroll-x rounded-xl border border-border bg-secondary px-3.5 py-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-foreground">
+                  {approval.detail}
+                </pre>
+              </div>
+            )}
 
-        {approval.cwd && (
-          <div className="mb-2.5 truncate font-mono text-xs text-muted-foreground">工作目录：{approval.cwd}</div>
+            {approval.cwd && (
+              <div className="mb-2.5 truncate font-mono text-xs text-muted-foreground">工作目录：{approval.cwd}</div>
+            )}
+
+            {approval.reason && (
+              <div className="mb-2.5 text-xs leading-relaxed text-foreground/90">原因：{approval.reason}</div>
+            )}
+          </>
         )}
-
-        {approval.reason && (
-          <div className="mb-2.5 text-xs leading-relaxed text-foreground/90">原因：{approval.reason}</div>
-        )}
-
         {error && <div className="mb-2 text-xs text-destructive">{error}</div>}
       </div>
 
@@ -184,7 +208,10 @@ export default function ApprovalSheet({
             : 'grid grid-cols-2 gap-2.5 px-4 pt-1 pb-2'
         }
       >
-        {decisions.map((decision) => {
+        {(inline || isQuestion
+          ? decisions
+          : (['decline', 'accept', 'acceptForSession', 'cancel'] as const).filter((d) => decisions.includes(d))
+        ).map((decision) => {
           const meta = (isQuestion ? QUESTION_DECISIONS : DECISIONS)[decision]
           if (!meta) return null
           // Submitting the form is the one button that must not look like the
@@ -194,7 +221,7 @@ export default function ApprovalSheet({
             <Button
               key={decision}
               type="button"
-              variant={meta.variant}
+              variant={!inline && !isQuestion && decision === 'cancel' ? 'ghost' : meta.variant}
               size={compact ? 'sm' : undefined}
               disabled={busy !== null || (wide && !answered)}
               onClick={() => answer(decision)}
@@ -206,13 +233,31 @@ export default function ApprovalSheet({
                   ? compact
                     ? 'text-xs'
                     : 'tap'
-                  : `tap h-auto flex-col gap-0.5 rounded-2xl px-3 py-3 whitespace-normal ${wide ? 'col-span-2' : ''}`
+                  : !isQuestion
+                    ? 'tap h-auto min-h-12 flex-col gap-1 whitespace-normal rounded-xl px-2 py-2 ' +
+                      (decision === 'cancel'
+                        ? 'col-span-2 text-destructive hover:text-destructive'
+                        : decision === 'acceptForSession' ||
+                            !decisions.includes('accept') ||
+                            !decisions.includes('decline')
+                          ? 'col-span-2'
+                          : '')
+                    : `tap h-auto flex-col gap-0.5 rounded-2xl px-3 py-3 whitespace-normal ${wide ? 'col-span-2' : ''}`
               }
             >
               <span className={inline ? '' : 'text-[14px] font-semibold leading-tight'}>
-                {busy === decision ? '处理中…' : meta.label}
+                {busy === decision
+                  ? '处理中…'
+                  : !inline && !isQuestion
+                    ? {
+                        accept: '仅允许这一次',
+                        decline: '拒绝并换方式',
+                        cancel: '拒绝并结束本轮',
+                        acceptForSession: meta.label,
+                      }[decision]
+                    : meta.label}
               </span>
-              {!inline && (
+              {!inline && (isQuestion || decision === 'acceptForSession') && (
                 <span className="text-[11px] opacity-75">
                   {wide && !answered ? '先给每个问题选一个答案' : meta.hint}
                 </span>

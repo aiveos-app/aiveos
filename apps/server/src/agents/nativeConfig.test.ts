@@ -24,6 +24,20 @@ afterEach(() => {
 })
 
 describe('native agent configuration', () => {
+  it('only uses gateway credentials for the configured native model source', () => {
+    const { write, store } = setup({ GATEWAY_KEY: 'local-test-key' })
+    write('.codex/auth.json', JSON.stringify({ OPENAI_API_KEY: 'unrelated' }))
+    expect(store.codexModelSource().gateway).toBeUndefined()
+    const config = 'model_provider="gateway"\n[model_providers.gateway]\nbase_url="https://example.test/v1"\n'
+    write('.codex/config.toml', config)
+    expect(store.codexModelSource().gateway?.headers.has('authorization')).toBe(false)
+    write('.codex/config.toml', config + 'env_key="GATEWAY_KEY"')
+    expect(store.codexModelSource().gateway?.headers.get('authorization')).toBe('Bearer local-test-key')
+    expect(JSON.stringify(store.read('codex', true))).not.toContain('local-test-key')
+    write('.codex/config.toml', config + 'model_catalog_url="https://example.test/catalog"')
+    expect(store.codexModelSource().gateway).toBeUndefined()
+  })
+
   it('reads the machine files and redacts credentials from every provider', () => {
     const { write, store } = setup()
     write(

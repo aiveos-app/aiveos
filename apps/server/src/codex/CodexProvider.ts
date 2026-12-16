@@ -1,3 +1,4 @@
+import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { CodexQuota } from './quota.js'
 import { TurnRetryStore } from '../providers/turnRetries.js'
 /**
@@ -31,6 +32,33 @@ import { AppServerSupervisor } from './supervisor.js'
 import type { AgentConnection } from '../agents/profileRuntime.js'
 import { CodexGlobalError, type GlobalSkillLocation } from '../agents/codexGlobal.js'
 import { codexNativeModelProvider } from '../agents/codexNativeProvider.js'
+
+async function gatewayModels({ url, headers }: { url: URL; headers: Headers }): Promise<ModelInfo[]> {
+  const base = url.pathname.replace(/\/+$/, '')
+  const signal = AbortSignal.timeout(4000)
+  for (const suffix of base.endsWith('/v1') ? ['/models'] : ['/models', '/v1/models']) {
+    url.pathname = base + suffix
+    const response = await fetch(url, { headers, signal, redirect: 'error' })
+    if (response.status === 404 || response.status === 405) continue
+    if (!response.ok) return []
+    const payload = await response.json()
+    const rows = Array.isArray(payload) ? payload : (payload?.data ?? payload?.models)
+    if (!Array.isArray(rows)) return []
+    return rows.flatMap((row): ModelInfo[] => {
+      const id = typeof row === 'string' ? row : (row?.id ?? row?.model ?? row?.slug)
+      if (
+        typeof id !== 'string' ||
+        !id.trim() ||
+        id.trim() === 'codex-auto-review' ||
+        row?.hidden ||
+        row?.visibility === 'hide'
+      )
+        return []
+      return [{ id: id.trim(), displayName: id.trim(), ...contextWindowField(row) }]
+    })
+  }
+  return []
+}
 
 function contextWindowField(value: any): { contextWindow?: number } {
   const candidate = value?.contextWindow ?? value?.context_window ?? value?.context_length ?? value?.max_context_length
@@ -228,10 +256,12 @@ export class CodexProvider extends EventEmitter {
   #restartQueue = Promise.resolve()
   #releaseOnReconnect = false
   #connection?: AgentConnection
+  #nativeConfig?: NativeAgentConfigStore
 
   constructor(opts: CodexProviderOptions) {
     super()
     this.#connection = opts.attachUrl ? undefined : opts.connection
+    if (!opts.attachUrl && opts.stateDir) this.#nativeConfig = new NativeAgentConfigStore(opts.stateDir)
     this.#roots = opts.workspaceRoots
     this.#retryHistory = new TurnRetryStore(
       opts.stateDir ? path.join(opts.stateDir, 'codex-retries.json') : undefined,
@@ -595,29 +625,63 @@ export class CodexProvider extends EventEmitter {
     if (!this.ready) await this.start()
     const configured = await this.#client.request<{ config?: { model?: unknown } }>('config/read', { cwd })
     if (typeof configured.config?.model === 'string' && configured.config.model) return configured.config.model
-    const catalog = await this.#client.request<{ data?: { id: string; isDefault?: boolean }[] }>('model/list', {})
-    const fallback = catalog.data?.find((model) => model.isDefault)?.id
+    const fallback = (await this.#catalog()).find((model) => model.isDefault)?.id
     if (!fallback) throw new Error('The Codex runtime did not report a default model')
     return fallback
   }
 
+  async #catalog() {
+    const models = new Map<string, ModelInfo & { isDefault?: boolean }>()
+    const seen = new Set<string>()
+    let cursor: string | undefined
+    do {
+      const page: { data?: any[]; models?: any[]; nextCursor?: string | null } = await this.#client.request(
+        'model/list',
+        cursor ? { cursor } : {},
+      )
+      for (const m of page.data ?? page.models ?? []) {
+        const id = m.id ?? m.model ?? m.slug
+        if (!id || m.hidden || models.has(id)) continue
+        models.set(id, {
+          id,
+          displayName: m.displayName ?? m.name ?? id,
+          efforts: m.supportedReasoningEfforts?.map((e: any) => e.reasoningEffort ?? e),
+          defaultEffort: m.defaultReasoningEffort ?? undefined,
+          ...contextWindowField(m),
+          ...(m.isDefault ? { isDefault: true } : {}),
+        })
+      }
+      cursor = page.nextCursor ?? undefined
+      if (!cursor || seen.has(cursor)) break
+      seen.add(cursor)
+    } while (cursor)
+    return [...models.values()]
+  }
+
   async listModels(): Promise<ModelInfo[]> {
-    const res = (await this.#client.request('model/list', {})) as any
-    const data = res?.data ?? res?.models ?? []
-    const models: ModelInfo[] = data.map((m: any) => ({
-      id: m.id ?? m.model ?? m.slug,
-      displayName: m.displayName ?? m.name ?? m.id,
-      efforts: m.supportedReasoningEfforts?.map((e: any) => e.reasoningEffort ?? e) ?? undefined,
-      defaultEffort: m.defaultReasoningEffort ?? undefined,
-      ...contextWindowField(m),
-    }))
     const profile = this.#connection?.()
+    let source: ReturnType<NativeAgentConfigStore['codexModelSource']> | undefined
+    try {
+      if (!profile) source = this.#nativeConfig?.codexModelSource()
+    } catch {
+      // A missing or unreadable local file must not disable the running app-server's catalog.
+    }
+    const [catalog, extra] = await Promise.all([
+      this.#catalog(),
+      source?.gateway ? gatewayModels(source.gateway).catch(() => []) : [],
+    ])
+    const models: ModelInfo[] = catalog.map(({ isDefault: _, ...model }) => model)
+    const known = new Set(models.map((model) => model.id))
+    for (const model of extra) {
+      if (!known.has(model.id)) models.push(model)
+      known.add(model.id)
+    }
     // `model/list` is backed by Codex's local catalogue, which can contain
     // models from the native config and other profiles as well. When the
     // active profile has an explicit model list, that list is the authority
     // for the session picker; otherwise keep the catalogue fallback.
     const visible = profile?.models.length ? models.filter((model) => profile.models.includes(model.id)) : models
-    const configured = profile?.model
+    const configured = profile?.model ?? source?.model
     if (configured) {
       const entry = visible.find((model) => model.id === configured) ?? { id: configured, displayName: configured }
       return [entry, ...visible.filter((model) => model.id !== configured)]

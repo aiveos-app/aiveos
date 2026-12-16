@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { AppServerClient } from './AppServerClient.js'
 import { CodexProvider } from './CodexProvider.js'
 import {
@@ -98,6 +99,48 @@ describe('CodexProvider session listing', () => {
     expect(start).not.toHaveBeenCalled()
     expect(request).not.toHaveBeenCalled()
     await provider.stop()
+  })
+
+  it('collects visible Codex pages once and retains effort metadata', async () => {
+    const request = vi
+      .spyOn(AppServerClient.prototype, 'request')
+      .mockResolvedValueOnce({
+        data: [{ id: 'one', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }],
+        nextCursor: 'next',
+      })
+      .mockResolvedValueOnce({
+        data: [{ id: 'one' }, { id: 'two' }, { id: 'internal', hidden: true }],
+        nextCursor: 'next',
+      })
+    const provider = new CodexProvider({ workspaceRoots: [] })
+    expect(await provider.listModels()).toMatchObject([{ id: 'one', efforts: ['high'] }, { id: 'two' }])
+    expect(request).toHaveBeenLastCalledWith('model/list', { cursor: 'next' })
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('supplements native models from a gateway and tolerates a failed lookup', async () => {
+    vi.spyOn(AppServerClient.prototype, 'request').mockResolvedValue({ data: [{ id: 'one', displayName: 'Native' }] })
+    vi.spyOn(NativeAgentConfigStore.prototype, 'codexModelSource').mockImplementation(() => ({
+      model: 'local',
+      gateway: { url: new URL('https://gateway.example.test/v1'), headers: new Headers() },
+    }))
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json({
+          data: [{ id: 'one' }, { id: 'extra', context_length: 50000 }, { id: 'extra' }, { id: 'codex-auto-review' }],
+        }),
+      )
+      .mockRejectedValueOnce(new Error('offline'))
+    const provider = new CodexProvider({ workspaceRoots: [], stateDir: 'test' })
+    expect(await provider.listModels()).toMatchObject([
+      { id: 'local' },
+      { id: 'one', displayName: 'Native' },
+      { id: 'extra', contextWindow: 50000 },
+    ])
+    expect(String(fetch.mock.calls[0][0])).toBe('https://gateway.example.test/v1/models')
+    expect(fetch.mock.calls[0][1]?.redirect).toBe('error')
+    expect(await provider.listModels()).toMatchObject([{ id: 'local' }, { id: 'one' }])
   })
 
   it('limits the model picker to the active profile models', async () => {

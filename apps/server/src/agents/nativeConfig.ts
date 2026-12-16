@@ -99,6 +99,34 @@ export class NativeAgentConfigStore {
       .digest('hex')
   }
 
+  /** Server-only. Never redirect native credentials to a URL supplied by the browser. */
+  codexModelSource() {
+    const { config, auth } = this.#snapshot('codex')
+    const id = string(config.data.model_provider) || 'openai'
+    const provider = object(object(config.data.model_providers)[id])
+    const base = id === 'openai' ? string(config.data.openai_base_url) : string(provider.base_url)
+    const model = string(config.data.model)
+    // Codex already handles its own catalog endpoint, ChatGPT login and visibility rules.
+    if (!base || provider.model_catalog_url || config.data.model_catalog_json) return { model }
+    const url = new URL(base)
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return { model }
+    const headers = new Headers({ accept: 'application/json' })
+    const envKey = string(provider.env_key)
+    const key = envKey
+      ? this.#env[envKey]
+      : string(provider.experimental_bearer_token) ||
+        (id === 'openai' || provider.requires_openai_auth === true ? string(auth?.data.OPENAI_API_KEY) : '')
+    if (key) headers.set('Authorization', 'Bearer ' + key)
+    for (const [name, value] of Object.entries(object(provider.http_headers))) {
+      if (typeof value === 'string') headers.set(name, value)
+    }
+    for (const [name, variable] of Object.entries(object(provider.env_http_headers))) {
+      const value = this.#env[string(variable)]
+      if (value) headers.set(name, value)
+    }
+    return { model, gateway: { url, headers } }
+  }
+
   read(agent: AgentRuntimeId, active: boolean): NativeAgentProfile {
     const result: NativeAgentProfile = {
       id: 'native',

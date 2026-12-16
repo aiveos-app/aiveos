@@ -97,6 +97,7 @@ export default function AgentProfilesSection({
   const [loaded, setLoaded] = useState(false)
   const [providerId, setProviderId] = useState('')
   const [modelAliases, setModelAliases] = useState<Record<string, string>>({})
+  const [nativeModels, setNativeModels] = useState<ModelInfo[]>([])
   const [providerModels, setProviderModels] = useState<string[]>([])
   const [modelContextWindows, setModelContextWindows] = useState<Record<string, number>>({})
   const [newModel, setNewModel] = useState('')
@@ -157,6 +158,7 @@ export default function AgentProfilesSection({
   function edit(profile?: AgentProfile) {
     modelFetchId.current++
     setFetchingModels(false)
+    setNativeModels([])
     const profileName = isNative(profile) ? nativeProfileLabel(profile.name) : (profile?.name ?? '')
     const aliases = isNative(profile) ? { ...profile.modelAliases } : {}
     const models = isNative(profile)
@@ -206,6 +208,26 @@ export default function AgentProfilesSection({
       setError(agentProfileErrorLabel(err))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const currentCodex =
+    nativeEditor?.active && selected === 'codex' && providerId === nativeEditor.providerId && !connectionChanged
+
+  async function fetchNativeModels() {
+    if (!currentCodex || busy || fetchingModels) return
+    const id = ++modelFetchId.current
+    setFetchingModels(true)
+    setModelFetchError(null)
+    try {
+      const { data } = await api.models('codex')
+      if (id !== modelFetchId.current) return
+      setNativeModels(data)
+      if (!data.length) setModelFetchError('当前 Codex 未返回可用模型。')
+    } catch {
+      if (id === modelFetchId.current) setModelFetchError('无法读取模型，请检查 Codex 服务和供应商配置。')
+    } finally {
+      if (id === modelFetchId.current) setFetchingModels(false)
     }
   }
 
@@ -484,6 +506,8 @@ export default function AgentProfilesSection({
                     value={providerId}
                     onChange={(id) => {
                       const provider = nativeEditor.providers.find((item) => item.id === id)
+                      setNativeModels([])
+                      setModelFetchError(null)
                       setProviderId(id)
                       setBaseUrl(provider?.baseUrl ?? '')
                       setModel(id === nativeEditor.providerId ? (nativeEditor.model ?? '') : '')
@@ -514,6 +538,49 @@ export default function AgentProfilesSection({
                   className="h-12 rounded-xl font-mono text-base md:text-base"
                 />
               </label>
+              {nativeEditor && selected === 'codex' && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+                      {!nativeEditor.active
+                        ? '启用此配置后可获取模型'
+                        : !currentCodex
+                          ? '保存供应商配置后可获取模型'
+                          : nativeModels.length
+                            ? `共 ${nativeModels.length} 个模型，点击设为默认`
+                            : '从当前 Codex 读取可用模型'}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={!currentCodex || fetchingModels || busy}
+                      onClick={() => void fetchNativeModels()}
+                    >
+                      {fetchingModels ? '获取中…' : '获取模型列表'}
+                    </Button>
+                  </div>
+                  {currentCodex && modelFetchError && (
+                    <p role="alert" className="text-xs text-destructive">
+                      {modelFetchError}
+                    </p>
+                  )}
+                  {currentCodex && nativeModels.length > 0 && (
+                    <div className="max-h-56 overflow-y-auto rounded-xl border border-border">
+                      {nativeModels.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={model === item.id}
+                          onClick={() => setModel(item.id)}
+                          className="block min-h-10 w-full break-all px-3 text-left font-mono text-xs hover:bg-secondary aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                        >
+                          {item.id}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
               <label htmlFor="agent-profile-base-url" className="block space-y-2 text-xs text-muted-foreground">
                 <span>接口地址</span>
                 <Input
@@ -726,7 +793,12 @@ export default function AgentProfilesSection({
               )}
               {selectedProvider && (
                 <datalist id="agent-native-models">
-                  {(selected === 'opencode' ? providerModels : selectedProvider.models).map((value) => (
+                  {(currentCodex
+                    ? nativeModels.map((item) => item.id)
+                    : selected === 'opencode'
+                      ? providerModels
+                      : selectedProvider.models
+                  ).map((value) => (
                     <option key={value} value={value} />
                   ))}
                 </datalist>

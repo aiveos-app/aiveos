@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { useWorkbenchStore, type PaneCount, type WorkbenchTab } from '../../lib/workbench'
+import { useWorkbenchStoreApi, useWorkbenchStore, type PaneCount, type WorkbenchTab } from '../../lib/workbench'
 import ProviderIcon from '../ProviderIcon'
 
 const menuClass =
@@ -115,6 +115,7 @@ export function PaneContentMenu({
   container: HTMLElement | null
   onBrowse: (kind: 'agents' | 'files', index: number) => void
 }) {
+  const store = useWorkbenchStoreApi()
   const showTab = useWorkbenchStore((s) => s.showTabInPane)
   const focusPane = useWorkbenchStore((s) => s.focusPane)
   const closePane = useWorkbenchStore((s) => s.closePane)
@@ -136,7 +137,16 @@ export function PaneContentMenu({
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal container={container}>
-        <DropdownMenu.Content align="end" sideOffset={5} collisionPadding={8} className={`${menuClass} w-64`}>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={5}
+          collisionPadding={8}
+          className={`${menuClass} w-64`}
+          onCloseAutoFocus={(event) => {
+            // Restoring the trigger after selecting another visible tab would focus the old pane again.
+            if (store.getState().focusedPane !== index) event.preventDefault()
+          }}
+        >
           {groups.map(
             ({ name, icon: Icon, items }) =>
               items.length > 0 && (

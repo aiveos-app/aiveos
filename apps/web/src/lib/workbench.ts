@@ -70,6 +70,8 @@ export const TERMINAL_MAX = 560
 export const TERMINAL_DEFAULT = 260
 
 interface TabSelection {
+  /** Most recent first. A tab belongs to at most one slot. */
+  paneHistory: string[][]
   activeTabId: string | null
   secondaryTabId: string | null
   paneIds: (string | null)[]
@@ -161,6 +163,7 @@ function defaultState(scope?: string): PersistedWorkbench {
     activeTabId: null,
     secondaryTabId: null,
     paneIds: [null],
+    paneHistory: [[]],
     focusedPane: 0,
     splitEnabled: false,
     splitRatio: null,
@@ -199,6 +202,9 @@ function scopePersistedTabs(parsed: Partial<PersistedWorkbench>, scope: string):
   const updateId = (id: string | null | undefined) => (id ? (ids.get(id) ?? id) : id)
   const updateSelection = (selection: Partial<TabSelection>) => ({
     ...selection,
+    paneHistory: Array.isArray(selection.paneHistory)
+      ? selection.paneHistory.map((group) => (Array.isArray(group) ? group.map((id) => ids.get(id) ?? id) : []))
+      : undefined,
     activeTabId: updateId(selection.activeTabId),
     secondaryTabId: updateId(selection.secondaryTabId),
     paneIds: Array.isArray(selection.paneIds) ? selection.paneIds.map((id) => updateId(id) ?? null) : undefined,
@@ -302,6 +308,7 @@ function pickPersisted(s: WorkbenchState): PersistedWorkbench {
     activeTabId: s.activeTabId,
     secondaryTabId: s.secondaryTabId,
     paneIds: s.paneIds,
+    paneHistory: s.paneHistory,
     focusedPane: s.focusedPane,
     splitEnabled: s.splitEnabled,
     splitRatio: s.splitRatio,
@@ -402,10 +409,21 @@ export interface WorkbenchState extends PersistedWorkbench {
   resetWorkbench: () => void
 }
 
-function tabSelection(paneIds: (string | null)[], focusedPane: number) {
+function tabSelection(paneIds: (string | null)[], focusedPane: number, history: string[][] = []) {
+  const assigned = new Set(paneIds)
+  const paneHistory = paneIds.map((id, index) => {
+    const group = id ? [id] : []
+    for (const previous of history[index] ?? []) {
+      if (!assigned.has(previous)) {
+        group.push(previous)
+        assigned.add(previous)
+      }
+    }
+    return group
+  })
   const activeTabId = paneIds[focusedPane] ?? null
   const secondaryTabId = paneIds.find((id, index) => id && index !== focusedPane) ?? null
-  return { paneIds, focusedPane, activeTabId, secondaryTabId, splitEnabled: paneIds.length > 1 }
+  return { paneHistory, paneIds, focusedPane, activeTabId, secondaryTabId, splitEnabled: paneIds.length > 1 }
 }
 
 function samePane(a: WorkbenchTab, b: WorkbenchTab): boolean {
@@ -432,18 +450,28 @@ function restoreSelection(tabs: WorkbenchTab[], selection?: Partial<TabSelection
     typeof selection?.focusedPane === 'number' && Number.isInteger(selection.focusedPane)
       ? clamp(selection.focusedPane, 0, panes.length - 1)
       : 0
-  return tabSelection(panes, focused)
+  const history = panes.map((_, index) => {
+    const group = selection?.paneHistory?.[index]
+    return Array.isArray(group) ? group.filter((id) => valid.has(id)) : []
+  })
+  return tabSelection(panes, focused, history)
 }
 
-function orderMixed(tabs: WorkbenchTab[], panes: (string | null)[], focused: number, position: AgentPanePosition) {
+function orderMixed(
+  tabs: WorkbenchTab[],
+  panes: (string | null)[],
+  focused: number,
+  position: AgentPanePosition,
+  history: string[][] = [],
+) {
   if (panes.length === 2 && panes.every(Boolean)) {
     const first = tabs.find((tab) => tab.id === panes[0])
     const second = tabs.find((tab) => tab.id === panes[1])
     if (first && second && !samePane(first, second) && (first.kind === 'chat') !== (position === 'start')) {
-      return tabSelection([panes[1], panes[0]], 1 - focused)
+      return tabSelection([panes[1], panes[0]], 1 - focused, [...history].reverse())
     }
   }
-  return tabSelection(panes, focused)
+  return tabSelection(panes, focused, history)
 }
 
 function selectTab(state: WorkbenchState, tab: WorkbenchTab, opts?: OpenTabOptions): Partial<WorkbenchState> {
@@ -457,48 +485,44 @@ function selectTab(state: WorkbenchState, tab: WorkbenchTab, opts?: OpenTabOptio
   const panes = [...current.paneIds]
   const focused = current.focusedPane
   const existing = panes.indexOf(tab.id)
+  const history = current.paneHistory
+  if (existing >= 0) return { ...tabSelection(panes, existing, history), settingsReturn: null }
   if (opts?.targetPane !== undefined && panes[opts.targetPane] !== undefined) {
-    const target = opts.targetPane
-    if (existing >= 0) panes[existing] = panes[target]
-    panes[target] = tab.id
-    return { ...tabSelection(panes, target), settingsReturn: null }
+    panes[opts.targetPane] = tab.id
+    return { ...tabSelection(panes, opts.targetPane, history), settingsReturn: null }
   }
-  if (existing >= 0) return { ...tabSelection(panes, existing), settingsReturn: null }
   const active = state.tabs.find((candidate) => candidate.id === panes[focused])
-  const matching = panes.findIndex((id) => {
+  const owner = history.findIndex((group) => group.includes(tab.id))
+  const matching = panes.findIndex((id, index) => {
     const candidate = state.tabs.find((item) => item.id === id)
-    return candidate && samePane(candidate, tab)
+    return index !== focused && candidate && samePane(candidate, tab)
   })
   const empty = panes.indexOf(null)
   let target = focused
-  if (opts?.split) target = empty >= 0 ? empty : panes.length < MAX_PANES ? panes.length : focused
-  else if (!active) target = focused
+  if (opts?.split) {
+    if (empty >= 0) target = empty
+    else if (panes.length < MAX_PANES) target = panes.length
+    else return {}
+  } else if (!active) target = focused
+  else if (owner >= 0) target = owner
   else if (opts?.inSecondary) {
-    if (matching >= 0 && matching !== focused) target = matching
+    if (matching >= 0) target = matching
     else if (empty >= 0) target = empty
     else if (panes.length === 1) target = 1
-    else if (
-      !panes.some((id) => {
-        const candidate = state.tabs.find((item) => item.id === id)
-        return candidate && !samePane(candidate, active)
-      })
-    )
-      target = (focused + 1) % panes.length
     else if (!samePane(active, tab)) target = (focused + 1) % panes.length
   } else if (!samePane(active, tab)) {
     target = matching >= 0 ? matching : empty >= 0 ? empty : panes.length === 1 ? 1 : focused
   }
   panes[target] = tab.id
-  const nextFocus = opts?.inSecondary && !opts.split && active && existing < 0 && target !== focused ? focused : target
-  return {
-    ...orderMixed(
-      state.tabs.some((item) => item.id === tab.id) ? state.tabs : [...state.tabs, tab],
-      panes,
-      nextFocus,
-      state.agentPanePosition,
-    ),
-    settingsReturn: null,
+  const nextFocus = opts?.inSecondary && !opts.split && active ? focused : target
+  // Apply the preferred side only when creating an automatic pair.
+  if (current.paneIds.length === 1 && panes.length === 2 && !opts?.split) {
+    return {
+      ...orderMixed([...state.tabs, tab], panes, nextFocus, state.agentPanePosition, history),
+      settingsReturn: null,
+    }
   }
+  return { ...tabSelection(panes, nextFocus, history), settingsReturn: null }
 }
 
 function openOrFocusTab(state: WorkbenchState, tab: WorkbenchTab, opts?: OpenTabOptions): Partial<WorkbenchState> {
@@ -519,25 +543,15 @@ function showSettings(state: WorkbenchState, target: WorkbenchTab): Partial<Work
   return { tabs, ...selectTab(state, target) }
 }
 
-function selectionAfterClose(previousTabs: WorkbenchTab[], tabs: WorkbenchTab[], current: TabSelection) {
-  const panes = [...current.paneIds]
+function selectionAfterClose(tabs: WorkbenchTab[], current: TabSelection) {
   const available = new Set(tabs.map((tab) => tab.id))
-  const focusId = panes[current.focusedPane]
-  for (let index = panes.length - 1; index >= 0; index--) {
-    const id = panes[index]
-    if (!id || available.has(id)) continue
-    const closed = previousTabs.find((tab) => tab.id === id)
-    const replacement = tabs.findLast(
-      (tab) => tab.kind !== 'settings' && closed && samePane(closed, tab) && !panes.includes(tab.id),
-    )
-    if (replacement) panes[index] = replacement.id
-    else panes.splice(index, 1)
+  const history = current.paneHistory.map((group) => group.filter((id) => available.has(id)))
+  const panes = current.paneIds.map((id, index) => (id && !available.has(id) ? (history[index][0] ?? null) : id))
+  // Single-pane mode exposes all tabs, including those from a collapsed group.
+  if (panes.length === 1 && !panes[0] && current.paneIds[0]) {
+    panes[0] = tabs.findLast((tab) => tab.kind !== 'settings')?.id ?? null
   }
-  if (!panes.length) panes.push(tabs.findLast((tab) => tab.kind !== 'settings')?.id ?? null)
-  return tabSelection(
-    panes,
-    focusId && panes.includes(focusId) ? panes.indexOf(focusId) : Math.min(current.focusedPane, panes.length - 1),
-  )
+  return tabSelection(panes, current.focusedPane, history)
 }
 
 function removeTabs(state: WorkbenchState, ids: string[]): Partial<WorkbenchState> {
@@ -545,7 +559,7 @@ function removeTabs(state: WorkbenchState, ids: string[]): Partial<WorkbenchStat
   const tabs = state.tabs.filter((tab) => !closedIds.has(tab.id))
   if (tabs.length === state.tabs.length) return {}
   if (isSettingsTabId(state.activeTabId)) {
-    const previous = state.settingsReturn && selectionAfterClose(state.tabs, tabs, state.settingsReturn)
+    const previous = state.settingsReturn && selectionAfterClose(tabs, state.settingsReturn)
     if (state.activeTabId && closedIds.has(state.activeTabId)) {
       const nextSettings = tabs.length === 1 && tabs[0].kind === 'settings' ? tabs[0] : undefined
       return {
@@ -556,21 +570,23 @@ function removeTabs(state: WorkbenchState, ids: string[]): Partial<WorkbenchStat
     }
     return { tabs, settingsReturn: previous }
   }
-  if (tabs.length === 1 && tabs[0].kind === 'settings')
-    return { tabs, ...tabSelection([tabs[0].id], 0), settingsReturn: null }
-  return { tabs, ...selectionAfterClose(state.tabs, tabs, state) }
+  return { tabs, ...selectionAfterClose(tabs, state) }
 }
 
 function resizePanes(state: WorkbenchState, count: PaneCount) {
   if (isSettingsTabId(state.activeTabId)) return {}
   const panes = [...state.paneIds]
+  const history = [...state.paneHistory]
   let focused = state.focusedPane
   if (count < panes.length) {
     const active = panes[focused]
     panes.length = count
     if (focused >= count) {
+      if (active) {
+        history[count - 1] = history[focused]
+        panes[count - 1] = active
+      }
       focused = count - 1
-      panes[focused] = active
     }
   } else {
     while (panes.length < count) {
@@ -578,7 +594,7 @@ function resizePanes(state: WorkbenchState, count: PaneCount) {
       panes.push(next?.id ?? null)
     }
   }
-  return orderMixed(state.tabs, panes, focused, state.agentPanePosition)
+  return tabSelection(panes, focused, history)
 }
 
 function createTerminal(state: WorkbenchState, cwd?: string, shell?: string, scope?: string): Partial<WorkbenchState> {
@@ -776,7 +792,11 @@ function initializeWorkbench(
             seen.add(next)
             return next
           })
-          return tabSelection(panes, selection.focusedPane)
+          return tabSelection(
+            panes,
+            selection.focusedPane,
+            selection.paneHistory.map((group) => group.map((id) => mapping.get(id) ?? id)),
+          )
         }
         return {
           tabs: uniqueTabs,
@@ -793,12 +813,12 @@ function initializeWorkbench(
         if (isSettingsTabId(state.activeTabId)) {
           return {
             tabs,
-            settingsReturn: state.settingsReturn && selectionAfterClose(state.tabs, tabs, state.settingsReturn),
+            settingsReturn: state.settingsReturn && selectionAfterClose(tabs, state.settingsReturn),
           }
         }
         return {
           tabs,
-          ...selectionAfterClose(state.tabs, tabs, state),
+          ...selectionAfterClose(tabs, state),
           settingsReturn: null,
         }
       }),
@@ -813,23 +833,14 @@ function initializeWorkbench(
     focusPane: (index) =>
       commit((state) => {
         if (index === state.focusedPane || index < 0 || index >= state.paneIds.length) return {}
-        return tabSelection(state.paneIds, index)
+        return tabSelection(state.paneIds, index, state.paneHistory)
       }),
 
     showTabInPane: (index, id) =>
       commit((state) => {
-        if (
-          isSettingsTabId(state.activeTabId) ||
-          index < 0 ||
-          index >= state.paneIds.length ||
-          !state.tabs.some((tab) => tab.id === id && tab.kind !== 'settings')
-        )
-          return {}
-        const panes = [...state.paneIds]
-        const previous = panes.indexOf(id)
-        if (previous >= 0) panes[previous] = panes[index]
-        panes[index] = id
-        return tabSelection(panes, index)
+        if (isSettingsTabId(state.activeTabId) || index < 0 || index >= state.paneIds.length) return {}
+        const tab = state.tabs.find((item) => item.id === id && item.kind !== 'settings')
+        return tab ? selectTab(state, tab, { targetPane: index }) : {}
       }),
 
     closePane: (index) =>
@@ -839,6 +850,7 @@ function initializeWorkbench(
         return tabSelection(
           panes,
           Math.min(state.focusedPane > index ? state.focusedPane - 1 : state.focusedPane, panes.length - 1),
+          state.paneHistory.filter((_, slot) => slot !== index),
         )
       }),
 
@@ -878,11 +890,14 @@ function initializeWorkbench(
         if (isSettingsTabId(state.activeTabId) && state.settingsReturn) {
           const { paneIds, focusedPane } = state.settingsReturn
           return {
-            settingsReturn: orderMixed(state.tabs, paneIds, focusedPane, position),
+            settingsReturn: orderMixed(state.tabs, paneIds, focusedPane, position, state.settingsReturn.paneHistory),
             agentPanePosition: position,
           }
         }
-        return { ...orderMixed(state.tabs, state.paneIds, state.focusedPane, position), agentPanePosition: position }
+        return {
+          ...orderMixed(state.tabs, state.paneIds, state.focusedPane, position, state.paneHistory),
+          agentPanePosition: position,
+        }
       }),
 
     toggleSidebar: () => commit((state) => ({ sidebarOpen: !state.sidebarOpen })),

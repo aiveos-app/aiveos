@@ -337,6 +337,74 @@ async function openFile(page, sidebar, runner, name, split = false) {
   return page.getByRole('region', { name: `${name} · ${runner}`, exact: true })
 }
 
+async function checkSplitPanes(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 960 }, serviceWorkers: 'block' })
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => routeHttp(route))
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(6000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(origin)
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    const slot = (index) => page.locator(`.workbench-pane[data-slot="${index}"]`)
+    const local = '会话 · 本机 · 本机'
+    const build = '会话 · 构建机 · 构建机'
+    const file = 'same.txt · 本机'
+    const expectPanes = async (names, focus) => {
+      await page.locator(`.workbench-panes[data-count="${names.length}"]`).waitFor()
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      )
+      for (const [i, name] of names.entries()) {
+        assert.equal(await slot(i).getAttribute('aria-label'), name ?? `空白分屏 ${i + 1}`)
+        assert.equal(await slot(i).getAttribute('data-focused'), String(i === focus))
+      }
+    }
+    await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
+    await sidebar.getByRole('button', { name: '分屏打开 会话 · 构建机', exact: true }).click()
+    await slot(1).locator('textarea').waitFor()
+    await expectPanes([local, build], 1)
+    for (let i = 0; i < 6; i++) {
+      await sidebar.getByTitle(i % 2 ? '会话 · 构建机' : '会话 · 本机', { exact: true }).click()
+      await expectPanes([local, build], i % 2)
+    }
+    await slot(0).getByRole('button', { name: '切换分屏 1 内容' }).click()
+    await page.getByRole('menuitem', { name: '会话 · 构建机', exact: true }).click()
+    await expectPanes([local, build], 1)
+    await slot(0).locator('textarea').fill('左侧草稿')
+    const editor = await openFile(page, sidebar, '本机', 'same.txt')
+    await editor.getByText('本机 文件内容').waitFor()
+    await expectPanes([file, build], 0)
+    for (let i = 0; i < 4; i++) {
+      await slot(0)
+        .getByRole('tab', { name: i % 2 ? /same.txt/ : /会话 · 本机/ })
+        .click()
+      await expectPanes([i % 2 ? file : local, build], 0)
+    }
+    await slot(0).getByRole('button', { name: '关闭 same.txt', exact: true }).click()
+    await expectPanes([local, build], 0)
+    assert.equal(await slot(0).locator('textarea').inputValue(), '左侧草稿')
+    await selectLayout(page, '四分屏')
+    await slot(2).getByRole('button', { name: '切换分屏 3 内容' }).click()
+    await page.getByRole('menuitem', { name: '浏览其他文件' }).click()
+    await sidebar.getByRole('treeitem', { name: 'same.txt', exact: true }).click()
+    await expectPanes([local, build, file, null], 2)
+    await slot(1).getByRole('button', { name: '关闭 会话 · 构建机', exact: true }).click()
+    await expectPanes([local, null, file, null], 1)
+    await page.reload()
+    await slot(0).locator('textarea').waitFor()
+    await expectPanes([local, null, file, null], 1)
+    await slot(1).getByRole('button', { name: '切换分屏 2 内容' }).click()
+    await page.getByRole('menuitem', { name: '收起此分屏' }).click()
+    await expectPanes([local, file, null], 1)
+    assert.deepEqual(faults, [])
+    console.log('Stable split slots, mixed tabs, focus, close and reload smoke passed.')
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkLegacyBoot(browser, origin, mode, base) {
   const context = await browser.newContext({ viewport: { width: 390, height: 820 }, serviceWorkers: 'block' })
   try {
@@ -918,7 +986,10 @@ async function checkModelPicker(browser, origin) {
     const fits = (label) => label.evaluate((element) => element.scrollWidth <= element.clientWidth)
     for (const width of [320, 360, 390, 430]) {
       await page.setViewportSize({ width, height: 820 })
-      await page.getByRole('button', { name: /^账号剩余额度/ }).and(page.locator('.size-11')).waitFor()
+      await page
+        .getByRole('button', { name: /^账号剩余额度/ })
+        .and(page.locator('.size-11'))
+        .waitFor()
       const [modelTarget, quotaTarget, stopTarget, permissionTarget] = await Promise.all(
         [picker, quotaTrigger, stop, permission].map((control) => control.boundingBox()),
       )
@@ -2380,6 +2451,7 @@ try {
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
+  await checkSplitPanes(browser, origin)
   await checkMemoryExperienceFilters(browser, origin)
   await checkModelPicker(browser, origin)
   await checkChatSend(browser, origin)

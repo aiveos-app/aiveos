@@ -17,6 +17,83 @@ describe('useWorkbenchStore', () => {
     useWorkbenchStore.getState().resetWorkbench()
   })
 
+  it('keeps the selected slot when switching between two agents and files', () => {
+    const actions = useWorkbenchStore.getState()
+    actions.openChatTab({ threadId: 'a' })
+    actions.openChatTab({ threadId: 'b' }, { split: true })
+    actions.focusPane(0)
+    actions.openFileTab({ path: '/x' })
+    expect(useWorkbenchStore.getState().paneIds).toEqual(['file:/x', 'chat:b'])
+    actions.openFileTab({ path: '/y' })
+    actions.openChatTab({ threadId: 'a' })
+    expect(useWorkbenchStore.getState().paneIds).toEqual(['chat:a', 'chat:b'])
+    actions.showTabInPane(0, 'chat:b')
+    expect(useWorkbenchStore.getState()).toMatchObject({ paneIds: ['chat:a', 'chat:b'], focusedPane: 1 })
+  })
+
+  it('closes back through local history without stealing another pane’s tabs', () => {
+    const a = useWorkbenchStore.getState()
+    a.openChatTab({ threadId: 'a' })
+    a.openChatTab({ threadId: 'b' }, { split: true })
+    a.openChatTab({ threadId: 'c' })
+    a.focusPane(0)
+    a.openChatTab({ threadId: 'd' })
+    a.closeTab('chat:d')
+    expect(useWorkbenchStore.getState().paneIds).toEqual(['chat:a', 'chat:c'])
+    a.closeTab('chat:a')
+    expect(useWorkbenchStore.getState().paneIds).toEqual([null, 'chat:c'])
+    a.closeTab('chat:c')
+    expect(useWorkbenchStore.getState().paneIds).toEqual([null, 'chat:b'])
+  })
+
+  it('restores independent tab histories after reload, file rename and a settings round trip', () => {
+    const saved = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    })
+    try {
+      const a = createWorkbenchStore('local').getState()
+      a.openChatTab({ threadId: 'a' })
+      a.openChatTab({ threadId: 'b' }, { split: true })
+      a.openFileTab({ path: '/x' }, { targetPane: 0 })
+      a.openFileTab({ path: '/y' }, { targetPane: 1 })
+      a.openChatTab({ threadId: 'c' }, { targetPane: 0 })
+      a.fileChanged('/x', { path: '/z', name: 'z', type: 'file' }, 'local')
+      a.openSettingsTab()
+      const restored = createWorkbenchStore('local')
+      const b = restored.getState()
+      b.closeTabs([settingsTabId('local'), chatTabId('c', 'local'), fileTabId('/y', 'local')])
+      expect(restored.getState().paneIds).toEqual([fileTabId('/z', 'local'), chatTabId('b', 'local')])
+      b.closeTab(fileTabId('/z', 'local'))
+      expect(restored.getState().paneIds).toEqual([chatTabId('a', 'local'), chatTabId('b', 'local')])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps slots independent across repeated opens, explicit moves, batch closes and layout changes', () => {
+    const a = useWorkbenchStore.getState()
+    a.setPaneCount(4)
+    for (let step = 0; step < 120; step++) {
+      const index = step % 4
+      const before = useWorkbenchStore.getState().paneIds
+      const id = String(step % 13)
+      if (step % 3) a.openChatTab({ threadId: id }, { targetPane: index })
+      else a.openFileTab({ path: '/' + id }, { targetPane: index })
+      const after = useWorkbenchStore.getState()
+      expect(after.paneIds.filter((_, i) => i !== index)).toEqual(before.filter((_, i) => i !== index))
+      if (step % 5 === 0) a.closeTabs(after.paneHistory[index].slice(0, 2))
+      if (step % 7 === 0) a.setPaneCount(4, step % 2 ? 'horizontal' : 'auto')
+      const state = useWorkbenchStore.getState()
+      const history = state.paneHistory.flat()
+      expect(new Set(history).size).toBe(history.length)
+      expect(state.paneIds).toHaveLength(4)
+      expect(state.paneIds).toEqual(state.paneHistory.map((group) => group[0] ?? null))
+      expect(state.activeTabId).toBe(state.paneIds[state.focusedPane])
+    }
+  })
+
   it('opens and deduplicates chat, file, diff, and settings tabs', () => {
     const store = useWorkbenchStore.getState()
     store.openChatTab({ threadId: 't1', title: 'Fix bug', provider: 'codex' })
@@ -42,10 +119,10 @@ describe('useWorkbenchStore', () => {
     expect(state.activeTabId).toBe('chat:t1')
     expect(state.secondaryTabId).toBe('file:/repo/README.md')
 
-    // Closing secondary disables split cleanly.
+    // Closing content keeps the layout until the user removes a pane.
     store.closeTab('file:/repo/README.md')
     state = useWorkbenchStore.getState()
-    expect(state.splitEnabled).toBe(false)
+    expect(state.paneIds).toEqual(['chat:t1', null])
     expect(state.secondaryTabId).toBeNull()
   })
 
@@ -159,19 +236,20 @@ describe('useWorkbenchStore', () => {
       store.closeAllTabs('diff:workspace')
       expect(useWorkbenchStore.getState().tabs.map((tab) => tab.id)).toEqual(['chat:t1', 'chat:t2', 'settings'])
       expect(useWorkbenchStore.getState().settingsReturn).toMatchObject({
-        activeTabId: 'chat:t2',
-        secondaryTabId: null,
-        paneIds: ['chat:t2'],
+        activeTabId: null,
+        secondaryTabId: 'chat:t2',
+        paneIds: [null, 'chat:t2'],
       })
       store.closeTab('settings')
-      expect(useWorkbenchStore.getState().activeTabId).toBe('chat:t2')
+      expect(useWorkbenchStore.getState().paneIds).toEqual([null, 'chat:t2'])
       store.closeAllTabs('chat:t1')
 
       const result = {
         tabs: [],
         activeTabId: null,
         secondaryTabId: null,
-        splitEnabled: false,
+        splitEnabled: true,
+        paneIds: [null, null],
         settingsReturn: null,
         sidebarTab: 'files',
         agentPanePosition: 'end',
@@ -196,26 +274,26 @@ describe('useWorkbenchStore', () => {
     expect(useWorkbenchStore.getState()).toMatchObject({
       activeTabId: 'file:/repo/b.ts',
       secondaryTabId: null,
-      splitEnabled: false,
+      paneIds: [null, 'file:/repo/b.ts'],
     })
     expect(useWorkbenchStore.getState().tabs.map((tab) => tab.id)).toEqual(['file:/repo/a.ts', 'file:/repo/b.ts'])
   })
 
-  it('promotes the remaining Agent when closing all files in a mixed split', () => {
+  it('keeps the remaining Agent in place when closing all files in a mixed split', () => {
     const store = useWorkbenchStore.getState()
     store.openChatTab({ threadId: 't1' })
     store.openFileTab({ path: '/repo/a.ts' })
     store.openDiffTab()
     store.closeAllTabs('file:/repo/a.ts')
     expect(useWorkbenchStore.getState()).toMatchObject({
-      activeTabId: 'chat:t1',
-      secondaryTabId: null,
-      splitEnabled: false,
+      activeTabId: null,
+      secondaryTabId: 'chat:t1',
+      paneIds: ['chat:t1', null],
     })
     expect(useWorkbenchStore.getState().tabs.map((tab) => tab.id)).toEqual(['chat:t1'])
   })
 
-  it('swaps the split panes when reopening the secondary tab and promotes it when closing the primary', () => {
+  it('focuses the visible tab without reordering and leaves an empty slot on close', () => {
     const store = useWorkbenchStore.getState()
     store.openChatTab({ threadId: 't1' })
     store.openChatTab({ threadId: 't2' }, { inSecondary: true })
@@ -229,9 +307,9 @@ describe('useWorkbenchStore', () => {
 
     store.closeTab('chat:t2')
     expect(useWorkbenchStore.getState()).toMatchObject({
-      activeTabId: 'chat:t1',
-      secondaryTabId: null,
-      splitEnabled: false,
+      activeTabId: null,
+      secondaryTabId: 'chat:t1',
+      paneIds: ['chat:t1', null],
     })
   })
 
@@ -315,7 +393,7 @@ describe('useWorkbenchStore', () => {
     expect(useWorkbenchStore.getState().activeTerminalId).toBe('term-1')
   })
 
-  it('supports four independent panes, swapping content and preserving open tabs', () => {
+  it('supports four independent panes, focusing visible content and preserving open tabs', () => {
     const store = useWorkbenchStore.getState()
     store.openChatTab({ threadId: 'a' })
     store.openFileTab({ path: '/a.ts' })
@@ -324,17 +402,17 @@ describe('useWorkbenchStore', () => {
     store.openChatTab({ threadId: 'b' }, { targetPane: 2 })
     store.openFileTab({ path: '/b.ts' }, { targetPane: 3 })
     store.showTabInPane(0, 'file:/b.ts')
-    expect(useWorkbenchStore.getState().paneIds).toEqual(['file:/b.ts', 'file:/a.ts', 'chat:b', 'chat:a'])
+    expect(useWorkbenchStore.getState().paneIds).toEqual(['chat:a', 'file:/a.ts', 'chat:b', 'file:/b.ts'])
     store.toggleSplit()
     expect(useWorkbenchStore.getState().paneIds).toHaveLength(4)
     store.openSettingsTab()
     store.closeTab('settings')
-    expect(useWorkbenchStore.getState().paneIds).toEqual(['file:/b.ts', 'file:/a.ts', 'chat:b', 'chat:a'])
+    expect(useWorkbenchStore.getState().paneIds).toEqual(['chat:a', 'file:/a.ts', 'chat:b', 'file:/b.ts'])
     store.closePane(2)
     expect(useWorkbenchStore.getState().paneIds).toHaveLength(3)
     expect(useWorkbenchStore.getState().tabs).toHaveLength(4)
     store.closeAllTabs('file:/a.ts')
-    expect(useWorkbenchStore.getState().paneIds).toEqual(['chat:a'])
+    expect(useWorkbenchStore.getState().paneIds).toEqual(['chat:a', null, null])
   })
 
   it('restores four-pane selection and both grid proportions across reload', async () => {

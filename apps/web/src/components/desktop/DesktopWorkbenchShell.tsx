@@ -355,6 +355,7 @@ function WorkbenchShell({
   )
   const settingsReturn = useWorkbenchStore((s) => s.settingsReturn)
   const savedActiveTabId = useWorkbenchStore((s) => s.activeTabId)
+  const paneHistory = useWorkbenchStore((s) => s.paneHistory)
   const savedPaneIds = useWorkbenchStore((s) => s.paneIds)
   const paneIds = useMemo(
     () => savedPaneIds.map((id) => (tabs.some((tab) => tab.id === id) ? id : null)),
@@ -417,7 +418,9 @@ function WorkbenchShell({
   const editorRef = useRef<HTMLElement>(null)
   const handledLocation = useRef<string | null>(null)
   const pendingPath = useRef<string | null>(null)
-  const browsePane = useRef<number | undefined>(undefined)
+  const browsePane = useRef<{ index: number; kind: 'agents' | 'files'; panes: (string | null)[] } | undefined>(
+    undefined,
+  )
   const previousTabId = useRef(activeTabId)
   const lastExplorerAgentId = useRef<string | null>(null)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
@@ -443,7 +446,8 @@ function WorkbenchShell({
     onSelectRunner: switchSettingsRunner,
     onRunnerRemoved,
   }
-  const activeRunnerId = activeTab?.runnerId ?? primaryRunner
+  const activeRunnerId =
+    activeTab?.runnerId ?? (explorerFollowSession ? explorerLocation?.runnerId : undefined) ?? primaryRunner
   const focusRunnerId = !knownRunnerIds || knownRunnerIds.has(activeRunnerId) ? activeRunnerId : primaryRunner
   const focusWorkspace = getRunnerWorkspaceStore(focusRunnerId)
   const workspace = useStore(focusWorkspace, (state) => state.defaultCwd)
@@ -577,7 +581,6 @@ function WorkbenchShell({
     return retained
   }, [paneIds, recentPaneIds, tabs])
   const cachedTabs = tabs.filter((tab) => retainedPaneIds.includes(tab.id) && !paneIds.includes(tab.id))
-  const mixedBefore = useRef(mixedSplit)
   const activeFile = activeTab?.kind === 'file' ? activeTab : visibleTabs.find((tab) => tab?.kind === 'file')
   const needsSessions = commandPaletteOpen || inspectorOpen
   const {
@@ -623,18 +626,22 @@ function WorkbenchShell({
   }, [recentPaneIds, retainedPaneIds])
 
   useEffect(() => {
-    if (activeTab?.kind === 'settings') return
-    if (mixedSplit && !mixedBefore.current && sidebarOpen) setSidebarTab('files')
-    mixedBefore.current = mixedSplit
-  }, [activeTab?.kind, mixedSplit, sidebarOpen, setSidebarTab])
+    const target = browsePane.current
+    if (
+      target &&
+      (target.index !== focusedPane || target.kind !== sidebarTab || target.panes !== savedPaneIds || !sidebarOpen)
+    ) {
+      browsePane.current = undefined
+    }
+  }, [focusedPane, sidebarTab, savedPaneIds, sidebarOpen])
 
   const openPalette = useCallback(() => setCommandPaletteOpen(true), [setCommandPaletteOpen])
   const browseForPane = useCallback(
     (kind: 'agents' | 'files', index: number) => {
-      browsePane.current = index
+      browsePane.current = { index, kind, panes: savedPaneIds }
       setSidebarTab(kind)
     },
-    [setSidebarTab],
+    [savedPaneIds, setSidebarTab],
   )
   const showFiles = useCallback(() => setSidebarTab('files'), [setSidebarTab])
   const createSession = useCallback(() => {
@@ -733,7 +740,7 @@ function WorkbenchShell({
     }
 
     if (!tabChanged) return
-    let nextPath = '/'
+    let nextPath = initialRunners && !urlRunnerId ? '/workbench' : '/'
     if (activeTab?.kind === 'chat') nextPath = `/chat/${encodeURIComponent(activeTab.threadId)}`
     else if (activeTab?.kind === 'settings') nextPath = '/settings'
     else if (activeTab) nextPath = '/files'
@@ -838,7 +845,7 @@ function WorkbenchShell({
           ? current
           : [...current, { ...session, runnerId }],
       )
-      const targetPane = browsePane.current
+      const targetPane = browsePane.current?.index
       browsePane.current = undefined
       openChatTab(
         {
@@ -1068,7 +1075,7 @@ function WorkbenchShell({
                       activeFile && (activeFile.runnerId ?? primaryRunner) === explorerRunnerId ? activeFile.path : null
                     }
                     onOpenFile={(path, name) => {
-                      const targetPane = browsePane.current
+                      const targetPane = browsePane.current?.index
                       browsePane.current = undefined
                       openFileTab({ path, title: name, runnerId: explorerTabRunner }, { targetPane })
                     }}
@@ -1208,13 +1215,7 @@ function WorkbenchShell({
                 }
                 const visible = index < visibleTabs.length
                 const collapsed = visible && collapsedPanes[index]
-                const sameGroup = tabs.filter(
-                  (item) =>
-                    item.id === tab.id ||
-                    (!paneIds.includes(item.id) &&
-                      (tab.kind === 'chat' ? item.kind === 'chat' : item.kind === 'file' || item.kind === 'diff')),
-                )
-                const paneTabs = paneIds.length === 2 && mixedSplit ? sameGroup : [tab]
+                const paneTabs = visible ? tabs.filter((item) => paneHistory[index]?.includes(item.id)) : []
                 const paneRunnerName = runnerSnapshot ? runnerName(tab.runnerId ?? primaryRunner) : scopedRunnerName
                 return (
                   <section
@@ -1247,7 +1248,13 @@ function WorkbenchShell({
                                 contextPath={paneWorkingDirectory(tab, workspace, projects)}
                                 contextRunner={tab.kind === 'chat' ? paneRunnerName : undefined}
                                 runnerName={runnerName}
-                                label={tab.kind === 'chat' ? 'Agent 会话标签' : '文件标签'}
+                                label={
+                                  paneTabs.some((item) => (item.kind === 'chat') !== (tab.kind === 'chat'))
+                                    ? '分屏标签'
+                                    : tab.kind === 'chat'
+                                      ? 'Agent 会话标签'
+                                      : '文件标签'
+                                }
                                 activeTabId={tab.id}
                                 secondaryTabId={null}
                                 onSelect={(id) => (paneIds.length === 1 ? setActiveTab(id) : showTabInPane(index, id))}

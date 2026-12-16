@@ -589,6 +589,7 @@ export default function ComposerModelPicker({
       </Popover.Root>
 
       <AccountQuotaButton
+        model={selected?.displayName || model}
         key={provider}
         provider={provider}
         name={agentName}

@@ -4,6 +4,8 @@ import { RefreshCw } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRunnerApi } from '../lib/api'
+import { onProviderChange } from '../lib/providerSnapshot'
+import { useRunnerId } from '../lib/runnerScope'
 import { Button } from './ui/button'
 
 function quotaColor(remaining: number) {
@@ -22,6 +24,7 @@ function time(ms: number) {
 }
 
 type Props = {
+  model: string
   provider: string
   name: string
   visible: boolean
@@ -30,28 +33,46 @@ type Props = {
   onOpenChange: (open: boolean) => void
 }
 
-export default function AccountQuotaButton({ provider, name, visible, desktop, open, onOpenChange }: Props) {
+export default function AccountQuotaButton({ model, provider, name, visible, desktop, open, onOpenChange }: Props) {
   const api = useRunnerApi()
   const [quota, setQuota] = useState<AccountQuota | null>(null)
   const [loading, setLoading] = useState(false)
+  const runner = useRunnerId()
+  const generation = useRef(0)
   const pending = useRef(false)
-  const supported = provider === 'codex'
+  const supported = ['codex', 'antigravity', 'claude'].includes(provider)
   const read = useCallback(
     async (refresh = false) => {
       if (!supported || pending.current || document.hidden) return
+      const request = ++generation.current
       pending.current = true
       setLoading(true)
       try {
         const { data } = await api.accountQuota(provider, refresh)
-        setQuota(data)
+        if (request === generation.current) setQuota(data)
       } catch {
-        setQuota((last) => last && { ...last, stale: true })
+        if (request === generation.current) setQuota((last) => last && { ...last, stale: true })
       } finally {
-        pending.current = false
-        setLoading(false)
+        if (request === generation.current) {
+          pending.current = false
+          setLoading(false)
+        }
       }
     },
     [api, provider, supported],
+  )
+
+  useEffect(
+    () =>
+      onProviderChange((scope) => {
+        if (scope !== runner) return
+        generation.current++
+        pending.current = false
+        setQuota(null)
+        setLoading(false)
+        if (visible) void read(true)
+      }),
+    [read, runner, visible],
   )
 
   useEffect(() => {
@@ -68,7 +89,11 @@ export default function AccountQuotaButton({ provider, name, visible, desktop, o
     }
   }, [visible, supported, read])
 
-  const remaining = quota?.windows.length ? Math.min(...quota.windows.map((w) => w.remaining)) : null
+  const windows = quota?.windows ?? []
+  const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const activeGroup = windows.find((w) => w.models?.some((m) => normalize(m) === normalize(model)))?.group
+  const applicable = activeGroup ? windows.filter((w) => w.group === activeGroup) : windows
+  const remaining = applicable.length ? Math.min(...applicable.map((w) => w.remaining)) : null
   const label = remaining === null ? '账号额度' : `账号剩余额度 ${remaining}%`
   return (
     <Popover.Root
@@ -85,10 +110,10 @@ export default function AccountQuotaButton({ provider, name, visible, desktop, o
           variant="ghost"
           size="sm"
           aria-label={label}
-          title={label}
+          title={open ? undefined : remaining === null ? (quota ? '查看账号用量' : '暂无账号额度数据') : label}
           className={cn(
-            'relative shrink-0 p-0 tabular-nums text-foreground data-[state=open]:bg-accent',
-            desktop ? 'h-7 w-9 rounded-md' : 'size-11 rounded-lg',
+            'shrink-0 p-0 data-[state=open]:bg-accent',
+            desktop ? 'size-7 rounded-md' : 'size-11 rounded-lg',
             quota?.stale && 'opacity-60',
           )}
         >
@@ -96,29 +121,18 @@ export default function AccountQuotaButton({ provider, name, visible, desktop, o
             aria-hidden="true"
             className={cn(
               'shrink-0 rounded-full',
-              desktop ? 'size-7' : 'size-9',
-              remaining === null ? 'border-2 border-dashed border-muted-foreground/60' : quotaColor(remaining),
+              desktop ? 'size-4' : 'size-[18px]',
+              remaining === null ? 'border-[3px] border-muted-foreground/30' : quotaColor(remaining),
             )}
             style={
               remaining === null
                 ? undefined
                 : {
-                    background: `conic-gradient(currentColor ${remaining}%, var(--color-border) 0)`,
-                    maskImage: !desktop
-                      ? 'radial-gradient(closest-side, transparent 82%, black 88%)'
-                      : 'radial-gradient(closest-side, transparent 80%, black 87%)',
+                    background: `conic-gradient(color-mix(in oklab, currentColor 80%, var(--color-muted-foreground)) ${remaining}%, color-mix(in oklab, var(--color-muted-foreground) 30%, transparent) 0)`,
+                    maskImage: 'radial-gradient(closest-side, transparent 48%, black 56%)',
                   }
             }
           />
-          <span
-            className={cn(
-              'absolute leading-none',
-              desktop ? (remaining === 100 ? 'text-[8px]' : 'text-[9px]') : 'text-[10px]',
-              remaining !== null && quotaColor(remaining),
-            )}
-          >
-            {remaining === null ? '—' : `${remaining}%`}
-          </span>
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -128,10 +142,12 @@ export default function AccountQuotaButton({ provider, name, visible, desktop, o
           sideOffset={8}
           collisionPadding={8}
           aria-label="账号额度"
-          className="z-50 w-72 max-w-[calc(100vw-1rem)] space-y-3 rounded-2xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl outline-none"
+          className="z-50 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto w-72 max-w-[calc(100vw-1rem)] space-y-3 rounded-2xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl outline-none"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-sm font-medium">{name} · 账号剩余额度</span>
+            <span className="truncate text-sm font-medium">
+              {name} · {remaining === null && quota ? '账号用量' : '账号剩余额度'}
+            </span>
             {supported && (
               <Button
                 type="button"
@@ -148,10 +164,17 @@ export default function AccountQuotaButton({ provider, name, visible, desktop, o
           </div>
           {quota ? (
             <>
-              {quota.windows.map(({ remaining, minutes, resetsAt }, index) => (
-                <div key={duration(minutes, index)} className="space-y-1.5">
+              {quota.source && <p className="break-all text-muted-foreground">{quota.source}</p>}
+              {quota.windows.map(({ remaining, minutes, resetsAt, group, label, detail }, index) => (
+                <div key={`${group ?? ''}-${label ?? duration(minutes, index)}`} className="space-y-1.5">
+                  {group && group !== quota.windows[index - 1]?.group && (
+                    <p className="font-medium text-muted-foreground">
+                      {group}
+                      {activeGroup === group ? ' · 当前模型' : ''}
+                    </p>
+                  )}
                   <div className="flex justify-between font-medium">
-                    <span>{duration(minutes, index)}</span>
+                    <span>{label ?? duration(minutes, index)}</span>
                     <span>{remaining}%</span>
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -160,9 +183,17 @@ export default function AccountQuotaButton({ provider, name, visible, desktop, o
                       style={{ width: `${remaining}%` }}
                     />
                   </div>
+                  {detail && <p className="text-muted-foreground">{detail}</p>}
                   {resetsAt && <p className="text-muted-foreground">{time(resetsAt)} 重置</p>}
                 </div>
               ))}
+              {quota.details?.map((text) => (
+                <p key={text}>{text}</p>
+              ))}
+              {!quota.windows.length && (
+                <p className="text-muted-foreground">供应商未返回额度上限，无法计算剩余比例。</p>
+              )}
+              {quota.expiresAt && <p className="text-muted-foreground">{time(quota.expiresAt)} 到期</p>}
               <p className="border-t border-border pt-2 text-[11px] text-muted-foreground">
                 {quota.stale ? '刷新失败，上次更新于 ' : '更新于 '}
                 {time(quota.updatedAt)}
@@ -173,7 +204,7 @@ export default function AccountQuotaButton({ provider, name, visible, desktop, o
               {loading
                 ? '正在读取额度…'
                 : supported
-                  ? '暂时无法获取额度，请检查 Codex 登录状态。API 密钥模式不提供订阅额度。'
+                  ? '当前供应商未返回额度，请检查登录状态、代理或用量接口。'
                   : '当前 Agent 暂不支持查询账号额度。'}
             </p>
           )}

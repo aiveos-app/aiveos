@@ -33,7 +33,16 @@ export function readProviderSnapshot(force = false, scope = runnerId): Promise<P
   return entry.pending
 }
 
+const changes = new Set<(scope: string) => void>()
+export function onProviderChange(listener: (scope: string) => void) {
+  changes.add(listener)
+  return () => {
+    changes.delete(listener)
+  }
+}
+
 export function clearProviderSnapshot(scope = runnerId) {
+  for (const listener of changes) listener(scope)
   entries.delete(scope)
 }
 

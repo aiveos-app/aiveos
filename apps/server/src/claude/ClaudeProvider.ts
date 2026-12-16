@@ -29,6 +29,8 @@
  * `Chat.tsx`'s "session in use" read-only state never triggers for Claude —
  * not because the case cannot happen, but because it cannot be seen.
  */
+import { QuotaCache, claudeQuota } from '../providers/accountQuota.js'
+import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -321,6 +323,29 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
   #images?: ImageStore
   /** Where runtime packs live, or undefined to always use the SDK's bundled CLI. */
   #agentsDir?: string
+  #quota = new QuotaCache()
+  #nativeQuota?: NativeAgentConfigStore
+  async accountQuota(refresh: boolean) {
+    const profile = this.#connection?.()
+    const source = this.#nativeQuota?.claudeQuotaSource()
+    const env = source?.env ?? process.env
+    const base = profile?.baseUrl || env.ANTHROPIC_BASE_URL
+    const key = profile?.apiKey || (!profile?.baseUrl && (env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY))
+    if (base) return key ? this.#quota.gateway(base, key, env, refresh, undefined, profile?.name) : null
+    if (key || env.CLAUDE_CODE_USE_VERTEX === '1' || env.CLAUDE_CODE_USE_BEDROCK === '1') return null
+    return this.#quota.read(['claude', source?.revision, profile?.id], refresh, async () => {
+      const q = query({ prompt: emptyStream(), options: this.#baseOptions(process.cwd()) })
+      try {
+        const response = await withTimeout(
+          q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+          20000,
+        )
+        return claudeQuota(response?.rate_limits)
+      } finally {
+        q.close()
+      }
+    })
+  }
   #connection?: AgentConnection
   /** Learned from the first `system:init`; until then probe reports the SDK's. */
   #cliVersion: string | null = null
@@ -337,6 +362,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
 
   constructor(opts: ClaudeProviderOptions) {
     super()
+    if (opts.stateDir) this.#nativeQuota = new NativeAgentConfigStore(opts.stateDir)
     this.#connection = opts.connection
     this.#roots = opts.workspaceRoots
     this.#onLog = opts.onLog

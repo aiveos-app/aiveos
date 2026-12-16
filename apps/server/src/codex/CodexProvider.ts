@@ -1,3 +1,4 @@
+import { QuotaCache } from '../providers/accountQuota.js'
 import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { CodexQuota } from './quota.js'
 import { TurnRetryStore } from '../providers/turnRetries.js'
@@ -212,10 +213,18 @@ export class CodexProvider extends EventEmitter {
 
   #quota = new CodexQuota(() => this.#client.request('account/rateLimits/read', {}))
 
+  #gatewayQuota = new QuotaCache()
+  #proxyEnv?: CodexProviderOptions['proxyEnv']
+
   async accountQuota(refresh: boolean) {
-    const profile = this.#connection?.()
+    const active = this.#connection?.()
+    const env = { ...process.env, ...this.#proxyEnv?.() }
+    if (active?.baseUrl)
+      return this.#gatewayQuota.gateway(active.baseUrl, active.apiKey, env, refresh, undefined, active.name)
+    const gateway = !active && this.#nativeConfig?.codexModelSource(true).gateway
+    if (gateway) return this.#gatewayQuota.gateway(gateway.url.href, '', env, refresh, gateway.headers)
     const provider = this.#supervisor.modelProvider
-    if (profile?.baseUrl || profile?.apiKey || (provider && provider !== 'openai')) return null
+    if (active?.apiKey || (provider && provider !== 'openai')) return null
     return this.#quota.read(refresh)
   }
 
@@ -260,6 +269,7 @@ export class CodexProvider extends EventEmitter {
 
   constructor(opts: CodexProviderOptions) {
     super()
+    this.#proxyEnv = opts.proxyEnv
     this.#connection = opts.attachUrl ? undefined : opts.connection
     if (!opts.attachUrl && opts.stateDir) this.#nativeConfig = new NativeAgentConfigStore(opts.stateDir)
     this.#roots = opts.workspaceRoots

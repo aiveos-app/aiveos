@@ -1,3 +1,4 @@
+import { QuotaCache, readAgyQuota } from '../providers/accountQuota.js'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { homedir } from 'node:os'
@@ -219,6 +220,27 @@ export class AntigravityProvider implements AgentProvider {
   #journal: AgyTurnJournal
   #recovering?: Promise<void>
   #stopping?: Promise<void>
+
+  #quota = new QuotaCache()
+  async accountQuota(refresh: boolean) {
+    const profile = this.opts.profile?.()
+    const connection = profile ?? this.opts.nativeConnection?.()
+    const proxy = this.opts.proxyEnv?.()
+    if (connection)
+      return connection.baseUrl
+        ? this.#quota.gateway(
+            connection.baseUrl,
+            connection.apiKey,
+            { ...process.env, ...proxy },
+            refresh,
+            undefined,
+            profile?.name,
+          )
+        : null
+    const bin = typeof this.opts.bin === 'string' ? this.opts.bin : this.opts.bin()
+    if (!bin) return null
+    return this.#quota.read([bin, proxy], refresh, () => readAgyQuota(bin, proxy))
+  }
 
   constructor(private opts: ProviderOptions) {
     this.#prefs = new SessionPrefsStore(opts.stateDir && path.join(opts.stateDir, 'antigravity-sessions.json'))

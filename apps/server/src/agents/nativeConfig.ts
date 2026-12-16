@@ -100,14 +100,22 @@ export class NativeAgentConfigStore {
   }
 
   /** Server-only. Never redirect native credentials to a URL supplied by the browser. */
-  codexModelSource() {
+  claudeQuotaSource() {
+    const { config, revision } = this.#snapshot('claude')
+    const settings = object(config.data.env)
+    const env: NodeJS.ProcessEnv = { ...this.#env }
+    for (const [k, v] of Object.entries(settings)) if (typeof v === 'string') env[k] = v
+    return { env, revision }
+  }
+
+  codexModelSource(forQuota = false) {
     const { config, auth } = this.#snapshot('codex')
     const id = string(config.data.model_provider) || 'openai'
     const provider = object(object(config.data.model_providers)[id])
     const base = id === 'openai' ? string(config.data.openai_base_url) : string(provider.base_url)
     const model = string(config.data.model)
     // Codex already handles its own catalog endpoint, ChatGPT login and visibility rules.
-    if (!base || provider.model_catalog_url || config.data.model_catalog_json) return { model }
+    if (!base || (!forQuota && (provider.model_catalog_url || config.data.model_catalog_json))) return { model }
     const url = new URL(base)
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return { model }
     const headers = new Headers({ accept: 'application/json' })

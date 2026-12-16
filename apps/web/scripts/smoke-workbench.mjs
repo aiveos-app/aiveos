@@ -167,6 +167,19 @@ async function routeHttp(route, mode = 'multi', settings) {
   if (created && endpoint === `/api/sessions/${newThreadId}/open`) return route.fulfill({ json: created.session })
   if (created && endpoint === `/api/sessions/${newThreadId}`)
     return route.fulfill({ json: { session: created.session, turns: [] } })
+  if (endpoint === '/api/providers/antigravity/quota')
+    return route.fulfill({
+      json: {
+        data: {
+          updatedAt: Date.now(),
+          windows: [
+            { group: 'Gemini', models: ['Gemini Mock'], label: '每周', remaining: 82 },
+            { group: 'Other', models: ['Gemini Second'], label: '每周', remaining: 19 },
+          ],
+        },
+      },
+    })
+  if (endpoint === '/api/providers/claude/quota') return route.fulfill({ json: { data: null } })
   if (endpoint === '/api/providers/codex/quota')
     return route.fulfill({
       json: {
@@ -821,7 +834,8 @@ async function checkChatSend(browser, origin) {
     await retryModels.click()
     await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Mock', exact: true }).waitFor()
     await modelPanel.getByRole('button', { name: '关闭模型选择', exact: true }).click()
-    const quotaPicker = page.getByRole('button', { name: /^账号额度/ })
+    const quotaPicker = page.getByRole('button', { name: '账号剩余额度 82%' })
+    await quotaPicker.waitFor()
     const quotaPanel = page.getByRole('dialog', { name: '账号额度', exact: true })
     async function dismissQuotaAt(action) {
       const [target, quotaTarget] = await Promise.all([action.boundingBox(), quotaPicker.boundingBox()])
@@ -880,6 +894,7 @@ async function checkChatSend(browser, origin) {
     await attachment.waitFor()
     await modelPicker.click()
     await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Second', exact: true }).click()
+    await page.getByRole('button', { name: '账号剩余额度 19%' }).waitFor()
     await modelPicker.tap()
     await modelPanel.getByRole('button', { name: '高', exact: true }).tap()
     await modelPanel.getByRole('button', { name: '关闭模型选择', exact: true }).tap()
@@ -1030,7 +1045,12 @@ async function checkModelPicker(browser, origin) {
     await page.reload()
     const quotaTrigger = page.getByRole('button', { name: /^账号剩余额度/ })
     await page.getByRole('button', { name: '账号剩余额度 28%' }).waitFor()
-    assert.equal(await quotaTrigger.innerText(), '28%')
+    assert.equal(await quotaTrigger.innerText(), '')
+    await quotaTrigger.hover()
+    assert.equal(await quotaTrigger.getAttribute('title'), '账号剩余额度 28%')
+    const ring = quotaTrigger.locator('[aria-hidden]')
+    assert.equal((await ring.boundingBox()).width, 16)
+    assert.match(await ring.evaluate((element) => getComputedStyle(element).backgroundImage), /28%/)
     const ringColor = () => quotaTrigger.locator('[aria-hidden]').evaluate((ring) => getComputedStyle(ring).color)
     const warningColor = await ringColor()
     await quotaTrigger.click()
@@ -1059,7 +1079,7 @@ async function checkModelPicker(browser, origin) {
       assert.ok(quotaTarget.width >= 44 && quotaTarget.height >= 44)
       assert.equal(modelTarget.x - (permissionTarget.x + permissionTarget.width), 2)
       assert.ok(stopTarget.x - (quotaTarget.x + quotaTarget.width) >= 16)
-      assert.equal(await quotaTrigger.locator('svg:visible').count(), 0)
+      assert.equal((await ring.boundingBox()).width, 18)
       if (width >= 360) assert.ok(await fits(permission.getByText('完全访问', { exact: true })))
       if (width >= 390) assert.ok(await fits(picker.getByText(/GPT-6\.3-Astra/)))
     }

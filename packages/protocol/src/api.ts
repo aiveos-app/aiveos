@@ -257,7 +257,18 @@ export interface UpdateSelection {
 export interface AccountQuota {
   /** Unix milliseconds, including resetsAt. */
   updatedAt: number
-  windows: { remaining: number; minutes?: number; resetsAt?: number }[]
+  source?: string
+  expiresAt?: number
+  details?: string[]
+  windows: {
+    remaining: number
+    minutes?: number
+    resetsAt?: number
+    label?: string
+    group?: string
+    models?: string[]
+    detail?: string
+  }[]
   stale?: boolean
 }
 

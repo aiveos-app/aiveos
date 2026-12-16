@@ -12,10 +12,19 @@ import { dependencyFingerprint } from './release-format.mjs'
 import { linuxBuildCompiler, nativeBuildEnv, portIsFree, readEnvFile, sha256, writeEnvFile } from './common.mjs'
 
 test('Linux native builds respect CXX and fall back when default g++ rejects gnu++20', () => {
-  assert.deepEqual(linuxBuildCompiler({ CXX: 'custom' }, () => assert.fail()), {})
-  assert.deepEqual(linuxBuildCompiler({}, (name) => name === 'g++'), {})
+  assert.deepEqual(
+    linuxBuildCompiler({ CXX: 'custom' }, () => assert.fail()),
+    {},
+  )
+  assert.deepEqual(
+    linuxBuildCompiler({}, (name) => name === 'g++'),
+    {},
+  )
   for (const compiler of ['g++-12', 'clang++']) {
-    assert.deepEqual(linuxBuildCompiler({}, (name) => name === compiler), { CXX: compiler })
+    assert.deepEqual(
+      linuxBuildCompiler({}, (name) => name === compiler),
+      { CXX: compiler },
+    )
   }
   assert.throws(() => linuxBuildCompiler({}, () => false), /-std=gnu\+\+20.*CXX/)
 })

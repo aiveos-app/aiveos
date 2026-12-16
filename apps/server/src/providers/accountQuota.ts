@@ -23,7 +23,7 @@ export class QuotaCache {
         const updatedAt = Date.now()
         entry.value = data ? { ...data, updatedAt } : null
         entry.until = Math.min(
-          updatedAt + (data ? 300000 : 60000),
+          updatedAt + (data ? 15 * 60_000 : 60_000),
           ...(data?.windows ?? []).map((w) => (w.resetsAt && w.resetsAt > updatedAt ? w.resetsAt : Infinity)),
         )
       })

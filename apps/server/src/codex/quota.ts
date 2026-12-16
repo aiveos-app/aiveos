@@ -32,7 +32,7 @@ export class CodexQuota {
     const now = Date.now()
     if (windows.length) this.#snapshot = { updatedAt: now, windows }
     this.#expires = Math.min(
-      now + 300_000,
+      now + 15 * 60_000,
       ...windows.map((w) => (w.resetsAt && w.resetsAt > now ? w.resetsAt : Infinity)),
     )
   }

@@ -90,12 +90,18 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
   useEffect(() => {
     if (!visible || !supported) return
     const check = () => void read()
-    check()
-    const timer = window.setInterval(check, 300_000)
+    let stopped = false
+    let timer: number | undefined
+    const poll = async () => {
+      await read()
+      if (!stopped) timer = window.setTimeout(poll, 15 * 60_000)
+    }
+    void poll()
     document.addEventListener('visibilitychange', check)
     window.addEventListener('focus', check)
     return () => {
-      window.clearInterval(timer)
+      stopped = true
+      window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', check)
       window.removeEventListener('focus', check)
     }

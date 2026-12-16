@@ -3,6 +3,23 @@ import { once } from 'node:events'
 import { expect, it, vi } from 'vitest'
 import { agyQuota, claudeQuota, gatewayQuota, QuotaCache } from './accountQuota.js'
 
+it('reuses account quota for 15 minutes', async () => {
+  vi.useFakeTimers()
+  try {
+    const cache = new QuotaCache()
+    const load = vi.fn(async () => ({ windows: [{ remaining: 70, minutes: 300 }] }))
+    await cache.read('account', false, load)
+    vi.advanceTimersByTime(899_999)
+    await cache.read('account', false, load)
+    expect(load).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    await cache.read('account', false, load)
+    expect(load).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('reads separate AGY model groups, including an exhausted window', () => {
   const data = agyQuota({
     command: {

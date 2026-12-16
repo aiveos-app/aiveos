@@ -2,6 +2,13 @@
 type Queue = { active: number; waiting: Set<() => void>; failures: number; retryAt: number }
 const queues = new Map<string, Queue>()
 
+export function runnerReady(scope: string) {
+  const queue = queues.get(scope)
+  if (!queue) return
+  queue.failures = queue.retryAt = 0
+  if (!queue.active) queues.delete(scope)
+}
+
 function waitForSlot(queue: Queue, signal?: AbortSignal | null) {
   return new Promise<void>((resolve, reject) => {
     const cleanup = () => {
@@ -19,7 +26,7 @@ function waitForSlot(queue: Queue, signal?: AbortSignal | null) {
     }
     const timer = setTimeout(() => {
       cleanup()
-      reject(new Error('执行机请求排队超时，请稍后重试'))
+      reject(new DOMException('执行机请求排队超时，请稍后重试', 'TimeoutError'))
     }, 30_000)
     queue.waiting.add(next)
     signal?.addEventListener('abort', abort, { once: true })
@@ -78,7 +85,7 @@ export async function runnerRead<T>(
   else queue.active++
   try {
     signal?.throwIfAborted()
-    if (queue.retryAt > Date.now()) throw new Error('执行机暂时无响应，请稍后重试')
+    if (queue.retryAt > Date.now()) throw new DOMException('执行机暂时无响应，请稍后重试', 'TimeoutError')
     try {
       const result = await discoveryRead(signal, read)
       queue.failures = queue.retryAt = 0

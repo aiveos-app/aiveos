@@ -581,13 +581,74 @@ async function verify() {
     await mobile.getByText('构建机 回复 恢复后继续', { exact: true }).waitFor()
     await mobile.getByRole('button', { name: '返回', exact: true }).click()
     const currentRunner = mobile.getByRole('combobox', { name: /^执行机器：构建机/ })
+    const bootRequests = []
+    mobile.on('request', (request) => {
+      if (request.isNavigationRequest() || request.url().endsWith('/api/auth/me')) bootRequests.push(request.url())
+    })
+    await mobile.route('**/r/*/api/**', async (route) => {
+      await delay(200)
+      await route.continue()
+    })
+    runners[0].stop()
+    await until(async () => !(await online('local')), 'target offline before switching')
     await currentRunner.click()
     await mobile.getByRole('option', { name: /^本机/ }).click()
     await mobile.waitForURL('**/r/local/')
+    await mobile.getByText('执行机暂时无响应，正在重试…').waitFor()
+    assert.equal(await mobile.getByText('还没有会话').count(), 0)
+    startBridge(runners[0])
     await mobile.getByText('会话 · 本机', { exact: true }).waitFor()
     assert.equal(await mobile.getByText('会话 · 构建机', { exact: true }).count(), 0)
 
+    const timings = []
+    for (const runner of [...runners, ...runners, ...runners].reverse()) {
+      await mobile.locator('#runner-select').click()
+      const start = Date.now()
+      await mobile.getByRole('option', { name: new RegExp('^' + runner.name) }).click()
+      await mobile.waitForURL('**/r/' + runner.id + '/')
+      await mobile.getByText('会话 · ' + runner.name, { exact: true }).waitFor()
+      timings.push(Date.now() - start)
+    }
+    console.log('Mobile runner switch to visible list (ms)', timings)
+    await mobile.goBack()
+    await mobile.getByText('会话 · 构建机', { exact: true }).waitFor()
+    await mobile.goForward()
+    await mobile.getByText('会话 · 本机', { exact: true }).waitFor()
+    assert.deepEqual(bootRequests, [])
+
     await mobile.close()
+    const direct = await browser.newContext({
+      viewport: { width: 390, height: 820 },
+      storageState: await context.storageState(),
+      serviceWorkers: 'block',
+    })
+    try {
+      const phone = await direct.newPage()
+      phone.setDefaultTimeout(20_000)
+      phone.on('pageerror', (error) => errors.push(error.message))
+      const offers = []
+      phone.on('request', (request) => {
+        if (request.url().endsWith('/api/workbench/peer')) offers.push(request.url())
+      })
+      await phone.goto(url + '/r/local/')
+      for (const runner of [...runners, ...runners]) {
+        await phone.getByText('会话 · ' + runner.name, { exact: true }).click()
+        await phone.waitForURL('**/r/' + runner.id + '/chat/' + threadId)
+        await phone.getByText(runner.name + ' 回复 ' + runner.name + '输入', { exact: true }).waitFor()
+        await phone.getByRole('button', { name: '返回', exact: true }).click()
+        await phone.locator('#runner-select').click()
+        await phone
+          .getByRole('option', { name: new RegExp('^' + runner.name) })
+          .getByText('P2P')
+          .waitFor()
+        const other = runners.find((item) => item !== runner)
+        await phone.getByRole('option', { name: new RegExp('^' + other.name) }).click()
+        await phone.waitForURL('**/r/' + other.id + '/')
+      }
+      assert.equal(offers.length, 2, 'returning to a runner reused the direct connection')
+    } finally {
+      await direct.close()
+    }
     await page.goto(`${url}/settings`)
     await page.getByRole('tab', { name: '执行机器', exact: true }).click()
     const buildSwitch = page.getByRole('switch', { name: '在工作台启用 构建机' })

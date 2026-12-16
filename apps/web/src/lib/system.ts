@@ -9,7 +9,7 @@ import type {
   UpdateStatus,
 } from '@aiveos/protocol'
 import { getRunnerApi } from './api'
-import { runnerId as routeRunnerId } from './runner'
+import { scopeFromPath } from './runner'
 import { useRunnerId } from './runnerScope'
 
 const PHASE_LABELS: Record<UpdatePhase, string> = {
@@ -142,7 +142,7 @@ function createUpdateStore(scope: string, hub = false) {
         if (status.current.channel === selected) activeChannel = undefined
         set({ status, error: null, loading: false, ...(jobRunning(status.job) ? { submissionError: null } : {}) })
         // A Runner-only update in the unified workspace leaves the Hub's web build intact.
-        if (upgraded && (hub || (reload && scope === routeRunnerId))) window.location.reload()
+        if (upgraded && (hub || (reload && scope === scopeFromPath(window.location.pathname)))) window.location.reload()
       } catch (error) {
         if (generation !== request) return
         set({ error: errorLabel(error), loading: false })

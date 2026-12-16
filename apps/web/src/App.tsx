@@ -4,13 +4,14 @@ import { LoaderCircle, RotateCcw, WifiOff } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from './lib/api'
 import { setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
-import { acquireRunnerSocket, socket } from './lib/ws'
+import { acquireRunnerSocket, useRunnerSocket } from './lib/ws'
 import Sessions from './pages/Sessions'
 import BottomNav from './components/BottomNav'
 import UpdateBanner from './components/UpdateBanner'
 import { Button } from './components/ui/button'
 import { useWorkspaceStore } from './lib/workspace'
-import { pathAfterScope, runnerId, runnerSwitchUrl } from './lib/runner'
+import { useRunnerId } from './lib/runnerScope'
+import { pathAfterScope, runnerSwitchUrl } from './lib/runner'
 import { routeTitle, useDocumentTitle } from './lib/title'
 import { useIsDesktop } from './lib/viewport'
 import { clearSessionLists, updateSessionListsStatus } from './lib/sessionLists'
@@ -127,6 +128,8 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
 type AuthState = 'checking' | 'authed' | 'anonymous' | 'offline'
 
 export default function App() {
+  const runnerId = useRunnerId()
+  const socket = useRunnerSocket()
   const { Login = PinLogin, Setup, preferUnifiedWorkbench, verifySession, offlineMessage } = workbenchRuntime()
   const [auth, setAuth] = useState<AuthState>('checking')
   const [workbenchRunners, setWorkbenchRunners] = useState<Awaited<ReturnType<typeof readRunnerSnapshot>>>()
@@ -243,18 +246,22 @@ export default function App() {
   useEffect(() => {
     if (auth !== 'authed' || !usesScopedWorkbench) return
     const unsubscribe = socket.onEvent((event) => {
-      if (event.kind === 'session.status') updateSessionListsStatus(event.threadId, event.status)
+      if (event.kind === 'session.status') updateSessionListsStatus(event.threadId, event.status, runnerId)
     })
     const release = acquireRunnerSocket(runnerId)
     return () => {
       unsubscribe()
       release()
     }
-  }, [auth, usesScopedWorkbench])
+  }, [auth, usesScopedWorkbench, runnerId, socket])
 
   useEffect(() => {
-    if (auth === 'authed' && usesScopedWorkbench) void loadWorkspace()
-  }, [auth, loadWorkspace, usesScopedWorkbench])
+    if (auth !== 'authed' || !usesScopedWorkbench) return
+    void loadWorkspace()
+    return socket.onState((state) => {
+      if (state === 'open') void loadWorkspace()
+    })
+  }, [auth, loadWorkspace, usesScopedWorkbench, socket])
 
   useEffect(() => {
     if (auth !== 'authed' || !hasRunnerSnapshot) return
@@ -426,5 +433,5 @@ export default function App() {
   }
 
   if (workbenchRunners && !runnerId) return <PageFallback full />
-  return <MobilePages onLogout={logout} />
+  return <MobilePages key={runnerId} onLogout={logout} />
 }

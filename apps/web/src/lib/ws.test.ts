@@ -162,7 +162,7 @@ it('recovers a silent handshake and ignores late messages from the previous sock
   const runner = getRunnerSocket('silent')
   const [first] = FakeWebSocket.sockets
   first.open()
-  vi.advanceTimersByTime(20500)
+  vi.advanceTimersByTime(8500)
   expect(FakeWebSocket.sockets).toHaveLength(2)
   first.receive({ type: 'hello', subscribed: [] })
   expect(runner.state).toBe('connecting')

@@ -11,6 +11,7 @@ import type {
   ServerMessage,
 } from '@aiveos/protocol'
 import { runnerId } from './runner'
+import { runnerReady } from './runnerReads'
 import { openRunnerSocket, runnerWorkbenchSignal, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
@@ -123,7 +124,7 @@ class AgentSocket {
     this.#socket = socket
     this.#handshake = window.setTimeout(() => {
       if (this.#socket === socket && this.#state === 'connecting') this.#recover(socket)
-    }, 20_000)
+    }, 8_000)
 
     socket.onmessage = (ev) => {
       if (this.#socket !== socket) return
@@ -141,6 +142,7 @@ class AgentSocket {
           // The Hub can upgrade the browser socket before an offline runner is rejected.
           // Only the runner's handshake confirms readiness and resets the backoff.
           this.#attempt = 0
+          runnerReady(this.scope)
           clearTimeout(this.#handshake)
           this.#heartbeat = window.setInterval(() => this.#ping(), 20_000)
           this.#setState('open')

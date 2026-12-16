@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Monitor } from 'lucide-react'
 import { useRunnerSnapshot } from '../lib/runnerSnapshot'
-import { runnerId, runnerSwitchUrl } from '../lib/runner'
+import { SwitchRunnerContext, useRunnerId } from '../lib/runnerScope'
+import { runnerSwitchUrl } from '../lib/runner'
 import RunnerConnectionStatus from './RunnerConnectionStatus'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectValue, SelectTrigger } from './ui/select'
 
@@ -14,6 +15,8 @@ export default function RunnerSelector({
   workbench?: boolean
   showName?: boolean
 }) {
+  const runnerId = useRunnerId()
+  const switchRunner = useContext(SwitchRunnerContext)
   const snapshot = useRunnerSnapshot()
   const runners = snapshot?.data.filter((runner) => runner.workbenchEnabled !== false) ?? []
   const [open, setOpen] = useState(false)
@@ -41,7 +44,10 @@ export default function RunnerSelector({
         onOpenChange={setOpen}
         value={runnerId}
         onValueChange={(value) => {
-          if (value !== runnerId) window.location.assign(runnerSwitchUrl(value))
+          if (value === runnerId) return
+          const url = runnerSwitchUrl(value)
+          if (switchRunner && !workbench) switchRunner(url)
+          else window.location.assign(url)
         }}
       >
         <SelectTrigger

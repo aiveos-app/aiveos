@@ -6,7 +6,7 @@ import {
   DropdownMenuItem,
 } from '../components/ui/dropdown-menu'
 import { useRunnerSnapshot } from '../lib/runnerSnapshot'
-import { runnerId } from '../lib/runner'
+import { useRunnerId } from '../lib/runnerScope'
 import ToolbarRow from '../components/ToolbarRow'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -19,7 +19,7 @@ import type {
   SandboxMode,
   SessionSummary,
 } from '@aiveos/protocol'
-import { api, ApiError } from '../lib/api'
+import { useRunnerApi, ApiError } from '../lib/api'
 import {
   cachedSessionList,
   clearSessionLists,
@@ -28,7 +28,7 @@ import {
   withSessionTitle,
 } from '../lib/sessionLists'
 import { getProviderSnapshot, readProviderSnapshot } from '../lib/providerSnapshot'
-import { socket } from '../lib/ws'
+import { useRunnerSocket } from '../lib/ws'
 import { useWorkspaceStore } from '../lib/workspace'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from '../components/ui/select'
 import RunnerSelector from '../components/RunnerSelector'
@@ -108,6 +108,9 @@ export interface SessionsProps {
 
 export default function Sessions({ embedded = false, onSelectSession, onSessionsChange }: SessionsProps = {}) {
   const navigate = useNavigate()
+  const runnerId = useRunnerId()
+  const api = useRunnerApi()
+  const socket = useRunnerSocket()
 
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
@@ -117,8 +120,8 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
   const lastSessionCwd = useWorkspaceStore((state) => state.lastSessionCwd)
   const setLastSessionCwd = useWorkspaceStore((state) => state.setLastSessionCwd)
   const [filter, setFilter] = useState<ProviderFilter>(readStoredFilter)
-  const [initialSessions] = useState(() => cachedSessionList({ provider: filter, limit: SESSION_LIMIT }))
-  const [providers, setProviders] = useState<ProviderStatus[]>(() => getProviderSnapshot()?.data ?? [])
+  const [initialSessions] = useState(() => cachedSessionList({ provider: filter, limit: SESSION_LIMIT }, runnerId))
+  const [providers, setProviders] = useState<ProviderStatus[]>(() => getProviderSnapshot(runnerId)?.data ?? [])
   const [sessions, setSessions] = useState<SessionSummary[]>(() => initialSessions ?? [])
   const [activeProject, setActiveProject] = useState<Project | null>(null)
   const [showArchived, setShowArchived] = useState(false)
@@ -126,6 +129,36 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
   const [loading, setLoading] = useState(initialSessions === undefined)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retry, setRetry] = useState(0)
+  const [retryPending, setRetryPending] = useState(false)
+  const discoveryFailed = useCallback((err: Error) => {
+    if (
+      err.name === 'TimeoutError' ||
+      err instanceof TypeError ||
+      (err instanceof ApiError && [502, 503, 504].includes(err.status)) ||
+      err.message === 'runner_offline'
+    ) {
+      setRetryPending(true)
+    } else setError(err.message)
+  }, [])
+
+  useEffect(() => {
+    if (!retryPending) return
+    const recover = () => {
+      setRetryPending(false)
+      setRetry((value) => value + 1)
+    }
+    const timer = window.setTimeout(recover, 5000)
+    let previous = socket.state
+    const unsubscribe = socket.onState((state) => {
+      if (state === 'open' && previous !== 'open') recover()
+      previous = state
+    })
+    return () => {
+      window.clearTimeout(timer)
+      unsubscribe()
+    }
+  }, [retryPending, socket])
   const [creating, setCreating] = useState(false)
   const [actionsFor, setActionsFor] = useState<SessionSummary | null>(null)
 
@@ -162,7 +195,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
   }
 
   const listRef = useRef<HTMLDivElement>(null)
-  const queryKey = listKey(activeProject?.path, showArchived, filter)
+  const queryKey = JSON.stringify([runnerId, listKey(activeProject?.path, showArchived, filter)])
   // Read once, on mount: a position belonging to another filter/project is not
   // a position in this list, so it is dropped rather than clamped into it.
   const pendingScroll = useRef(listScroll?.key === queryKey ? listScroll : null)
@@ -263,7 +296,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
 
   function invalidateSessionLists() {
     requestSeq.current += 1
-    clearSessionLists()
+    clearSessionLists(runnerId)
   }
 
   const loadSessions = useCallback(
@@ -286,19 +319,19 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
         limit: SESSION_LIMIT,
         search: search || undefined,
       }
-      const cached = cachedSessionList(params)
+      const cached = cachedSessionList(params, runnerId)
       if (cached && !force) {
         setSessions(cached)
         setLoading(false)
       }
       try {
-        const data = await loadSessionList(params, force)
+        const data = await loadSessionList(params, force, runnerId)
         if (seq === requestSeq.current) setSessions(data)
       } catch (error) {
         if (seq === requestSeq.current) throw error
       }
     },
-    [],
+    [runnerId],
   )
 
   // Debounced so the list follows the typing rather than racing it. Note what
@@ -320,7 +353,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
           setSessions((current) => withSessionTitle(current, threadId, title))
         }
       }),
-    [],
+    [socket],
   )
 
   // Provider status changes rarely, so it is fetched once; only the session
@@ -328,16 +361,16 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
   // not a filter: changing it must not hide sessions from other directories.
   useEffect(() => {
     let cancelled = false
-    readProviderSnapshot()
+    readProviderSnapshot(false, runnerId)
       .then((providerRes) => {
         if (cancelled) return
         setProviders(providerRes.data)
       })
-      .catch((err) => !cancelled && setError((err as Error).message))
+      .catch((err) => !cancelled && discoveryFailed(err))
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [discoveryFailed, retry, runnerId])
 
   // Fires on mount and on every filter change, and deliberately does NOT wait
   // for /api/providers: the filter already names the provider it wants, and
@@ -345,6 +378,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
   useEffect(() => {
     let cancelled = false
     setError(null)
+    if (retry) setLoading(true)
     loadSessions(activeProject?.path, showArchived, filter, query)
       .catch((err) => {
         if (cancelled) return
@@ -353,14 +387,14 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
         // provider's sessions (200), not a 404 — verified against the running
         // server. So the worst case is the wrong list for as long as the effect
         // above takes to notice and correct the filter, not an error to show.
-        setError((err as Error).message)
+        discoveryFailed(err)
       })
       .finally(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
       requestSeq.current += 1
     }
-  }, [activeProject, showArchived, loadSessions, filter, query])
+  }, [activeProject, showArchived, loadSessions, filter, query, discoveryFailed, retry])
 
   async function refresh() {
     setRefreshing(true)
@@ -391,7 +425,7 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
     setSessions((prev) => prev.map((s) => (s.id === session.id ? { ...s, title: name } : s)))
     try {
       await api.renameSession(session.id, name)
-      clearSessionLists()
+      clearSessionLists(runnerId)
     } catch (err) {
       setError((err as Error).message)
       void refresh()
@@ -427,13 +461,13 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
     setSessions((prev) => prev.filter((s) => s.id !== session.id))
     try {
       await api.deleteSession(session.id)
-      clearSessionLists()
+      clearSessionLists(runnerId)
     } catch (err) {
       // A 404 means it was already gone — the list was stale, and what the user
       // asked for is true now. The row is off the screen already; reporting an
       // error and refreshing would put a red banner on a successful outcome.
       if (err instanceof ApiError && err.status === 404) {
-        clearSessionLists()
+        clearSessionLists(runnerId)
         return
       }
       setError((err as Error).message)
@@ -664,7 +698,11 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
             已包含归档会话 · 隐藏
           </button>
         )}
-        {loading ? (
+        {retryPending && !visible.length ? (
+          <div role="status" className="py-20 text-center text-sm text-muted-foreground">
+            执行机暂时无响应，正在重试…
+          </div>
+        ) : loading ? (
           <div className="py-20 text-center text-sm text-muted-foreground/70">加载中…</div>
         ) : visible.length === 0 ? (
           <SessionListEmpty query={query} showArchived={showArchived} filter={filter} providerName={providerName} />

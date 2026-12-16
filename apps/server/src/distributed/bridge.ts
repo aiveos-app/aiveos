@@ -112,13 +112,19 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
         }
       })
     }
-    let lastPing = Date.now()
-    channel.on('ping', () => {
-      lastPing = Date.now()
+    // Probe independently: a broken NAT mapping can leave both sockets apparently open.
+    let missed = 0
+    channel.on('pong', () => {
+      missed = 0
     })
     const watchdog = setInterval(() => {
-      if (Date.now() - lastPing > 75_000) channel.terminate()
-    }, 15_000)
+      if (channel.readyState !== WebSocket.OPEN) return
+      if (missed >= 2) channel.terminate()
+      else {
+        missed++
+        channel.ping()
+      }
+    }, 10_000)
     watchdog.unref()
     channel.on('open', () => {
       attempts = 0

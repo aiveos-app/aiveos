@@ -42,7 +42,7 @@ import {
   WorkbenchStoreContext,
   type WorkbenchTab,
 } from '../../lib/workbench'
-import { pathAfterScope, runnerId as urlRunnerId } from '../../lib/runner'
+import { pathAfterScope, scopeFromPath } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { getRunnerSnapshot, preferredRunner, publishRunnerSnapshot, useRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
@@ -310,6 +310,7 @@ function WorkbenchShell({
   initialRunners?: WorkbenchRunnerSnapshot
 }) {
   const location = useLocation()
+  const urlRunnerId = scopeFromPath(window.location.pathname)
   const navigate = useNavigate()
   const workbenchStore = useWorkbenchStoreApi()
   const snapshot = useRunnerSnapshot()

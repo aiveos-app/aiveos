@@ -356,18 +356,18 @@ export async function createHub(
           })
           entry.lastSeen = Date.now()
         }
-        let alive = true
+        let missed = 0
         socket.on('pong', () => {
-          alive = true
+          missed = 0
           if (!uploading) entry.lastSeen = Date.now()
         })
         const heartbeat = setInterval(() => {
-          if (!alive) socket.terminate()
+          if (missed >= 2) socket.terminate()
           else {
-            alive = false
+            missed++
             socket.ping()
           }
-        }, 30_000)
+        }, 10_000)
         heartbeat.unref()
         socket.on('close', () => {
           clearInterval(heartbeat)

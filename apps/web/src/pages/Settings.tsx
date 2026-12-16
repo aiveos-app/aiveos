@@ -50,7 +50,7 @@ import { ApiError, useRunnerApi } from '../lib/api'
 import { useRunnerConnectionLabel, workbenchNamespace, workbenchRuntime } from '../lib/runtime'
 import { InfoRow } from '../components/InfoRow'
 import { agentStatus } from '../lib/agentStatus'
-import { pathAfterScope, runnerId as routeRunnerId, runnerSwitchUrl } from '../lib/runner'
+import { pathAfterScope, scopeFromPath, runnerSwitchUrl } from '../lib/runner'
 import { useRunnerId } from '../lib/runnerScope'
 import {
   preferredRunner,
@@ -361,7 +361,8 @@ function RunnerSettings({
       }
       const result = await reloadRunners().catch(() => undefined)
       const fallback = result && preferredRunner(result)
-      if (!target && runner.id === routeRunnerId && fallback) window.location.assign(runnerSwitchUrl(fallback.id))
+      if (!target && runner.id === scopeFromPath(window.location.pathname) && fallback)
+        window.location.assign(runnerSwitchUrl(fallback.id))
     } catch (error) {
       setRunnerSheetError(runnerAdminError(error))
     } finally {

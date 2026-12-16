@@ -1,8 +1,9 @@
-import { StrictMode } from 'react'
+import { StrictMode, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
+import { Router, UNSAFE_createBrowserHistory as createBrowserHistory } from 'react-router-dom'
 import App from './App'
-import { runnerBase } from './lib/runner'
+import { scopeFromPath } from './lib/runner'
+import { RunnerScopeContext, SwitchRunnerContext } from './lib/runnerScope'
 import { configureWorkbench, type WorkbenchRuntime } from './lib/runtime'
 
 export type { RunnerSocket, WorkbenchRunnerSnapshot, WorkbenchRuntime } from './lib/runtime'
@@ -25,13 +26,33 @@ export { InfoRow } from './components/InfoRow'
 export { useDocumentTitle } from './lib/title'
 export { useIsDesktop } from './lib/viewport'
 
+// Update the route prefix and the Runner context in the same render, including Back/Forward.
+function WorkbenchRouter() {
+  const [history] = useState(() => createBrowserHistory({ v5Compat: true }))
+  const [route, setRoute] = useState(() => ({ action: history.action, location: history.location }))
+  useLayoutEffect(() => history.listen(setRoute), [history])
+  const scope = scopeFromPath(route.location.pathname)
+  return (
+    <Router
+      basename={scope ? '/r/' + scope : '/'}
+      navigator={history}
+      location={route.location}
+      navigationType={route.action}
+    >
+      <SwitchRunnerContext.Provider value={history.push}>
+        <RunnerScopeContext.Provider value={scope}>
+          <App />
+        </RunnerScopeContext.Provider>
+      </SwitchRunnerContext.Provider>
+    </Router>
+  )
+}
+
 export function mountWorkbench(root: HTMLElement, runtime: WorkbenchRuntime = {}) {
   configureWorkbench(runtime)
   createRoot(root).render(
     <StrictMode>
-      <BrowserRouter basename={runnerBase || '/'}>
-        <App />
-      </BrowserRouter>
+      <WorkbenchRouter />
     </StrictMode>,
   )
 }

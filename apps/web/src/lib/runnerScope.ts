@@ -3,6 +3,8 @@ import { runnerId, runnerPath } from './runner'
 
 export const RunnerScopeContext = createContext(runnerId)
 
+export const SwitchRunnerContext = createContext<((url: string) => void) | undefined>(undefined)
+
 export function useRunnerId() {
   return useContext(RunnerScopeContext)
 }

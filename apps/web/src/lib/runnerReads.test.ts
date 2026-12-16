@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { runnerRead } from './runnerReads'
+import { runnerRead, runnerReady } from './runnerReads'
 
 it('isolates saturated runners and removes cancelled waiters', async () => {
   let release!: () => void
@@ -28,6 +28,10 @@ it('backs off after repeated unavailable responses without blocking other runner
   await expect(runnerRead('failed', null, unavailable)).rejects.toThrow('执行机暂时无响应')
   expect(unavailable).toHaveBeenCalledTimes(2)
   expect(await runnerRead('ok', null, async () => 1)).toBe(1)
+  runnerReady('ok')
+  await expect(runnerRead('failed', null, unavailable)).rejects.toMatchObject({ name: 'TimeoutError' })
+  runnerReady('failed')
+  expect(await runnerRead('failed', null, async () => 2)).toBe(2)
 })
 
 it('gives queued reads their full timeout independently across nine runners', async () => {

@@ -144,6 +144,44 @@ export function npmCliPath() {
   return null
 }
 
+function supportsGnuCpp20(command) {
+  return spawnSync(command, ['-std=gnu++20', '-x', 'c++', '-fsyntax-only', '-'], {
+    input: '#include <thread>\nint main() {}\n',
+    timeout: 10000,
+  }).status === 0
+}
+
+export const linuxCppCandidates = ['g++-16', 'g++-15', 'g++-14', 'g++-13', 'g++-12', 'g++-11', 'g++-10', 'clang++']
+
+export function linuxBuildCompiler(env = process.env, probe = supportsGnuCpp20) {
+  if (env.CXX || probe('g++')) return {}
+  for (const compiler of linuxCppCandidates) {
+    if (probe(compiler)) return { CXX: compiler }
+  }
+  fail('Building node-pty requires a compiler supporting -std=gnu++20. Install a newer g++ or clang++ and set CXX before retrying.')
+}
+
+// Official Unix Node distributions already include the headers needed by node-gyp.
+export function nativeBuildEnv({ platform = process.platform, execPath = process.execPath, env = process.env } = {}) {
+  if (platform === 'win32' || Object.keys(env).some((key) => /^npm_(config|package_config_node_gyp)_nodedir$/i.test(key)))
+    return {}
+  const prefix = path.dirname(path.dirname(execPath))
+  const include = path.join(prefix, 'include', 'node')
+  try {
+    for (const file of ['node.h', 'v8.h', 'common.gypi', 'config.gypi']) {
+      fs.accessSync(path.join(include, file), fs.constants.R_OK)
+    }
+    const header = fs.readFileSync(path.join(include, 'node_version.h'), 'utf8')
+    const version = ['MAJOR', 'MINOR', 'PATCH'].map(
+      (part) => header.match(new RegExp('^#\\s*define\\s+NODE_' + part + '_VERSION\\s+(\\d+)', 'm'))?.[1],
+    )
+    if (version.join('.') === process.versions.node) return { npm_package_config_node_gyp_nodedir: prefix }
+  } catch {
+    // Leave header resolution to node-gyp for runtime-only installations.
+  }
+  return {}
+}
+
 export function runNpm(args, options = {}) {
   const cli = npmCliPath()
   if (cli) return run(process.execPath, [cli, ...args], options)

@@ -18,6 +18,9 @@ import {
   generatedPin,
   hasCommand,
   isWindows,
+  linuxBuildCompiler,
+  linuxCppCandidates,
+  nativeBuildEnv,
   one,
   parseArgs,
   pm2Delete,
@@ -432,8 +435,21 @@ function validateApp(root, manifest) {
     if (!fs.statSync(path.join(root, file)).isFile()) fail('update_release_incomplete')
 }
 
-function ensureBuildTools() {
-  if (process.platform !== 'linux' || ['python3', 'make', 'g++'].every(hasCommand)) return
+function ensureBuildTools(options, note) {
+  if (process.platform !== 'linux') return
+  const needsCpp20 = Number(process.versions.node.split('.')[0]) >= 24
+  const hasCompiler = process.env.CXX || hasCommand('g++') || (needsCpp20 && linuxCppCandidates.some(hasCommand))
+  if (!hasCommand('python3') || !hasCommand('make') || !hasCompiler) installBuildTools()
+  if (needsCpp20) {
+    const { CXX } = linuxBuildCompiler()
+    if (CXX) {
+      note(`Building native dependencies with ${CXX}`)
+      options.env.CXX = CXX
+    }
+  }
+}
+
+function installBuildTools() {
   const managers = [
     ['apt-get', ['install', '-y', 'build-essential', 'python3']],
     ['dnf', ['install', '-y', 'gcc-c++', 'make', 'python3']],
@@ -545,8 +561,8 @@ async function prepareDependencies(target, app, manifest, temp, note) {
     const canUsePrebuilt =
       native?.nodeAbi === process.versions.modules &&
       native.nodePtyVersion === lock?.packages?.['node_modules/node-pty']?.version
-    const options = { cwd: stage, ...NPM_ENV }
-    if (!canUsePrebuilt) ensureBuildTools()
+    const options = { cwd: stage, ...NPM_ENV, env: nativeBuildEnv() }
+    if (!canUsePrebuilt) ensureBuildTools(options, note)
     note('Installing locked runtime dependencies from npm')
     runNpm(
       [
@@ -568,7 +584,7 @@ async function prepareDependencies(target, app, manifest, temp, note) {
       runNpm(['rebuild', '@opencode/cli'], options)
       if (!probeDependencies(stage)) {
         note('Building node-pty locally for this Node.js or Linux distribution')
-        ensureBuildTools()
+        ensureBuildTools(options, note)
         runNpm(['rebuild', 'node-pty'], options)
       }
     }

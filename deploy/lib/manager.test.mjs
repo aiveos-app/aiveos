@@ -9,7 +9,37 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dependencyFingerprint } from './release-format.mjs'
-import { portIsFree, readEnvFile, sha256, writeEnvFile } from './common.mjs'
+import { linuxBuildCompiler, nativeBuildEnv, portIsFree, readEnvFile, sha256, writeEnvFile } from './common.mjs'
+
+test('Linux native builds respect CXX and fall back when default g++ rejects gnu++20', () => {
+  assert.deepEqual(linuxBuildCompiler({ CXX: 'custom' }, () => assert.fail()), {})
+  assert.deepEqual(linuxBuildCompiler({}, (name) => name === 'g++'), {})
+  for (const compiler of ['g++-12', 'clang++']) {
+    assert.deepEqual(linuxBuildCompiler({}, (name) => name === compiler), { CXX: compiler })
+  }
+  assert.throws(() => linuxBuildCompiler({}, () => false), /-std=gnu\+\+20.*CXX/)
+})
+
+test('native builds reuse matching Unix Node headers and respect explicit node-gyp settings', (t) => {
+  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-node-'))
+  t.after(() => fs.rmSync(prefix, { recursive: true, force: true }))
+  const options = { platform: 'linux', execPath: path.join(prefix, 'bin', 'node'), env: {} }
+  const include = path.join(prefix, 'include', 'node')
+  fs.mkdirSync(include, { recursive: true })
+  const parts = process.versions.node.split('.')
+  const version = ['MAJOR', 'MINOR', 'PATCH'].map((part, i) => '#define NODE_' + part + '_VERSION ' + parts[i])
+  fs.writeFileSync(path.join(include, 'node_version.h'), version.join('\n'))
+  assert.deepEqual(nativeBuildEnv(options), {})
+  for (const file of ['node.h', 'v8.h', 'common.gypi', 'config.gypi']) fs.writeFileSync(path.join(include, file), '')
+  assert.deepEqual(nativeBuildEnv(options), { npm_package_config_node_gyp_nodedir: prefix })
+  assert.deepEqual(nativeBuildEnv({ ...options, platform: 'win32' }), {})
+  for (const key of ['NPM_CONFIG_NODEDIR', 'npm_package_config_node_gyp_nodedir']) {
+    assert.deepEqual(nativeBuildEnv({ ...options, env: { [key]: 'custom' } }), {})
+  }
+  version[2] = '#define NODE_PATCH_VERSION 9999'
+  fs.writeFileSync(path.join(include, 'node_version.h'), version.join('\n'))
+  assert.deepEqual(nativeBuildEnv(options), {})
+})
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const manager = path.join(root, 'deploy', 'manager.mjs')

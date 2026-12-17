@@ -1,3 +1,4 @@
+import { SessionPalette } from '../SessionColors'
 import { X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -224,6 +225,8 @@ export function DesktopSessionMenu({
           在左侧定位会话
         </ContextMenu.Item>
       )}
+      <ContextMenu.Separator className="my-1 h-px bg-border" />
+      <SessionPalette id={session.id} scope={scope} disabled={!online} />
       <ContextMenu.Separator className="my-1 h-px bg-border" />
       <ContextMenu.Item className={MENU_ITEM} disabled={!online} onSelect={() => actions.open(target, 'rename')}>
         重命名

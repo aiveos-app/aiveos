@@ -700,7 +700,10 @@ export interface MeResponse {
 
 // -------------------------------------------------------- ws: client -> server
 
+export type SessionColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'pink'
+
 export type ClientMessage =
+  | { type: 'session.color'; threadId: string; color: SessionColor | null }
   | { type: 'subscribe'; threadId: string }
   | { type: 'unsubscribe'; threadId: string }
   | {
@@ -764,7 +767,8 @@ export type ClientRequest = ClientMessage & { clientRequestId?: string }
 // -------------------------------------------------------- ws: server -> client
 
 export type ServerMessage =
-  | { type: 'hello'; subscribed: string[]; pendingApprovalIds?: string[] }
+  | { type: 'hello'; subscribed: string[]; pendingApprovalIds?: string[]; sessionColors?: Record<string, SessionColor> }
+  | { type: 'session.color'; threadId: string; color: SessionColor | null }
   | { type: 'event'; event: AgentEvent }
   | { type: 'ack'; requestId: string; ok: true; data?: unknown }
   | { type: 'nack'; requestId: string; ok: false; error: string }

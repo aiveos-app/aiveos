@@ -10,6 +10,7 @@ import type { WebSocket } from 'ws'
 import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '@aiveos/protocol'
 import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
 import type { Config } from '../config.js'
+import type { SessionColors } from '../providers/sessionColors.js'
 import type { ConversationService } from '../conversations/service.js'
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import { registry } from '../providers/registry.js'
@@ -45,6 +46,7 @@ export function registerHub(
   config: Config,
   lessonRecall?: FirstTurnLessons,
   conversations?: ConversationService,
+  sessionColors?: SessionColors,
 ): () => boolean {
   const clients = new Set<Client>()
   const activeSessions = new Set<string>()
@@ -73,6 +75,10 @@ export function registerHub(
     }
   }
 
+  if (sessionColors)
+    sessionColors.onChange = (threadId, color) => {
+      for (const client of clients) send(client, { type: 'session.color', threadId, color })
+    }
   const broadcast = (event: AgentEvent) => {
     if (event.kind === 'approval.requested') {
       approvals.pending.set(event.approval.requestId, event.approval)
@@ -186,7 +192,12 @@ export function registerHub(
     socket.on('close', () => clients.delete(client))
     socket.on('error', () => clients.delete(client))
 
-    send(client, { type: 'hello', subscribed: [], pendingApprovalIds: [...approvals.pending.keys()] })
+    send(client, {
+      type: 'hello',
+      subscribed: [],
+      pendingApprovalIds: [...approvals.pending.keys()],
+      sessionColors: sessionColors?.snapshot(),
+    })
 
     // Replay anything still blocked on a human. Without this, reloading the
     // page mid-approval loses the sheet: the turn is still suspended inside
@@ -208,7 +219,17 @@ export function registerHub(
       }
       const starting = msg?.type === 'startTurn' || msg?.type === 'conversation.send'
       if (starting) startingTurns++
-      handleClientMessage(app, client, msg, send, approvals, discardApproval, lessonRecall, conversations)
+      handleClientMessage(
+        app,
+        client,
+        msg,
+        send,
+        approvals,
+        discardApproval,
+        lessonRecall,
+        conversations,
+        sessionColors,
+      )
         .catch((err) => {
           send(client, {
             type: 'nack',
@@ -241,6 +262,7 @@ async function handleClientMessage(
   discardApproval: (requestId: string) => void,
   lessonRecall?: FirstTurnLessons,
   conversations?: ConversationService,
+  sessionColors?: SessionColors,
 ): Promise<void> {
   // The id must be the one the client sent — echoing a literal command name
   // here would leave the client waiting on a reply it can never match. It is
@@ -249,6 +271,11 @@ async function handleClientMessage(
   const reply = (data?: unknown) => send(client, { type: 'ack', requestId: msg.clientRequestId ?? '', ok: true, data })
 
   switch (msg.type) {
+    case 'session.color':
+      if (!sessionColors) throw new Error('Session colors unavailable')
+      sessionColors.set(msg.threadId, msg.color)
+      reply()
+      return
     case 'ping':
       send(client, { type: 'pong' })
       return

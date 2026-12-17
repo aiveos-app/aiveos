@@ -1,3 +1,4 @@
+import { SessionMark } from './SessionColors'
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
 import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info } from 'lucide-react'
 import { useState } from 'react'
@@ -182,7 +183,10 @@ export default function ChatHeader({
         </Sheet>
       )}
       {(!merged || (plan.length > 0 && !hidePlan)) && (
-        <header className={`shrink-0 border-b border-border ${embedded ? 'bg-card/40' : 'safe-top bg-background'}`}>
+        <header
+          className={`relative shrink-0 border-b border-border ${embedded ? 'bg-card/40' : 'safe-top bg-background'}`}
+        >
+          {session && <SessionMark id={session.id} edge="bottom" />}
           {!merged && (
             <div
               className={

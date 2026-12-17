@@ -1,3 +1,4 @@
+import { SessionColorError } from './components/SessionColors'
 import { StrictMode, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Router, UNSAFE_createBrowserHistory as createBrowserHistory } from 'react-router-dom'
@@ -42,6 +43,7 @@ function WorkbenchRouter() {
       <SwitchRunnerContext.Provider value={history.push}>
         <RunnerScopeContext.Provider value={scope}>
           <App />
+          <SessionColorError />
         </RunnerScopeContext.Provider>
       </SwitchRunnerContext.Provider>
     </Router>

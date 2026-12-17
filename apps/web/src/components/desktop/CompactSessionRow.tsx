@@ -1,3 +1,4 @@
+import { SessionMark } from '../SessionColors'
 import { Pin } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { sidebarSessionTitle } from '../../lib/desktopSessions'
@@ -33,8 +34,9 @@ export default function CompactSessionRow({
             onClick={onSelect}
             title={[session.title || '未命名会话', runnerName, session.cwd].filter(Boolean).join(' · ')}
             aria-current={selected || undefined}
-            className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${selected ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
+            className={`relative flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${selected ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
           >
+            <SessionMark id={session.id} scope={scope} />
             <ProviderIcon provider={session.provider} className="size-4" />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 text-xs text-foreground/90">

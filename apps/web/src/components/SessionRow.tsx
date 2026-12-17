@@ -1,3 +1,4 @@
+import { SessionMark } from './SessionColors'
 import { memo } from 'react'
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { relativeTime } from '../lib/format'
@@ -37,7 +38,15 @@ export default memo(function SessionRow({
   const status = session.status === 'idle' ? undefined : STATUS[session.status]
   return (
     // data-session-id is how the list remembers the row the user was looking at.
-    <li data-session-id={session.id}>
+    <li
+      data-session-id={session.id}
+      className="relative"
+      onContextMenu={(event) => {
+        event.preventDefault()
+        onActions(session)
+      }}
+    >
+      <SessionMark id={session.id} />
       <div className="flex items-stretch">
         <button
           type="button"

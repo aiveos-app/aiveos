@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import type { ApprovalPolicy, SandboxMode, SessionSummary } from '@aiveos/protocol'
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import type { Config } from '../config.js'
+import type { SessionColors } from '../providers/sessionColors.js'
 import type { ConversationService } from '../conversations/service.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
@@ -70,6 +71,7 @@ export function registerSessionRoutes(
   profiles?: AgentProfileStore,
   lessonRecall?: FirstTurnLessons,
   conversations?: ConversationService,
+  sessionColors?: SessionColors,
 ): void {
   const auth = { preHandler: requireAuth(config) }
 
@@ -385,9 +387,17 @@ export function registerSessionRoutes(
     return { ok: true }
   })
 
+  function forgetColor(id: string) {
+    try {
+      sessionColors?.set(id, null)
+    } catch (err) {
+      app.log.warn({ err }, 'Could not remove deleted session color')
+    }
+  }
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', auth, async (req, reply) => {
     if (conversations?.get(req.params.id)) {
       conversations.remove(req.params.id)
+      forgetColor(req.params.id)
       return { ok: true }
     }
     if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
@@ -399,6 +409,7 @@ export function registerSessionRoutes(
       return notFoundOr(err, reply)
     }
     registry.forget(req.params.id)
+    forgetColor(req.params.id)
     lessonRecall?.forget(provider, req.params.id)
     return { ok: true }
   })

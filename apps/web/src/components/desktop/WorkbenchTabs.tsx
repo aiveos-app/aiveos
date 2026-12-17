@@ -1,3 +1,4 @@
+import { SessionMark, SessionPalette } from '../SessionColors'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
@@ -209,6 +210,7 @@ export default function WorkbenchTabs({
                           : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'
                     }`}
                   >
+                    {tab.kind === 'chat' && <SessionMark id={tab.threadId} scope={tab.runnerId} edge="top" />}
                     <TabIcon tab={tab} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{tab.title}</span>
@@ -254,6 +256,7 @@ export default function WorkbenchTabs({
                   >
                     {tab.kind === 'chat' && (
                       <>
+                        <SessionPalette id={tab.threadId} scope={tab.runnerId} />
                         <ContextMenu.Item
                           className={menuItemClass}
                           onSelect={() => {

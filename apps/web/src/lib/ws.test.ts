@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ClientMessage, ServerMessage } from '@aiveos/protocol'
 import { acquireRunnerSocket, getRunnerSocket } from './ws'
+import { useColors } from './sessionColors'
 
 type SentMessage = ClientMessage & { clientRequestId?: string }
 
@@ -57,6 +58,25 @@ afterEach(async () => {
   FakeWebSocket.sockets.length = 0
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+it('rolls back rejected color edits and replaces stale colors on reconnect', async () => {
+  connect('colors')
+  const [ws] = FakeWebSocket.sockets
+  ws.open()
+  ws.receive({ type: 'hello', subscribed: [], sessionColors: { id: 'green' } })
+  const result = getRunnerSocket('colors').setSessionColor('id', 'red')
+  expect(useColors.getState().pending.size).toBe(1)
+  ws.receive({ type: 'nack', requestId: ws.sent.at(-1)!.clientRequestId!, ok: false, error: 'write failed' })
+  await result
+  expect(useColors.getState().pending.size).toBe(0)
+  expect(useColors.getState().saved.get('colors')?.get('id')).toBe('green')
+  ws.close()
+  vi.advanceTimersByTime(500)
+  const next = FakeWebSocket.sockets[1]
+  next.open()
+  next.receive({ type: 'hello', subscribed: [], sessionColors: {} })
+  expect(useColors.getState().saved.get('colors')?.size).toBe(0)
 })
 
 it('shares one connection per runner while keeping matching threads and command IDs isolated', async () => {

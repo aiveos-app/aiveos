@@ -10,6 +10,7 @@ import Fastify from 'fastify'
 import { chromium } from 'playwright'
 import { hashPin } from '../../server/dist/config.js'
 import { connectRunner } from '../../server/dist/distributed/bridge.js'
+import { SessionColors } from '../../server/dist/providers/sessionColors.js'
 import { createHub, tokenHash } from '../../server/dist/distributed/hubApp.js'
 import { RunnerStore } from '../../server/dist/distributed/runnerStore.js'
 import { registerTerminal } from '../../server/dist/ws/terminal.js'
@@ -150,15 +151,26 @@ async function startFixture(runner) {
     updateJob = { id: 'fixture-update', status: 'running', phase: 'restarting', target: selection }
     return reply.code(202).send({ job: updateJob })
   })
+  const colors = new SessionColors(directory)
+  colors.onChange = (threadId, color) => {
+    for (const peer of runner.sockets) peer.send(JSON.stringify({ type: 'session.color', threadId, color }))
+  }
   app.get('/ws', { websocket: true }, (socket) => {
     runner.sockets.add(socket)
     socket.on('close', () => runner.sockets.delete(socket))
-    socket.send(JSON.stringify({ type: 'hello', subscribed: [], pendingApprovalIds: [] }))
+    socket.send(
+      JSON.stringify({ type: 'hello', subscribed: [], pendingApprovalIds: [], sessionColors: colors.snapshot() }),
+    )
     socket.on('message', (raw) => {
       const value = JSON.parse(raw.toString())
       if (value.type === 'subscribe' || value.type === 'unsubscribe') return
       if (value.type === 'ping') {
         socket.send(JSON.stringify({ type: 'pong' }))
+        return
+      }
+      if (value.type === 'session.color') {
+        colors.set(value.threadId, value.color)
+        socket.send(JSON.stringify({ type: 'ack', requestId: value.clientRequestId, ok: true }))
         return
       }
       runner.sent.push(value)
@@ -409,6 +421,30 @@ async function verify() {
     const left = await local.boundingBox()
     const right = await build.boundingBox()
     assert.ok(left && right && right.x >= left.x + left.width - 2, 'chat panes should be side by side')
+    const second = await context.newPage()
+    second.setDefaultTimeout(8000)
+    await second.setViewportSize({ width: 390, height: 820 })
+    await second.goto(url + '/r/local/')
+    const row = second.locator('[data-session-id]')
+    await row.waitFor()
+    const localTab = page.getByRole('tab').filter({ hasText: '会话 · 本机' })
+    await sidebar.getByText('会话 · 本机', { exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitemcheckbox', { name: '紫色' }).click()
+    await row.locator('[data-session-color="purple"]').waitFor()
+    await localTab.locator('[data-session-color="purple"]').waitFor()
+    assert.equal(
+      await page.getByRole('tab').filter({ hasText: '会话 · 构建机' }).locator('[data-session-color]').count(),
+      0,
+    )
+    await second.reload()
+    await row.locator('[data-session-color="purple"]').waitFor()
+    await row.getByRole('button', { name: '更多操作' }).click()
+    await second.getByRole('button', { name: '蓝色', exact: true }).click()
+    await localTab.locator('[data-session-color="blue"]').waitFor()
+    await localTab.click({ button: 'right' })
+    await page.getByRole('menuitemcheckbox', { name: '清除颜色' }).click()
+    await row.locator('[data-session-color]').waitFor({ state: 'detached' })
+    await second.close()
     await send(local, '本机输入', '本机 回复 本机输入')
     await send(build, '构建机输入', '构建机 回复 构建机输入')
     assert.equal(await build.getByText('本机 回复 本机输入').count(), 0)

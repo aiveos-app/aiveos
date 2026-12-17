@@ -1,3 +1,4 @@
+import { SessionPalette } from './SessionColors'
 import { useState } from 'react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { Button } from './ui/button'
@@ -123,6 +124,7 @@ export default function SessionActions({
       <div className="px-4 pt-2 pb-4">
         <div className="mb-3 truncate text-[13px] text-muted-foreground">{session.title || '未命名会话'}</div>
         {error && <div className="mb-2 text-[12px] text-destructive">{error}</div>}
+        <SessionPalette id={session.id} close={onClose} disabled={busy} />
         <div className="space-y-2">
           <Action disabled={busy} onClick={() => setMode('rename')}>
             重命名

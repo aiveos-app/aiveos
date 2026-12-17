@@ -15,6 +15,7 @@ import { AntigravityProvider } from './antigravity/AntigravityProvider.js'
 import { findCli, nativeApiKeyConnection } from './antigravity/connection.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerSessionRoutes } from './routes/sessions.js'
+import { SessionColors } from './providers/sessionColors.js'
 import { registerFileRoutes } from './routes/files.js'
 import { registerImageRoutes } from './routes/images.js'
 import { registerHealthRoutes } from './routes/health.js'
@@ -290,7 +291,8 @@ const conversations: ConversationService = new ConversationService(new Conversat
     lessonRecall ? lessonRecall.startTurn(provider, id, input, options) : provider.startTurn(id, input, options),
   warn: (err, message) => app.log.warn({ err }, message),
 })
-const hasActiveTasks = registerHub(app, config, lessonRecall, conversations)
+const sessionColors = new SessionColors(config.stateDir)
+const hasActiveTasks = registerHub(app, config, lessonRecall, conversations, sessionColors)
 app.addHook('onClose', () => conversations.close())
 registerSystemRoutes(app, config, hasActiveTasks)
 const codexGlobal = new CodexGlobalStore({ skills: () => codex.listGlobalSkills() })
@@ -330,7 +332,7 @@ registerAgentGlobalRoutes(
     proxyEnv: () => agentNetworkProxies.env('antigravity'),
   }),
 )
-registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations)
+registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, sessionColors)
 registerFileRoutes(app, config)
 registerImageRoutes(app, config)
 registerTerminal(app, config)

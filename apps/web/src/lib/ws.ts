@@ -12,6 +12,8 @@ import type {
 } from '@aiveos/protocol'
 import { runnerId } from './runner'
 import { runnerReady } from './runnerReads'
+import { receiveColors, receiveColor, useColors } from './sessionColors'
+import type { SessionColor } from '@aiveos/protocol'
 import { openRunnerSocket, runnerWorkbenchSignal, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
@@ -139,6 +141,7 @@ class AgentSocket {
       switch (msg.type) {
         case 'hello':
           if (this.#state === 'open') break
+          receiveColors(this.scope, msg.sessionColors ?? {})
           // The Hub can upgrade the browser socket before an offline runner is rejected.
           // Only the runner's handshake confirms readiness and resets the backoff.
           this.#attempt = 0
@@ -149,6 +152,9 @@ class AgentSocket {
           for (const threadId of this.#subscribed.keys()) {
             this.#raw({ type: 'subscribe', threadId })
           }
+          break
+        case 'session.color':
+          receiveColor(this.scope, msg.threadId, msg.color)
           break
         case 'event':
           if (msg.event.kind === 'thread.title' && msg.event.title !== null)
@@ -291,6 +297,23 @@ class AgentSocket {
   }
 
   /** Fire-and-forget, but awaits the server's ack so callers see errors. */
+  async setSessionColor(threadId: string, color: SessionColor | null) {
+    const key = JSON.stringify([this.scope, threadId])
+    if (useColors.getState().pending.has(key)) return
+    useColors.setState(({ pending }) => ({ pending: new Map(pending).set(key, color), error: undefined }))
+    try {
+      await this.#command({ type: 'session.color', threadId, color })
+    } catch {
+      useColors.setState({ error: '会话颜色保存失败，请检查 Runner 连接和版本后重试。' })
+    } finally {
+      useColors.setState(({ pending }) => {
+        const next = new Map(pending)
+        next.delete(key)
+        return { pending: next }
+      })
+    }
+  }
+
   #command(message: ClientMessage): Promise<unknown> {
     const clientRequestId = String(++this.#seq)
     return new Promise((resolve, reject) => {

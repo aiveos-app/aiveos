@@ -1,3 +1,4 @@
+import { SessionMark } from '../SessionColors'
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Bot,
@@ -1052,6 +1053,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
                 : 'text-foreground/85 hover:bg-secondary/55'
           }`}
         >
+          <SessionMark id={session.id} scope={scope} />
           <button
             type="button"
             ref={revealRef}

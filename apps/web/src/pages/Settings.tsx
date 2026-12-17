@@ -39,6 +39,7 @@ import {
   errorLabel,
   jobRunning,
   phaseLabel,
+  preparationPending,
   releaseLabel,
   releaseSelection,
   useSystemStore,
@@ -975,8 +976,9 @@ function SystemUpdateSection({
   const currentLabel = inRunner ? `Runner · ${runnerName || runnerId}` : 'AiveOS 灵舵'
   const runnerRunning = showCurrent && jobRunning(current?.job)
   const hubRunning = showHubUpdate && jobRunning(hub?.job)
-  const pollRunner = runnerRunning || (active && showCurrent && current?.checking === true)
-  const pollHub = hubRunning || (active && showHubUpdate && hub?.checking === true)
+  const pollRunner = runnerRunning || (active && showCurrent && (current?.checking || preparationPending(current)))
+  const pollHub = hubRunning || (active && showHubUpdate && (hub?.checking || preparationPending(hub)))
+  const pollInterval = runnerRunning || hubRunning || current?.checking || hub?.checking ? 1500 : 5000
 
   useEffect(() => {
     if (!active) return
@@ -989,9 +991,9 @@ function SystemUpdateSection({
     const timer = setInterval(() => {
       if (pollRunner) void load()
       if (pollHub) void load({ hub: true })
-    }, 1500)
+    }, pollInterval)
     return () => clearInterval(timer)
-  }, [pollRunner, pollHub, load])
+  }, [pollRunner, pollHub, pollInterval, load])
 
   async function confirm() {
     if (!confirming) return
@@ -1158,6 +1160,7 @@ function UpdateRow({
   }
   if (error) errors.add(error)
   if (failed && job?.error) errors.add(errorLabel(job.error))
+  if (status.preparationError) errors.add(errorLabel(status.preparationError))
 
   let line: string
   if (submitting) line = '正在提交升级'
@@ -1167,6 +1170,9 @@ function UpdateRow({
   else if (running) line = phaseLabel(job?.phase)
   else if (checking) line = '正在检查更新'
   else if (failed) line = job?.status === 'rolled_back' ? '已回滚' : '升级失败'
+  else if (status.preparation === 'preparing') line = '正在后台准备更新'
+  else if (status.preparation === 'retrying') line = '等待重试'
+  else if (status.preparation === 'ready') line = '更新包已就绪'
   else if (status.latestFromCache && status.updateAvailable && latest) line = '可更新 · 缓存'
   else if (status.feedError === 'update_not_configured') line = '未配置更新源'
   else if (status.feedError) line = '无法检查更新'
@@ -1270,12 +1276,14 @@ function UpdateRow({
             </pre>
           </Detail>
         )}
-        {!status.supported && !status.sharedInstall && status.manualCommand && (
-          <div className="flex items-start gap-2 rounded-xl bg-secondary p-3">
-            <code className="min-w-0 flex-1 break-all text-xs">{status.manualCommand}</code>
-            <CopyButton getText={() => status.manualCommand ?? ''} label="复制更新命令" />
-          </div>
-        )}
+        {(!status.supported || status.preparationError === 'update_build_tools_missing') &&
+          !status.sharedInstall &&
+          status.manualCommand && (
+            <div className="flex items-start gap-2 rounded-xl bg-secondary p-3">
+              <code className="min-w-0 flex-1 break-all text-xs">{status.manualCommand}</code>
+              <CopyButton getText={() => status.manualCommand ?? ''} label="复制更新命令" />
+            </div>
+          )}
       </InfoRow>
     </div>
   )

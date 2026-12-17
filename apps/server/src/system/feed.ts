@@ -26,6 +26,7 @@ export class FeedError extends Error {
 
 export interface FeedRelease {
   info: UpdateReleaseInfo
+  preparationSupported: boolean
 }
 
 type ManagerCheck = (channel: UpdateChannel) => Promise<unknown>
@@ -112,6 +113,58 @@ export class UpdateFeed {
     }
   }
 
+  prepared(channel: UpdateChannel): FeedRelease | null {
+    const env = readEnvFile(path.join(this.config.installDir, 'aiveos.env'))
+    const source = (env.AIVEOS_UPDATE_SOURCE ?? this.config.update.source)?.replace(/\/+$/, '')
+    try {
+      const saved = JSON.parse(
+        fs.readFileSync(path.join(this.config.stateDir, `update-prepared-${channel}.json`), 'utf8'),
+      )
+      const active = JSON.parse(fs.readFileSync(path.join(this.config.installDir, 'active-release.json'), 'utf8'))
+      if (
+        saved?.format !== 1 ||
+        saved.source !== source ||
+        saved.publicKey !== (env.AIVEOS_UPDATE_PUBLIC_KEY ?? '') ||
+        !SHA_RE.test(active?.appSha256) ||
+        saved.base !== active.appSha256 ||
+        saved.runtime !== `${process.platform}:${process.arch}:${process.versions.node}` ||
+        typeof saved.raw !== 'string'
+      ) {
+        return null
+      }
+      // The manager authenticates this manifest again before applying it.
+      const raw = JSON.parse(Buffer.from(saved.raw, 'base64').toString('utf8'))
+      return parseRelease({ ...raw, preparationSupported: true }, channel)
+    } catch {
+      return null
+    }
+  }
+
+  async prepare(release: UpdateReleaseInfo): Promise<void> {
+    const script = this.config.update.managerPath
+    if (!script) throw new FeedError('update_not_configured', 'upgrade manager is missing')
+    try {
+      const worker = execFileAsync(
+        process.execPath,
+        [
+          script,
+          'prepare',
+          `--target=${this.config.installDir}`,
+          `--channel=${release.channel}`,
+          `--sha256=${release.artifact.sha256}`,
+        ],
+        { cwd: this.config.installDir, timeout: 45 * 60_000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
+      )
+      worker.child.stdin?.end()
+      await worker
+    } catch (error) {
+      const code = /update_build_tools_missing/.test((error as Error).message)
+        ? 'update_build_tools_missing'
+        : 'update_prepare_failed'
+      throw new FeedError(code, 'the update manager could not prepare the release')
+    }
+  }
+
   #sourceKey(): string {
     const env = readEnvFile(path.join(this.config.installDir, 'aiveos.env'))
     return createHash('sha256')
@@ -151,6 +204,7 @@ function parseRelease(raw: unknown, channel: UpdateChannel): FeedRelease {
     webVersion?: unknown
     commit?: unknown
     generatedAt?: unknown
+    preparationSupported?: unknown
     artifacts?: { app?: { file?: unknown; sha256?: unknown; bytes?: unknown } }
   } | null
   if (
@@ -188,6 +242,7 @@ function parseRelease(raw: unknown, channel: UpdateChannel): FeedRelease {
     throw new FeedError('feed_invalid', 'invalid application artifact')
   }
   return {
+    preparationSupported: manifest.preparationSupported === true,
     info: {
       channel,
       tag: manifest.tag,

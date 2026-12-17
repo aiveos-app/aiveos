@@ -1272,6 +1272,8 @@ async function checkRunnerUpdates(browser, origin, width) {
   const jobs = new Map()
   let submissionCount = 0
   let hubJob
+  let hubPrepared = false
+  let runnerPrepared = false
   let resumeLegacy
   const slowLegacy = new Promise((resolve) => {
     resumeLegacy = resolve
@@ -1310,7 +1312,8 @@ async function checkRunnerUpdates(browser, origin, width) {
             current: { serverVersion: '0.1.0', channel },
             channel,
             latest: release(channel),
-            updateAvailable: !hubJob,
+            preparation: hubPrepared ? 'ready' : 'preparing',
+            updateAvailable: hubPrepared && !hubJob,
             job: hubJob ?? null,
           },
         })
@@ -1348,7 +1351,9 @@ async function checkRunnerUpdates(browser, origin, width) {
           activeTasks: runner.activeTasks,
           latest,
           ...(id === 'idle' && !job ? { latestFromCache: true, feedError: 'feed_timeout' } : {}),
-          updateAvailable: !runner.sharedInstall && !id.startsWith('current-') && !job,
+          ...(id === 'build' && !job ? { preparation: runnerPrepared ? 'ready' : 'preparing' } : {}),
+          updateAvailable:
+            !runner.sharedInstall && !id.startsWith('current-') && !job && (id !== 'build' || runnerPrepared),
           job: job ? { ...job, status: 'succeeded', phase: 'done' } : null,
         }
         if (id !== 'legacy' || job) return route.fulfill({ json: status })
@@ -1375,6 +1380,8 @@ async function checkRunnerUpdates(browser, origin, width) {
       await page.waitForURL(`${origin}/r/build/settings?section=updates`)
     }
     const section = page.getByRole('region', { name: '更新', exact: true })
+    await section.getByText('正在后台准备更新', { exact: true }).first().waitFor()
+    assert.equal(await section.getByRole('button', { name: '升级', exact: true }).count(), 0)
     const openBatch = section.getByRole('button', { name: '批量更新', exact: true })
     await openBatch.click()
     const updates = page.getByRole('dialog', { name: '更新执行机', exact: true })
@@ -1393,6 +1400,11 @@ async function checkRunnerUpdates(browser, origin, width) {
       resumeSubmission()
     }
     await slowRow.getByText('检查中', { exact: true }).waitFor()
+    await updates.getByText('后台准备中', { exact: true }).waitFor()
+    assert.equal(await runnerBox('构建机').isDisabled(), true)
+    hubPrepared = true
+    runnerPrepared = true
+    if (width < 600) await page.clock.fastForward(5_500)
     await updates.getByRole('button', { name: '更新所选 (2)', exact: true }).waitFor()
     await updates.getByText('最新开发版 · 0.2.0 / 0.3.0 · 缓存', { exact: true }).waitFor()
     assert.equal(await runnerBox('构建机').isChecked(), true)

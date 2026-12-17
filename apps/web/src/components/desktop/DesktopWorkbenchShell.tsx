@@ -910,6 +910,11 @@ function WorkbenchShell({
             onViewDetails={() => openSettingsTab(runnerSnapshot ? focusRunnerId : undefined)}
           />
         )}
+        {runnerSnapshot && focusRunnerId && isRunnerOnline(focusRunnerId) && (
+          <RunnerScopeContext.Provider value={focusRunnerId} key={focusRunnerId}>
+            <UpdateBanner runnerOnly onViewDetails={() => openSettingsTab(focusRunnerId)} />
+          </RunnerScopeContext.Provider>
+        )}
         <header className="grid h-[47px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(230px,410px)_minmax(0,1fr)] items-center gap-3 border-b border-border bg-[var(--workbench-toolbar)] px-3">
           <div className="flex min-w-0 items-center gap-2">
             <ChromeButton label="切换侧边栏" active={sidebarOpen} shortcut={mod + 'B'} onClick={toggleSidebar}>

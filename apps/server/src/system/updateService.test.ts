@@ -11,7 +11,7 @@ const dirs: string[] = []
 const commit = 'ab'.repeat(6)
 const target = { channel: 'latest' as const, commit, tag: 'latest' }
 
-function fixture(hasActiveTasks?: () => boolean, buildVersion = '0.1.0') {
+function fixture(hasActiveTasks?: () => boolean, buildVersion = '0.1.0', preparationSupported = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-update-service-'))
   dirs.push(dir)
   const managerPath = path.join(dir, 'manager', 'manager.mjs')
@@ -37,6 +37,7 @@ function fixture(hasActiveTasks?: () => boolean, buildVersion = '0.1.0') {
     serverVersion: '0.2.0',
     webVersion: '0.2.0',
     commit,
+    preparationSupported,
     artifacts: { app: { file: 'app.tar.gz', sha256: 'a'.repeat(64), bytes: 12 } },
   }))
   const feed = new UpdateFeed(config, check)
@@ -57,7 +58,7 @@ function fixture(hasActiveTasks?: () => boolean, buildVersion = '0.1.0') {
     runPm2: pm2,
     hasActiveTasks,
   })
-  return { service, pm2, dir, managerPath, check }
+  return { service, pm2, dir, managerPath, check, feed }
 }
 
 afterEach(() => {
@@ -66,6 +67,77 @@ afterEach(() => {
 })
 
 describe('web upgrade manager integration', () => {
+  it('prepares the installed channel without a browser and starts from the verified local release', async () => {
+    vi.useFakeTimers()
+    const { service, check, feed, pm2, dir } = fixture(undefined, '0.1.0', true)
+    let finishPreparation!: () => void
+    const prepare = vi.spyOn(feed, 'prepare').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishPreparation = resolve
+        }),
+    )
+    const stop = service.startBackgroundChecks()
+    await vi.advanceTimersByTimeAsync(15_000)
+    stop()
+    expect(check).toHaveBeenCalledExactlyOnceWith('stable')
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channel: 'stable', commit }))
+    await expect(service.status()).resolves.toMatchObject({
+      preparation: 'preparing',
+      updateAvailable: false,
+      job: null,
+    })
+    await expect(service.start()).rejects.toMatchObject({ code: 'update_not_prepared' })
+    expect(pm2).not.toHaveBeenCalled()
+    expect(readJob(dir)).toBeNull()
+
+    const base = 'b'.repeat(64)
+    const manifest = await check.mock.results[0]?.value
+    fs.writeFileSync(path.join(dir, 'active-release.json'), JSON.stringify({ appSha256: base }))
+    fs.writeFileSync(
+      path.join(dir, 'update-prepared-stable.json'),
+      JSON.stringify({
+        format: 1,
+        source: 'https://github.com/example/aiveos',
+        publicKey: '',
+        base,
+        runtime: `${process.platform}:${process.arch}:${process.versions.node}`,
+        raw: Buffer.from(JSON.stringify(manifest)).toString('base64'),
+      }),
+    )
+    finishPreparation()
+    await vi.advanceTimersByTimeAsync(0)
+    check.mockRejectedValue(new FeedError('feed_unreachable', 'offline'))
+    await expect(service.status()).resolves.toMatchObject({ preparation: 'ready', updateAvailable: true })
+    expect(check).toHaveBeenCalledTimes(1)
+    await expect(service.status(true)).resolves.toMatchObject({
+      preparation: 'ready',
+      updateAvailable: true,
+      feedError: null,
+    })
+    await expect(service.start({ channel: 'stable', commit, tag: 'v0.2.0' })).resolves.toMatchObject({
+      target: { channel: 'stable', commit },
+    })
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(fs.readFileSync(requestPath(dir), 'utf8'))).toMatchObject({ prepared: true })
+  })
+
+  it('retries failed background preparation without overlapping attempts or offering an incomplete update', async () => {
+    vi.useFakeTimers()
+    const { service, feed } = fixture(undefined, '0.1.0', true)
+    const prepare = vi
+      .spyOn(feed, 'prepare')
+      .mockRejectedValueOnce(new FeedError('update_prepare_failed', 'offline'))
+      .mockResolvedValue(undefined)
+    await service.status()
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(service.status()).resolves.toMatchObject({ preparation: 'retrying', updateAvailable: false })
+    expect(prepare).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await expect(service.status()).resolves.toMatchObject({ preparation: 'preparing', updateAvailable: false })
+    expect(prepare).toHaveBeenCalledTimes(2)
+  })
+
   it('returns a newer cached release on timeout and caches a successful late response', async () => {
     vi.useFakeTimers()
     const { service, check } = fixture()

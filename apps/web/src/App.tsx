@@ -50,6 +50,8 @@ const MAX_MOBILE_CHATS = 2
 
 function MobilePages({ onLogout }: { onLogout: () => void }) {
   const location = useLocation()
+  const runnerId = useRunnerId()
+  const hubUpdates = workbenchRuntime().hubUpdates !== false
   const pathname = location.pathname.replace(/\/+$/, '').toLowerCase() || '/'
   const settingsSection = pathname === '/settings' ? new URLSearchParams(location.search).get('section') : null
   const viewingUpdates = settingsSection === 'updates'
@@ -90,7 +92,7 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
 
   return (
     <div className="app-height flex flex-col overflow-hidden">
-      {workbenchRuntime().hubUpdates !== false && !viewingUpdates && <UpdateBanner />}
+      {!viewingUpdates && (hubUpdates || runnerId) && <UpdateBanner runnerOnly={!hubUpdates} />}
       <main className="relative min-h-0 flex-1">
         {pathname === '/' && <Sessions />}
         {chatIds.map((id) => (

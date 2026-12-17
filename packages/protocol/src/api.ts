@@ -237,6 +237,9 @@ export interface UpdateStatus {
   channel: UpdateChannel
   latest: UpdateReleaseInfo | null
   latestFromCache?: boolean
+  /** Only a ready candidate is actionable on managers that prepare updates. */
+  preparation?: 'preparing' | 'retrying' | 'ready'
+  preparationError?: string
   updateAvailable: boolean
   checking: boolean
   feedError: string | null

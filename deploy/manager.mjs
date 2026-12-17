@@ -346,13 +346,19 @@ async function readManifest(source, channel, pinned, publicKey) {
   )
     fail('Unexpected manifest URL')
   const raw = await readDownload(url)
+  const signature = publicKey
+    ? (await readDownload(url.replace(/manifest\.json$/, 'manifest.sig'))).toString('utf8')
+    : ''
+  const manifest = validateManifest(source, channel, publicKey, raw, signature)
+  if (pinned && pinned !== expected && pinned !== `${source}/releases/download/${manifest.tag}/manifest.json`)
+    fail('feed_invalid: release tag mismatch')
+  return { manifest, raw: raw.toString('base64'), signature }
+}
+
+function validateManifest(source, channel, publicKey, raw, signature) {
   if (publicKey) {
-    const signature = Buffer.from(
-      (await readDownload(url.replace(/manifest\.json$/, 'manifest.sig'))).toString('utf8'),
-      'base64',
-    )
     const key = crypto.createPublicKey({ key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' })
-    if (key.asymmetricKeyType !== 'ed25519' || !crypto.verify(null, raw, key, signature))
+    if (key.asymmetricKeyType !== 'ed25519' || !crypto.verify(null, raw, key, Buffer.from(signature, 'base64')))
       fail('feed_invalid: signature mismatch')
   }
   const manifest = JSON.parse(raw.toString('utf8'))
@@ -371,7 +377,6 @@ async function readManifest(source, channel, pinned, publicKey) {
   )
     fail('feed_invalid: invalid release manifest')
   const base = `${source}/releases/download/${manifest.tag}`
-  if (pinned && pinned !== expected && pinned !== `${base}/manifest.json`) fail('feed_invalid: release tag mismatch')
   verifyEntry(manifest.artifacts?.app, base)
   verifyEntry(manifest.artifacts?.manager, base)
   for (const native of Object.values(manifest.artifacts?.native ?? {})) verifyEntry(native, base)
@@ -435,11 +440,14 @@ function validateApp(root, manifest) {
     if (!fs.statSync(path.join(root, file)).isFile()) fail('update_release_incomplete')
 }
 
-function ensureBuildTools(options, note) {
+function ensureBuildTools(options, note, preparing) {
   if (process.platform !== 'linux') return
   const needsCpp20 = Number(process.versions.node.split('.')[0]) >= 24
   const hasCompiler = process.env.CXX || hasCommand('g++') || (needsCpp20 && linuxCppCandidates.some(hasCommand))
-  if (!hasCommand('python3') || !hasCommand('make') || !hasCompiler) installBuildTools()
+  if (!hasCommand('python3') || !hasCommand('make') || !hasCompiler) {
+    if (preparing) fail('update_build_tools_missing')
+    installBuildTools()
+  }
   if (needsCpp20) {
     const { CXX } = linuxBuildCompiler()
     if (CXX) {
@@ -517,7 +525,7 @@ const NPM_ENV = {
   unset: ['NODE_ENV', 'npm_config_production', 'npm_config_omit', 'npm_config_build_from_source', 'npm_config_prefix'],
 }
 
-async function prepareDependencies(target, app, manifest, temp, note) {
+async function prepareDependencies(target, app, manifest, temp, note, preparing) {
   const fingerprint = crypto
     .createHash('sha256')
     .update([manifest.dependencyFingerprint, process.versions.node, process.platform, process.arch].join(':'))
@@ -543,7 +551,7 @@ async function prepareDependencies(target, app, manifest, temp, note) {
   // releases until its ready marker has been written.
   fs.mkdirSync(cache)
   const stage = cache
-  {
+  try {
     for (const rel of [
       'package.json',
       'package-lock.json',
@@ -562,7 +570,7 @@ async function prepareDependencies(target, app, manifest, temp, note) {
       native?.nodeAbi === process.versions.modules &&
       native.nodePtyVersion === lock?.packages?.['node_modules/node-pty']?.version
     const options = { cwd: stage, ...NPM_ENV, env: nativeBuildEnv() }
-    if (!canUsePrebuilt) ensureBuildTools(options, note)
+    if (!canUsePrebuilt) ensureBuildTools(options, note, preparing)
     note('Installing locked runtime dependencies from npm')
     runNpm(
       [
@@ -584,17 +592,20 @@ async function prepareDependencies(target, app, manifest, temp, note) {
       runNpm(['rebuild', '@opencode/cli'], options)
       if (!probeDependencies(stage)) {
         note('Building node-pty locally for this Node.js or Linux distribution')
-        ensureBuildTools(options, note)
+        ensureBuildTools(options, note, preparing)
         runNpm(['rebuild', 'node-pty'], options)
       }
     }
     if (!probeDependencies(stage)) fail('Runtime dependency validation failed')
-    json(path.join(cache, 'ready.json'), { fingerprint })
+    json(path.join(cache, 'ready.json'), { fingerprint, ...(preparing ? { preparedOnly: true } : {}) })
     return cache
+  } catch (error) {
+    fs.rmSync(cache, { recursive: true, force: true })
+    throw error
   }
 }
 
-async function stageApp(target, manifest, temp, phase, note) {
+async function stageApp(target, manifest, temp, phase, note, mode = 'online') {
   const artifact = manifest.artifacts.app
   const releaseRoot = path.join(target, 'releases')
   ensureDir(releaseRoot)
@@ -609,6 +620,7 @@ async function stageApp(target, manifest, temp, phase, note) {
       }
     }
   }
+  if (mode === 'prepared') fail('update_not_prepared')
   const dir = path.join(releaseRoot, entries.length ? `${artifact.sha256}-${crypto.randomUUID()}` : artifact.sha256)
   const archive = path.join(temp, artifact.file)
   phase('downloading')
@@ -616,20 +628,27 @@ async function stageApp(target, manifest, temp, phase, note) {
   phase('verifying')
   fs.mkdirSync(dir)
   const stage = dir
-  {
+  try {
     phase('extracting')
     extract(archive, stage)
     validateApp(stage, manifest)
     phase('installing')
-    const dependencies = await prepareDependencies(target, stage, manifest, temp, note)
+    const dependencies = await prepareDependencies(target, stage, manifest, temp, note, mode === 'prepare')
     for (const workspace of ['', ...WORKSPACES]) {
       const modules = path.join(workspace, 'node_modules')
       const source = path.join(dependencies, modules)
       if (fs.existsSync(source)) linkDirectory(source, path.join(stage, modules))
     }
     if (!probeDependencies(stage)) fail('Prepared application dependencies are invalid')
-    json(path.join(stage, '.ready.json'), { sha256: artifact.sha256, dependencies })
+    json(path.join(stage, '.ready.json'), {
+      sha256: artifact.sha256,
+      dependencies,
+      ...(mode === 'prepare' ? { preparedOnly: true } : {}),
+    })
     return dir
+  } catch (error) {
+    fs.rmSync(dir, { recursive: true, force: true })
+    throw error
   }
 }
 
@@ -646,7 +665,7 @@ if (version !== current.sha256 && !new RegExp('^'+current.sha256+'-[a-f0-9-]{36}
 await import(pathToFileURL(path.join(dir,'versions',version,'manager.mjs')).href)
 `
 
-async function stageManager(target, manifest, temp) {
+async function stageManager(target, manifest, temp, mode = 'online') {
   const artifact = manifest.artifacts.manager
   const root = path.join(target, 'manager')
   const versions = path.join(root, 'versions')
@@ -658,6 +677,7 @@ async function stageManager(target, manifest, temp) {
         .status === 0,
   )
   if (!dir) {
+    if (mode === 'prepared') fail('update_not_prepared')
     dir = path.join(versions, entries.length ? `${artifact.sha256}-${crypto.randomUUID()}` : artifact.sha256)
     const archive = path.join(temp, artifact.file)
     await download(artifact, archive)
@@ -670,8 +690,109 @@ async function stageManager(target, manifest, temp) {
       fs.rmSync(stage, { recursive: true, force: true })
     }
   }
-  if (!fs.existsSync(path.join(root, 'manager.mjs'))) writeAtomic(path.join(root, 'manager.mjs'), LAUNCHER)
+  if (mode !== 'prepare' && !fs.existsSync(path.join(root, 'manager.mjs')))
+    writeAtomic(path.join(root, 'manager.mjs'), LAUNCHER)
   return { sha256: artifact.sha256, directory: path.basename(dir) }
+}
+
+function preparedFile(stateDir, channel) {
+  if (!validChannel(channel)) fail('Invalid update channel')
+  return path.join(stateDir, `update-prepared-${channel}.json`)
+}
+
+function preparedManifest(file, source, channel, publicKey, active) {
+  try {
+    const saved = readJson(file)
+    if (
+      saved?.format === 1 &&
+      saved.source === source &&
+      saved.publicKey === publicKey &&
+      SHA.test(active?.appSha256) &&
+      saved.base === active.appSha256 &&
+      saved.runtime === `${process.platform}:${process.arch}:${process.versions.node}`
+    ) {
+      return validateManifest(source, channel, publicKey, Buffer.from(saved.raw, 'base64'), saved.signature)
+    }
+  } catch {
+    // A damaged or superseded cache must be prepared again before use.
+  }
+  fs.rmSync(file, { force: true })
+  fail('update_not_prepared')
+}
+
+function prunePrepared(target, stateDir) {
+  const active = readJson(path.join(target, 'active-release.json'))
+  const releaseRoot = path.join(target, 'releases')
+  const dependencyRoot = path.join(target, 'dependencies')
+  const protectedApps = new Set([active?.active, active?.previous])
+  for (const channel of ['stable', 'latest']) {
+    const name = readJson(preparedFile(stateDir, channel))?.directory
+    if (typeof name === 'string') protectedApps.add(path.join(releaseRoot, name))
+  }
+  const cacheDirectories = (root) =>
+    fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^[a-f0-9]{64}(?:-[a-f0-9-]{36})?$/.test(entry.name))
+      .map((entry) => path.join(root, entry.name))
+  const referenced = new Set()
+  let unknownDependencies = false
+  for (const dir of cacheDirectories(releaseRoot)) {
+    const marker = readJson(path.join(dir, '.ready.json'))
+    if (marker?.preparedOnly === true && !protectedApps.has(dir)) fs.rmSync(dir, { recursive: true, force: true })
+    else if (marker?.dependencies) referenced.add(marker.dependencies)
+    else if (protectedApps.has(dir)) unknownDependencies = true
+  }
+  if (!unknownDependencies && fs.existsSync(dependencyRoot)) {
+    for (const dir of cacheDirectories(dependencyRoot)) {
+      if (!referenced.has(dir) && readJson(path.join(dir, 'ready.json'))?.preparedOnly === true)
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+
+async function prepareUpdate(target, env, source, channel, publicKey) {
+  const envFile = path.join(target, 'aiveos.env')
+  const stateDir = env.AIVEOS_STATE_DIR
+  const expected = option('sha256')
+  if (!stateDir || typeof expected !== 'string' || !SHA.test(expected)) fail('Invalid preparation target')
+  const file = preparedFile(stateDir, channel)
+  lockInstall(target)
+  const job = readJob(path.join(stateDir, 'update-job.json'))
+  if (
+    JSON.stringify(readEnvFile(envFile)) !== JSON.stringify(env) ||
+    fs.existsSync(path.join(target, 'transaction.json')) ||
+    (job && !isTerminal(job.status) && (isPidAlive(job.workerPid) || Date.now() - job.startedAt < 120_000))
+  )
+    fail('update_running')
+  const active = readJson(path.join(target, 'active-release.json'))
+  if (!SHA.test(active?.appSha256)) fail('Active release metadata is missing')
+  if (active.channel === channel && active.appSha256 === expected) return
+  preparePm2(target, env, 'prepared')
+  const { manifest, raw, signature } = await readManifest(source, channel, undefined, publicKey)
+  if (manifest.artifacts.app.sha256 !== expected) fail('update_target_changed')
+  const temp = fs.mkdtempSync(path.join(target, '.update-'))
+  try {
+    const dir = await stageApp(target, manifest, temp, () => {}, console.log, 'prepare')
+    await stageManager(target, manifest, temp, 'prepare')
+    json(file, {
+      format: 1,
+      source,
+      publicKey,
+      base: active.appSha256,
+      runtime: `${process.platform}:${process.arch}:${process.versions.node}`,
+      raw,
+      signature,
+      directory: path.basename(dir),
+    })
+    // Reclamation is best effort when antivirus or another reader holds a file.
+    try {
+      prunePrepared(target, stateDir)
+    } catch (error) {
+      console.error(`Could not remove superseded prepared updates: ${error.message}`)
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
 }
 
 async function question(prompt, secret = false) {
@@ -853,12 +974,15 @@ function requireInstallationAccount(target, env) {
   }
 }
 
-function preparePm2(target, env) {
+function preparePm2(target, env, mode = 'online') {
   const prefix = path.join(target, 'manager', 'tools')
   process.env.npm_config_prefix = prefix
   process.env.PM2_HOME = env.PM2_HOME
   const bin = path.join(prefix, ...(isWindows ? [] : ['lib']), 'node_modules', 'pm2', 'bin', 'pm2')
-  if (!noStart && !fs.existsSync(bin)) runNpm(['install', '-g', '--prefix', prefix, 'pm2@6', '--no-audit', '--no-fund'])
+  if (!noStart && !fs.existsSync(bin)) {
+    if (mode === 'prepared') fail('update_not_prepared')
+    runNpm(['install', '-g', '--prefix', prefix, 'pm2@6', '--no-audit', '--no-fund'])
+  }
   env.AIVEOS_PM2_BIN = bin
   env.npm_config_prefix = prefix
   if (!noStart && !fs.existsSync(bin)) fail('PM2 installation failed')
@@ -947,6 +1071,12 @@ const restoreFile = (file, data) => (data === null ? fs.rmSync(file, { force: tr
 async function switchRelease(target, dir, env, manifest, managerVersion, phase) {
   const name = env.AIVEOS_PM2_NAME
   const pm2 = pm2Options(target, env)
+  const appMarker = path.join(dir, '.ready.json')
+  const marker = readJson(appMarker)
+  if (marker?.preparedOnly === true) {
+    delete marker.preparedOnly
+    json(appMarker, marker)
+  }
   const files = ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json']
   const old = Object.fromEntries(files.map((file) => [file, readText(path.join(target, file))]))
   const previous = old['active-release.json'] ? JSON.parse(old['active-release.json']) : null
@@ -1120,7 +1250,8 @@ async function main() {
     return
   }
   if (command === 'startup') return startInstalledService(path.resolve(String(option('target') ?? '')))
-  if (!['install', 'update', 'check'].includes(command)) fail('Usage: manager.mjs install|update|check [options]')
+  if (!['install', 'update', 'check', 'prepare'].includes(command))
+    fail('Usage: manager.mjs install|update|check|prepare [options]')
   const role = String(option('role') ?? '')
   if (command === 'install' && !['hub', 'runner'].includes(role)) fail('--role=hub|runner is required')
   if (command !== 'install' && !option('target')) fail('--target is required')
@@ -1153,11 +1284,12 @@ async function main() {
   }
   let channel = String(request?.channel ?? option('channel') ?? env.AIVEOS_UPDATE_CHANNEL ?? 'stable')
   if (command === 'check') {
-    const manifest = await readManifest(source, channel, undefined, pinnedKey)
-    console.log(JSON.stringify(manifest))
+    const { manifest } = await readManifest(source, channel, undefined, pinnedKey)
+    console.log(JSON.stringify({ ...manifest, preparationSupported: true }))
     return
   }
   if (installed) requireInstallationAccount(target, env)
+  if (command === 'prepare') return prepareUpdate(target, env, source, channel, pinnedKey)
   if (
     !installed &&
     fs.existsSync(target) &&
@@ -1169,6 +1301,7 @@ async function main() {
   const stateDir = installed ? env.AIVEOS_STATE_DIR : undefined
   const jobFile = stateDir ? path.join(stateDir, 'update-job.json') : null
   const logFile = stateDir ? path.join(stateDir, 'update-job.log') : null
+  const mode = request?.prepared === true ? 'prepared' : 'online'
   let jobId = null
   if (
     request &&
@@ -1200,7 +1333,7 @@ async function main() {
       jobId = request.id
       fs.rmSync(path.resolve(String(requestFile)), { force: true })
       fs.writeFileSync(logFile, '', { mode: 0o600 })
-      phase('downloading')
+      phase(mode === 'prepared' ? 'verifying' : 'downloading')
     } else if (installed) {
       const previousJob = readJob(jobFile)
       if (previousJob && !isTerminal(previousJob.status)) {
@@ -1210,7 +1343,7 @@ async function main() {
       }
     }
     if (installed) {
-      preparePm2(target, env)
+      preparePm2(target, env, mode)
       await recover(target, env)
       env = readEnvFile(envFile)
       if (!env.AIVEOS_ROLE) {
@@ -1222,7 +1355,16 @@ async function main() {
     }
     channel = String(request?.channel ?? option('channel') ?? env.AIVEOS_UPDATE_CHANNEL ?? 'stable')
     if (!installed) fs.writeFileSync(path.join(target, '.installing'), '', { mode: 0o600 })
-    const manifest = await readManifest(source, channel, option('manifestUrl'), pinnedKey)
+    const manifest =
+      mode === 'prepared'
+        ? preparedManifest(
+            preparedFile(stateDir, channel),
+            source,
+            channel,
+            pinnedKey,
+            readJson(path.join(target, 'active-release.json')),
+          )
+        : (await readManifest(source, channel, option('manifestUrl'), pinnedKey)).manifest
     if (request) checkRequest(request, manifest, env, target)
     if (installed && !request && !flag('yes')) {
       if (flag('nonInteractive')) fail('An installation already exists. Use --target for a new installation.')
@@ -1273,8 +1415,8 @@ async function main() {
     env.AIVEOS_UPDATE_CHANNEL = channel
     const proxyChanged = ensureLoopbackNoProxy(env)
     if (pinnedKey) env.AIVEOS_UPDATE_PUBLIC_KEY = pinnedKey
-    const dir = await stageApp(target, manifest, temp, phase, note)
-    const managerSha = await stageManager(target, manifest, temp)
+    const dir = await stageApp(target, manifest, temp, phase, note, mode)
+    const managerSha = await stageManager(target, manifest, temp, mode)
     const current = readJson(path.join(target, 'active-release.json'))
     const managerVersion = readJson(path.join(target, 'manager', 'current.json'))
     let alreadyActive =
@@ -1301,6 +1443,8 @@ async function main() {
     }
     console.log(`Installed ${manifest.serverVersion} (${manifest.commit}) [${channel}]`)
   } catch (error) {
+    if (jobId && mode === 'prepared' && error.message === 'update_not_prepared')
+      fs.rmSync(preparedFile(stateDir, channel), { force: true })
     if (jobId && !isTerminal(readJob(jobFile)?.status)) phase('failed', 'failed', error.message)
     if (!jobId && request) {
       const queued = readJob(jobFile)

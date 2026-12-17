@@ -108,7 +108,14 @@ export function register${platform}Startup({ target, name, node }) {
   }
   const managerFile = archive(bundle, 'manager.tar.gz')
   let active
+  let offline = false
+  let feedRequests = 0
   const server = http.createServer((req, res) => {
+    feedRequests++
+    if (offline) {
+      res.writeHead(503).end()
+      return
+    }
     const file = new URL(req.url, 'http://localhost').pathname.split('/').at(-1)
     if (file === 'manifest.json') {
       res.end(JSON.stringify(active))
@@ -188,7 +195,18 @@ export function register${platform}Startup({ target, name, node }) {
       child.on('close', (code) => resolve({ code, output }))
     })
   }
-  return { directory, target, source, calls, release, run }
+  return {
+    directory,
+    target,
+    source,
+    calls,
+    release,
+    run,
+    setOffline(value) {
+      offline = value
+    },
+    feedRequests: () => feedRequests,
+  }
 }
 
 test('upgrade and startup require the existing installation account before changing files', async (t) => {
@@ -467,7 +485,7 @@ test('hosted Runner pairs once and keeps its identity through an update', async 
   assert.ok(JSON.parse(fs.readFileSync(env.AIVEOS_HOSTED_PAIRING_FILE, 'utf8')).secret === local.secret)
 })
 
-test('runner installs credentials and the independent manager handles a selected web update', async (t) => {
+test('runner prepares a new release and applies the confirmed update without access to the release source', async (t) => {
   const f = await fixture(t)
   const installed = f.release('stable', '111111111111')
   const token = 'x'.repeat(48)
@@ -502,11 +520,43 @@ test('runner installs credentials and the independent manager handles a selected
   const jobFile = path.join(stateDir, 'update-job.json')
   const logFile = path.join(stateDir, 'update-job.log')
   const requestFile = path.join(stateDir, 'update-request.json')
-  const release = f.release('latest', '222222222222')
+  const entry = path.join(f.target, 'manager', 'manager.mjs')
+  const prepareArgs = (sha256) => [
+    'prepare',
+    `--target=${f.target}`,
+    '--channel=latest',
+    `--sha256=${sha256}`,
+    '--no-start',
+  ]
+  const liveFiles = ['aiveos.env', 'ecosystem.config.cjs', 'active-release.json', 'manager/current.json']
+  const readLiveFiles = () => liveFiles.map((name) => fs.readFileSync(path.join(f.target, name), 'utf8'))
+  const before = readLiveFiles()
+  const receipt = path.join(stateDir, 'update-prepared-latest.json')
+  const obsolete = f.release('latest', '333333333333')
+  const preparedEarlier = await f.run(entry, prepareArgs(obsolete.artifacts.app.sha256))
+  assert.equal(preparedEarlier.code, 0, preparedEarlier.output)
+  const obsoleteDir = path.join(f.target, 'releases', JSON.parse(fs.readFileSync(receipt, 'utf8')).directory)
+  assert.equal(fs.existsSync(obsoleteDir), true)
+
+  const release = f.release('latest', '222222222222', 512 * 1024)
   const { serverVersion, webVersion, commit, channel, tag } = release
   const { file, sha256, bytes } = release.artifacts.app
   const target = { serverVersion, webVersion, commit, channel, tag, file, sha256, bytes }
   const current = { serverVersion, webVersion, commit: installed.commit, channel: 'stable', dirty: false }
+  const beforeRetry = fs.readFileSync(receipt, 'utf8')
+  f.setOffline(true)
+  const failed = await f.run(entry, prepareArgs(sha256))
+  assert.notEqual(failed.code, 0, failed.output)
+  assert.equal(fs.readFileSync(receipt, 'utf8'), beforeRetry)
+  f.setOffline(false)
+  const prepared = await f.run(entry, prepareArgs(sha256))
+  assert.equal(prepared.code, 0, prepared.output)
+  assert.equal(fs.existsSync(obsoleteDir), false)
+  assert.equal(fs.existsSync(jobFile), false)
+  assert.deepEqual(readLiveFiles(), before)
+  assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\nci\n')
+  f.setOffline(true)
+  const requestsBeforeConfirmation = f.feedRequests()
   const id = crypto.randomUUID()
   const now = Date.now()
   fs.writeFileSync(
@@ -534,6 +584,7 @@ test('runner installs credentials and the independent manager handles a selected
       id,
       role: 'runner',
       channel,
+      prepared: true,
       installDir: f.target,
       stateDir,
       jobFile,
@@ -542,22 +593,21 @@ test('runner installs credentials and the independent manager handles a selected
       current,
     }),
   )
-  const update = await f.run(path.join(f.target, 'manager', 'manager.mjs'), [
-    'update',
-    `--target=${f.target}`,
-    `--request-file=${requestFile}`,
-    '--no-start',
-  ])
+  const update = await f.run(entry, ['update', `--target=${f.target}`, `--request-file=${requestFile}`, '--no-start'])
   assert.equal(update.code, 0, update.output)
+  assert.equal(f.feedRequests(), requestsBeforeConfirmation)
   assert.equal(fs.existsSync(requestFile), false)
   const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'))
   assert.equal(job.id, id)
   assert.equal(job.status, 'succeeded')
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8')).commit, commit)
+  const active = JSON.parse(fs.readFileSync(path.join(f.target, 'active-release.json'), 'utf8'))
+  assert.equal(active.commit, commit)
+  assert.equal(fs.existsSync(active.previous), true)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(active.active, '.ready.json'), 'utf8')).preparedOnly, undefined)
   const updatedEnv = readEnvFile(path.join(f.target, 'aiveos.env'))
   assert.equal(updatedEnv.AIVEOS_RUNNER_TOKEN, token)
   assert.equal(updatedEnv.AIVEOS_WORKDIR, workspace)
-  assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\n')
+  assert.equal(fs.readFileSync(f.calls, 'utf8'), 'ci\nci\n')
 })
 
 test('fresh installs choose available uncommon ports and reject invalid explicit ports before npm', async (t) => {

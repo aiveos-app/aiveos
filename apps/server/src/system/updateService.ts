@@ -31,6 +31,16 @@ import { runPm2 } from './pm2.js'
 import { cachedUpdateAvailable, readWebVersion, updateAvailable } from './version.js'
 
 const STATUS_FEED_TIMEOUT_MS = 8_000
+const PREPARATION_RETRY_MS = 60_000
+const BACKGROUND_CHECK_MS = 5 * 60_000
+
+function matchesRelease(prepared: FeedRelease | null, release: UpdateReleaseInfo): boolean {
+  return (
+    prepared?.info.commit === release.commit &&
+    prepared.info.tag === release.tag &&
+    prepared.info.artifact.sha256 === release.artifact.sha256
+  )
+}
 
 async function previewRelease(feed: UpdateFeed, force: boolean, channel: UpdateChannel): Promise<FeedRelease | null> {
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -61,6 +71,7 @@ export class UpdateError extends Error {
 export interface UpdateService {
   status(force?: boolean, channel?: UpdateChannel): Promise<UpdateStatus>
   start(selection?: UpdateSelection): Promise<UpdateJob>
+  startBackgroundChecks(): () => void
 }
 
 export interface UpdateServiceOptions {
@@ -77,6 +88,8 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
   const feed = options.feed ?? new UpdateFeed(config)
   const pm2 = options.runPm2 ?? runPm2
   let starting = false
+  let preparing = false
+  const preparationFailures = new Map<UpdateChannel, { sha256: string; retryAt: number; error: string }>()
 
   const installedChannel = (): UpdateChannel => {
     const channel = readEnvFile(path.join(config.installDir, 'aiveos.env')).AIVEOS_UPDATE_CHANNEL
@@ -97,6 +110,67 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     return reconcileJob(readJob(config.stateDir))
   }
 
+  function prepare(release: UpdateReleaseInfo, force = false) {
+    const { channel, artifact } = release
+    const failure = preparationFailures.get(channel)
+    const job = getJob()
+    if (
+      preparing ||
+      starting ||
+      installLocked(config.installDir) ||
+      (job && !isTerminal(job.status)) ||
+      (!force && failure?.sha256 === artifact.sha256 && failure.retryAt > Date.now())
+    ) {
+      return
+    }
+    preparing = true
+    preparationFailures.delete(channel)
+    void feed
+      .prepare(release)
+      .catch((error) => {
+        preparationFailures.set(channel, {
+          sha256: artifact.sha256,
+          retryAt: Date.now() + PREPARATION_RETRY_MS,
+          error: error instanceof FeedError ? error.code : 'update_prepare_failed',
+        })
+      })
+      .finally(() => {
+        preparing = false
+      })
+  }
+
+  function startBackgroundChecks(): () => void {
+    if (!deployment.supported || !feed.configured()) return () => {}
+    let stopped = false
+    async function check() {
+      if (stopped || preparing || starting || installLocked(config.installDir)) return
+      const job = getJob()
+      if (job && !isTerminal(job.status)) return
+      const current = currentInfo()
+      try {
+        const release = await feed.latest(false, current.channel)
+        if (
+          !stopped &&
+          current.channel === installedChannel() &&
+          release.preparationSupported &&
+          updateAvailable(currentInfo(), release.info) &&
+          !matchesRelease(feed.prepared(current.channel), release.info)
+        ) {
+          prepare(release.info)
+        }
+      } catch {
+        // UpdateFeed caches failures. The next check can use a recovered connection.
+      }
+    }
+    const initial = setTimeout(() => void check(), 15_000).unref()
+    const interval = setInterval(() => void check(), BACKGROUND_CHECK_MS).unref()
+    return () => {
+      stopped = true
+      clearTimeout(initial)
+      clearInterval(interval)
+    }
+  }
+
   async function status(force = false, selectedChannel?: UpdateChannel): Promise<UpdateStatus> {
     const job = getJob()
     const current = currentInfo()
@@ -106,14 +180,21 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     let latestFromCache = false
     let available = false
     let checking = false
+    let preparation: UpdateStatus['preparation']
+    let preparationError: string | undefined
 
     // Polling an active job must not wait for another network request.
     if (deployment.supported && (!job || isTerminal(job.status))) {
       if (!feed.configured()) {
         feedError = 'update_not_configured'
       } else {
+        const prepared = feed.prepared(channel)
+        let result: FeedRelease | null = null
         try {
-          const result = await previewRelease(feed, force, channel)
+          result =
+            !force && prepared && updateAvailable(current, prepared.info)
+              ? (feed.cached(channel) ?? prepared)
+              : await previewRelease(feed, force, channel)
           if (result) {
             latest = result.info
             available = updateAvailable(current, latest)
@@ -126,11 +207,28 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
           feedError = error instanceof FeedError ? error.code : 'feed_unreachable'
         }
         if (feedError) {
-          const cached = feed.cached(channel)?.info
-          if (cached && cachedUpdateAvailable(current, cached)) {
-            latest = cached
+          const cached = feed.cached(channel)
+          if (prepared && updateAvailable(current, prepared.info)) {
+            result = prepared
+            latest = prepared.info
+            available = true
+            checking = false
+            feedError = null
+          } else if (cached && cachedUpdateAvailable(current, cached.info)) {
+            result = cached
+            latest = cached.info
             latestFromCache = true
             available = true
+          }
+        }
+        if (available && latest && result?.preparationSupported) {
+          if (matchesRelease(prepared, latest)) preparation = 'ready'
+          else {
+            available = false
+            prepare(latest, force)
+            const failure = preparationFailures.get(channel)
+            preparationError = failure?.sha256 === latest.artifact.sha256 ? failure.error : undefined
+            preparation = preparationError ? 'retrying' : 'preparing'
           }
         }
       }
@@ -148,6 +246,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       channel,
       latest,
       ...(latestFromCache ? { latestFromCache: true } : {}),
+      ...(preparation ? { preparation, preparationError } : {}),
       updateAvailable: available,
       checking,
       feedError,
@@ -171,18 +270,23 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       const current = currentInfo()
       const channel = selection?.channel ?? current.channel
 
-      let release: FeedRelease
-      try {
-        release = await feed.latest(true, channel)
-      } catch (error) {
-        const code = error instanceof FeedError ? error.code : 'feed_unreachable'
-        if (code === 'feed_dirty') throw new UpdateError('update_dirty_release', 409)
-        throw new UpdateError('feed_unavailable', 503)
+      const prepared = feed.prepared(channel)
+      let release = prepared
+      if (!release) {
+        if (feed.cached(channel)?.preparationSupported) throw new UpdateError('update_not_prepared', 409)
+        try {
+          release = await feed.latest(true, channel)
+        } catch (error) {
+          const code = error instanceof FeedError ? error.code : 'feed_unreachable'
+          if (code === 'feed_dirty') throw new UpdateError('update_dirty_release', 409)
+          throw new UpdateError('feed_unavailable', 503)
+        }
       }
       if (selection && (selection.commit !== release.info.commit || selection.tag !== release.info.tag)) {
         throw new UpdateError('update_target_changed', 409)
       }
       if (!updateAvailable(current, release.info)) throw new UpdateError('update_not_available', 409)
+      if (!prepared && release.preparationSupported) throw new UpdateError('update_not_prepared', 409)
 
       const name = updaterName()
       const script = config.update.managerPath
@@ -190,7 +294,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
 
       // A CLI update may have acquired the installation during the feed check.
       const active = getJob()
-      if (installLocked(config.installDir) || (active && !isTerminal(active.status))) {
+      if (preparing || installLocked(config.installDir) || (active && !isTerminal(active.status))) {
         throw new UpdateError('update_running', 409)
       }
       if (selection?.requireIdle && options.hasActiveTasks?.() !== false) {
@@ -223,6 +327,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
         jobFile: jobPath(config.stateDir),
         logFile: logPath(config.stateDir),
         role: deployment.role,
+        ...(prepared ? { prepared: true } : {}),
         pm2Name: deployment.pm2Name,
         updaterName: name,
         target,
@@ -269,7 +374,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     }
   }
 
-  return { status, start }
+  return { status, start, startBackgroundChecks }
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {

@@ -13,6 +13,11 @@ import { createUpdateService, UpdateError } from '../system/updateService.js'
  */
 export function registerSystemRoutes(app: FastifyInstance, config: Config, hasActiveTasks?: () => boolean): void {
   const service = createUpdateService(config, { hasActiveTasks })
+  let stopBackgroundChecks: (() => void) | undefined
+  app.addHook('onReady', async () => {
+    stopBackgroundChecks = service.startBackgroundChecks()
+  })
+  app.addHook('onClose', async () => stopBackgroundChecks?.())
   const auth = { preHandler: requireAuth(config) }
 
   app.get('/api/system/update', auth, async (req, reply) => {

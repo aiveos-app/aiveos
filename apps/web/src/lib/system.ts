@@ -36,6 +36,9 @@ const ERROR_LABELS: Record<string, string> = {
   update_invalid_channel: '请选择有效的发布渠道',
   update_invalid_target: '升级目标无效，请重新检查更新',
   update_target_changed: '发布版本已变化，请重新检查并确认升级',
+  update_not_prepared: '更新包仍在准备，请稍后重试',
+  update_prepare_failed: '后台准备更新失败，将自动重试',
+  update_build_tools_missing: '准备更新需要本机编译工具，可通过命令行完成升级',
   feed_unavailable: '连接更新源失败，请检查网络',
   feed_unreachable: '连接更新源失败，请检查网络',
   feed_timeout: '连接更新源超时',
@@ -72,6 +75,10 @@ export function errorLabel(error: unknown): string {
 
 export function jobRunning(job: UpdateJob | null | undefined): boolean {
   return job?.status === 'queued' || job?.status === 'running'
+}
+
+export function preparationPending(status: UpdateStatus | null | undefined): boolean {
+  return status?.preparation === 'preparing' || status?.preparation === 'retrying'
 }
 
 export function channelLabel(channel: UpdateChannel): string {

@@ -22,9 +22,11 @@ const RunnerUpdateSheet = lazy(() => import('./RunnerUpdateSheet'))
  */
 export default function UpdateBanner({
   hubOnly = false,
+  runnerOnly = false,
   onViewDetails,
 }: {
   hubOnly?: boolean
+  runnerOnly?: boolean
   onViewDetails?: () => void
 } = {}) {
   const runnerId = useRunnerId()
@@ -38,7 +40,7 @@ export default function UpdateBanner({
   const [dismissed, setDismissed] = useState<string | null>(null)
   const navigate = useNavigate()
 
-  const shared = hubOnly || current?.sharedInstall === true
+  const shared = !runnerOnly && (hubOnly || current?.sharedInstall === true)
   const submitting = shared ? hubSubmitting : currentSubmitting
   const status = shared ? hub : current
   const job = status?.job
@@ -46,6 +48,7 @@ export default function UpdateBanner({
   const failed = job?.status === 'failed' || job?.status === 'rolled_back'
   const latest = status?.latest
   const version = latest ? releaseLabel(latest) : ''
+  const runnerName = runnerOnly ? runners.find(({ id }) => id === runnerId)?.name : undefined
   const identity = failed ? (job?.id ?? '') : latest ? `${latest.channel}.${latest.tag}.${latest.commit}` : ''
   const dismissKey = identity ? `aiveos.update.dismissed.${status?.scope}.${identity}` : ''
 
@@ -131,6 +134,7 @@ export default function UpdateBanner({
         <div role="status" className="shrink-0 border-b border-primary/20 bg-primary/10 px-3 py-1.5 text-[12px]">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+              {runnerName && `${runnerName} · `}
               {submitting
                 ? '正在提交升级'
                 : running
@@ -139,7 +143,9 @@ export default function UpdateBanner({
                     ? job?.status === 'rolled_back'
                       ? '上次升级已回滚'
                       : '上次升级失败'
-                    : `有新版本 ${version}${status.latestFromCache ? '（缓存）' : ''}`}
+                    : status.preparation === 'ready'
+                      ? `更新包已就绪 ${version}`
+                      : `有新版本 ${version}${status.latestFromCache ? '（缓存）' : ''}`}
             </span>
             {running ? (
               <button type="button" onClick={viewDetails} className="tap shrink-0 rounded-lg px-2 py-1 text-primary">

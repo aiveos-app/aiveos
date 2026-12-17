@@ -7,6 +7,7 @@ import {
   errorLabel,
   jobRunning,
   phaseLabel,
+  preparationPending,
   releaseLabel,
   releaseSelection,
   runnerUpdateStore,
@@ -69,11 +70,14 @@ function updateMessage({ runner, status, error, checking, submitting }: RunnerUp
     const result = status.job.status === 'rolled_back' ? '已回滚' : '更新失败'
     return status.job.error ? `${result} · ${errorLabel(status.job.error)}` : result
   }
+  if (status.preparation === 'preparing') return '后台准备中'
+  if (status.preparation === 'retrying') return errorLabel(status.preparationError ?? 'update_prepare_failed')
   if (status.feedError && !status.latestFromCache) return errorLabel(status.feedError)
   if (!status.updateAvailable) return status.job?.status === 'succeeded' ? '更新成功' : '已是最新'
   if (!releaseSelection(status.latest)) return '版本信息不完整'
   if (status.activeTasks === true) return '有任务进行中'
   if (status.activeTasks === false) return '空闲'
+  if (status.preparation === 'ready') return '更新包已就绪'
   return '任务状态未知'
 }
 
@@ -149,6 +153,19 @@ export default function RunnerUpdateSheet({
     }
     return () => controller.abort()
   }, [runnersAtOpen, checkRunner])
+
+  useEffect(() => {
+    const preparing = rows.filter(
+      ({ runner, status, submitting }) => runner.online && !submitting && preparationPending(status),
+    )
+    if (!preparing.length || refreshing) return
+    const timer = setTimeout(() => {
+      const signal = requestScope.current?.signal
+      if (!signal) return
+      for (const { runner } of preparing) void checkRunner(runner, signal)
+    }, 5000)
+    return () => clearTimeout(timer)
+  }, [rows, refreshing, checkRunner])
 
   async function refresh() {
     const signal = requestScope.current?.signal

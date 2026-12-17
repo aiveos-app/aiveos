@@ -48,7 +48,7 @@ import { useRunnerId } from '../lib/runnerScope'
 import type { FileRef } from '../lib/fileLink'
 import { forgetConversationSend, pendingConversationSend, rememberConversationSend } from '../lib/chatDrafts'
 import { readProviderSnapshot } from '../lib/providerSnapshot'
-import { inspectModelEfforts, watchModels } from '../lib/modelCache'
+import { watchModels } from '../lib/modelCache'
 import {
   agentLabel,
   conversationMessageId,
@@ -227,7 +227,6 @@ function ChatView({
   const model = turnModel ?? nativeModel ?? ''
   const selectedModel = models.find(({ id }) => id === model)
   const effortOptions = selectedModel?.efforts
-  const agyModelToInspect = agy && selectedModel && effortOptions === undefined ? selectedModel.id : undefined
   const nativeEffort =
     !crossingAgent && model && (!effortOptions || effortOptions.includes(session?.reasoningEffort ?? ''))
       ? session?.reasoningEffort
@@ -544,11 +543,6 @@ function ChatView({
     singleProvider,
     switchChoices,
   ])
-
-  useEffect(() => {
-    if (!agyModelToInspect || !visible) return
-    void inspectModelEfforts(runnerId, agyModelToInspect).catch(() => undefined)
-  }, [agyModelToInspect, runnerId, visible])
 
   // -------------------------------------------------------------- events
 

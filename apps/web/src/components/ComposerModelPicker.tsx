@@ -4,7 +4,7 @@ import { Check, ChevronDown, Grid2X2, LoaderCircle, RefreshCw, Search, Star } fr
 import { Popover } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { runnerStorageKey } from '../lib/runner'
-import { readModels } from '../lib/modelCache'
+import { inspectModelEfforts, readModels } from '../lib/modelCache'
 import { useRunnerId } from '../lib/runnerScope'
 import AccountQuotaButton from './AccountQuotaButton'
 import ProviderIcon from './ProviderIcon'
@@ -149,14 +149,38 @@ function PersistentEffort({ selected, select }: { selected: boolean; select: () 
 function EffortOptions({
   options,
   value,
+  focusSelection,
   onChange,
 }: {
   options: string[]
   value: string
+  focusSelection: boolean
   onChange: (value: string) => void
 }) {
+  const group = useRef<HTMLFieldSetElement>(null)
+  useEffect(() => {
+    if (focusSelection)
+      group.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true })
+  }, [focusSelection])
+
+  function moveFocus(event: KeyboardEvent<HTMLFieldSetElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+    if (!(event.target instanceof HTMLButtonElement)) return
+    const buttons = [...event.currentTarget.querySelectorAll('button')]
+    const index = buttons.indexOf(event.target)
+    if (index < 0) return
+    event.preventDefault()
+    const offset = event.key === 'ArrowLeft' ? -1 : 1
+    buttons[(index + offset + buttons.length) % buttons.length].focus()
+  }
+
   return (
-    <fieldset aria-label="思考强度" className="flex min-w-0 flex-1 flex-wrap gap-0.5 rounded-lg bg-muted/70 p-0.5">
+    <fieldset
+      ref={group}
+      aria-label="思考强度"
+      onKeyDown={moveFocus}
+      className="flex min-w-0 flex-1 flex-wrap gap-0.5 rounded-lg bg-muted/70 p-0.5 [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-ring"
+    >
       {['', ...options].map((option) =>
         option === 'persistent' ? (
           <PersistentEffort key={option} selected={value === option} select={() => onChange(option)} />
@@ -245,6 +269,9 @@ export default function ComposerModelPicker({
   const runner = useRunnerId()
   const storageKey = runnerStorageKey('aiveos.composer.model-picker', runner)
   const [preferences, setPreferences] = useState(() => readPreferences(storageKey))
+  const [recentAtOpen, setRecentAtOpen] = useState<string[]>([])
+  const [effortTarget, setEffortTarget] = useState<string>()
+  const [finishedInspection, setFinishedInspection] = useState<string>()
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<string | null>(null)
   const [showAgents, setShowAgents] = useState(false)
@@ -263,6 +290,31 @@ export default function ComposerModelPicker({
   const efforts = selected?.efforts ?? []
   const activeEffort = efforts.includes(effort) ? effort : ''
   const selectedKey = modelKey(provider, model)
+  const choosingEffort = panel === 'model' && effortTarget === selectedKey
+  const inspectionModel =
+    provider === 'antigravity' && selected && selected.efforts === undefined ? selected.id : undefined
+
+  useEffect(() => {
+    if (!inspectionModel || !visible) {
+      setFinishedInspection(undefined)
+      return
+    }
+    if (finishedInspection === inspectionModel) return
+    let cancelled = false
+    void inspectModelEfforts(runner, inspectionModel)
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setFinishedInspection(inspectionModel)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [inspectionModel, runner, visible, finishedInspection])
+
+  useEffect(() => {
+    // AGY may only confirm that there are no levels after selecting a model.
+    if (choosingEffort && selected?.efforts?.length === 0) onPanelChange('model', false)
+  }, [choosingEffort, selected?.efforts?.length, onPanelChange])
 
   const choices = useMemo(
     () =>
@@ -295,8 +347,8 @@ export default function ComposerModelPicker({
     sections.push({ label: search ? '搜索结果' : (filter?.displayName ?? ''), choices: matching })
   } else {
     const remaining = new Map(matching.map((choice) => [choice.key, choice]))
-    const recent = preferences.recent.filter((key) => remaining.has(key))
-    if (recent.length === 0 && model && remaining.has(selectedKey)) recent.push(selectedKey)
+    // Keep rows in place while the user is choosing an effort.
+    const recent = recentAtOpen.filter((key) => remaining.has(key))
     for (const [label, keys] of [
       ['最近使用', recent],
       ['收藏', preferences.favorites],
@@ -347,6 +399,21 @@ export default function ComposerModelPicker({
       recent: [choice.key, ...current.recent.filter((key) => key !== choice.key)].slice(0, MAX_RECENT_MODELS),
     }))
     if (choice.key !== selectedKey || !choice.model) onModelChange(choice.agent.id, choice.model)
+    const target = choice.agent.models.find((item) => item.id === choice.model)
+    if (target && (target.efforts?.length || (choice.agent.id === 'antigravity' && target.efforts === undefined))) {
+      setHighlighted(undefined)
+      setEffortTarget(choice.key)
+      if (!target.efforts) {
+        setFinishedInspection(undefined)
+        contentRef.current?.focus({ preventScroll: true })
+      }
+      return
+    }
+    onPanelChange('model', false)
+  }
+
+  function chooseEffort(value: string) {
+    onEffortChange(value)
     onPanelChange('model', false)
   }
 
@@ -360,6 +427,7 @@ export default function ComposerModelPicker({
   }
 
   function filterBy(id: string | null) {
+    setEffortTarget(undefined)
     setScope(id)
     setQuery('')
     setShowAgents(false)
@@ -436,10 +504,14 @@ export default function ComposerModelPicker({
               setShowAgents(false)
               setQuery('')
               setHighlighted(undefined)
-              setPreferences(readPreferences(storageKey, preferences))
+              const saved = readPreferences(storageKey, preferences)
+              setPreferences(saved)
+              const recent = saved.recent.filter((key) => choices.some((choice) => choice.key === key))
+              setRecentAtOpen(recent.length || !model ? recent : [selectedKey])
               if (window.matchMedia('(min-width: 601px) and (pointer: fine)').matches) searchRef.current?.focus()
               else contentRef.current?.focus()
             }}
+            onCloseAutoFocus={() => setEffortTarget(undefined)}
             onEscapeKeyDown={(event) => {
               if (showAgents && window.matchMedia('(max-width: 600px)').matches) {
                 event.preventDefault()
@@ -462,6 +534,7 @@ export default function ComposerModelPicker({
                 autoComplete="off"
                 spellCheck={false}
                 value={query}
+                onFocus={() => setEffortTarget(undefined)}
                 onChange={(event) => {
                   setQuery(event.currentTarget.value)
                   setScope(null)
@@ -486,7 +559,10 @@ export default function ComposerModelPicker({
                 ref={scopeRef}
                 aria-expanded={showAgents}
                 aria-controls={filterId}
-                onClick={() => setShowAgents((open) => !open)}
+                onClick={() => {
+                  setEffortTarget(undefined)
+                  setShowAgents((open) => !open)
+                }}
                 className="mx-2 mt-2 flex min-h-10 shrink-0 items-center justify-between gap-2 rounded-lg bg-muted px-3 text-xs min-[601px]:hidden"
               >
                 <span className="min-w-0 truncate font-medium">
@@ -624,16 +700,65 @@ export default function ComposerModelPicker({
               </section>
             </div>
 
-            {efforts.length > 0 && (
-              <div className="flex shrink-0 items-center gap-2 border-t border-border p-2.5 min-[601px]:gap-3.5 min-[601px]:px-3.5">
-                <span className="shrink-0 text-xs">思考强度</span>
-                <EffortOptions options={efforts} value={activeEffort} onChange={onEffortChange} />
+            {(efforts.length > 0 || (choosingEffort && inspectionModel)) && (
+              <div
+                className={cn(
+                  'shrink-0 border-t border-border p-2.5 min-[601px]:px-3.5',
+                  choosingEffort ? 'space-y-2' : 'flex items-center gap-2 min-[601px]:gap-3.5',
+                )}
+              >
+                {choosingEffort ? (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="shrink-0 font-medium">选择思考强度</span>
+                    <span className="ml-auto min-w-0 truncate text-muted-foreground">{label}</span>
+                  </div>
+                ) : (
+                  <span className="shrink-0 text-xs">思考强度</span>
+                )}
+                {efforts.length ? (
+                  <EffortOptions
+                    key={selectedKey}
+                    options={efforts}
+                    value={activeEffort}
+                    focusSelection={choosingEffort}
+                    onChange={chooseEffort}
+                  />
+                ) : (
+                  <div role="status" className="flex min-h-10 items-center gap-2 text-xs text-muted-foreground">
+                    {finishedInspection !== inspectionModel ? (
+                      <>
+                        <LoaderCircle className="size-4 motion-safe:animate-spin" />
+                        正在读取思考强度…
+                      </>
+                    ) : (
+                      <>
+                        暂时无法读取思考强度
+                        <button
+                          type="button"
+                          className="min-h-10 shrink-0 px-1 text-foreground underline underline-offset-2"
+                          onClick={() => setFinishedInspection(undefined)}
+                        >
+                          重试
+                        </button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          className="ml-auto shrink-0"
+                          onClick={() => chooseEffort('')}
+                        >
+                          使用自动
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             <footer className="hidden shrink-0 gap-3 border-t border-border px-3.5 py-2 text-[11px] text-muted-foreground min-[601px]:flex [@media(max-height:550px)]:hidden">
-              <span>↑ ↓ 选择</span>
+              <span>{choosingEffort ? '← → 切换强度' : '↑ ↓ 选择'}</span>
               <span>↵ 确认</span>
-              {hasAgentFilters && <span>← → 切换 Agent</span>}
+              {hasAgentFilters && !choosingEffort && <span>← → 切换 Agent</span>}
             </footer>
           </Popover.Content>
         </Popover.Portal>

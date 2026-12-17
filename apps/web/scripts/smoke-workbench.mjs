@@ -787,17 +787,30 @@ async function checkChatSend(browser, origin) {
   const interrupts = []
   const transport = new EventEmitter()
   let modelRequests = 0
+  const inspected = []
+  const inspection = Promise.withResolvers()
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
-      const { pathname } = new URL(route.request().url())
+      const { pathname, searchParams } = new URL(route.request().url())
       if (pathname === `${endpoint}/open`) return route.fulfill({ json: session })
       if (pathname === endpoint) return route.fulfill({ json: { session, turns: history } })
       if (pathname === '/r/build/api/providers/antigravity/models') {
-        modelRequests++
         const models = [
           { id: 'gemini-mock', displayName: 'Gemini Mock', efforts: ['low', 'high'] },
-          { id: 'gemini-second', displayName: 'Gemini Second', efforts: ['low', 'high'] },
+          { id: 'gemini-second', displayName: 'Gemini Second' },
+          { id: 'gemini-auto', displayName: 'Gemini Auto' },
         ]
+        if (searchParams.has('model')) {
+          inspected.push(searchParams.get('model'))
+          if (searchParams.get('model') === 'gemini-auto') {
+            if (inspected.length === 1) return route.fulfill({ status: 503, json: { error: 'offline' } })
+            models[2].efforts = []
+            return route.fulfill({ json: { data: models } })
+          }
+          models[1].efforts = ['low', 'high']
+          return inspection.promise.then(() => route.fulfill({ json: { data: models } }))
+        }
+        modelRequests++
         return route.fulfill({ json: { data: modelRequests === 1 ? [] : models } })
       }
       return routeHttp(route)
@@ -893,12 +906,21 @@ async function checkChatSend(browser, origin) {
       .setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: imageBytes })
     const attachment = page.getByRole('img', { name: '待发送图片 1' })
     await attachment.waitFor()
-    await modelPicker.click()
-    await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Second', exact: true }).click()
-    await page.getByRole('button', { name: '账号剩余额度 19%' }).waitFor()
     await modelPicker.tap()
+    await modelPanel.getByRole('button', { name: 'Antigravity · Gemini Auto', exact: true }).tap()
+    await modelPanel.getByRole('button', { name: '重试', exact: true }).tap()
+    await modelPanel.waitFor({ state: 'hidden' })
+    assert.equal(await modelPicker.getAttribute('title'), 'Antigravity · Gemini Auto')
+    await modelPicker.tap()
+    const secondModel = modelPanel.getByRole('button', { name: 'Antigravity · Gemini Second', exact: true })
+    await secondModel.tap()
+    await secondModel.and(page.locator('[aria-pressed=true]')).waitFor()
+    assert.equal(await modelPanel.getByRole('button', { name: '高', exact: true }).count(), 0)
+    inspection.resolve()
     await modelPanel.getByRole('button', { name: '高', exact: true }).tap()
-    await modelPanel.getByRole('button', { name: '关闭模型选择', exact: true }).tap()
+    await modelPanel.waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: '账号剩余额度 19%' }).waitFor()
+    assert.deepEqual(inspected, ['gemini-auto', 'gemini-auto', 'gemini-second'])
     const rejected = await send('被 AGY 拒绝的指令')
     assert.equal(commands[1].model, 'gemini-second')
     assert.equal(commands[1].effort, 'high')
@@ -936,6 +958,7 @@ async function checkChatSend(browser, origin) {
     assert.equal(commands.length, 4)
     console.log('Mock AGY send feedback and reconnect smoke passed.')
   } finally {
+    inspection.resolve()
     await context.close()
   }
 }
@@ -1046,14 +1069,24 @@ async function checkModelPicker(browser, origin) {
     await opus.waitFor()
     await search.press('ArrowDown')
     await search.press('Enter')
-    await dialog.waitFor({ state: 'hidden' })
-    await page.getByRole('status').filter({ hasText: '下一轮 · Claude Code · Claude Opus 4.7 · 高' }).waitFor()
-    await picker.click()
     const effort = dialog.getByRole('group', { name: '思考强度', exact: true })
+    const high = effort.getByRole('button', { name: '高', exact: true })
+    const low = effort.getByRole('button', { name: '低', exact: true })
+    const focused = page.locator(':focus')
+    await high.and(focused).waitFor()
+    assert.equal(await high.getAttribute('aria-pressed'), 'true')
     assert.equal(await effort.getByRole('button', { name: '中', exact: true }).count(), 0)
-    await effort.getByRole('button', { name: '低', exact: true }).click()
-    await page.keyboard.press('Escape')
+    await page.keyboard.press('ArrowLeft')
+    await low.and(focused).waitFor()
+    await page.keyboard.press('Enter')
+    await dialog.waitFor({ state: 'hidden' })
     await page.getByRole('status').filter({ hasText: '下一轮 · Claude Code · Claude Opus 4.7 · 低' }).waitFor()
+    await picker.click()
+    await opus.click()
+    await low.and(focused).waitFor()
+    await effort.getByRole('button', { name: '自动', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.match(await picker.getAttribute('title'), /思考强度 自动/)
     await page.getByRole('button', { name: '撤销模型切换', exact: true }).click()
     await page.getByRole('button', { name: '选择模型 · Codex · GPT-6.3-Astra', exact: true }).waitFor()
 
@@ -1116,6 +1149,8 @@ async function checkModelPicker(browser, origin) {
     await persistent.dispatchEvent('click', { detail: 1 })
     assert.equal(await persistent.getAttribute('aria-pressed'), 'false')
     await persistent.click()
+    await dialog.waitFor({ state: 'hidden' })
+    await picker.click()
     assert.equal(await persistent.getAttribute('aria-pressed'), 'true')
     const scope = dialog.getByRole('button', { name: /全部 Agent · 10.*切换 Agent/ })
     await scope.click()
@@ -1127,9 +1162,14 @@ async function checkModelPicker(browser, origin) {
     assert.equal(await modelList.getByRole('button', { name: /^Codex · / }).count(), 0)
     const bounds = await dialog.boundingBox()
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 820)
-    await dialog.getByRole('button', { name: '关闭模型选择', exact: true }).click()
+    await modelList.getByRole('button', { name: 'Kilo Code · Kilo Code Model', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })
-    console.log('Model picker keyboard, bookmarks, responsive filters and next-turn selection smoke passed.')
+    assert.equal(await picker.getAttribute('title'), 'Kilo Code · Kilo Code Model')
+    await picker.click()
+    await modelList.getByRole('button', { name: 'Codex · 默认模型', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await picker.getAttribute('title'), 'Codex · 默认模型')
+    console.log('Model picker keyboard, reasoning efforts, bookmarks, filters and next-turn selection smoke passed.')
   } finally {
     await context.close()
   }

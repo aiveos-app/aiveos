@@ -13,6 +13,7 @@ import {
 import type { RunnerInfo } from '@aiveos/protocol'
 import { chatTabId, useWorkbenchStore } from '../../lib/workbench'
 import { getRunnerApi } from '../../lib/api'
+import { SessionMark } from '../SessionColors'
 import { useRunnerId } from '../../lib/runnerScope'
 import type { WorkbenchSession } from '../../lib/workbenchRunners'
 import ProviderIcon from '../ProviderIcon'
@@ -194,7 +195,12 @@ export default function CommandPalette({
       id: sessionKey(session),
       label: session.title || '未命名会话',
       hint: runners?.find((runner) => runner.id === session.runnerId)?.name ?? session.provider,
-      icon: <ProviderIcon provider={session.provider} />,
+      icon: (
+        <>
+          <SessionMark id={session.id} scope={session.runnerId} />
+          <ProviderIcon provider={session.provider} />
+        </>
+      ),
       run: () => onSelectSession(session),
     }))
 

@@ -6,6 +6,7 @@ import { useWorkbenchStore } from '../../lib/workbench'
 import { isActiveSessionStatus } from '../../lib/desktopSessions'
 import PlanCard from '../PlanCard'
 import ProviderIcon from '../ProviderIcon'
+import { SessionMark } from '../SessionColors'
 import { DesktopSessionMenu } from './DesktopSessionActions'
 import CompactSessionRow from './CompactSessionRow'
 
@@ -91,8 +92,9 @@ export default function InspectorPane({
                     type="button"
                     onClick={() => onSelectSessionId(item.threadId, runnerId)}
                     title={runnerName(runnerId)}
-                    className="block w-full rounded-lg px-2.5 py-2 text-left text-xs hover:bg-warning/10"
+                    className="relative block w-full rounded-lg px-2.5 py-2 text-left text-xs hover:bg-warning/10"
                   >
+                    <SessionMark id={item.threadId} scope={runnerId} />
                     <span className="block truncate font-medium text-warning">
                       {sessions.find(
                         (session) => session.id === item.threadId && (session.runnerId ?? scope) === runnerId,
@@ -136,8 +138,9 @@ export default function InspectorPane({
                         type="button"
                         onClick={() => onSelectSession(agent)}
                         title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
-                        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
+                        className="relative flex w-full min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
                       >
+                        <SessionMark id={agent.id} scope={agent.runnerId ?? scope} />
                         <ProviderIcon provider={agent.provider} />
                         <span className="min-w-0 flex-1 truncate text-xs text-foreground">
                           {agent.title || '未命名'}

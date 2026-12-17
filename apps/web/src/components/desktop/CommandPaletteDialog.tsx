@@ -134,7 +134,7 @@ export default function CommandPaletteDialog({
                     onMouseMove={() => setSelectedIndex(idx)}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => execute(item)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                    className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
                       idx === selectedIndex
                         ? 'bg-secondary text-foreground'
                         : 'text-foreground/85 hover:bg-secondary/50'

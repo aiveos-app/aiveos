@@ -1,4 +1,5 @@
 import { useContext, useState } from 'react'
+import { cn } from 'cn'
 import { Monitor } from 'lucide-react'
 import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import { SwitchRunnerContext, useRunnerId } from '../lib/runnerScope'
@@ -57,7 +58,16 @@ export default function RunnerSelector({
           className={
             workbench
               ? 'h-[29px] max-w-[135px] min-w-0 gap-1.5 rounded-md border border-border bg-transparent px-2 text-[11px] text-muted-foreground shadow-none data-[size=default]:h-[29px] dark:bg-transparent dark:hover:bg-secondary'
-              : `${iconOnly ? 'min-w-11 shrink-0 justify-center border-0 bg-transparent text-muted-foreground dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden' : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary'} ${namedCompact ? 'min-w-11 max-w-full px-2.5 [&>[data-slot=select-value]]:min-w-0' : 'px-2'} h-11 gap-1.5 rounded-xl text-xs font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11`
+              : cn(
+                  'h-11 rounded-xl font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11',
+                  compact
+                    ? 'min-w-11 border-0 bg-transparent dark:bg-transparent dark:hover:bg-transparent'
+                    : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary',
+                  namedCompact
+                    ? 'max-w-full flex-1 gap-1 px-1.5 text-[13px] text-foreground/85 hover:text-foreground [&>[data-slot=select-value]]:min-w-0 [&>svg]:size-3.5'
+                    : 'gap-1.5 px-2 text-xs',
+                  iconOnly && 'shrink-0 justify-center text-muted-foreground [&>svg]:hidden',
+                )
           }
         >
           <SelectValue>

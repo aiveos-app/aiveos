@@ -45,7 +45,7 @@ export function SessionPalette({ scope, id, close, disabled }: Target & { close?
   return (
     <div className={close ? 'mb-2' : 'px-1 py-1'}>
       <div className="px-1.5 py-1 text-xs text-muted-foreground">会话颜色</div>
-      <div className="flex justify-between" role="group" aria-label="会话颜色">
+      <fieldset className="flex min-w-0 justify-between" aria-label="会话颜色">
         {[null, ...(Object.keys(palette) as SessionColor[])].map((color) => {
           const label = color ? palette[color][0] : '清除颜色'
           const active = selected === color
@@ -53,16 +53,6 @@ export function SessionPalette({ scope, id, close, disabled }: Target & { close?
             if (!active) void getRunnerSocket(runner).setSessionColor(id, color)
             close?.()
           }
-          const icon = color ? (
-            <span
-              className="grid size-5 place-items-center rounded-full"
-              style={{ backgroundColor: palette[color][1] }}
-            >
-              {active && <Check className="size-3.5 text-black/80" strokeWidth={3} />}
-            </span>
-          ) : (
-            <CircleSlash className="size-5 text-muted-foreground" />
-          )
           const props = { 'aria-label': label, title: label, disabled: disabled || busy }
           return close ? (
             <button
@@ -73,7 +63,7 @@ export function SessionPalette({ scope, id, close, disabled }: Target & { close?
               onClick={select}
               className="grid h-11 flex-1 place-items-center rounded-md active:bg-accent disabled:opacity-50"
             >
-              {icon}
+              <ColorSwatch color={color} active={active} />
             </button>
           ) : (
             <ContextMenu.CheckboxItem
@@ -83,12 +73,21 @@ export function SessionPalette({ scope, id, close, disabled }: Target & { close?
               onSelect={select}
               className="grid size-8 cursor-pointer place-items-center rounded-md outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
             >
-              {icon}
+              <ColorSwatch color={color} active={active} />
             </ContextMenu.CheckboxItem>
           )
         })}
-      </div>
+      </fieldset>
     </div>
+  )
+}
+
+function ColorSwatch({ color, active }: { color: SessionColor | null; active: boolean }) {
+  if (!color) return <CircleSlash className="size-5 text-muted-foreground" />
+  return (
+    <span className="grid size-5 place-items-center rounded-full" style={{ backgroundColor: palette[color][1] }}>
+      {active && <Check className="size-3.5 text-black/80" strokeWidth={3} />}
+    </span>
   )
 }
 

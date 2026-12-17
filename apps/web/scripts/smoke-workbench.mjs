@@ -985,6 +985,7 @@ async function checkModelPicker(browser, origin) {
   }
   const base = '/r/build'
   const endpoint = `${base}/api/sessions/${session.id}`
+  const modelRequests = new Map()
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname } = new URL(route.request().url())
@@ -994,6 +995,7 @@ async function checkModelPicker(browser, origin) {
       const match = pathname.match(/^\/r\/build\/api\/providers\/([^/]+)\/models$/)
       if (match) {
         const id = match[1]
+        modelRequests.set(id, (modelRequests.get(id) ?? 0) + 1)
         return route.fulfill({
           json: { data: catalogues[id] ?? [{ id: `${id}-model`, displayName: `${agentNames[id]} Model` }] },
         })
@@ -1100,6 +1102,9 @@ async function checkModelPicker(browser, origin) {
     await picker.click()
     await recent.getByRole('button', { name: '取消收藏 Claude Code · Claude Opus 4.7', exact: true }).waitFor()
     assert.equal(await persistent.innerText().then((text) => text.trim()), '∞')
+    for (const id of ['codex', 'claude', 'opencode', 'antigravity']) {
+      assert.equal(modelRequests.get(id), 1, `${id} should reuse its catalogue after reload`)
+    }
     assert.equal(
       await effort.evaluate((group) => new Set([...group.querySelectorAll('button')].map((b) => b.offsetTop)).size),
       1,
@@ -1664,6 +1669,7 @@ async function checkSessionFavorites(browser, origin) {
 async function checkSettings(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   const fixture = { buildHealth: 500, removedBuild: false, requests: [] }
+  const modelRequests = []
   const codexGlobal = '/r/build/api/codex/global'
   const mcp = { revision: '1', servers: [] }
   const plugin = {
@@ -1684,8 +1690,14 @@ async function checkSettings(browser, origin) {
   const agyPlugins = []
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
-      const { pathname } = new URL(route.request().url())
+      const { pathname, searchParams } = new URL(route.request().url())
       const method = route.request().method()
+      if (pathname === '/r/local/api/providers/codex/models') {
+        modelRequests.push(searchParams.get('refresh'))
+        if (modelRequests.length === 2)
+          return route.fulfill({ json: { data: [{ id: 'codex-mock', displayName: 'Updated', efforts: ['high'] }] } })
+        if (modelRequests.length > 2) return route.fulfill({ status: 503, json: { error: 'offline' } })
+      }
       if (pathname === '/r/build/api/providers') {
         return route.fulfill({
           json: {
@@ -1803,6 +1815,7 @@ async function checkSettings(browser, origin) {
     await page.goto(`${origin}/workbench?runner=local&thread=${threadId}`)
     const localPane = page.getByRole('region', { name: '会话 · 本机 · 本机', exact: true })
     await localPane.locator('textarea').fill('设置前草稿')
+    await localPane.getByRole('button', { name: /^选择模型 · .* · Codex mock$/ }).waitFor()
 
     const openSettings = page
       .getByRole('navigation', { name: '工作区导航' })
@@ -1827,6 +1840,13 @@ async function checkSettings(browser, origin) {
       await settingsCategory('代理').click()
       await page.getByRole('button', { name: 'codex详情', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: `codex | ${name}`, exact: true })
+      if (name === '本机') {
+        const refresh = dialog.getByRole('button', { name: '拉取模型', exact: true })
+        await refresh.click()
+        await dialog.getByRole('status').filter({ hasText: '已更新 1 个模型' }).waitFor()
+        await refresh.click()
+        await dialog.getByRole('alert').filter({ hasText: '继续使用缓存' }).waitFor()
+      }
       if (checkExtensions) {
         await dialog.getByRole('button', { name: /^MCP 服务/ }).click()
         const mcpSheet = page.getByRole('dialog', { name: 'MCP 服务', exact: true })
@@ -1866,6 +1886,9 @@ async function checkSettings(browser, origin) {
     const workbenchTabs = page.getByRole('tablist', { name: '文件标签', exact: true })
     await workbenchTabs.getByRole('tab', { name: /会话 · 本机/ }).click()
     await localPane.locator('textarea').waitFor()
+    const updatedPicker = localPane.getByRole('button', { name: /^选择模型 · .* · Updated$/ })
+    assert.match(await updatedPicker.getAttribute('title'), /思考强度 高/)
+    assert.deepEqual(modelRequests, [null, '1', '1'])
     assert.equal(await localPane.locator('textarea').inputValue(), '设置前草稿')
     await localPane.getByRole('tab', { name: /^设置/ }).click()
     await system.waitFor()

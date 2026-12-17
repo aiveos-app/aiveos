@@ -1,4 +1,5 @@
 import { getRunnerApi } from './api'
+import { clearModelCache } from './modelCache'
 import { runnerId } from './runner'
 
 type ProviderSnapshot = Awaited<ReturnType<ReturnType<typeof getRunnerApi>['providers']>>
@@ -41,11 +42,13 @@ export function onProviderChange(listener: (scope: string) => void) {
   }
 }
 
-export function clearProviderSnapshot(scope = runnerId) {
-  for (const listener of changes) listener(scope)
+export function clearProviderSnapshot(scope = runnerId, provider?: string) {
   entries.delete(scope)
+  clearModelCache(scope, provider)
+  for (const listener of changes) listener(scope)
 }
 
 export function clearProviderSnapshots() {
   entries.clear()
+  clearModelCache()
 }

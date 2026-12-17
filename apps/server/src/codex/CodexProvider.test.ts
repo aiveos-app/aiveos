@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { AppServerClient } from './AppServerClient.js'
+import { readProviderModels } from '../providers/modelCache.js'
 import { CodexProvider } from './CodexProvider.js'
 import {
   ProviderDispatchRejectedError,
@@ -141,6 +142,43 @@ describe('CodexProvider session listing', () => {
     expect(String(fetch.mock.calls[0][0])).toBe('https://gateway.example.test/v1/models')
     expect(fetch.mock.calls[0][1]?.redirect).toBe('error')
     expect(await provider.listModels()).toMatchObject([{ id: 'local' }, { id: 'one' }])
+  })
+
+  it('shares the picker with probes and keeps gateway models if refreshing the gateway fails', async () => {
+    vi.spyOn(AppServerClient.prototype, 'isReady', 'get').mockReturnValue(true)
+    const request = vi.spyOn(AppServerClient.prototype, 'request').mockResolvedValue({
+      data: [{ id: 'one', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }],
+    })
+    vi.spyOn(NativeAgentConfigStore.prototype, 'codexModelSource').mockImplementation(() => ({
+      model: 'one',
+      gateway: { url: new URL('https://gateway.example.test/v1'), headers: new Headers() },
+    }))
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: ['extra'] }))
+      .mockRejectedValueOnce(new Error('gateway unavailable'))
+    const provider = new CodexProvider({ workspaceRoots: [], stateDir: 'test' })
+    const [status, first] = await Promise.all([provider.probe(), readProviderModels(provider)])
+    expect(status.available).toBe(true)
+    expect(first.data).toMatchObject([{ id: 'one', efforts: ['high'] }, { id: 'extra' }])
+    await provider.probe()
+    expect(request).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(await readProviderModels(provider, undefined, true)).toMatchObject({ data: first.data, stale: true })
+  })
+
+  it('updates the native catalogue when the configured gateway has no model endpoint', async () => {
+    vi.spyOn(AppServerClient.prototype, 'request')
+      .mockResolvedValueOnce({ data: [{ id: 'one' }] })
+      .mockResolvedValueOnce({ data: [{ id: 'two' }] })
+    vi.spyOn(NativeAgentConfigStore.prototype, 'codexModelSource').mockImplementation(() => ({
+      model: '',
+      gateway: { url: new URL('https://gateway.example.test/v1'), headers: new Headers() },
+    }))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }))
+    const provider = new CodexProvider({ workspaceRoots: [], stateDir: 'test' })
+    expect((await readProviderModels(provider)).data).toMatchObject([{ id: 'one' }])
+    expect((await readProviderModels(provider, undefined, true)).data).toMatchObject([{ id: 'two' }])
   })
 
   it('limits the model picker to the active profile models', async () => {

@@ -4,6 +4,7 @@ import { Check, ChevronDown, Grid2X2, LoaderCircle, RefreshCw, Search, Star } fr
 import { Popover } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { runnerStorageKey } from '../lib/runner'
+import { readModels } from '../lib/modelCache'
 import { useRunnerId } from '../lib/runnerScope'
 import AccountQuotaButton from './AccountQuotaButton'
 import ProviderIcon from './ProviderIcon'
@@ -427,6 +428,10 @@ export default function ComposerModelPicker({
             collisionPadding={8}
             onOpenAutoFocus={(event) => {
               event.preventDefault()
+              // A chat may have stayed open for longer than the model TTL.
+              for (const group of groups) {
+                if (usable(group) && group.models.length) void readModels(runner, group.id).catch(() => undefined)
+              }
               setScope(null)
               setShowAgents(false)
               setQuery('')

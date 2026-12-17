@@ -1,4 +1,5 @@
 import { QuotaCache } from '../providers/accountQuota.js'
+import { hasProviderModels, readProviderModels } from '../providers/modelCache.js'
 import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { CodexQuota } from './quota.js'
 import { TurnRetryStore } from '../providers/turnRetries.js'
@@ -266,6 +267,7 @@ export class CodexProvider extends EventEmitter {
   #releaseOnReconnect = false
   #connection?: AgentConnection
   #nativeConfig?: NativeAgentConfigStore
+  #gatewayContributedModels = false
 
   constructor(opts: CodexProviderOptions) {
     super()
@@ -609,7 +611,7 @@ export class CodexProvider extends EventEmitter {
   async probe() {
     try {
       if (!this.ready) await this.start()
-      const models = await this.listModels()
+      const { data: models } = await readProviderModels(this)
       return {
         id: this.id,
         displayName: this.displayName,
@@ -673,19 +675,29 @@ export class CodexProvider extends EventEmitter {
     let source: ReturnType<NativeAgentConfigStore['codexModelSource']> | undefined
     try {
       if (!profile) source = this.#nativeConfig?.codexModelSource()
-    } catch {
+    } catch (error) {
       // A missing or unreadable local file must not disable the running app-server's catalog.
+      if (hasProviderModels(this)) throw error
     }
     const [catalog, extra] = await Promise.all([
       this.#catalog(),
       source?.gateway ? gatewayModels(source.gateway).catch(() => []) : [],
     ])
+    // Some gateways never implement /models. Their native catalogue can
+    // still change, but losing a previously available supplement is a failure.
+    if (
+      hasProviderModels(this) &&
+      !extra.length &&
+      (!catalog.length || (source?.gateway && this.#gatewayContributedModels))
+    )
+      return []
     const models: ModelInfo[] = catalog.map(({ isDefault: _, ...model }) => model)
     const known = new Set(models.map((model) => model.id))
     for (const model of extra) {
       if (!known.has(model.id)) models.push(model)
       known.add(model.id)
     }
+    this.#gatewayContributedModels = models.length > catalog.length
     // `model/list` is backed by Codex's local catalogue, which can contain
     // models from the native config and other profiles as well. When the
     // active profile has an explicit model list, that list is the authority

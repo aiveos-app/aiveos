@@ -48,6 +48,7 @@ import { useRunnerId } from '../lib/runnerScope'
 import type { FileRef } from '../lib/fileLink'
 import { forgetConversationSend, pendingConversationSend, rememberConversationSend } from '../lib/chatDrafts'
 import { readProviderSnapshot } from '../lib/providerSnapshot'
+import { inspectModelEfforts, watchModels } from '../lib/modelCache'
 import {
   agentLabel,
   conversationMessageId,
@@ -513,55 +514,41 @@ function ChatView({
       : singleProvider
         ? [singleProvider]
         : []
-    if (!sources.length) return
-    let cancelled = false
-    const saveCatalog = (provider: string, catalog: ComposerModelCatalog) => {
-      if (!cancelled) setModelCatalogs((current) => ({ ...current, [provider]: catalog }))
-    }
-    for (const provider of sources) {
-      saveCatalog(provider, { models: EMPTY_MODELS, status: 'loading' })
-      void api.models(provider).then(
-        ({ data }) => saveCatalog(provider, { models: data, status: data.length ? undefined : 'unavailable' }),
-        (error: unknown) =>
-          saveCatalog(provider, {
-            models: EMPTY_MODELS,
-            status: 'unavailable',
-            ...(provider === 'antigravity' && error instanceof ApiError && error.message.startsWith('Antigravity')
-              ? { error: error.message }
-              : {}),
-          }),
-      )
-    }
+    const subscriptions = sources.map((provider) =>
+      watchModels(runnerId, provider, (models, pending, error) => {
+        const catalog: ComposerModelCatalog = {
+          models,
+          status: models.length ? undefined : pending ? 'loading' : 'unavailable',
+          ...(!models.length &&
+          provider === 'antigravity' &&
+          error instanceof ApiError &&
+          error.message.startsWith('Antigravity')
+            ? { error: error.message }
+            : {}),
+        }
+        setModelCatalogs((current) => ({ ...current, [provider]: catalog }))
+      }),
+    )
     return () => {
-      cancelled = true
+      for (const unsubscribe of subscriptions) unsubscribe()
     }
-  }, [api, loading, loadError, readOnly, visible, session?.id, threadId, modelAttempt, singleProvider, switchChoices])
+  }, [
+    runnerId,
+    loading,
+    loadError,
+    readOnly,
+    visible,
+    session?.id,
+    threadId,
+    modelAttempt,
+    singleProvider,
+    switchChoices,
+  ])
 
   useEffect(() => {
     if (!agyModelToInspect || !visible) return
-    let cancelled = false
-    void api.models('antigravity', agyModelToInspect).then(
-      ({ data }) => {
-        const inspected = data.find(({ id, efforts }) => id === agyModelToInspect && efforts !== undefined)
-        if (!inspected || cancelled) return
-        setModelCatalogs((current) => {
-          const catalog = current.antigravity
-          if (!catalog?.models.some(({ id }) => id === inspected.id)) return current
-          return {
-            ...current,
-            antigravity: {
-              ...catalog,
-              models: catalog.models.map((item) => (item.id === inspected.id ? inspected : item)),
-            },
-          }
-        })
-      },
-      () => undefined,
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [agyModelToInspect, api, visible])
+    void inspectModelEfforts(runnerId, agyModelToInspect).catch(() => undefined)
+  }, [agyModelToInspect, runnerId, visible])
 
   // -------------------------------------------------------------- events
 

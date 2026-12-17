@@ -14,6 +14,7 @@ import { Input } from './ui/input'
 import SelectField from './SelectField'
 import { useRunnerApi } from '../lib/api'
 import { useRunnerId } from '../lib/runnerScope'
+import { watchModels } from '../lib/modelCache'
 import { newSessionDefaults, saveSessionDefaults } from '../lib/newSessionDefaults'
 import { PERMISSIONS, permissionCardsFor, usesPermissionCards, type PermissionCard } from '../lib/permission'
 import Sheet from './Sheet'
@@ -107,30 +108,22 @@ export default function NewSessionSheet({
   const selectedCard = cards.includes(cardPermission) ? cardPermission : 'ask'
 
   useEffect(() => {
-    let cancelled = false
-    setModelsLoading(!unavailable)
-    setModels([])
     const saved = newSessionDefaults(scope, provider)
     setModel(saved.model ?? '')
     setSandbox(SANDBOXES.find((option) => option.value === saved.sandbox)?.value ?? 'workspace-write')
     setApprovalPolicy(POLICIES.find((option) => option.value === saved.approvalPolicy)?.value ?? 'on-request')
     setCardPermission(saved.card ?? defaultCard(provider))
-    if (unavailable) return
-    api
-      .models(provider)
-      .then(({ data }) => {
-        if (cancelled) return
-        setModels(data)
-        if (data.length && !data.some((item) => item.id === saved.model)) setModel('')
-      })
-      // A provider that cannot enumerate models is not a reason to block
-      // session creation — the server picks its own default.
-      .catch(() => undefined)
-      .finally(() => !cancelled && setModelsLoading(false))
-    return () => {
-      cancelled = true
+    if (unavailable) {
+      setModels([])
+      setModelsLoading(false)
+      return
     }
-  }, [api, provider, unavailable, scope])
+    return watchModels(scope, provider, (data, pending) => {
+      setModels(data)
+      setModelsLoading(pending)
+      if (data.length) setModel((current) => (data.some((item) => item.id === current) ? current : ''))
+    })
+  }, [provider, unavailable, scope])
 
   async function create() {
     if (!cwd || busy || checkingProvider || unavailable) return

@@ -20,6 +20,7 @@ import type {
   NativeAgentProfile,
 } from '@aiveos/protocol'
 import { useRunnerApi } from '../lib/api'
+import { cachedModels, refreshModels } from '../lib/modelCache'
 import { useRunnerId } from '../lib/runnerScope'
 import { clearProviderSnapshot } from '../lib/providerSnapshot'
 import { agentProfileErrorLabel } from '../lib/agentProfileErrors'
@@ -97,7 +98,7 @@ export default function AgentProfilesSection({
   const [loaded, setLoaded] = useState(false)
   const [providerId, setProviderId] = useState('')
   const [modelAliases, setModelAliases] = useState<Record<string, string>>({})
-  const [nativeModels, setNativeModels] = useState<ModelInfo[]>([])
+  const [refreshResult, setRefreshResult] = useState<'success' | 'failed'>()
   const [providerModels, setProviderModels] = useState<string[]>([])
   const [modelContextWindows, setModelContextWindows] = useState<Record<string, number>>({})
   const [newModel, setNewModel] = useState('')
@@ -158,7 +159,7 @@ export default function AgentProfilesSection({
   function edit(profile?: AgentProfile) {
     modelFetchId.current++
     setFetchingModels(false)
-    setNativeModels([])
+    setRefreshResult(undefined)
     const profileName = isNative(profile) ? nativeProfileLabel(profile.name) : (profile?.name ?? '')
     const aliases = isNative(profile) ? { ...profile.modelAliases } : {}
     const models = isNative(profile)
@@ -200,8 +201,13 @@ export default function AgentProfilesSection({
     setBusy(true)
     setError(null)
     try {
-      setData(await run())
-      clearProviderSnapshot(runnerId)
+      const updated = await run()
+      setData(updated)
+      modelFetchId.current++
+      setFetchingModels(false)
+      setRefreshResult(undefined)
+      if (data.active[selected] !== updated.active[selected] || (panel?.kind === 'edit' && panel.profile?.active))
+        clearProviderSnapshot(runnerId, selected)
       onChanged?.()
       if (close) setPanel(null)
     } catch (err) {
@@ -212,20 +218,25 @@ export default function AgentProfilesSection({
   }
 
   const currentCodex =
-    nativeEditor?.active && selected === 'codex' && providerId === nativeEditor.providerId && !connectionChanged
+    nativeEditor?.active && selected === 'codex' && providerId === (nativeEditor.providerId ?? '') && !connectionChanged
+  const currentModels = cachedModels(runnerId, selected)
+  const refreshError =
+    refreshResult === 'failed'
+      ? currentModels.length
+        ? `拉取失败，继续使用缓存中的 ${currentModels.length} 个模型。`
+        : `拉取失败，请检查 ${agentName} 服务和供应商配置。`
+      : undefined
 
-  async function fetchNativeModels() {
-    if (!currentCodex || busy || fetchingModels) return
+  async function fetchCurrentModels() {
+    if (busy || fetchingModels || (panel?.kind === 'edit' && !currentCodex)) return
     const id = ++modelFetchId.current
     setFetchingModels(true)
-    setModelFetchError(null)
+    setRefreshResult(undefined)
     try {
-      const { data } = await api.models('codex')
-      if (id !== modelFetchId.current) return
-      setNativeModels(data)
-      if (!data.length) setModelFetchError('当前 Codex 未返回可用模型。')
+      await refreshModels(runnerId, selected)
+      if (id === modelFetchId.current) setRefreshResult('success')
     } catch {
-      if (id === modelFetchId.current) setModelFetchError('无法读取模型，请检查 Codex 服务和供应商配置。')
+      if (id === modelFetchId.current) setRefreshResult('failed')
     } finally {
       if (id === modelFetchId.current) setFetchingModels(false)
     }
@@ -417,6 +428,34 @@ export default function AgentProfilesSection({
         )}
       </div>
 
+      <div className="space-y-2 border-t border-border/50 pt-4">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[13px] text-foreground">模型与思考强度</h3>
+            <p className="mt-1 text-xs text-muted-foreground">按当前配置拉取，结果缓存 2 小时。</p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={fetchingModels || busy}
+            onClick={() => void fetchCurrentModels()}
+          >
+            {fetchingModels ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
+            {fetchingModels ? '拉取中…' : '拉取模型'}
+          </Button>
+        </div>
+        {refreshError ? (
+          <p role="alert" className={currentModels.length ? 'text-xs text-warning' : 'text-xs text-destructive'}>
+            {refreshError}
+          </p>
+        ) : refreshResult === 'success' && currentModels.length > 0 ? (
+          <p role="status" className="text-xs text-success">
+            已更新 {currentModels.length} 个模型。
+          </p>
+        ) : null}
+      </div>
+
       {panel?.kind === 'native-login' && (
         <Sheet title={nativeLabel} onClose={() => setPanel(null)}>
           <div className="space-y-3 px-4 pt-3 pb-5 text-sm text-muted-foreground">
@@ -506,7 +545,7 @@ export default function AgentProfilesSection({
                     value={providerId}
                     onChange={(id) => {
                       const provider = nativeEditor.providers.find((item) => item.id === id)
-                      setNativeModels([])
+                      setRefreshResult(undefined)
                       setModelFetchError(null)
                       setProviderId(id)
                       setBaseUrl(provider?.baseUrl ?? '')
@@ -546,27 +585,30 @@ export default function AgentProfilesSection({
                         ? '启用此配置后可获取模型'
                         : !currentCodex
                           ? '保存供应商配置后可获取模型'
-                          : nativeModels.length
-                            ? `共 ${nativeModels.length} 个模型，点击设为默认`
+                          : currentModels.length
+                            ? `共 ${currentModels.length} 个模型，点击设为默认`
                             : '从当前 Codex 读取可用模型'}
                     </span>
                     <Button
                       type="button"
                       variant="secondary"
                       disabled={!currentCodex || fetchingModels || busy}
-                      onClick={() => void fetchNativeModels()}
+                      onClick={() => void fetchCurrentModels()}
                     >
                       {fetchingModels ? '获取中…' : '获取模型列表'}
                     </Button>
                   </div>
-                  {currentCodex && modelFetchError && (
-                    <p role="alert" className="text-xs text-destructive">
-                      {modelFetchError}
+                  {currentCodex && refreshError && (
+                    <p
+                      role="alert"
+                      className={currentModels.length ? 'text-xs text-warning' : 'text-xs text-destructive'}
+                    >
+                      {refreshError}
                     </p>
                   )}
-                  {currentCodex && nativeModels.length > 0 && (
+                  {currentCodex && currentModels.length > 0 && (
                     <div className="max-h-56 overflow-y-auto rounded-xl border border-border">
-                      {nativeModels.map((item) => (
+                      {currentModels.map((item) => (
                         <button
                           key={item.id}
                           type="button"
@@ -794,7 +836,7 @@ export default function AgentProfilesSection({
               {selectedProvider && (
                 <datalist id="agent-native-models">
                   {(currentCodex
-                    ? nativeModels.map((item) => item.id)
+                    ? currentModels.map((item) => item.id)
                     : selected === 'opencode'
                       ? providerModels
                       : selectedProvider.models

@@ -526,6 +526,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
   async listModels(): Promise<ModelInfo[]> {
     const init = await this.#readInit()
     const models = (init as any)?.models ?? []
+    if (!models.length) return []
     this.#resolvedModels.clear()
     this.#catalogueContextWindows.clear()
     const result: ModelInfo[] = models.map((m: any) => {

@@ -29,6 +29,7 @@ import type {
 import { resolveDirectory, resolveInside, workspaceAccessRoots } from '../files/workspace.js'
 import { capImages, ImageStore } from '../images/store.js'
 import { readGitInfo } from '../providers/git.js'
+import { MODEL_TTL_MS } from '../providers/modelCache.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
 import {
   ProviderDispatchRejectedError,
@@ -215,6 +216,7 @@ export class AntigravityProvider implements AgentProvider {
   #closing = new Map<string, Promise<void>>()
   #approvals = new AgyApprovals(this.#emit, (id) => this.#status(id))
   #models: ModelInfo[] = []
+  #modelsAt = 0
   #images?: ImageStore
   #prefs: SessionPrefsStore
   #journal: AgyTurnJournal
@@ -414,6 +416,7 @@ export class AntigravityProvider implements AgentProvider {
     )
     this.#permissionModes = undefined
     this.#models = []
+    this.#modelsAt = 0
   }
 
   async #ensureRecovery() {
@@ -633,7 +636,11 @@ export class AntigravityProvider implements AgentProvider {
     return model.current
   }
 
-  async listModels(model?: string): Promise<ModelInfo[]> {
+  get modelsUpdatedAt() {
+    return this.#modelsAt || undefined
+  }
+
+  async listModels(model?: string, refresh = false): Promise<ModelInfo[]> {
     const profile = this.opts.profile?.()
     const models = supplierModels(profile)
     if (models.length)
@@ -644,11 +651,15 @@ export class AntigravityProvider implements AgentProvider {
         contextWindow: profile?.modelContextWindows?.[id],
       }))
     try {
-      if (!this.#models.length) {
+      if (refresh || !this.#models.length || Date.now() - this.#modelsAt >= MODEL_TTL_MS) {
+        const previous = this.#models
         const client = await this.#client()
-        if (!this.#models.length) await this.#probeControls(client)
+        if (previous === this.#models) await this.#probeControls(client)
+        // A concurrent probe or live session can also supply a newer catalogue.
+        // An empty inspection leaves the old one untouched and must not renew its TTL.
+        if (previous === this.#models || !this.#models.length)
+          throw clientError('Antigravity CLI 暂未返回可选模型，请重试。', 502)
       }
-      if (!this.#models.length) throw clientError('Antigravity CLI 暂未返回可选模型，请重试。', 502)
       if (model && this.#models.some((entry) => entry.id === model && entry.efforts === undefined)) {
         const client = await this.#client()
         const { controls } = await this.#inspectModelControls(client, this.opts.workspaceRoots[0], { model })
@@ -802,6 +813,7 @@ export class AntigravityProvider implements AgentProvider {
       displayName: name,
       efforts: value === model.current ? efforts : (inspectedEfforts?.get(value) ?? previous.get(value)),
     }))
+    this.#modelsAt = Date.now()
   }
 
   #controls(session: OpenSession, data: Controls) {

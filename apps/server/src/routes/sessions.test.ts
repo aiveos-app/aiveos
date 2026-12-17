@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelInfo, SessionSummary } from '@aiveos/protocol'
 import { loadConfig } from '../config.js'
 import { registry } from '../providers/registry.js'
+import { clearProviderModels } from '../providers/modelCache.js'
 import type { AgentProvider, ListSessionsOptions } from '../providers/types.js'
 import { SessionProviderMismatchError } from '../providers/types.js'
 import { registerSessionRoutes } from './sessions.js'
@@ -109,6 +110,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  for (const provider of registry.list()) clearProviderModels(provider)
   await app.close()
   fs.rmSync(dir, { recursive: true, force: true })
 })
@@ -219,6 +221,33 @@ describe('project display names', () => {
 })
 
 describe('GET /api/providers/:provider/models', () => {
+  it('reuses discovery for two hours, with a forced pull and stale fallback that does not extend the TTL', async () => {
+    const start = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const first = [{ id: 'one', displayName: 'One', efforts: ['low', 'high'], defaultEffort: 'high' }]
+    const next = [{ id: 'two', displayName: 'Two', efforts: ['max'] }]
+    const list = vi
+      .spyOn(registry.require('codex'), 'listModels')
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(next)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(first)
+    const read = async (refresh = false) =>
+      (await app.inject(`/api/providers/codex/models${refresh ? '?refresh=1' : ''}`)).json()
+    expect(await read()).toMatchObject({ data: first, cacheTtlMs: 7_200_000 })
+    now.mockReturnValue(start + 7_199_999)
+    expect(await read()).toMatchObject({ data: first, cacheTtlMs: 1 })
+    expect(list).toHaveBeenCalledOnce()
+    expect(await read(true)).toMatchObject({ data: next, cacheTtlMs: 7_200_000 })
+    expect(list).toHaveBeenLastCalledWith(undefined, true)
+    now.mockReturnValue(start + 14_399_999)
+    expect(await read()).toMatchObject({ data: next, stale: true, cacheTtlMs: 0 })
+    expect(await read()).toMatchObject({ data: next, stale: true, cacheTtlMs: 0 })
+    expect(await read()).toMatchObject({ data: first, cacheTtlMs: 7_200_000 })
+    expect(list).toHaveBeenCalledTimes(5)
+  })
+
   it('merges models saved on the active provider profile', async () => {
     await profiles.create('codex', { name: 'Gateway', models: ['proxy-model'] })
     const id = profiles.response().data.codex[0]?.id

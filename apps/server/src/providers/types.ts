@@ -158,7 +158,9 @@ export interface AgentProvider {
   /** Subscribe to normalized events. Returns an unsubscribe function. */
   subscribe(listener: (event: AgentEvent) => void): () => void
 
-  listModels(model?: string): Promise<ModelInfo[]>
+  /** Providers that prefetch their catalogue expose its original discovery time. */
+  readonly modelsUpdatedAt?: number
+  listModels(model?: string, refresh?: boolean): Promise<ModelInfo[]>
   accountQuota?(refresh: boolean): Promise<AccountQuota | null>
   listProjects(): Promise<Project[]>
 

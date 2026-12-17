@@ -319,9 +319,9 @@ function createRunnerApi(scope: string) {
       request<{ data: AccountQuota | null }>(
         `/api/providers/${encodeURIComponent(provider)}/quota${refresh ? '?refresh=1' : ''}`,
       ),
-    models: (provider: string, model?: string) =>
-      request<{ data: ModelInfo[] }>(
-        `/api/providers/${encodeURIComponent(provider)}/models${model ? `?model=${encodeURIComponent(model)}` : ''}`,
+    models: (provider: string, model?: string, refresh = false) =>
+      request<{ data: ModelInfo[]; cacheTtlMs?: number; stale?: boolean }>(
+        `/api/providers/${encodeURIComponent(provider)}/models${qs({ model, refresh: refresh ? 1 : undefined })}`,
       ),
 
     // ---- projects & sessions ----

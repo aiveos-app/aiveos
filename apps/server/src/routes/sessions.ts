@@ -7,6 +7,7 @@ import type { ConversationService } from '../conversations/service.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
 import { probeCache } from '../providers/probeCache.js'
+import { readProviderModels } from '../providers/modelCache.js'
 import { SessionInUseError, SessionNotFoundError, SessionProviderMismatchError } from '../providers/types.js'
 import { requireAuth } from './guards.js'
 import { resolveDirectory, workspaceAccessRoots, WorkspaceError } from '../files/workspace.js'
@@ -24,7 +25,7 @@ import { ProjectNameStore, projectNameKey } from '../providers/projectNames.js'
  */
 const ALL_PROVIDERS = 'all'
 
-type ProviderModelsRequest = { Params: { provider: string }; Querystring: { model?: string } }
+type ProviderModelsRequest = { Params: { provider: string }; Querystring: { model?: string; refresh?: string } }
 
 /**
  * How much of a `?search=` is looked at.
@@ -115,7 +116,8 @@ export function registerSessionRoutes(
     const model = req.query.model
     if (model !== undefined && (typeof model !== 'string' || model.length > 256))
       return reply.code(400).send({ error: 'Invalid model' })
-    const detected = await provider.listModels(model)
+    reply.header('cache-control', 'no-store')
+    const { data: detected, ...cache } = await readProviderModels(provider, model, req.query.refresh === '1')
     const profile = isAgentRuntimeId(provider.id) ? profiles?.current(provider.id) : undefined
     const saved = profile?.models ?? []
     const configured = profile?.model ?? ''
@@ -154,7 +156,7 @@ export function registerSessionRoutes(
         ? model
         : { ...model, contextWindow: savedContextWindows[profileKey(model.id)] },
     )
-    return { data: [...manual, ...enriched] }
+    return { data: [...manual, ...enriched], ...cache }
   })
 
   // ------------------------------------------------------------- projects

@@ -1313,15 +1313,14 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
   }, [runnerId])
 
   const load = useCallback(
-    async (refreshingUpdate = false) => {
+    async (updating: AgentRuntimeStatus[] = []) => {
       try {
         const { data } = await api.agents()
         setAgents(data)
         setError(null)
-        if (refreshingUpdate && !data.some((agent) => agent.updating)) {
-          clearProviderSnapshot(runnerId)
-          loadProviders()
-        }
+        const finished = updating.filter(({ id }) => !data.some((agent) => agent.id === id && agent.updating))
+        for (const { id } of finished) clearProviderSnapshot(runnerId, id)
+        if (finished.length) loadProviders()
       } catch (err) {
         setError((err as Error).message)
       }
@@ -1334,12 +1333,12 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
     void load()
   }, [load, loadProviders])
 
-  const updating = agents.some((agent) => agent.updating)
   useEffect(() => {
-    if (!updating) return
-    const timer = setInterval(() => void load(true), 1500)
+    const updating = agents.filter((agent) => agent.updating)
+    if (!updating.length) return
+    const timer = setInterval(() => void load(updating), 1500)
     return () => clearInterval(timer)
-  }, [updating, load])
+  }, [agents, load])
 
   async function check(id: AgentRuntimeId) {
     setChecking(id)
@@ -1358,7 +1357,7 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
     setAntigravityCheckError(null)
     try {
       const { data } = await api.providers('antigravity')
-      clearProviderSnapshot(runnerId)
+      clearProviderSnapshot(runnerId, 'antigravity')
       setProviders(data)
     } catch (err) {
       setAntigravityCheckError((err as Error).message)
@@ -1373,7 +1372,7 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
     try {
       const { data } = await api.updateAgent(id)
       setAgents(data)
-      clearProviderSnapshot(runnerId)
+      clearProviderSnapshot(runnerId, id)
       if (!data.some((agent) => agent.updating)) loadProviders()
       setLatest((prev) => {
         const next = { ...prev }
@@ -1486,12 +1485,19 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
             )}
             {(id === 'codex' || id === 'claude' || id === 'opencode' || id === 'antigravity') && (
               <>
-                <AgentProfilesSection agent={id} onChanged={loadProviders} />
+                <AgentProfilesSection key={`${runnerId}:${id}:profiles`} agent={id} onChanged={loadProviders} />
                 <CodexGlobalSection key={runnerId + ':' + id} agent={id} />
               </>
             )}
             {(id === 'codex' || id === 'antigravity') && (
-              <AgentNetworkProxySection key={`${runnerId}:${id}`} agent={id} onRestart={loadProviders} />
+              <AgentNetworkProxySection
+                key={`${runnerId}:${id}`}
+                agent={id}
+                onRestart={() => {
+                  clearProviderSnapshot(runnerId, id)
+                  loadProviders()
+                }}
+              />
             )}
             {agent?.error && <p className="text-destructive">{agent.error}</p>}
             {id !== 'antigravity' && provider?.available && provider.authenticated === false && (

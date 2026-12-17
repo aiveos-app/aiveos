@@ -359,6 +359,48 @@ describe('supplier catalogues larger than the ACP limit', () => {
 })
 
 describe('Antigravity ACP session lifecycle', () => {
+  it('refreshes native models after two hours or on demand and keeps the last good catalogue on failure', async () => {
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const single = { ...configOptions[0], options: configOptions[0].options.slice(0, 1) }
+    const effort = (value: string) => ({
+      type: 'select' as const,
+      id: 'effort',
+      name: 'Thinking effort',
+      currentValue: value,
+      options: [{ value, name: value }],
+    })
+    const create = vi
+      .fn()
+      .mockReturnValueOnce({ sessionId: 'first', configOptions: [single, effort('low')] })
+      .mockReturnValueOnce({ sessionId: 'second', configOptions: [single, effort('high')] })
+      .mockReturnValueOnce({ sessionId: 'third', configOptions: [single] })
+      .mockReturnValueOnce({ sessionId: 'empty', configOptions: [] })
+      .mockRejectedValueOnce(new Error('offline'))
+    agent.onRequest('session/new', create).onRequest('session/close', () => ({}))
+    try {
+      expect(await provider.listModels()).toMatchObject([{ id: 'gemini-a', efforts: ['low'] }])
+      clock.mockReturnValue(start + 7_199_999)
+      expect(await provider.listModels()).toMatchObject([{ efforts: ['low'] }])
+      expect(create).toHaveBeenCalledOnce()
+      clock.mockReturnValue(start + 7_200_000)
+      expect(await provider.listModels()).toMatchObject([{ efforts: ['high'] }])
+      const [updated, concurrent] = await Promise.all([
+        provider.listModels(undefined, true),
+        provider.listModels(undefined, true),
+      ])
+      expect(updated).toMatchObject([{ efforts: [] }])
+      expect(concurrent).toEqual(updated)
+      expect(create).toHaveBeenCalledTimes(3)
+      await expect(provider.listModels(undefined, true)).rejects.toMatchObject({ statusCode: 502 })
+      await expect(provider.listModels(undefined, true)).rejects.toMatchObject({ statusCode: 502 })
+      expect(await provider.listModels('gemini-a')).toEqual(updated)
+      expect(create).toHaveBeenCalledTimes(5)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('discovers models and their thinking levels in one session and keeps the choices through a partial update', async () => {
     const effort = {
       type: 'select',

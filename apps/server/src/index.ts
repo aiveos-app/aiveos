@@ -8,6 +8,7 @@ import fastifyStatic from '@fastify/static'
 import { loadConfig } from './config.js'
 import { registry } from './providers/registry.js'
 import { probeCache } from './providers/probeCache.js'
+import { clearProviderModels } from './providers/modelCache.js'
 import { CodexProvider } from './codex/CodexProvider.js'
 import { ClaudeProvider } from './claude/ClaudeProvider.js'
 import { OpencodeProvider } from './opencode/OpencodeProvider.js'
@@ -77,6 +78,7 @@ const agentProfiles = new AgentProfileStore(config.stateDir, {
         if (agentProfiles.antigravityApiKey && resolveAgyCli()) await antigravity.start()
       }
     } finally {
+      clearProviderModels(registry.require(agent))
       probeCache.clear(agent)
     }
   },
@@ -254,8 +256,9 @@ app.addHook('onClose', async () => {
 registerHealthRoutes(app, config)
 registerAuthRoutes(app, config)
 registerAgentRoutes(app, config, {
-  codex: () => codex.restartAppServer(),
-  opencode: () => opencode.restartServer(),
+  codex: () => codex.restartAppServer().finally(() => clearProviderModels(codex)),
+  opencode: () => opencode.restartServer().finally(() => clearProviderModels(opencode)),
+  claude: () => clearProviderModels(claude),
 })
 registerAgentNetworkProxyRoutes(app, config, agentNetworkProxies, networkProxyAvailability, async (id) => {
   try {
@@ -266,6 +269,7 @@ registerAgentNetworkProxyRoutes(app, config, agentNetworkProxies, networkProxyAv
       await antigravity.start()
     }
   } finally {
+    clearProviderModels(registry.require(id))
     probeCache.clear(id)
   }
 })

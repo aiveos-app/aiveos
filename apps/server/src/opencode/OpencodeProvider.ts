@@ -33,6 +33,7 @@ import {
   opencodeProfileModelRef,
   type AgentConnection,
 } from '../agents/profileRuntime.js'
+import { MODEL_TTL_MS } from '../providers/modelCache.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
 import {
   ProviderDispatchRejectedError,
@@ -101,7 +102,6 @@ interface ModelEntry {
   composite: string
 }
 
-const MODEL_TTL_MS = 5 * 60_000
 const MODEL_STARTUP_RETRY_DELAYS = [250, 500, 750]
 const ACTIVE_TTL_MS = 2_000
 const RECONNECT_DELAYS = [500, 1_000, 2_000, 5_000, 10_000, 15_000]
@@ -256,9 +256,12 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     }
   }
 
-  async listModels(): Promise<ModelInfo[]> {
-    await this.#ensureService()
-    await this.#fetchModels()
+  get modelsUpdatedAt() {
+    return this.#modelsAt || undefined
+  }
+
+  async listModels(_model?: string, refresh = false): Promise<ModelInfo[]> {
+    if (refresh || !this.#modelsFresh()) await this.#ensureService({ refresh })
     const profile = this.#opts.connection?.()
     const allowed = profile?.models.length
       ? new Set(
@@ -792,14 +795,16 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
 
   // ---------------------------------------------------------------- service
 
-  async #ensureService(): Promise<void> {
+  async #ensureService(modelRequest?: { refresh: boolean }): Promise<void> {
     if (this.#stopped) throw new Error('opencode provider is stopped')
     const base = await this.#service.ensure()
     if (!this.#client || this.#client.baseUrl !== base.replace(/\/+$/, '')) {
       this.#client = new OpencodeClient({ baseUrl: base, password: this.#service.password ?? undefined })
     }
     this.#startLoop()
-    void this.#fetchModels().catch(() => undefined)
+    const models = this.#fetchModels(modelRequest?.refresh)
+    if (modelRequest) await models
+    else void models.catch(() => undefined)
   }
 
   #requireClient(): OpencodeClient {
@@ -808,9 +813,13 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     return client
   }
 
+  #modelsFresh(): boolean {
+    return this.#models.length > 0 && Date.now() - this.#modelsAt < MODEL_TTL_MS
+  }
+
   /** Model list, cached and single-flighted; also fills the context-window map. */
-  #fetchModels(): Promise<void> {
-    if (Date.now() - this.#modelsAt < MODEL_TTL_MS && this.#models.length > 0) return Promise.resolve()
+  #fetchModels(refresh = false): Promise<void> {
+    if (!refresh && this.#modelsFresh()) return Promise.resolve()
     if (this.#modelsFetch) return this.#modelsFetch
     this.#modelsFetch = this.#loadModels().finally(() => {
       this.#modelsFetch = null
@@ -831,10 +840,12 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
         response = await client.get<{ data: OpencodeModelInfo[] }>(endpoint)
       }
     }
-    if (this.#client !== client) return
-    this.#models = (response.data ?? [])
+    if (this.#client !== client || this.#stopped) throw new Error('OpenCode model request interrupted')
+    const models = (response.data ?? [])
       .filter((model) => model.enabled !== false && model.type !== 'decision' && model.type !== 'image')
       .map((info) => ({ info, composite: composite({ providerID: info.providerID, id: info.modelID }) }))
+    if (!models.length && this.#models.length) throw new Error('OpenCode returned no chat models')
+    this.#models = models
     this.#modelsAt = Date.now()
   }
 

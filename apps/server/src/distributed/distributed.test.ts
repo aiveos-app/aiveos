@@ -36,6 +36,7 @@ import { registerUploadRoutes } from '../routes/uploads.js'
 const serviceToken = crypto.randomBytes(32).toString('hex')
 const tokens = [crypto.randomBytes(32).toString('hex'), crypto.randomBytes(32).toString('hex')]
 const image = Buffer.from([0, 255, 128, 10, 13, 42])
+let interruptedReads = 0
 const config: Config = {
   host: '127.0.0.1',
   port: 0,
@@ -147,6 +148,11 @@ beforeAll(async () => {
       },
     )
     app.addHook('onClose', () => networkProxy.close())
+    app.get('/api/sessions/interrupted', () => {
+      if (++interruptedReads === 1)
+        for (const ws of hub.websocketServer.clients) if (ws.protocol === PROTOCOL) ws.terminate()
+      return { index, interruptedReads }
+    })
     app.get('/api/sessions', () => ({
       data: [{ id: 'same-id', provider: 'codex', title: `runner-${index}`, cwd: `/workspace/${index}` }],
     }))
@@ -801,6 +807,13 @@ describe('distributed Hub and two reverse runners', () => {
     await expect(assertFree([occupied])).rejects.toThrow('occupied')
   })
 
+  it('retries an interrupted GET once on the same runner after a simultaneous disconnect', async () => {
+    interruptedReads = 0
+    const response = await hub.inject({ url: '/r/r1/api/sessions/interrupted', headers: { cookie } })
+    expect(response.json()).toEqual({ index: 1, interruptedReads: 2 })
+    await until(async () => await online('r0'))
+  })
+
   it('reconnects the reverse link and never replays an execution command', async () => {
     const chat = client('/r/r0/ws')
     await chat.next()
@@ -808,9 +821,14 @@ describe('distributed Hub and two reverse runners', () => {
     expect(JSON.parse((await chat.next()).data.toString()).turns).toBe(1)
     for (const ws of hub.websocketServer.clients) if (ws.protocol === PROTOCOL) ws.terminate()
     await until(async () => !(await online('r0')))
-    const response = await hub.inject({ url: '/r/r0/api/sessions', headers: { cookie } })
-    expect(response.statusCode).toBe(503)
-    expect(response.headers['cache-control']).toBe('no-store')
+    const url = '/r/r0/api/sessions'
+    const write = await hub.inject({ method: 'POST', url, headers: { cookie } })
+    expect(write.statusCode).toBe(503)
+    expect(write.json().error).toBe('runner_offline')
+    const response = await hub.inject({ url, headers: { cookie } })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().data[0].title).toBe('runner-0')
+    expect(write.headers['cache-control']).toBe('no-store')
     await until(async () => await online('r0'))
     const recovered = client('/r/r0/ws')
     expect(JSON.parse((await recovered.next()).data.toString()).approvalId).toBe('same-approval')

@@ -16,6 +16,7 @@ import { memoryClient, registerMemoryRoutes, registerRunnerMemory } from '../rou
 import { signSkillAction, type SkillInstallAction } from '../memory/skillInstall.js'
 import { startMemoryPack } from '../memory/pack.js'
 import { MemorySettings } from '../memory/settings.js'
+import { ReconnectWindow } from './reconnectWindow.js'
 import { RunnerTunnel, RunnerOfflineError } from './tunnel.js'
 import {
   allowedPath,
@@ -108,6 +109,7 @@ export async function createHub(
       spec.id,
       {
         spec,
+        reconnect: new ReconnectWindow(),
         tunnel: undefined as RunnerTunnel | undefined,
         uploads: undefined as RunnerUploadTunnel | undefined,
         lastSeen: null as number | null,
@@ -215,7 +217,13 @@ export async function createHub(
       const created = write(() =>
         store.create(typeof req.body?.name === 'string' ? req.body.name : '', (id) => entries.has(id)),
       )
-      entries.set(created.spec.id, { spec: created.spec, tunnel: undefined, uploads: undefined, lastSeen: null })
+      entries.set(created.spec.id, {
+        spec: created.spec,
+        reconnect: new ReconnectWindow(),
+        tunnel: undefined,
+        uploads: undefined,
+        lastSeen: null,
+      })
       remoteIds.add(created.spec.id)
       app.log.info({ runner: created.spec.id }, 'runner credential created')
       reply.header('cache-control', 'no-store')
@@ -229,6 +237,7 @@ export async function createHub(
       // Persist the new hash before touching anything: a read-only file must
       // leave the old token working rather than silently invalidating it.
       const rotated = write(() => store.refresh(id))
+      entry.reconnect.finish()
       entry.spec = rotated.spec
       // The old token is dead from here. Drop a live runner so a revoked
       // credential cannot keep executing work until it happens to reconnect.
@@ -287,6 +296,7 @@ export async function createHub(
       write(() => store.remove(id))
       const entry = entries.get(id)
       closeWorkbenchPeers((peer) => peer.runner === id)
+      entry?.reconnect.finish()
       entry?.tunnel?.socket.close(1008, 'runner deleted')
       entry?.uploads?.socket.terminate()
       entries.delete(id)
@@ -331,6 +341,7 @@ export async function createHub(
             if (workbenchPeers.get(id)?.tunnel === tunnel) workbenchPeers.delete(id)
           })
           entry.tunnel = tunnel
+          entry.reconnect.finish(tunnel)
           tunnel.supportsLease = req.headers['x-aiveos-peer-lease'] === '1'
           if (tunnel.supportsLease)
             socket.on('ping', (raw) => {
@@ -369,10 +380,15 @@ export async function createHub(
           }
         }, 10_000)
         heartbeat.unref()
-        socket.on('close', () => {
+        socket.on('close', (code) => {
           clearInterval(heartbeat)
           if (uploading && entry.uploads?.socket === socket) entry.uploads = undefined
-          else if (!uploading && entry.tunnel?.socket === socket) entry.tunnel = undefined
+          else if (!uploading && entry.tunnel?.socket === socket) {
+            entry.tunnel = undefined
+            if (code === 1008) entry.reconnect.finish()
+            else entry.reconnect.start()
+            app.log.info({ runner: entry.spec.id, code, missed }, 'runner control disconnected')
+          }
         })
       },
     )
@@ -382,6 +398,27 @@ export async function createHub(
     if (!entry) throw Object.assign(new Error('unknown_runner'), { statusCode: 404 })
     if (!entry.tunnel || entry.tunnel.socket.readyState !== 1) throw new RunnerOfflineError()
     return entry.tunnel
+  }
+  const readyTunnel = async (runner: string, signal?: AbortSignal) => {
+    const entry = entries.get(runner)
+    // ws enters CLOSING before dispatching the close event.
+    if (entry && entry.tunnel?.socket.readyState !== 1) {
+      if (entry.tunnel) entry.reconnect.start()
+      return entry.reconnect.wait(signal)
+    }
+    return tunnelFor(runner)
+  }
+  async function readFromRunner(runner: string, path: string, signal: AbortSignal) {
+    const tunnel = await readyTunnel(runner, signal)
+    try {
+      return await tunnel.request('GET', path, undefined, undefined, signal)
+    } catch (error) {
+      if (!(error instanceof RunnerOfflineError)) throw error
+      signal.throwIfAborted()
+      const replacement = await readyTunnel(runner, signal)
+      if (replacement === tunnel) throw error
+      return replacement.request('GET', path, undefined, undefined, signal)
+    }
   }
   registerMemoryRoutes(app, config, {
     client: memorySettings.client,
@@ -404,7 +441,8 @@ export async function createHub(
     async (req, reply) => {
       reply.header('cache-control', 'no-store')
       const { runner } = req.params
-      const tunnel = tunnelFor(runner)
+      const tunnel = await readyTunnel(runner)
+      if (reply.raw.destroyed) return
       if (!tunnel.workbenchP2p) return reply.code(404).send({ error: 'workbench_webrtc_unavailable' })
       if (entries.get(runner)?.spec.workbenchEnabled === false)
         return reply.code(403).send({ error: 'runner_workbench_disabled' })
@@ -501,7 +539,7 @@ export async function createHub(
           return reply.code(400).send({ error: 'path is required' })
         const query = new URLSearchParams({ path: req.query.path })
         return relayFileTransfer(
-          tunnelFor(req.params.runner),
+          await readyTunnel(req.params.runner),
           `/api/files/${kind}?${query}`,
           req.headers.range,
           req.method === 'HEAD',
@@ -524,7 +562,10 @@ export async function createHub(
         reply.raw.once('close', () => {
           if (!reply.raw.writableFinished) controller.abort()
         })
-      const response = await tunnelFor(req.params.runner).request(req.method, path, body, undefined, controller?.signal)
+      const runner = req.params.runner
+      const response = controller
+        ? await readFromRunner(runner, path, controller.signal)
+        : await tunnelFor(runner).request(req.method, path, body)
       for (const name of RESPONSE_HEADERS) if (response.headers[name]) reply.header(name, response.headers[name])
       // Failures must never become permanent cached image misses.
       if (response.status >= 400) reply.header('cache-control', 'no-store')
@@ -547,6 +588,7 @@ export async function createHub(
   }
   app.addHook('onClose', async () => {
     for (const entry of entries.values()) {
+      entry.reconnect.finish()
       entry.tunnel?.socket.terminate()
       entry.uploads?.socket.terminate()
     }

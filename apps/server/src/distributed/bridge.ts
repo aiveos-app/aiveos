@@ -126,7 +126,9 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
       }
     }, 10_000)
     watchdog.unref()
+    let opened = false
     channel.on('open', () => {
+      opened = true
       attempts = 0
       if (!uploading) options.onStatus?.('connected')
     })
@@ -134,11 +136,12 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
       // Error codes help diagnose certificate failures without logging credentials or URLs.
       if (!uploading) options.onStatus?.(`connection_error:${error.code ?? 'connection_failed'}`)
     })
-    channel.on('close', () => {
+    channel.on('close', (code) => {
       clearInterval(watchdog)
-      if (!uploading) options.onStatus?.('disconnected')
-      if (!stopped)
-        timer = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5)) + Math.random() * 250)
+      if (!uploading) options.onStatus?.(`disconnected:code=${code},missed=${missed}`)
+      if (stopped) return
+      const delay = opened && code === 1006 ? 100 : Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5))
+      timer = setTimeout(connect, delay + Math.random() * 250)
     })
   }
   connect()

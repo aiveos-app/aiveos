@@ -7,7 +7,7 @@ import { setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
 import { acquireRunnerSocket, useRunnerSocket } from './lib/ws'
 import Sessions from './pages/Sessions'
 import BottomNav from './components/BottomNav'
-import UpdateBanner from './components/UpdateBanner'
+import { useUpdateBadge } from './components/UpdateBadge'
 import { Button } from './components/ui/button'
 import { useWorkspaceStore } from './lib/workspace'
 import { useRunnerId } from './lib/runnerScope'
@@ -48,13 +48,16 @@ function PageFallback({ full = false }: { full?: boolean }) {
 
 const MAX_MOBILE_CHATS = 2
 
+function MobileSessions({ visible }: { visible: boolean }) {
+  // Keep monitoring running updates without re-rendering open chats on every poll.
+  const updateBadge = useUpdateBadge()
+  return visible ? <Sessions updateBadge={updateBadge} /> : null
+}
+
 function MobilePages({ onLogout }: { onLogout: () => void }) {
   const location = useLocation()
-  const runnerId = useRunnerId()
-  const hubUpdates = workbenchRuntime().hubUpdates !== false
   const pathname = location.pathname.replace(/\/+$/, '').toLowerCase() || '/'
   const settingsSection = pathname === '/settings' ? new URLSearchParams(location.search).get('section') : null
-  const viewingUpdates = settingsSection === 'updates'
   const navigate = useNavigate()
   const threadId = useMatch('/chat/:threadId')?.params.threadId
   const navigateRef = useRef(navigate)
@@ -92,9 +95,8 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
 
   return (
     <div className="app-height flex flex-col overflow-hidden">
-      {!viewingUpdates && (hubUpdates || runnerId) && <UpdateBanner runnerOnly={!hubUpdates} />}
       <main className="relative min-h-0 flex-1">
-        {pathname === '/' && <Sessions />}
+        {settingsSection !== 'updates' && <MobileSessions visible={pathname === '/'} />}
         {chatIds.map((id) => (
           <div key={id} hidden={id !== threadId} inert={id !== threadId} className="h-full">
             <Suspense fallback={<PageFallback />}>

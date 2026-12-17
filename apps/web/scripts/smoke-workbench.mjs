@@ -1316,9 +1316,10 @@ async function checkRunnerUpdates(browser, origin, width) {
   const attempts = new Map()
   const jobs = new Map()
   let submissionCount = 0
+  let hubSubmissionCount = 0
   let hubJob
-  let hubPrepared = false
-  let runnerPrepared = false
+  let hubPrepared = true
+  let runnerPrepared = true
   let resumeLegacy
   const slowLegacy = new Promise((resolve) => {
     resumeLegacy = resolve
@@ -1346,6 +1347,7 @@ async function checkRunnerUpdates(browser, origin, width) {
       if (pathname === '/api/system/update') {
         const channel = 'stable'
         if (route.request().method() === 'POST') {
+          hubSubmissionCount++
           await slowHubSubmission
           hubJob = { id: 'job-hub', status: 'running', phase: 'downloading', target: { channel } }
           return route.fulfill({ status: 202, json: { job: hubJob } })
@@ -1417,15 +1419,58 @@ async function checkRunnerUpdates(browser, origin, width) {
     page.setDefaultTimeout(12_000)
     page.on('pageerror', (error) => faults.push(error.message))
     if (width < 600) await page.clock.install()
-    await page.goto(`${origin}${width < 600 ? '/r/build/settings' : '/settings?runner=build'}`)
+    const section = page.getByRole('region', { name: '更新', exact: true })
+    const notice = page.getByRole('link', { name: /有新版本/ })
+    const agentsPath = '/settings?runner=build&section=agents'
+    await page.goto(`${origin}${width < 600 ? '/r/build/' : agentsPath}`)
+    if (width >= 600) await page.getByRole('tab', { name: '代理', exact: true, selected: true }).waitFor()
+    await notice.and(page.locator('[title*="Hub"][title*="构建机"]')).waitFor()
+    if (width >= 600) await page.setViewportSize({ width: 1024, height: 850 })
+    const title = page.locator('header').getByText(width < 600 ? '会话' : 'AiveOS', { exact: true })
+    const titleBox = await title.boundingBox()
+    const noticeBox = await notice.boundingBox()
+    const headerBox = await page.locator('header').filter({ has: notice }).boundingBox()
+    assert.ok(titleBox.y >= 0 && noticeBox.y + noticeBox.height <= headerBox.y + headerBox.height)
+    assert.equal(headerBox.height, width < 600 ? 53 : 47, 'update notice preserves the toolbar height')
+    assert.match(await notice.getAttribute('aria-label'), /有新版本/)
+    assert.equal(await notice.innerText(), '')
+    if (width < 600) assert.ok(noticeBox.width >= 44 && noticeBox.height >= 44, 'mobile update touch target')
+    const icon = notice.locator('svg')
+    await icon.waitFor()
+    const iconBox = await icon.boundingBox()
+    assert.ok(iconBox.x >= titleBox.x + titleBox.width, 'update icon to the right of the header title')
+    assert.ok(Math.abs(iconBox.y + iconBox.height / 2 - (titleBox.y + titleBox.height / 2)) <= 2)
+    const [red, green, blue] = await icon.evaluate((svg) => {
+      const context = document.createElement('canvas').getContext('2d')
+      context.fillStyle = getComputedStyle(svg).stroke
+      context.fillRect(0, 0, 1, 1)
+      return [...context.getImageData(0, 0, 1, 1).data]
+    })
+    assert.ok(red >= green && green > blue + 50 && green >= red * 0.45, 'yellow update icon')
+    assert.equal(await page.getByRole('button', { name: /^(稍后升级|升级)$/ }).count(), 0)
+    await notice.click()
+    if (width >= 600) {
+      await page.getByRole('tab', { name: '更新', exact: true, selected: true }).waitFor()
+      assert.equal(await page.getByRole('combobox', { name: '设置执行机' }).textContent(), '构建机')
+      await page.setViewportSize({ width, height: 850 })
+    } else {
+      await page.waitForURL(`${origin}/r/build/settings?section=updates`)
+    }
+    await section.getByText('更新包已就绪', { exact: true }).nth(1).waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    assert.equal(submissionCount + hubSubmissionCount, 0)
+
+    hubPrepared = false
+    runnerPrepared = false
+    await page.goto(`${origin}${width < 600 ? '/r/build/settings' : agentsPath}`)
     if (width >= 600) {
       await page.getByRole('tab', { name: '更新', exact: true }).click()
     } else {
       await page.getByRole('button', { name: /^更新(?:\s|$)/ }).click()
       await page.waitForURL(`${origin}/r/build/settings?section=updates`)
     }
-    const section = page.getByRole('region', { name: '更新', exact: true })
     await section.getByText('正在后台准备更新', { exact: true }).first().waitFor()
+    assert.equal(await notice.count(), 0)
     assert.equal(await section.getByRole('button', { name: '升级', exact: true }).count(), 0)
     const openBatch = section.getByRole('button', { name: '批量更新', exact: true })
     await openBatch.click()

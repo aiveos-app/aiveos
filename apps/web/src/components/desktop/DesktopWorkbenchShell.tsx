@@ -30,7 +30,7 @@ import {
   Terminal as TerminalIcon,
 } from 'lucide-react'
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
-import UpdateBanner from '../UpdateBanner'
+import { useUpdateBadge } from '../UpdateBadge'
 import { RunnerConnectionDetails } from '../RunnerConnectionStatus'
 import {
   getUnifiedWorkbenchStore,
@@ -88,6 +88,17 @@ const MAX_MOUNTED_FILES = 3
 
 function PaneFallback() {
   return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">加载中…</div>
+}
+
+function WorkbenchBrand({ unified, runnerOnline }: { unified: boolean; runnerOnline: boolean }) {
+  const badge = useUpdateBadge({ unified, runnerOnline })
+  return (
+    <div className="flex shrink-0 items-center gap-2 px-1">
+      <img src="/icon-192.png" alt="" className="size-[19px] rounded-[5px]" />
+      <span className="text-[13px] leading-4 font-semibold tracking-tight">AiveOS</span>
+      {badge}
+    </div>
+  )
 }
 
 function EmptyWorkbench({
@@ -703,8 +714,8 @@ function WorkbenchShell({
     const route = `${path}${location.search}`
     const params = new URLSearchParams(location.search)
     const requestedRunner = params.get('runner')
-    const targetRunner = initialRunners
-      ? initialRunners.data.find((runner) => runner.id === requestedRunner)?.id || urlRunnerId || initialRunners.default
+    const targetRunner = runnerSnapshot
+      ? runnerSnapshot.data.find((runner) => runner.id === requestedRunner)?.id || urlRunnerId || runnerSnapshot.default
       : undefined
     const tabChanged = previousTabId.current !== activeTabId
     previousTabId.current = activeTabId
@@ -767,6 +778,7 @@ function WorkbenchShell({
     location.pathname,
     location.search,
     initialRunners,
+    runnerSnapshot,
     knownRunnerIds,
     navigate,
     openChatTab,
@@ -904,25 +916,14 @@ function WorkbenchShell({
           revealSession(session.id, scope)
         }}
       >
-        {workbenchRuntime().hubUpdates !== false && (
-          <UpdateBanner
-            hubOnly={Boolean(runnerSnapshot)}
-            onViewDetails={() => openSettingsTab(runnerSnapshot ? focusRunnerId : undefined)}
-          />
-        )}
-        {runnerSnapshot && focusRunnerId && isRunnerOnline(focusRunnerId) && (
-          <RunnerScopeContext.Provider value={focusRunnerId} key={focusRunnerId}>
-            <UpdateBanner runnerOnly onViewDetails={() => openSettingsTab(focusRunnerId)} />
-          </RunnerScopeContext.Provider>
-        )}
         <header className="grid h-[47px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(230px,410px)_minmax(0,1fr)] items-center gap-3 border-b border-border bg-[var(--workbench-toolbar)] px-3">
           <div className="flex min-w-0 items-center gap-2">
             <ChromeButton label="切换侧边栏" active={sidebarOpen} shortcut={mod + 'B'} onClick={toggleSidebar}>
               <PanelLeft className="size-4" strokeWidth={1.7} />
             </ChromeButton>
-            <div className="hidden shrink-0 items-center gap-2 px-1 text-[13px] font-semibold tracking-tight xl:flex">
-              <img src="/icon-192.png" alt="" className="size-[19px] rounded-[5px]" /> AiveOS
-            </div>
+            <RunnerScopeContext.Provider value={focusRunnerId}>
+              <WorkbenchBrand unified={Boolean(runnerSnapshot)} runnerOnline={isRunnerOnline(focusRunnerId)} />
+            </RunnerScopeContext.Provider>
           </div>
           <button
             type="button"

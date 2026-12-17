@@ -8,7 +8,7 @@ import {
 import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import { useRunnerId } from '../lib/runnerScope'
 import ToolbarRow from '../components/ToolbarRow'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type {
   ApprovalPolicy,
@@ -103,11 +103,17 @@ let listScroll: ListScroll | null = null
 
 export interface SessionsProps {
   embedded?: boolean
+  updateBadge?: ReactNode
   onSelectSession?: (session: SessionSummary) => void
   onSessionsChange?: (sessions: SessionSummary[]) => void
 }
 
-export default function Sessions({ embedded = false, onSelectSession, onSessionsChange }: SessionsProps = {}) {
+export default function Sessions({
+  embedded = false,
+  updateBadge,
+  onSelectSession,
+  onSessionsChange,
+}: SessionsProps = {}) {
   const navigate = useNavigate()
   const runnerId = useRunnerId()
   const api = useRunnerApi()
@@ -507,7 +513,12 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
       <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
         {/* Keep the runner and provider selectors in the same header row. */}
         <ToolbarRow>
-          <h1 className="mr-2 ml-2 shrink-0 text-[22px] font-semibold">会话</h1>
+          <div
+            className={`mx-2 flex shrink-0 items-center text-[22px] ${updateBadge ? 'max-[340px]:ml-0 max-[340px]:text-lg' : ''}`}
+          >
+            <h1 className="leading-7 font-semibold">会话</h1>
+            {updateBadge}
+          </div>
           <RunnerSelector compact showName />
 
           {providers.length > 1 ? (

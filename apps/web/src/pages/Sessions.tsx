@@ -33,6 +33,7 @@ import { useWorkspaceStore } from '../lib/workspace'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from '../components/ui/select'
 import RunnerSelector from '../components/RunnerSelector'
 import NewSessionSheet from '../components/NewSessionSheet'
+import { lastSessionProvider } from '../lib/newSessionDefaults'
 import SessionActions from '../components/SessionActions'
 import SessionList from '../components/SessionList'
 import SessionListEmpty from '../components/SessionListEmpty'
@@ -713,7 +714,13 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
 
       <button
         type="button"
-        onClick={() => setCreating(true)}
+        onClick={() => {
+          const preferred = lastSessionProvider(runnerId)
+          setNewSessionProvider(
+            usable.find((p) => p.id === filter)?.id ?? usable.find((p) => p.id === preferred)?.id ?? null,
+          )
+          setCreating(true)
+        }}
         disabled={projects.length === 0}
         className={`tap absolute right-4 bottom-3 z-10 rounded-full bg-primary text-primary-foreground shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40 ${embedded ? 'size-11' : 'size-14'}`}
         aria-label="新建会话"
@@ -732,7 +739,6 @@ export default function Sessions({ embedded = false, onSelectSession, onSessions
           onProvidersRefresh={setProviders}
           projects={projects}
           initialCwd={lastSessionCwd || defaultCwd || projects[0]?.path || ''}
-          onCwdChange={setLastSessionCwd}
           onClose={() => setCreating(false)}
           onCreated={handleCreated}
         />

@@ -40,6 +40,7 @@ import { getRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerWorkspaceStore, isPathInside } from '../../lib/workspace'
 import { acquireRunnerSocket, getRunnerSocket } from '../../lib/ws'
 import NewSessionSheet from '../NewSessionSheet'
+import { lastSessionProvider } from '../../lib/newSessionDefaults'
 import Sheet from '../Sheet'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -549,8 +550,10 @@ function DesktopSessionCreation({
       .then(({ data }) => {
         if (!active) return
         setProviders(data)
+        const preferred = lastSessionProvider(scope)
         setProvider(
           data.find((item) => item.id === filter && item.available)?.id ??
+            data.find((item) => item.id === preferred && item.available)?.id ??
             data.find((item) => item.available)?.id ??
             data.find((item) => item.id === 'antigravity')?.id,
         )
@@ -601,7 +604,6 @@ function DesktopSessionCreation({
       projects={projects}
       initialCwd={cwd || lastSessionCwd || defaultCwd || projects[0]?.path || ''}
       cwdHint={cwd ? '可浏览执行机上的文件夹' : undefined}
-      onCwdChange={workspace.getState().setLastSessionCwd}
       onClose={onClose}
       runnerName={runner?.name}
       onCreated={(session) => {

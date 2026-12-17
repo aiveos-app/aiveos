@@ -11,9 +11,10 @@ import type {
 } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import Field from './Field'
 import SelectField from './SelectField'
 import { useRunnerApi } from '../lib/api'
+import { useRunnerId } from '../lib/runnerScope'
+import { newSessionDefaults, saveSessionDefaults } from '../lib/newSessionDefaults'
 import { PERMISSIONS, permissionCardsFor, usesPermissionCards, type PermissionCard } from '../lib/permission'
 import Sheet from './Sheet'
 import DirectoryPickerSheet from './DirectoryPickerSheet'
@@ -62,7 +63,6 @@ export default function NewSessionSheet({
   projects,
   initialCwd,
   cwdHint = '默认填入上次选择的目录，可浏览执行机上的文件夹',
-  onCwdChange,
   onClose,
   onCreated,
   mobile = false,
@@ -76,13 +76,13 @@ export default function NewSessionSheet({
   projects: Project[]
   initialCwd: string
   cwdHint?: string
-  onCwdChange?: (cwd: string) => void
   onClose: () => void
   onCreated: (session: SessionSummary) => void
   mobile?: boolean
   runnerName?: string
 }) {
   const api = useRunnerApi()
+  const scope = useRunnerId()
   const [cwd, setCwd] = useState(initialCwd)
   const [model, setModel] = useState<string>('')
   const [sandbox, setSandbox] = useState<SandboxMode>('workspace-write')
@@ -110,18 +110,19 @@ export default function NewSessionSheet({
     let cancelled = false
     setModelsLoading(!unavailable)
     setModels([])
-    // Model ids are provider-specific, so a selection made for the previous
-    // agent is meaningless here and would otherwise be sent as-is. Reset to
-    // "默认模型" and let the server choose.
-    setModel('')
-    // A card from the previous provider may not exist in the new list (Claude's
-    // 自动判断 is not offered for opencode/Codex); start from that provider's
-    // default, which is Claude's 自动判断 and the safe rung elsewhere.
-    setCardPermission(defaultCard(provider))
+    const saved = newSessionDefaults(scope, provider)
+    setModel(saved.model ?? '')
+    setSandbox(SANDBOXES.find((option) => option.value === saved.sandbox)?.value ?? 'workspace-write')
+    setApprovalPolicy(POLICIES.find((option) => option.value === saved.approvalPolicy)?.value ?? 'on-request')
+    setCardPermission(saved.card ?? defaultCard(provider))
     if (unavailable) return
     api
       .models(provider)
-      .then((res) => !cancelled && setModels(res.data))
+      .then(({ data }) => {
+        if (cancelled) return
+        setModels(data)
+        if (data.length && !data.some((item) => item.id === saved.model)) setModel('')
+      })
       // A provider that cannot enumerate models is not a reason to block
       // session creation — the server picks its own default.
       .catch(() => undefined)
@@ -129,7 +130,7 @@ export default function NewSessionSheet({
     return () => {
       cancelled = true
     }
-  }, [api, provider, unavailable])
+  }, [api, provider, unavailable, scope])
 
   async function create() {
     if (!cwd || busy || checkingProvider || unavailable) return
@@ -147,6 +148,7 @@ export default function NewSessionSheet({
             }
           : { sandbox, approvalPolicy }),
       })
+      saveSessionDefaults(scope, provider, { model, card: selectedCard, sandbox, approvalPolicy })
       onCreated(session)
     } catch (err) {
       setError((err as Error).message)
@@ -177,7 +179,6 @@ export default function NewSessionSheet({
         onClose={() => setPickingDirectory(false)}
         onSelect={(path) => {
           setCwd(path)
-          onCwdChange?.(path)
           setPickingDirectory(false)
         }}
       />
@@ -201,14 +202,14 @@ export default function NewSessionSheet({
             type="button"
             onClick={create}
             disabled={!cwd || busy || checkingProvider || unavailable}
-            className={mobile ? 'tap min-h-12 w-full rounded-xl text-[15px]' : 'tap h-auto w-full py-3 text-[15px]'}
+            className={mobile ? 'tap min-h-12 w-full rounded-xl text-[15px]' : 'h-9 w-full text-sm'}
           >
             {busy ? '创建中…' : '开始'}
           </Button>
         </>
       }
     >
-      <div className={mobile ? 'divide-y divide-border/70 px-4 pb-2' : 'space-y-5 px-4 pt-2 pb-4'}>
+      <div className={mobile ? 'divide-y divide-border/70 px-4 pb-2' : 'space-y-3 px-5 pt-2 pb-4'}>
         {((providers?.length ?? 0) > 1 || (provider === 'antigravity' && showProviderStatus)) && (
           <Choice
             mobile={mobile}
@@ -220,12 +221,13 @@ export default function NewSessionSheet({
             <div className="grid grid-cols-2 gap-1.5">
               {providers?.map((p) => (
                 <Option
+                  mobile={mobile}
                   key={p.id}
                   selected={provider === p.id}
                   onClick={() => onProviderChange?.(p.id)}
                   label={p.displayName}
                   providerIcon={p.id}
-                  hint={p.available ? (p.authenticated === false ? '未登录' : mobile ? undefined : '可用') : '不可用'}
+                  hint={p.available ? (p.authenticated === false ? '未登录' : undefined) : '不可用'}
                   danger={!p.available || p.authenticated === false}
                 />
               ))}
@@ -262,40 +264,35 @@ export default function NewSessionSheet({
             <ChevronRight className="size-4 text-muted-foreground" />
           </button>
         ) : (
-          <Field label="工作目录">
+          <DesktopRow label="工作目录">
             <button
               type="button"
+              title={[cwd, cwdHint].filter(Boolean).join('\n')}
               onClick={() => setPickingDirectory(true)}
               disabled={!initialCwd && !projects.length}
-              className="tap flex min-h-12 w-full items-center justify-start gap-3 rounded-xl bg-secondary px-3.5 py-3 text-left disabled:opacity-50"
+              className="flex h-9 w-full items-center gap-2 rounded-lg border border-input bg-secondary px-3 text-left hover:bg-accent disabled:opacity-50"
             >
-              <FolderOpen className="size-5 shrink-0 text-primary" />
-              <span className="min-w-0 flex-1 truncate text-[15px] text-foreground">
-                {cwd ? cwd.split(/[\\/]/).filter(Boolean).at(-1) : '未配置工作区'}
+              <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-sm" dir="rtl">
+                <bdi dir="ltr">{cwd || '未配置工作区'}</bdi>
               </span>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
             </button>
-            <div className="mt-1.5 flex min-w-0 items-start gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
-              <span className="mt-0.5 shrink-0 text-primary">●</span>
-              <span className="min-w-0">
-                <span className="block truncate font-mono text-muted-foreground">{cwd || '未选择目录'}</span>
-                <span className="block">{cwdHint}</span>
-              </span>
-            </div>
-          </Field>
+          </DesktopRow>
         )}
 
         <div
           className={
             mobile
               ? 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 py-1 [&>div]:col-span-2 [&>button]:justify-end [&>button]:border-0 [&>button]:bg-transparent! [&>button>svg]:-rotate-90 [&>button>svg]:opacity-100 [&>button]:px-0 [&>button]:shadow-none'
-              : ''
+              : 'grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-3 [&>button]:h-9! [&>button]:rounded-lg [&>button]:text-sm [&>input]:h-9'
           }
+          title={mobile ? undefined : model || '未指定时使用服务端默认模型'}
         >
           {mobile ? (
             <span className="text-[15px]">模型</span>
           ) : (
-            <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">模型</div>
+            <div className="text-sm text-muted-foreground">模型</div>
           )}
           {models.length > 0 ? (
             <SelectField
@@ -320,13 +317,9 @@ export default function NewSessionSheet({
               className="h-12 rounded-xl font-mono text-base md:text-base"
             />
           )}
-          {!unavailable && (!mobile || !models.length) && (
+          {mobile && !unavailable && !models.length && (
             <div className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-              {modelsLoading
-                ? '正在读取可用模型…'
-                : models.length > 0
-                  ? model || '由服务端决定默认模型'
-                  : '服务端未返回模型列表，将使用默认模型'}
+              {modelsLoading ? '正在读取可用模型…' : '服务端未返回模型列表，将使用默认模型'}
             </div>
           )}
         </div>
@@ -339,9 +332,10 @@ export default function NewSessionSheet({
             hint={permissionHint(selectedCard)}
             warning={selectedCard === 'unattended'}
           >
-            <div className="space-y-1.5">
+            <div className={mobile ? 'space-y-1.5' : 'grid grid-cols-3 gap-1.5'}>
               {cards.map((card) => (
                 <Option
+                  mobile={mobile}
                   key={card}
                   selected={selectedCard === card}
                   onClick={() => setCardPermission(card)}
@@ -351,7 +345,13 @@ export default function NewSessionSheet({
                 />
               ))}
               {fullAccessUnavailable && (
-                <Option disabled selected={false} label={PERMISSIONS.unattended.label} hint="当前执行机不可用" />
+                <Option
+                  mobile={mobile}
+                  disabled
+                  selected={false}
+                  label={PERMISSIONS.unattended.label}
+                  hint="当前执行机不可用"
+                />
               )}
             </div>
           </Choice>
@@ -364,9 +364,10 @@ export default function NewSessionSheet({
               hint={SANDBOXES.find((o) => o.value === sandbox)?.hint}
               warning={sandbox === 'danger-full-access'}
             >
-              <div className="space-y-1.5">
+              <div className={mobile ? 'space-y-1.5' : 'grid grid-cols-3 gap-1.5'}>
                 {SANDBOXES.map((option) => (
                   <Option
+                    mobile={mobile}
                     key={option.value}
                     selected={sandbox === option.value}
                     onClick={() => setSandbox(option.value)}
@@ -385,9 +386,10 @@ export default function NewSessionSheet({
               hint={POLICIES.find((o) => o.value === approvalPolicy)?.hint}
               warning={approvalPolicy === 'never'}
             >
-              <div className="space-y-1.5">
+              <div className={mobile ? 'space-y-1.5' : 'grid grid-cols-3 gap-1.5'}>
                 {POLICIES.map((option) => (
                   <Option
+                    mobile={mobile}
                     key={option.value}
                     selected={approvalPolicy === option.value}
                     onClick={() => setApprovalPolicy(option.value)}
@@ -404,19 +406,21 @@ export default function NewSessionSheet({
   )
 }
 
-/**
- * A two-line radio card. Kept hand-rolled rather than expressed as a `Button`:
- * the base button centres its content and refuses to wrap, which is the
- * opposite of what a full-width option row with a hint needs. `ui/radio-group`
- * would be the shadcn answer, but nothing else in the app uses a radio group
- * yet and vendoring it for one screen is scope this migration does not need.
- */
+function DesktopRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[4rem_minmax(0,1fr)] items-start gap-3">
+      <span className="pt-2 text-sm text-muted-foreground">{label}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  )
+}
+
 function Option({
   selected,
   onClick,
   label,
   hint,
-  mono,
+  mobile,
   danger,
   providerIcon,
   disabled,
@@ -425,7 +429,7 @@ function Option({
   onClick?: () => void
   label: string
   hint?: string
-  mono?: boolean
+  mobile: boolean
   danger?: boolean
   providerIcon?: string
   disabled?: boolean
@@ -433,6 +437,7 @@ function Option({
   return (
     <button
       type="button"
+      title={mobile ? undefined : [label, hint].filter(Boolean).join(' · ')}
       aria-pressed={selected}
       disabled={disabled}
       onClick={(event) => {
@@ -443,19 +448,20 @@ function Option({
           group.querySelector('summary')?.focus({ preventScroll: true })
         }
       }}
-      className={`flex w-full items-start gap-2 rounded-lg border px-3 py-2.5 text-left disabled:opacity-60 ${
+      className={`flex w-full min-w-0 gap-2 rounded-lg border text-left disabled:opacity-60 ${mobile ? 'items-start px-3 py-2.5' : 'h-9 items-center px-2.5 hover:border-primary/60'} ${
         selected ? 'border-primary bg-primary/10' : 'border-border bg-secondary active:bg-raised'
       }`}
     >
-      {providerIcon && <ProviderIcon provider={providerIcon} className="mt-0.5 size-5" />}
+      {providerIcon && <ProviderIcon provider={providerIcon} className={mobile ? 'mt-0.5 size-5' : 'size-4'} />}
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-[14px] ${danger && selected ? 'text-destructive' : 'text-foreground'}`}>
           {label}
         </span>
-        {hint && (
-          <span className={`mt-0.5 block text-[11px] text-muted-foreground ${mono ? 'font-mono' : ''}`}>{hint}</span>
-        )}
+        {mobile && hint && <span className="mt-0.5 block text-[11px] text-muted-foreground">{hint}</span>}
       </span>
+      {!mobile && hint && (providerIcon || disabled) && (
+        <span className="text-xs text-warning">{disabled ? '不可用' : hint}</span>
+      )}
       {selected && <span className="mt-0.5 shrink-0 text-primary">✓</span>}
     </button>
   )
@@ -476,7 +482,13 @@ function Choice({
   warning?: boolean
   children: React.ReactNode
 }) {
-  if (!mobile) return <Field label={label}>{children}</Field>
+  if (!mobile)
+    return (
+      <DesktopRow label={label}>
+        {children}
+        {warning && hint && label !== '代理' && <p className="mt-1 text-xs text-warning">{hint}</p>}
+      </DesktopRow>
+    )
   return (
     <details className="group" name="new-session-choice">
       <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 py-3 [&::-webkit-details-marker]:hidden">

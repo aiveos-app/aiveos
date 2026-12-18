@@ -272,7 +272,7 @@ export function bindExecutionBridge(
           },
           body: body && frame.method !== 'GET' && frame.method !== 'HEAD' ? body : undefined,
           signal: controller.signal,
-          redirect: 'error',
+          redirect: isPreview ? 'manual' : 'error',
         })
         const chunks: Buffer[] = []
         let bytes = 0

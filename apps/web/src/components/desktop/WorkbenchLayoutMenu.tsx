@@ -122,7 +122,11 @@ export function PaneContentMenu({
   const count = useWorkbenchStore((s) => s.paneIds.length)
   const groups = [
     { name: 'Agent 会话', icon: Bot, items: tabs.filter((t) => t.kind === 'chat') },
-    { name: '文件与改动', icon: FileCode2, items: tabs.filter((t) => t.kind === 'file' || t.kind === 'diff') },
+    {
+      name: '文件、改动与预览',
+      icon: FileCode2,
+      items: tabs.filter((t) => t.kind === 'file' || t.kind === 'diff' || t.kind === 'preview'),
+    },
   ]
   return (
     <DropdownMenu.Root>

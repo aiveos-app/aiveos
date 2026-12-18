@@ -4,6 +4,7 @@ import type { FileEntry, ProviderId, SessionStatus } from '@aiveos/protocol'
 import { filePathKey, matchesFilePath, normalizeFilePath } from './fileLink'
 import { runnerId, runnerStorageKey } from './runner'
 import { terminalSessionKey } from './terminalSession'
+import { scopeLabel, type GitSelection } from './gitReview'
 import { workbenchNamespace } from './runtime'
 
 export type WorkbenchTab = { runnerId?: string } & (
@@ -29,7 +30,17 @@ export type WorkbenchTab = { runnerId?: string } & (
       kind: 'diff'
       path?: string
       directory?: boolean
+      git?: GitSelection
       title: string
+    }
+  | {
+      kind: 'preview'
+      revision?: number
+      title: string
+      id: string
+      target?: string
+      cwd?: string
+      threadId?: string
     }
   | {
       id: string
@@ -49,7 +60,7 @@ export interface TerminalTab {
   cwd?: string
 }
 
-export type SidebarTab = 'agents' | 'files' | 'favorites'
+export type SidebarTab = 'agents' | 'files' | 'favorites' | 'git'
 export type AgentPanePosition = 'start' | 'end'
 export type PaneCount = 1 | 2 | 3 | 4
 export const MAX_PANES = 4
@@ -112,7 +123,8 @@ function scopedTabId(id: string, scope?: string) {
 
 export const chatTabId = (threadId: string, scope?: string) => scopedTabId(`chat:${threadId}`, scope)
 export const fileTabId = (path: string, scope?: string) => scopedTabId(`file:${path}`, scope)
-export const diffTabId = (path?: string, scope?: string) => scopedTabId(`diff:${path ?? 'workspace'}`, scope)
+export const diffTabId = (path?: string, scope?: string, range?: string) =>
+  scopedTabId(`diff:${range ? range + ':' : ''}${path ?? 'workspace'}`, scope)
 export const settingsTabId = (scope?: string) => (scope ? `settings:${scope}` : 'settings')
 
 export function isSettingsTabId(id: string | null) {
@@ -273,7 +285,10 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
       agentPanePosition: parsed.agentPanePosition === 'end' ? 'end' : 'start',
       settingsReturn,
       sidebarOpen: parsed.sidebarOpen ?? true,
-      sidebarTab: parsed.sidebarTab === 'files' || parsed.sidebarTab === 'favorites' ? parsed.sidebarTab : 'agents',
+      sidebarTab:
+        parsed.sidebarTab === 'git' || parsed.sidebarTab === 'files' || parsed.sidebarTab === 'favorites'
+          ? parsed.sidebarTab
+          : 'agents',
       sidebarWidth: clamp(parsed.sidebarWidth ?? SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),
       explorerFollowSession: parsed.explorerFollowSession !== false,
       explorerLocation:
@@ -304,7 +319,8 @@ function savePersisted(storageKey: string, state: PersistedWorkbench): void {
 
 function pickPersisted(s: WorkbenchState): PersistedWorkbench {
   return {
-    tabs: s.tabs,
+    // Do not persist preview URLs or auto-open services on restore.
+    tabs: s.tabs.map((tab) => (tab.kind === 'preview' ? { ...tab, target: undefined, title: '应用预览' } : tab)),
     activeTabId: s.activeTabId,
     secondaryTabId: s.secondaryTabId,
     paneIds: s.paneIds,
@@ -350,8 +366,13 @@ export interface WorkbenchState extends PersistedWorkbench {
     opts?: OpenTabOptions,
   ) => void
   openFileTab: (file: { path: string; title?: string; line?: number; runnerId?: string }, opts?: OpenTabOptions) => void
+  updatePreview: (id: string, target: string) => void
+  openPreviewTab: (
+    preview: { runnerId?: string; target?: string; cwd?: string; threadId?: string },
+    opts?: OpenTabOptions,
+  ) => void
   openDiffTab: (
-    diff?: { path?: string; title?: string; directory?: boolean; runnerId?: string },
+    diff?: { git?: GitSelection; path?: string; title?: string; directory?: boolean; runnerId?: string },
     opts?: OpenTabOptions,
   ) => void
   openSettingsTab: (runnerId?: string) => void
@@ -689,15 +710,52 @@ function initializeWorkbench(
         return openOrFocusTab(state, { id, kind: 'file', runnerId: scope, path, title: name, line }, opts)
       }),
 
+    updatePreview: (id, target) =>
+      commit((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.id === id && tab.kind === 'preview' ? { ...tab, target, title: '预览 · ' + target.split('/')[0] } : tab,
+        ),
+      })),
+    openPreviewTab: ({ runnerId: requested, target, cwd, threadId }, opts) =>
+      commit((state) => {
+        const scope = scopeFor(requested)
+        const id = scopedTabId('preview:' + (threadId ?? cwd ?? ''), scope)
+        const existing = state.tabs.find((t) => t.id === id)
+        if (!target && existing?.kind === 'preview') return openOrFocusTab(state, existing, opts)
+        return openOrFocusTab(
+          state,
+          {
+            kind: 'preview',
+            id,
+            revision: (existing?.kind === 'preview' ? (existing.revision ?? 0) : 0) + 1,
+            title: target ? '预览 · ' + target.split('/')[0] : '应用预览',
+            runnerId: scope,
+            target,
+            cwd,
+            threadId,
+          },
+          opts,
+        )
+      }),
     openDiffTab: (diff, opts) =>
       commit((state) => {
         const path = diff?.path
         const scope = scopeFor(diff?.runnerId)
-        const id = diffTabId(path, scope)
-        const title = diff?.title || (path ? `改动 · ${path.split(/[\\/]/).pop()}` : '工作区改动')
+        const id = diffTabId(path, scope, diff?.git?.range)
+        const title =
+          diff?.title ||
+          (diff?.git
+            ? scopeLabel(diff.git.range) + ' · ' + (path?.split(/[\\/]/).pop() || 'Git')
+            : path
+              ? `改动 · ${path.split(/[\\/]/).pop()}`
+              : '工作区改动')
         const existing = state.tabs.find((tab) => tab.id === id)
         const directory = diff?.directory ?? (existing?.kind === 'diff' ? existing.directory : undefined)
-        return openOrFocusTab(state, { id, kind: 'diff', runnerId: scope, path, title, directory }, opts)
+        return openOrFocusTab(
+          state,
+          { id, kind: 'diff', runnerId: scope, path, title, directory, git: diff?.git },
+          opts,
+        )
       }),
 
     openSettingsTab,
@@ -773,13 +831,20 @@ function initializeWorkbench(
           const exact = matchesFilePath(tab.path, filePath)
           const suffix = normalizeFilePath(tab.path.replace(/\\/g, '/')).slice(base.length)
           const path = exact ? replacement.path : replacement.path + (windows ? suffix.replace(/\//g, '\\') : suffix)
-          const id = tab.kind === 'file' ? fileTabId(path, scope) : diffTabId(path, scope)
+          const id = tab.kind === 'file' ? fileTabId(path, scope) : diffTabId(path, scope, tab.git?.range)
           mapping.set(tab.id, id)
           return {
             ...tab,
             id,
             path,
-            title: exact ? (tab.kind === 'file' ? replacement.name : `改动 · ${replacement.name}`) : tab.title,
+            ...(tab.kind === 'diff' && tab.git?.relative
+              ? { git: { ...tab.git, relative: path.replace(/\\/g, '/').slice(tab.git.repo.length + 1) } }
+              : {}),
+            title: exact
+              ? tab.kind === 'file'
+                ? replacement.name
+                : (tab.git ? scopeLabel(tab.git.range) : '改动') + ' · ' + replacement.name
+              : tab.title,
           }
         })
         const uniqueTabs = [...new Map(tabs.map((tab) => [tab.id, tab])).values()]

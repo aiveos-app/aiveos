@@ -26,12 +26,17 @@ import {
 } from './lib/runnerSnapshot'
 import { clearProviderSnapshots } from './lib/providerSnapshot'
 import { clearApprovalStores } from './lib/approvals'
+import { clearCommitRequests } from './lib/commitSuggestion'
+import { clearPendingInserts } from './lib/composerBridge'
+import { clearPreviewHistory } from './lib/preview'
+import { gitDrafts, gitSelected, gitScroll } from './lib/gitReview'
 import { clearChatDrafts } from './lib/chatDrafts'
 
 // The landing page stays eager; everything else is fetched when its route is
 // opened. That keeps xterm (Terminal) and react-markdown (Chat / Files) out of
 // the first load.
 const PinLogin = lazy(() => import('./pages/Login'))
+const MobilePreviewHost = lazy(() => import('./components/PortPreviewSheet'))
 const Chat = lazy(() => import('./pages/Chat'))
 const Files = memo(lazy(() => import('./pages/Files')))
 const Terminal = memo(lazy(() => import('./pages/Terminal')))
@@ -124,6 +129,9 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
           </Suspense>
         )}
       </main>
+      <Suspense fallback={null}>
+        <MobilePreviewHost />
+      </Suspense>
       {!threadId && <BottomNav settingsSection={pathname === '/settings' ? null : lastSettingsSection} />}
     </div>
   )
@@ -151,6 +159,12 @@ export default function App() {
     clearProviderSnapshots()
     clearApprovalStores()
     clearChatDrafts()
+    clearPendingInserts()
+    clearCommitRequests()
+    clearPreviewHistory()
+    gitDrafts.clear()
+    gitScroll.clear()
+    gitSelected.clear()
     setAuth('anonymous')
   }, [])
   const [bootError, setBootError] = useState<string | null>(null)

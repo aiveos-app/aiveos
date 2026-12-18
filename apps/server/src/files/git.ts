@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -108,6 +109,11 @@ function parseBranchHeader(header: string): {
   return { branch: branchPart || null, upstream: null, ahead, behind }
 }
 
+async function stagedRevision(repo: string) {
+  const raw = await execGit(['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z'], repo)
+  return createHash('sha256').update(raw).digest('hex')
+}
+
 export async function gitStatus(roots: string[], root: string): Promise<GitStatusResponse> {
   let repoRoot: string
   try {
@@ -161,12 +167,13 @@ export async function gitStatus(roots: string[], root: string): Promise<GitStatu
     })
   }
 
-  return { isRepo: true, repoRoot, branch, upstream, ahead, behind, files }
+  const revision = files.some((f) => f.staged) ? await stagedRevision(repoRoot) : undefined
+  return { isRepo: true, repoRoot, branch, upstream, ahead, behind, files, stagedRevision: revision }
 }
 
 async function syntheticUntrackedDiff(repoRoot: string, relPath: string, budget: number): Promise<string> {
   const fullPath = path.join(repoRoot, relPath)
-  const stat = await fs.stat(fullPath).catch(() => null)
+  const stat = await fs.lstat(fullPath).catch(() => null)
   if (!stat || !stat.isFile()) return ''
   if (stat.size > MAX_UNTRACKED_DIFF_BYTES || stat.size > budget) {
     return [
@@ -203,19 +210,31 @@ async function syntheticUntrackedDiff(repoRoot: string, relPath: string, budget:
   return [...header, ...lines.map((l) => `+${l}`), ''].join('\n')
 }
 
-export async function gitFileDiff(
-  roots: string[],
-  root: string,
-  opts: { path?: string; staged?: boolean; includeUntracked?: boolean } = {},
-): Promise<string> {
+type DiffOptions = { path?: string; staged?: boolean; includeUntracked?: boolean }
+
+export async function gitFileDiff(roots: string[], root: string, opts: DiffOptions = {}) {
+  return (await gitDiffSnapshot(roots, root, opts)).diff
+}
+
+export async function gitDiffSnapshot(roots: string[], root: string, opts: DiffOptions = {}) {
   const repoRoot = await resolveRepoRoot(roots, root)
   const base = resolveInside(roots, root)
   const target = opts.path ? resolveInside(roots, opts.path, base) : base
   const scope = path.relative(repoRoot, target).split(path.sep).join('/') || '.'
-  const args = ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv']
+  if (scope === '..' || scope.startsWith('../') || path.isAbsolute(scope))
+    throw new WorkspaceError('所选路径不属于当前仓库。', 403)
+  const args = [
+    '-c',
+    'core.quotePath=false',
+    '--literal-pathspecs',
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+  ]
 
   if (opts.staged === true) {
-    return execGit([...args, '--cached', '--', scope], repoRoot)
+    return { repoRoot, diff: await execGit([...args, '--cached', '--', scope], repoRoot) }
   }
 
   let hasHead = true
@@ -237,7 +256,10 @@ export async function gitFileDiff(
   }
 
   if (opts.includeUntracked !== false) {
-    const untrackedRaw = await execGit(['ls-files', '--others', '--exclude-standard', '-z', '--', scope], repoRoot)
+    const untrackedRaw = await execGit(
+      ['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', scope],
+      repoRoot,
+    )
     const untrackedPaths = untrackedRaw.split('\0').filter(Boolean)
     let remaining = MAX_UNTRACKED_TOTAL_BYTES
     const extra: string[] = []
@@ -254,7 +276,7 @@ export async function gitFileDiff(
     }
   }
 
-  return diffText
+  return { repoRoot, diff: diffText }
 }
 
 function normalizeRepoRelPaths(roots: string[], repoRoot: string, paths: string[]): string[] {
@@ -262,7 +284,8 @@ function normalizeRepoRelPaths(roots: string[], repoRoot: string, paths: string[
   for (const p of paths) {
     const abs = resolveInside(roots, p, repoRoot)
     const rel = path.relative(repoRoot, abs).split(path.sep).join('/')
-    if (!rel || rel.startsWith('..')) throw new WorkspaceError('path is outside repository', 403)
+    if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel))
+      throw new WorkspaceError('path is outside repository', 403)
     out.push(rel)
   }
   return out
@@ -270,12 +293,13 @@ function normalizeRepoRelPaths(roots: string[], repoRoot: string, paths: string[
 
 export async function gitStage(roots: string[], root: string, paths?: string[], all?: boolean): Promise<void> {
   const repoRoot = await resolveRepoRoot(roots, root)
+  if (!all && !paths?.length) throw new WorkspaceError('请选择要暂存的文件', 400)
   if (all || !paths?.length) {
     await execGit(['add', '--all'], repoRoot)
     return
   }
   const rels = normalizeRepoRelPaths(roots, repoRoot, paths)
-  await execGit(['add', '--', ...rels], repoRoot)
+  await execGit(['--literal-pathspecs', 'add', '--', ...rels], repoRoot)
 }
 
 export async function gitUnstage(roots: string[], root: string, paths?: string[], all?: boolean): Promise<void> {
@@ -286,13 +310,14 @@ export async function gitUnstage(roots: string[], root: string, paths?: string[]
   } catch {
     hasHead = false
   }
+  if (!all && !paths?.length) throw new WorkspaceError('请选择要取消暂存的文件', 400)
   const rels = all || !paths?.length ? [] : normalizeRepoRelPaths(roots, repoRoot, paths)
   if (!hasHead) {
-    if (rels.length) await execGit(['rm', '--cached', '--', ...rels], repoRoot)
+    if (rels.length) await execGit(['--literal-pathspecs', 'rm', '--cached', '--', ...rels], repoRoot)
     else await execGit(['rm', '-r', '--cached', '.'], repoRoot)
     return
   }
-  if (rels.length) await execGit(['reset', 'HEAD', '--', ...rels], repoRoot)
+  if (rels.length) await execGit(['--literal-pathspecs', 'reset', 'HEAD', '--', ...rels], repoRoot)
   else await execGit(['reset', 'HEAD'], repoRoot)
 }
 
@@ -301,26 +326,37 @@ export async function gitDiscard(roots: string[], root: string, paths: string[])
   const repoRoot = await resolveRepoRoot(roots, root)
   const rels = normalizeRepoRelPaths(roots, repoRoot, paths)
   const status = await gitStatus(roots, repoRoot)
-  const untrackedSet = new Set(status.files.filter((f) => f.untracked).map((f) => f.path))
+  const entries = new Map(status.files.map((file) => [file.path, file]))
   const tracked: string[] = []
   const untracked: string[] = []
   for (const rel of rels) {
-    if (untrackedSet.has(rel)) untracked.push(rel)
-    else tracked.push(rel)
+    const entry = entries.get(rel)
+    if (entry?.untracked) untracked.push(rel)
+    else if (entry?.unstaged) tracked.push(rel)
+    else throw new WorkspaceError('文件状态已变化，请刷新后重试。', 409)
   }
   if (tracked.length) {
-    await execGit(['checkout', '--', ...tracked], repoRoot)
+    await execGit(['--literal-pathspecs', 'checkout', '--', ...tracked], repoRoot)
   }
   for (const rel of untracked) {
     const full = resolveInside(roots, path.join(repoRoot, rel), repoRoot)
-    await fs.rm(full, { recursive: true, force: true })
+    // Never remove directories or nested worktrees when discarding a file.
+    if (!(await fs.lstat(full)).isFile()) throw new WorkspaceError('仅支持删除未跟踪的普通文件。', 400)
+    await fs.unlink(full)
   }
 }
 
-export async function gitCommit(roots: string[], root: string, message: string): Promise<GitCommitResult> {
+export async function gitCommit(
+  roots: string[],
+  root: string,
+  message: string,
+  expectedRevision?: string,
+): Promise<GitCommitResult> {
   const trimmed = message.trim()
   if (!trimmed) throw new WorkspaceError('提交信息不能为空。', 400)
   const repoRoot = await resolveRepoRoot(roots, root)
+  if (expectedRevision !== undefined && expectedRevision !== (await stagedRevision(repoRoot)))
+    throw new WorkspaceError('暂存区已变化，请刷新后再次核对。', 409)
   const output = await execGit(['commit', '-m', trimmed], repoRoot)
   const hash = (await execGit(['rev-parse', '--short', 'HEAD'], repoRoot)).trim()
   const summary =
@@ -403,23 +439,67 @@ export async function gitWorktrees(roots: string[], root: string): Promise<GitWo
   return { repoRoot, worktrees }
 }
 
+/** Apply only a hunk regenerated from the current working tree, never a client-supplied patch. */
+export async function gitStageHunk(roots: string[], root: string, file: string, expected: string) {
+  const repo = await resolveRepoRoot(roots, root)
+  const [rel] = normalizeRepoRelPaths(roots, repo, [file])
+  const diff = await gitFileDiff(roots, repo, { path: rel, staged: false, includeUntracked: false })
+  const [header, ...hunks] = diff.split(/(?=^@@ -)/m)
+  const matches = hunks.filter((hunk) => hunk.replace(/\r\n/g, '\n') === expected.replace(/\r\n/g, '\n'))
+  if (
+    matches.length !== 1 ||
+    !/^--- a\//m.test(header) ||
+    !/^\+\+\+ b\//m.test(header) ||
+    /^diff --git /m.test(expected) ||
+    /^old mode /m.test(header)
+  )
+    throw new WorkspaceError('改动已变化或不支持分块暂存，请刷新后重试。', 409)
+  await new Promise<void>((resolve, reject) => {
+    const child = execFile(
+      'git',
+      ['apply', '--cached', '--whitespace=nowarn', '-'],
+      { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS },
+      (err) => {
+        if (err) reject(new WorkspaceError('暂存区已变化，请刷新后重试。', 409))
+        else resolve()
+      },
+    )
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(header + matches[0])
+  })
+}
+
+export async function gitWorktreeTarget(roots: string[], root: string, branchName: string, customPath?: string) {
+  const branch = branchName.trim()
+  if (!branch || !BRANCH_NAME_RE.test(branch)) throw new WorkspaceError('无效的分支名称。', 400)
+  const repoRoot = await resolveRepoRoot(roots, root)
+  const slug = branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt'
+  const candidate = customPath?.trim() || path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-${slug}`)
+  let targetPath: string
+  try {
+    targetPath = resolveInside(roots, candidate, path.dirname(repoRoot))
+  } catch (err) {
+    if (err instanceof WorkspaceError && err.status === 403)
+      throw new WorkspaceError('目标目录超出授权范围，请指定工作区内尚不存在的目录。', 403)
+    throw err
+  }
+  if (
+    await fs.lstat(targetPath).catch((err) => {
+      if (err.code === 'ENOENT') return null
+      throw new WorkspaceError('无法检查目标工作树目录，请检查文件权限。', 403)
+    })
+  )
+    throw new WorkspaceError('目标工作树目录已存在，请选择新目录。', 409)
+  return { repoRoot, targetPath }
+}
+
 export async function gitCreateWorktree(
   roots: string[],
   root: string,
   opts: { branch: string; path?: string; baseBranch?: string; createBranch?: boolean },
 ): Promise<GitWorktree> {
   const branch = opts.branch.trim()
-  if (!branch || !BRANCH_NAME_RE.test(branch)) throw new WorkspaceError('无效的分支名称。', 400)
-  const repoRoot = await resolveRepoRoot(roots, root)
-  const safeSlug = branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt'
-  const candidate = opts.path?.trim()
-    ? opts.path.trim()
-    : path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-${safeSlug}`)
-  const targetPath = resolveInside(roots, candidate, path.dirname(repoRoot))
-
-  const existing = await fs.stat(targetPath).catch(() => null)
-  if (existing) throw new WorkspaceError('目标 Worktree 目录已存在。', 409)
-
+  const { repoRoot, targetPath } = await gitWorktreeTarget(roots, root, branch, opts.path)
   const baseBranch = opts.baseBranch?.trim()
   if (baseBranch && !BRANCH_NAME_RE.test(baseBranch)) throw new WorkspaceError('无效的基准分支名称。', 400)
 

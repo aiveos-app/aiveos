@@ -271,7 +271,15 @@ const Composer = memo(function Composer({
   useEffect(() => {
     return subscribeComposerInsert((payload) => {
       if (!visible || readOnly || disabled) return false
-      if (payload.send && !sendDisabled && !sendStatus && permission) {
+      if (payload.runnerId !== undefined && payload.runnerId !== runnerId) return false
+      if (payload.threadId && payload.threadId !== threadId) return false
+      if (payload.cwd && payload.cwd !== cwd) return false
+      if (payload.images?.length) {
+        if (preparing || images.length + payload.images.length > MAX_IMAGES) return false
+        setImages((current) => [...current, ...(payload.images ?? [])])
+      }
+      if (threadId) payload.onInsert?.(threadId)
+      if (payload.send && !payload.images?.length && !sendDisabled && !sendStatus && permission) {
         const selectedPermission = PERMISSIONS[permission]
         void onSend([{ type: 'text', text: payload.text }], {
           approvalPolicy: selectedPermission.approvalPolicy,
@@ -284,7 +292,21 @@ const Composer = memo(function Composer({
       window.setTimeout(() => textareaRef.current?.focus(), 0)
       return true
     })
-  }, [disabled, effort, onSend, permission, readOnly, sendDisabled, sendStatus, visible])
+  }, [
+    disabled,
+    effort,
+    onSend,
+    permission,
+    readOnly,
+    sendDisabled,
+    sendStatus,
+    visible,
+    runnerId,
+    threadId,
+    cwd,
+    preparing,
+    images.length,
+  ])
 
   function insertMention(entry: FileFindEntry) {
     if (!mentionMatch) return

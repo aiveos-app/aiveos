@@ -802,6 +802,8 @@ export interface GitStatusResponse {
   upstream: string | null
   ahead: number
   behind: number
+  /** Optional for runners predating the staged-content check. */
+  stagedRevision?: string
   files: GitFileStatus[]
 }
 

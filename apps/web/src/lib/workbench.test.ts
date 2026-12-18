@@ -17,6 +17,34 @@ describe('useWorkbenchStore', () => {
     useWorkbenchStore.getState().resetWorkbench()
   })
 
+  it('separates Git ranges, runner previews and volatile URLs on restore', () => {
+    const saved = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    })
+    try {
+      const store = createWorkbenchStore('local')
+      const actions = store.getState()
+      for (const runnerId of ['local', 'other']) {
+        for (const range of ['staged', 'working'] as const)
+          actions.openDiffTab({ runnerId, path: '/app/x', git: { repo: '/app', range, relative: 'x' } })
+        actions.openPreviewTab({ runnerId, threadId: 'chat', target: '5173/?private=1' })
+      }
+      const tabs = store.getState().tabs
+      expect(new Set(tabs.map((t) => t.id)).size).toBe(6)
+      const preview = tabs.find((t) => t.kind === 'preview' && t.runnerId === 'local')!
+      actions.updatePreview(preview.id, '3000/details?secret=1')
+      expect(store.getState().tabs.find((t) => t.id === preview.id)?.title).toBe('预览 · 3000')
+      expect([...saved.values()].join('')).not.toMatch(/private=|secret=/)
+      const restored = createWorkbenchStore('local').getState()
+      expect(restored.tabs.filter((t) => t.kind === 'preview')).toHaveLength(2)
+      expect(restored.tabs.every((t) => t.kind !== 'preview' || !t.target)).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the selected slot when switching between two agents and files', () => {
     const actions = useWorkbenchStore.getState()
     actions.openChatTab({ threadId: 'a' })

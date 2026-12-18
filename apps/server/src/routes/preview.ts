@@ -1,3 +1,5 @@
+import { WebSocket } from 'ws'
+import { previewHtml, rewriteCss, rewriteModule } from './previewDocument.js'
 import { execFile } from 'node:child_process'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { PreviewPortInfo } from '@aiveos/protocol'
@@ -7,7 +9,7 @@ import { requireAuth } from './guards.js'
 const MIN_PREVIEW_PORT = 1024
 const MAX_PREVIEW_PORT = 65535
 const MAX_PREVIEW_BYTES = 14 * 1024 * 1024
-const PREVIEW_TIMEOUT_MS = 30_000
+const PREVIEW_TIMEOUT_MS = 12_000
 
 function execTool(cmd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
@@ -120,8 +122,7 @@ function rewriteHtmlForPreview(html: string, prefix: string): string {
   return out
 }
 
-export function registerPreviewRoutes(app: FastifyInstance, config: Config): void {
-  const auth = { preHandler: requireAuth(config) }
+function reserved(config: Config) {
   const excludePorts = new Set<number>([
     config.port,
     config.codex.port,
@@ -143,6 +144,53 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
     }
   }
 
+  return excludePorts
+}
+
+export function openPreviewSocket(client: WebSocket, config: Config, port: number, suffix: string) {
+  if (
+    !Number.isInteger(port) ||
+    port < MIN_PREVIEW_PORT ||
+    port > MAX_PREVIEW_PORT ||
+    reserved(config).has(port) ||
+    !suffix.startsWith('/')
+  )
+    return client.close(1008)
+  const target = new URL('ws://127.0.0.1:' + port + suffix)
+  if (target.searchParams.get('__aiveos_loopback') === '6') target.hostname = '[::1]'
+  target.searchParams.delete('__aiveos_loopback')
+  const upstream = new WebSocket(target, 'vite-hmr', {
+    maxPayload: 2 * 1024 * 1024,
+    handshakeTimeout: 6000,
+  })
+  client.on('message', (data, binary) => {
+    if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary })
+  })
+  upstream.on('message', (data, binary) => {
+    if (client.readyState === WebSocket.OPEN) client.send(data, { binary })
+  })
+  client.once('close', () => upstream.close())
+  upstream.once('error', () => client.close(1011))
+  upstream.once('close', () => client.close())
+}
+export function registerPreviewSocket(app: FastifyInstance, config: Config) {
+  app.get<{ Params: { port: string } }>(
+    '/ws/preview/:port/*',
+    { websocket: true, logLevel: 'silent', preHandler: requireAuth(config) },
+    (socket, req) => {
+      openPreviewSocket(
+        socket,
+        config,
+        Number(req.params.port),
+        req.url.slice(('/ws/preview/' + req.params.port).length),
+      )
+    },
+  )
+}
+
+export function registerPreviewRoutes(app: FastifyInstance, config: Config) {
+  const auth = { preHandler: requireAuth(config) }
+  const excludePorts = reserved(config)
   app.get('/api/preview/ports', auth, async () => {
     const data = await discoverListeningPorts(excludePorts)
     return { data }
@@ -153,9 +201,11 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
     if (!Number.isInteger(port) || port < MIN_PREVIEW_PORT || port > MAX_PREVIEW_PORT) {
       return reply.code(400).send({ error: '端口必须在 1024–65535 之间。' })
     }
-    if (port === config.port) {
-      return reply.code(400).send({ error: '不能预览 AiveOS 自身服务端口。' })
-    }
+    reply
+      .header('content-security-policy', "sandbox; default-src 'none'")
+      .header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'no-store')
+    if (excludePorts.has(port)) return reply.code(403).send({ error: '不能预览系统服务端口。' })
 
     const subPath = req.params['*'] ?? ''
     const rawUrl = req.raw.url ?? ''
@@ -165,10 +215,14 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
     const search = new URLSearchParams(rawQuery.startsWith('?') ? rawQuery.slice(1) : '')
     const prefixParam = search.get('__aiveos_prefix')
     if (prefixParam !== null) search.delete('__aiveos_prefix')
+    const ipv6 = search.get('__aiveos_loopback') === '6'
+    search.delete('__aiveos_loopback')
     const cleanQuery = search.toString() ? `?${search.toString()}` : ''
 
-    const mountPrefix =
-      prefixParam && /^\/r\/[a-zA-Z0-9_-]{1,64}\/api\/preview\/\d+$/.test(prefixParam)
+    const isolated = !!prefixParam && /^\/api\/preview-app\/[0-9a-f]{48}$/.test(prefixParam)
+    const mountPrefix = isolated
+      ? prefixParam
+      : prefixParam && /^\/r\/[a-zA-Z0-9_-]{1,64}\/api\/preview\/\d+$/.test(prefixParam)
         ? prefixParam
         : `/api/preview/${port}`
 
@@ -181,14 +235,25 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
         .send()
     }
 
-    const targetUrl = `http://127.0.0.1:${port}/${subPath}${cleanQuery}`
+    const rawPath = rawUrl.split('?')[0].replace(/^\/api\/preview\/\d+\/?/, '')
+    const host = isolated && ipv6 ? '[::1]' : '127.0.0.1'
+    const targetUrl = `http://${host}:${port}/${rawPath}${cleanQuery}`
     const headers: Record<string, string> = {}
     if (typeof req.headers.accept === 'string') headers.accept = req.headers.accept
     if (typeof req.headers['content-type'] === 'string') headers['content-type'] = req.headers['content-type']
 
     let body: BodyInit | undefined
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.body !== undefined) {
-      if (Buffer.isBuffer(req.body)) body = new Uint8Array(req.body)
+      if (isolated) {
+        const data = req.body as { mime?: string; value?: unknown }
+        if (data?.mime === 'text/plain' || data?.mime === 'application/x-www-form-urlencoded') {
+          headers['content-type'] = data.mime
+          body = String(data.value)
+        } else {
+          headers['content-type'] = 'application/json'
+          body = JSON.stringify(data?.value)
+        }
+      } else if (Buffer.isBuffer(req.body)) body = new Uint8Array(req.body)
       else if (typeof req.body === 'string') body = req.body
       else body = JSON.stringify(req.body)
     }
@@ -203,6 +268,7 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
         signal: AbortSignal.timeout(PREVIEW_TIMEOUT_MS),
       })
     } catch (err) {
+      if (err instanceof Error && err.name === 'TimeoutError') return reply.code(504).send({ error: '目标服务超时' })
       const msg = err instanceof Error ? err.message : '连接目标端口失败'
       return reply
         .header('cache-control', 'no-store')
@@ -210,6 +276,7 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
         .send({ error: `无法连接到本机端口 ${port}：${msg}` })
     }
 
+    reply.header('x-aiveos-preview', '2')
     const contentType = upstream.headers.get('content-type') ?? 'application/octet-stream'
     const location = upstream.headers.get('location')
     if (location) {
@@ -248,9 +315,19 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
 
     const payload = Buffer.concat(chunks)
     if (contentType.toLowerCase().includes('text/html')) {
-      const rewritten = rewriteHtmlForPreview(payload.toString('utf8'), mountPrefix)
+      const rewritten = isolated
+        ? await previewHtml(payload.toString('utf8'), mountPrefix)
+        : rewriteHtmlForPreview(payload.toString('utf8'), mountPrefix)
       return reply.code(upstream.status).send(rewritten)
     }
+    if (isolated && /(?:java|ecma)script/i.test(contentType)) {
+      let source = await rewriteModule(payload.toString('utf8'), mountPrefix)
+      if (rawPath === '@vite/client')
+        source = source.replace(/(const base = )["']\/["']/g, '$1' + JSON.stringify(mountPrefix + '/'))
+      return reply.code(upstream.status).send(source)
+    }
+    if (isolated && contentType.includes('text/css'))
+      return reply.code(upstream.status).send(rewriteCss(payload.toString('utf8'), mountPrefix))
     return reply.code(upstream.status).send(payload)
   }
 
@@ -258,6 +335,7 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
     method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
     url: '/api/preview/:port',
     ...auth,
+    logLevel: 'silent',
     handler: proxyHandler,
   })
 
@@ -265,6 +343,7 @@ export function registerPreviewRoutes(app: FastifyInstance, config: Config): voi
     method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
     url: '/api/preview/:port/*',
     ...auth,
+    logLevel: 'silent',
     handler: proxyHandler,
   })
 }

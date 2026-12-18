@@ -459,6 +459,7 @@ export function createChatStore(initialThreadId: string | null = null) {
             set({
               turnId: event.turnId,
               turnStatus: 'inProgress',
+              diff: '',
               retryNotice: null,
               ...(event.provider && {
                 turnTargets: {

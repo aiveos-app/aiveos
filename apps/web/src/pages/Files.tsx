@@ -54,7 +54,9 @@ import { useRunnerId } from '../lib/runnerScope'
 import { parentPath, useWorkspaceStore, workspaceRootFor } from '../lib/workspace'
 import { UnifiedDiff } from '../components/DiffView'
 import GitPanel from '../components/GitPanel'
-import PortPreviewSheet from '../components/PortPreviewSheet'
+import { PreviewPane } from '../components/PortPreviewSheet'
+import GitDiffActions from '../components/GitDiffActions'
+import { gitChanged, useGitRefresh } from '../lib/gitReview'
 import WorkspaceSearchPanel from '../components/WorkspaceSearchPanel'
 import FileBody, { isRenderable } from '../components/FileBody'
 import MediaFilePreview from '../components/MediaFilePreview'
@@ -96,7 +98,7 @@ const offsets = new Map<string, number>()
 function viewKey(view: View): string {
   if (view.kind === 'list') return `list:${view.path}`
   if (view.kind === 'file') return `file:${view.path}`
-  return `diff:${view.path ?? ''}`
+  return `diff:${view.git?.range ?? ''}:${view.path ?? ''}`
 }
 
 export interface FilesProps {
@@ -161,14 +163,16 @@ export default function Files({
     view.kind === 'file' && !nativeMedia ? cache.getFileSnapshot(view.path) : null,
   )
   const [diff, setDiff] = useState('')
+  const loadedDiff = useRef('')
+  const [diffRoot, setDiffRoot] = useState<string>()
   // Markdown opens rendered; the header's code/eye button flips it back.
   const [preview, setPreview] = useState(!line)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const searchDirectory = useRef<string | null>(null)
   const [sortByName, setSortByName] = useState(false)
-  const [mobileTool, setMobileTool] = useState<'none' | 'git' | 'search'>('none')
-  const [previewOpen, setPreviewOpen] = useState(false)
+  const [mobileTool, setMobileTool] = useState<'none' | 'git' | 'preview' | 'search'>('none')
+  const [gitCount, setGitCount] = useState<number>()
   const [wrap, setWrap] = useState(true)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [pickingDirectory, setPickingDirectory] = useState(false)
@@ -183,6 +187,7 @@ export default function Files({
   const [reload, setReload] = useState(0)
   const refresh = useCallback(() => setReload((n) => n + 1), [])
   const lastReload = useRef(reload)
+  useGitRefresh(visible && view.kind === 'diff' ? view.git?.repo || browsingRoot : undefined, refresh)
 
   useEffect(() => {
     if (!visible || view.kind !== 'list') return
@@ -351,6 +356,7 @@ export default function Files({
       // sent — it restored the file's line endings — so the draft is rebased on
       // it rather than kept as typed.
       setContent(saved)
+      gitChanged(runnerId, browsingRoot)
       setDraft(saved.text)
       setEditBase(undefined)
       cache.rememberFileSnapshot(view.path, saved)
@@ -414,7 +420,7 @@ export default function Files({
     const cachedEntries = view.kind === 'list' ? cache.getDirectorySnapshot(view.path, showHidden) : null
     if (cached) setContent(cached)
     if (view.kind === 'list') setEntries(cachedEntries ?? EMPTY_ENTRIES)
-    setLoading(!cached && !cachedEntries)
+    setLoading(view.kind === 'diff' ? loadedDiff.current !== viewKey(view) : !cached && !cachedEntries)
     setError(null)
 
     void (async () => {
@@ -426,11 +432,23 @@ export default function Files({
           const res = await cache.readFileSnapshot(view.path, force)
           if (!cancelled) setContent(res)
         } else {
-          const res = await (view.path ? api.fileDiff(undefined, view.path) : api.fileDiff(defaultCwd))
-          if (!cancelled) setDiff(res.diff)
+          const res = await (view.git
+            ? api.gitDiff(view.git.repo, view.path, view.git.range ? view.git.range === 'staged' : undefined)
+            : view.path
+              ? api.fileDiff(view.directory ? view.path : parentPath(view.path), view.path)
+              : api.fileDiff(defaultCwd))
+          if (!cancelled) {
+            loadedDiff.current = viewKey(view)
+            setDiffRoot(res.repoRoot)
+            setDiff(res.diff)
+          }
         }
       } catch (err) {
         if (cancelled) return
+        if (view.kind === 'diff') {
+          loadedDiff.current = ''
+          setDiff('')
+        }
         setError(fileReadError(err))
         if (view.kind === 'file' && !cache.getFileSnapshot(view.path)) setContent(null)
         if (view.kind === 'list' && !cache.getDirectorySnapshot(view.path, showHidden)) setEntries(EMPTY_ENTRIES)
@@ -499,7 +517,7 @@ export default function Files({
           visible={visible}
           toolbarHost={toolbarHost}
           view={fixedView}
-          root={browsingRoot}
+          root={view.kind === 'diff' ? (diffRoot ?? view.git?.repo ?? browsingRoot) : browsingRoot}
           line={line}
           content={editing ? (content ?? editBase ?? null) : content}
           diff={diff}
@@ -539,6 +557,11 @@ export default function Files({
 
   const backDirectory =
     view.kind === 'diff' && view.directory ? (view.path ?? defaultCwd) : view.path ? parentPath(view.path) : defaultCwd
+  const returnToGit = () => {
+    if (view.kind !== 'diff' || !view.returnDir) return
+    setMobileTool('git')
+    go({ kind: 'list', path: view.returnDir })
+  }
   const canGoBack =
     !fixedView &&
     (view.kind !== 'list' ||
@@ -608,10 +631,14 @@ export default function Files({
               {canGoBack ? (
                 <button
                   type="button"
-                  onClick={() => go({ kind: 'list', path: backDirectory })}
+                  onClick={() => {
+                    if (view.kind === 'diff' && view.returnDir) return returnToGit()
+                    setMobileTool('none')
+                    go({ kind: 'list', path: backDirectory })
+                  }}
                   className={fileTool}
-                  aria-label="上一级"
-                  title="上一级"
+                  aria-label={view.kind === 'diff' && view.returnDir ? '返回改动' : '上一级'}
+                  title={view.kind === 'diff' && view.returnDir ? '返回改动' : '上一级'}
                 >
                   <ChevronLeft aria-hidden="true" className="size-6" strokeWidth={1.8} />
                 </button>
@@ -622,7 +649,7 @@ export default function Files({
               )}
               <div className="min-w-0 flex-1" title={view.path}>
                 <h1 className="truncate text-[15px] font-semibold leading-tight text-foreground">{viewTitle}</h1>
-                {viewDetail && (
+                {viewDetail && mobileTool === 'none' && (
                   <p className="mt-0.5 truncate text-[11px] leading-tight text-muted-foreground">{viewDetail}</p>
                 )}
               </div>
@@ -648,7 +675,7 @@ export default function Files({
                   <Pencil aria-hidden="true" className="size-5" strokeWidth={1.8} />
                 </button>
               )}
-              {view.kind === 'list' && (
+              {view.kind === 'list' && mobileTool === 'none' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -665,129 +692,157 @@ export default function Files({
                   <Search aria-hidden="true" className="size-5" />
                 </button>
               )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button type="button" aria-label="文件操作" title="文件操作" className={fileTool}>
-                    <Ellipsis aria-hidden="true" className="size-5" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="min-w-44 rounded-xl border-border p-1 shadow-xl"
-                  onCloseAutoFocus={(event) => {
-                    const type = createAfterMenu.current
-                    createAfterMenu.current = null
-                    if (type) {
-                      event.preventDefault()
-                      setCreating(type)
-                    }
-                  }}
-                >
-                  {view.kind === 'list' && view.path && (
-                    <>
-                      <DropdownMenuItem
-                        onSelect={() => (createAfterMenu.current = 'file')}
+              {(mobileTool === 'none' || mobileTool === 'search') && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" aria-label="文件操作" title="文件操作" className={fileTool}>
+                      <Ellipsis aria-hidden="true" className="size-5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="min-w-44 rounded-xl border-border p-1 shadow-xl"
+                    onCloseAutoFocus={(event) => {
+                      const type = createAfterMenu.current
+                      createAfterMenu.current = null
+                      if (type) {
+                        event.preventDefault()
+                        setCreating(type)
+                      }
+                    }}
+                  >
+                    {view.kind === 'list' && view.path && (
+                      <>
+                        <DropdownMenuItem
+                          onSelect={() => (createAfterMenu.current = 'file')}
+                          className="min-h-11 rounded-lg"
+                        >
+                          <FilePlus2 /> 新建文件
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() => (createAfterMenu.current = 'directory')}
+                          className="min-h-11 rounded-lg"
+                        >
+                          <FolderPlus /> 新建文件夹
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => upload.pick(view.path)} className="min-h-11 rounded-lg">
+                          <Upload /> 上传文件
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => upload.pick(view.path, true)} className="min-h-11 rounded-lg">
+                          <Upload /> 上传文件夹
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
+                    {view.kind === 'file' && (
+                      <DropdownMenuItem asChild className="min-h-11 rounded-lg">
+                        <a href={api.fileDownloadUrl(view.path)} download>
+                          <Download /> 下载文件
+                        </a>
+                      </DropdownMenuItem>
+                    )}
+                    {view.kind === 'list' && (
+                      <DropdownMenuItem onSelect={() => setPickingDirectory(true)} className="min-h-11 rounded-lg">
+                        <FolderOpen /> 选择浏览目录
+                      </DropdownMenuItem>
+                    )}
+                    {view.kind === 'list' && (
+                      <DropdownMenuCheckboxItem
+                        checked={showHidden}
+                        onCheckedChange={(checked) => {
+                          const next = checked === true
+                          const cached = cache.getDirectorySnapshot(view.path, next)
+                          setEntries(cached ?? EMPTY_ENTRIES)
+                          setLoading(!cached)
+                          setShowHidden(next)
+                        }}
                         className="min-h-11 rounded-lg"
                       >
-                        <FilePlus2 /> 新建文件
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() => (createAfterMenu.current = 'directory')}
+                        {showHidden ? <EyeOff /> : <Eye />} 显示隐藏文件和目录
+                      </DropdownMenuCheckboxItem>
+                    )}
+                    {view.kind === 'list' && (
+                      <DropdownMenuCheckboxItem
+                        checked={sortByName}
+                        onCheckedChange={setSortByName}
                         className="min-h-11 rounded-lg"
                       >
-                        <FolderPlus /> 新建文件夹
+                        <ArrowUpDown /> 按名称排序
+                      </DropdownMenuCheckboxItem>
+                    )}
+                    {view.kind === 'file' && !nativeMedia && (!preview || !isRenderable(view.path)) && (
+                      <DropdownMenuCheckboxItem
+                        checked={wrap}
+                        onCheckedChange={setWrap}
+                        className="min-h-11 rounded-lg"
+                      >
+                        <WrapText /> 自动换行
+                      </DropdownMenuCheckboxItem>
+                    )}
+                    {view.kind !== 'diff' && (
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          setMobileTool('none')
+                          if (onOpenDiffTab) onOpenDiffTab(view.path, view.kind === 'list')
+                          else go({ kind: 'diff', path: view.path, directory: view.kind === 'list' })
+                        }}
+                        className="min-h-11 rounded-lg"
+                      >
+                        <GitBranch />
+                        查看改动
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => upload.pick(view.path)} className="min-h-11 rounded-lg">
-                        <Upload /> 上传文件
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => upload.pick(view.path, true)} className="min-h-11 rounded-lg">
-                        <Upload /> 上传文件夹
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                    </>
-                  )}
-                  {view.kind === 'file' && (
-                    <DropdownMenuItem asChild className="min-h-11 rounded-lg">
-                      <a href={api.fileDownloadUrl(view.path)} download>
-                        <Download /> 下载文件
-                      </a>
-                    </DropdownMenuItem>
-                  )}
-                  {view.kind === 'list' && (
-                    <DropdownMenuItem onSelect={() => setPickingDirectory(true)} className="min-h-11 rounded-lg">
-                      <FolderOpen /> 选择浏览目录
-                    </DropdownMenuItem>
-                  )}
-                  {view.kind === 'list' && (
-                    <DropdownMenuCheckboxItem
-                      checked={showHidden}
-                      onCheckedChange={(checked) => {
-                        const next = checked === true
-                        const cached = cache.getDirectorySnapshot(view.path, next)
-                        setEntries(cached ?? EMPTY_ENTRIES)
-                        setLoading(!cached)
-                        setShowHidden(next)
-                      }}
-                      className="min-h-11 rounded-lg"
-                    >
-                      {showHidden ? <EyeOff /> : <Eye />} 显示隐藏文件和目录
-                    </DropdownMenuCheckboxItem>
-                  )}
-                  {view.kind === 'list' && (
-                    <DropdownMenuCheckboxItem
-                      checked={sortByName}
-                      onCheckedChange={setSortByName}
-                      className="min-h-11 rounded-lg"
-                    >
-                      <ArrowUpDown /> 按名称排序
-                    </DropdownMenuCheckboxItem>
-                  )}
-                  {view.kind === 'file' && !nativeMedia && (!preview || !isRenderable(view.path)) && (
-                    <DropdownMenuCheckboxItem checked={wrap} onCheckedChange={setWrap} className="min-h-11 rounded-lg">
-                      <WrapText /> 自动换行
-                    </DropdownMenuCheckboxItem>
-                  )}
-                  {view.kind !== 'diff' && (
+                    )}
+
                     <DropdownMenuItem
-                      onSelect={() => {
-                        setMobileTool('none')
-                        if (onOpenDiffTab) onOpenDiffTab(view.path, view.kind === 'list')
-                        else go({ kind: 'diff', path: view.path, directory: view.kind === 'list' })
-                      }}
+                      onSelect={() => setMobileTool((m) => (m === 'search' ? 'none' : 'search'))}
                       className="min-h-11 rounded-lg"
                     >
-                      <GitBranch />
-                      查看改动
+                      <Search />
+                      {mobileTool === 'search' ? '返回文件列表' : '工作区全局搜索'}
                     </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem
-                    onSelect={() => setMobileTool((m) => (m === 'git' ? 'none' : 'git'))}
-                    className="min-h-11 rounded-lg"
-                  >
-                    <GitBranch />
-                    {mobileTool === 'git' ? '返回文件列表' : 'Git 与 Worktree'}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => setMobileTool((m) => (m === 'search' ? 'none' : 'search'))}
-                    className="min-h-11 rounded-lg"
-                  >
-                    <Search />
-                    {mobileTool === 'search' ? '返回文件列表' : '工作区全局搜索'}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setPreviewOpen(true)} className="min-h-11 rounded-lg">
-                    <Globe />
-                    端口预览
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={refresh} className="min-h-11 rounded-lg">
-                    <RefreshCw />
-                    刷新
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={refresh} className="min-h-11 rounded-lg">
+                      <RefreshCw />
+                      刷新
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </>
           )}
         </ToolbarRow>
+        {view.kind === 'list' && !embedded && (
+          <nav aria-label="工作区工具" className="flex px-3 text-sm">
+            {(
+              [
+                ['none', '文件', FolderOpen],
+                ['git', '改动', GitBranch],
+                ['preview', '预览', Globe],
+              ] as const
+            ).map(([mode, text, Icon]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={mobileTool === mode}
+                onClick={() => {
+                  closeSearch()
+                  setMobileTool(mode)
+                }}
+                className={
+                  'flex h-11 flex-1 items-center justify-center gap-1.5 border-b-2 ' +
+                  (mobileTool === mode
+                    ? 'border-primary font-semibold text-foreground'
+                    : 'border-transparent text-muted-foreground')
+                }
+              >
+                <Icon className="size-4" />
+                {text}
+                {mode === 'git' && !!gitCount && <span className="text-xs">{gitCount}</span>}
+              </button>
+            ))}
+          </nav>
+        )}
         {view.kind === 'list' && searchOpen && (
           <div className="flex items-center gap-2 px-3 pb-2">
             <div className="relative min-w-0 flex-1">
@@ -819,7 +874,7 @@ export default function Files({
           </div>
         )}
       </header>
-      {visible && view.kind === 'list' && (
+      {mobileTool === 'none' && visible && view.kind === 'list' && (
         <FileUploadQueue
           scope={runnerId}
           onLocate={(job) => {
@@ -845,16 +900,17 @@ export default function Files({
       <div ref={scrollRef} onScroll={onScroll} className="scroll-y min-h-0 min-w-0 flex-1">
         {mobileTool === 'git' ? (
           <GitPanel
-            root={browsingRoot}
-            onOpenDiff={(path, directory) => {
+            key={JSON.stringify([runnerId, view.path])}
+            root={view.path || browsingRoot}
+            onCount={setGitCount}
+            runnerName={getRunnerSnapshot()?.data.find((r) => r.id === runnerId)?.name}
+            onOpenDiff={(path, directory, git) => {
               setMobileTool('none')
-              go({ kind: 'diff', path: path ?? browsingRoot, directory: Boolean(directory) })
-            }}
-            onOpenFile={(path, name) => {
-              setMobileTool('none')
-              go({ kind: 'file', path, name })
+              go({ kind: 'diff', path, directory, git, returnDir: view.path || browsingRoot })
             }}
           />
+        ) : mobileTool === 'preview' ? (
+          <PreviewPane key={runnerId} cwd={view.path || browsingRoot} mobile />
         ) : mobileTool === 'search' ? (
           <WorkspaceSearchPanel
             root={browsingRoot}
@@ -920,12 +976,16 @@ export default function Files({
         ) : (
           <UnifiedDiff
             diff={diff}
-            root={browsingRoot}
+            git={view.git}
+            onSwitchFile={(path, git) => go({ ...view, path, git })}
+            root={diffRoot ?? view.git?.repo ?? browsingRoot}
             onOpenFile={(ref) => go({ kind: 'file', path: ref.path, name: ref.path.split(/[\\/]/).at(-1) || ref.path })}
           />
         )}
       </div>
-      <PortPreviewSheet open={previewOpen} onOpenChange={setPreviewOpen} />
+      {view.kind === 'diff' && view.git && !loading && !error && (
+        <GitDiffActions git={view.git} diff={diff} back={returnToGit} />
+      )}
       {discardDialog}
       {creating && visible && view.kind === 'list' && (
         <FileCreateForm

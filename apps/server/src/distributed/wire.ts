@@ -43,7 +43,12 @@ export type Frame =
 export function allowedPath(value: string, ws = false): boolean {
   if (value.length > 16_384 || /[\\#\r\n\0]/.test(value)) return false
   const pathname = value.split('?')[0]
-  if (ws) return pathname === '/ws' || pathname === '/ws/terminal'
+  if (ws)
+    return (
+      pathname === '/ws' ||
+      pathname === '/ws/terminal' ||
+      (/^\/ws\/preview\/\d{4,5}\//.test(pathname) && !/(?:\.\.|%2e|%2f|%5c)/i.test(pathname))
+    )
   if (/^\/api\/providers\/(?:codex|claude|antigravity)\/quota$/.test(pathname)) return true
   if (pathname === '/api/agent-profiles/antigravity/key') return true
   if (/^\/api\/memory-source\/(?:locate|import|status|skill)$/.test(pathname)) return true
@@ -60,7 +65,11 @@ export function allowedPath(value: string, ws = false): boolean {
     )
   )
     return true
-  if (/^\/api\/git\/(?:status|diff|stage|unstage|discard|commit|push|branches|checkout|worktrees)$/.test(pathname))
+  if (
+    /^\/api\/git\/(?:status|diff|stage|stage-hunk|worktree-target|unstage|discard|commit|push|branches|checkout|worktrees)$/.test(
+      pathname,
+    )
+  )
     return true
   if (pathname === '/api/preview/ports' || /^\/api\/preview\/\d{4,5}(?:\/.*)?$/.test(pathname))
     return !/%(?:2f|5c|2e)/i.test(pathname) && !pathname.includes('..')
@@ -137,7 +146,14 @@ export function sendData(socket: WebSocket, raw: RawData, binary: boolean): bool
   return true
 }
 
-export const RESPONSE_HEADERS = ['content-type', 'cache-control', 'x-content-type-options', 'retry-after', 'location']
+export const RESPONSE_HEADERS = [
+  'content-type',
+  'cache-control',
+  'x-content-type-options',
+  'retry-after',
+  'location',
+  'x-aiveos-preview',
+]
 export const TRANSFER_HEADERS = ['content-disposition', 'content-length', 'content-range', 'accept-ranges', 'etag']
 
 export function rawBuffer(raw: RawData): Buffer {

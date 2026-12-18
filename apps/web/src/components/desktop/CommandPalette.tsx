@@ -58,6 +58,7 @@ export default function CommandPalette({
   const toggleSplit = useWorkbenchStore((s) => s.toggleSplit)
   const toggleInspector = useWorkbenchStore((s) => s.toggleInspector)
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
+  const openPreviewTab = useWorkbenchStore((s) => s.openPreviewTab)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
   const openSettingsTab = useWorkbenchStore((s) => s.openSettingsTab)
 
@@ -179,13 +180,25 @@ export default function CommandPalette({
         icon: <PanelRight className="size-4 text-muted-foreground" strokeWidth={1.5} />,
         run: () => toggleInspector(),
       },
+      {
+        id: 'cmd:preview',
+        label: '应用预览 · 开发服务端口',
+        icon: <PanelRight className="size-4" />,
+        run: () => openPreviewTab({ runnerId: diffRunnerId, cwd: diffRoot }, { inSecondary: true }),
+      },
       ...(diffRoot
         ? [
             {
               id: 'cmd:diff',
               label: '查看工作区改动 (Git Diff)',
               icon: <GitBranch className="size-4 text-muted-foreground" strokeWidth={1.5} />,
-              run: () => openDiffTab({ path: diffRoot, directory: true, runnerId: diffRunnerId }),
+              run: () => {
+                setSidebarTab('git')
+                openDiffTab(
+                  { path: diffRoot, directory: true, runnerId: diffRunnerId, git: { repo: diffRoot } },
+                  { inSecondary: true },
+                )
+              },
             },
           ]
         : []),
@@ -262,6 +275,7 @@ export default function CommandPalette({
     toggleInspector,
     openFileTab,
     openDiffTab,
+    openPreviewTab,
     diffRoot,
     diffRunnerId,
     openSettingsTab,

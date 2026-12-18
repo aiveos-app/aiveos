@@ -8,10 +8,12 @@ import {
   gitCommit,
   gitCreateWorktree,
   gitDiscard,
-  gitFileDiff,
+  gitDiffSnapshot,
   gitPush,
   gitRemoveWorktree,
   gitStage,
+  gitStageHunk,
+  gitWorktreeTarget,
   gitStatus,
   gitUnstage,
   gitWorktrees,
@@ -45,14 +47,30 @@ export function registerGitRoutes(app: FastifyInstance, config: Config): void {
     async (req, reply) => {
       const root = req.query.root || defaultRoot()
       const staged = req.query.staged === 'true' ? true : req.query.staged === 'false' ? false : undefined
-      const diff = await wrap(
-        () => gitFileDiff(accessRoots(), root, { path: req.query.path, staged, includeUntracked: staged !== true }),
+      return wrap(
+        () => gitDiffSnapshot(accessRoots(), root, { path: req.query.path, staged, includeUntracked: staged !== true }),
         reply,
       )
-      return diff === undefined ? undefined : { diff }
     },
   )
 
+  app.post<{ Body: { root?: string; path: string; hunk: string } }>('/api/git/stage-hunk', auth, async (req, reply) => {
+    const { root, path, hunk } = req.body ?? {}
+    if (typeof path !== 'string' || typeof hunk !== 'string' || !hunk)
+      return reply.code(400).send({ error: '请选择一个改动块' })
+    return wrap(async () => {
+      await gitStageHunk(accessRoots(), root || defaultRoot(), path, hunk)
+      return { ok: true }
+    }, reply)
+  })
+  app.get<{ Querystring: { root?: string; branch: string; path?: string } }>(
+    '/api/git/worktree-target',
+    auth,
+    async (req, reply) => {
+      const { root, branch, path } = req.query
+      return wrap(() => gitWorktreeTarget(accessRoots(), root || defaultRoot(), branch || '', path), reply)
+    },
+  )
   app.post<{ Body: { root?: string; paths?: string[]; all?: boolean } }>('/api/git/stage', auth, async (req, reply) => {
     const root = req.body?.root || defaultRoot()
     const paths = Array.isArray(req.body?.paths)
@@ -89,13 +107,17 @@ export function registerGitRoutes(app: FastifyInstance, config: Config): void {
     }, reply)
   })
 
-  app.post<{ Body: { root?: string; message?: string } }>('/api/git/commit', auth, async (req, reply) => {
-    const root = req.body?.root || defaultRoot()
-    if (typeof req.body?.message !== 'string' || !req.body.message.trim()) {
-      return reply.code(400).send({ error: 'message is required' })
-    }
-    return wrap(() => gitCommit(accessRoots(), root, req.body.message!), reply)
-  })
+  app.post<{ Body: { root?: string; message?: string; stagedRevision?: string } }>(
+    '/api/git/commit',
+    auth,
+    async (req, reply) => {
+      const root = req.body?.root || defaultRoot()
+      if (typeof req.body?.message !== 'string' || !req.body.message.trim()) {
+        return reply.code(400).send({ error: 'message is required' })
+      }
+      return wrap(() => gitCommit(accessRoots(), root, req.body.message!, req.body.stagedRevision), reply)
+    },
+  )
 
   app.post<{ Body: { root?: string } }>('/api/git/push', auth, async (req, reply) => {
     const root = req.body?.root || defaultRoot()

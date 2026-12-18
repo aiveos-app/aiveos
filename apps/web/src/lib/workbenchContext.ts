@@ -6,6 +6,7 @@ import { parentPath, workspaceRootFor } from './workspace'
 export function paneWorkingDirectory(tab: WorkbenchTab | undefined, workspace: string, projects: Project[]) {
   if (!tab) return workspace || undefined
   switch (tab.kind) {
+    case 'preview':
     case 'chat':
       return tab.cwd || undefined
     case 'file':
@@ -29,6 +30,7 @@ const ENGINE_NAMES: Record<string, string> = {
 
 export function paneEngine(tab: WorkbenchTab | undefined): string {
   if (tab?.kind === 'chat') return tab.provider ? (ENGINE_NAMES[tab.provider] ?? tab.provider) : 'Agent'
+  if (tab?.kind === 'preview') return '应用预览'
   if (tab?.kind === 'file') return '文件'
   if (tab?.kind === 'diff') return 'Git'
   if (tab?.kind === 'settings') return '设置'

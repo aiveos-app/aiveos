@@ -15,7 +15,7 @@ import {
   deleteWorkspaceFile,
   WorkspaceError,
 } from '../files/workspace.js'
-import { gitFileDiff } from '../files/git.js'
+import { gitDiffSnapshot } from '../files/git.js'
 import { findWorkspaceFiles, searchWorkspaceContent } from '../files/search.js'
 import { sendFileTransfer } from '../files/transfer.js'
 import { registerUploadRoutes } from './uploads.js'
@@ -193,10 +193,6 @@ export function registerFileRoutes(app: FastifyInstance, config: Config): void {
 
   app.get<{ Querystring: { root?: string; path?: string } }>('/api/files/diff', auth, async (req, reply) => {
     const root = req.query.root ?? config.workspaceDefaultCwd ?? config.workspaceRoots[0] ?? ''
-    const result = await wrap(
-      () => gitFileDiff(accessRoots(), root, { path: req.query.path, includeUntracked: true }),
-      reply,
-    )
-    return result === undefined ? undefined : { diff: result }
+    return wrap(() => gitDiffSnapshot(accessRoots(), root, { path: req.query.path, includeUntracked: true }), reply)
   })
 }

@@ -313,7 +313,11 @@ function routeSocket(route) {
     const prompt = message.input.find(({ type }) => type === 'text').text
     const items = [
       item(`${turnId}-user`, 'user', prompt),
-      item(`${turnId}-reply`, 'assistant', `${runner.name} 回复 ${prompt}`),
+      item(
+        `${turnId}-reply`,
+        'assistant',
+        prompt.startsWith('请仅根据以下已暂存差异') ? 'fix: 核对会话提交范围' : `${runner.name} 回复 ${prompt}`,
+      ),
     ]
     list.push({ id: turnId, items, status: 'completed' })
     sendEvent(route, { kind: 'turn.started', threadId, turnId })
@@ -2400,6 +2404,43 @@ async function checkAdaptedFeatures(browser, origin) {
           json: { path: searchParams.get('path'), text: 'fixture', bytes: 7, truncated: false, rev: '1' },
         })
       if (endpoint === '/api/files/diff') return route.fulfill({ json: { diff: '' } })
+      if (endpoint === '/api/git/status') {
+        const repoRoot = searchParams.get('root')
+        return route.fulfill({
+          json: {
+            isRepo: true,
+            repoRoot,
+            branch: 'main',
+            stagedRevision: 'fixture-index-one',
+            upstream: null,
+            ahead: 0,
+            behind: 0,
+            files: [
+              {
+                path: 'same.txt',
+                fullPath: repoRoot + '/same.txt',
+                index: 'M',
+                working: 'M',
+                staged: true,
+                unstaged: true,
+                untracked: false,
+              },
+            ],
+          },
+        })
+      }
+      if (endpoint === '/api/git/diff') {
+        const staged = searchParams.get('staged')
+        const added = staged === 'true' ? 'ready' : staged === 'false' ? 'draft' : 'all'
+        return route.fulfill({
+          json: {
+            diff:
+              'diff --git a/same.txt b/same.txt\n--- a/same.txt\n+++ b/same.txt\n@@ -1 +1 @@\n-old\n+' + added + '\n',
+          },
+        })
+      }
+      if (endpoint === '/api/preview/ports')
+        return route.fulfill({ json: { data: [{ port: 5173, address: '127.0.0.1' }] } })
       return routeHttp(route)
     })
     await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
@@ -2491,13 +2532,38 @@ async function checkAdaptedFeatures(browser, origin) {
     await row('scratch').waitFor()
     const diffRequest = page.waitForRequest((request) => {
       const url = new URL(request.url())
-      return url.pathname === '/r/build/api/files/diff' && url.searchParams.get('path') === sessionRoots.build
+      return url.pathname === '/r/build/api/git/diff' && url.searchParams.get('path') === sessionRoots.build
     })
     const explorerMore = sidebar.getByRole('button', { name: '资源管理器更多操作', exact: true })
     await explorerMore.click()
     await page.getByRole('menuitem', { name: '查看当前目录改动', exact: true }).click()
     await diffRequest
-    await page.getByRole('button', { name: '关闭 改动 · worktree-b' }).click()
+    await sidebar.getByText('已暂存 · 1', { exact: true }).waitFor()
+    await page.getByText('+all', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '关闭 全部改动 · worktree-b' }).click()
+    const beforeSuggestion = sent.length
+    const beforeTurns = turns.get('build').length
+    const titleField = sidebar.getByRole('textbox', { name: '提交信息' })
+    await sidebar.getByRole('button', { name: '请 Agent 拟提交信息' }).click()
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll('textarea')).some((t) => t.value.includes('+ready')),
+    )
+    assert.equal(await titleField.inputValue(), '')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    const useSuggestion = sidebar.getByRole('button', { name: '采用建议 · fix: 核对会话提交范围' })
+    await useSuggestion.waitFor()
+    assert.equal(await titleField.inputValue(), '')
+    await useSuggestion.click()
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll('textarea')).some((t) => t.value === 'fix: 核对会话提交范围'),
+    )
+    assert.equal(await titleField.inputValue(), 'fix: 核对会话提交范围')
+    assert.equal(sent.length, beforeSuggestion + 1)
+    assert.equal(sent.at(-1).runner, 'build')
+    assert.equal(turns.get('build').length, beforeTurns + 1)
+    sent.length = beforeSuggestion
+    turns.get('build').length = beforeTurns
+    await nav.getByRole('button', { name: '文件', exact: true }).click()
     await root(sessionRoots.build).waitFor()
 
     await sidebar.getByRole('button', { name: '新建文件', exact: true }).click()
@@ -2651,7 +2717,78 @@ async function checkAdaptedFeatures(browser, origin) {
     await mobile.getByRole('button', { name: '手机上传.txt 6 B', exact: true }).waitFor()
     assert.equal(uploadRequests.at(-1).directory, cwd)
 
-    console.log('Adapted editor, explorer, Git and AGY presentation smoke passed.')
+    await mobile.getByRole('button', { name: '改动', exact: true }).click()
+    const drafts = mobile.getByRole('textbox', { name: '提交信息' })
+    await drafts.fill('保留提交草稿')
+    const parts = mobile.getByRole('button', { name: 'same.txt 部分暂存 修改', exact: true })
+    assert.equal(await parts.count(), 2)
+    const stage = await mobile.getByRole('button', { name: '暂存 same.txt', exact: true }).boundingBox()
+    assert.ok(stage.width >= 44 && stage.height >= 44)
+    const selectFile = mobile.getByRole('checkbox', { name: '选择 same.txt' })
+    assert.equal(await selectFile.count(), 0)
+    await mobile.getByRole('button', { name: '多选', exact: true }).click()
+    await selectFile.check()
+    assert.equal(await mobile.getByRole('button', { name: /提交已暂存/ }).count(), 0)
+    await mobile.getByRole('button', { name: '暂存选中 (1)' }).waitFor()
+    await parts.first().click()
+    await mobile.getByRole('button', { name: '仅看修改' }).click()
+    assert.ok((await mobile.getByText('+draft', { exact: true }).boundingBox()).height <= 26)
+    await mobile.getByRole('button', { name: '返回改动' }).click()
+    assert.ok(await selectFile.isChecked())
+    await mobile.getByRole('button', { name: '取消', exact: true }).click()
+    await parts.last().click()
+    await mobile.getByText('+ready', { exact: true }).waitFor()
+    assert.equal(await mobile.getByText('+draft', { exact: true }).count(), 0)
+    await mobile.getByRole('button', { name: '返回改动' }).click()
+    assert.equal(await drafts.inputValue(), '保留提交草稿')
+    await parts.first().click()
+    await mobile.getByText('+draft', { exact: true }).waitFor()
+    await mobile.getByRole('button', { name: '返回改动' }).click()
+    await mobile.getByRole('button', { name: '预览', exact: true }).click()
+    await mobile.getByRole('button', { name: ':5173 监听中' }).waitFor()
+    await mobile.getByRole('textbox', { name: '开发服务地址' }).fill('https://example.invalid')
+    await mobile.getByRole('button', { name: '打开', exact: true }).click()
+    await mobile.getByRole('alert').filter({ hasText: '本机 HTTP 地址' }).waitFor()
+
+    const mount = '/api/preview-app/' + 'a'.repeat(48)
+    let pageLoads = 0
+    await mobile.route('**/api/preview-session', (route) => {
+      assert.equal(route.request().postDataJSON().runner, 'build')
+      assert.equal(route.request().postDataJSON().port, 5173)
+      return route.fulfill({ json: { mount } })
+    })
+    await mobile.route('**' + mount + '/**', (route) => {
+      pageLoads++
+      return route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: '<!doctype html><meta charset="utf-8"><p>订单预览</p><script>parent.postMessage({type:"aiveos-preview",kind:"ready",width:innerWidth,height:innerHeight},location.origin)</script>',
+      })
+    })
+    await mobile.getByRole('textbox', { name: '开发服务地址' }).fill('5173/orders?key=hidden#private')
+    await mobile.getByRole('button', { name: '打开', exact: true }).click()
+    const preview = mobile.locator('iframe[title="端口 5173 预览"]')
+    await preview.contentFrame().getByText('订单预览').waitFor()
+    assert.equal(await preview.getAttribute('sandbox'), 'allow-scripts allow-forms')
+    assert.ok((await preview.boundingBox()).height > 820 * 0.85)
+    await mobile.getByRole('button', { name: '全屏预览' }).click()
+    await mobile.getByRole('button', { name: '退出全屏' }).click()
+    await mobile.getByRole('button', { name: '返回服务列表' }).click()
+    await mobile.getByRole('button', { name: '命名服务 5173' }).click()
+    await mobile.getByRole('textbox', { name: '服务名称' }).fill('订单前端')
+    await mobile.getByRole('button', { name: '保存服务名称' }).click()
+    await mobile.getByRole('button', { name: '固定服务 5173' }).click()
+    await mobile.getByText('已固定', { exact: true }).waitFor()
+    assert.equal(await mobile.evaluate(() => JSON.stringify(localStorage).includes('key=hidden')), false)
+    await mobile.getByRole('button', { name: '返回预览' }).click()
+    await preview.contentFrame().getByText('订单预览').waitFor()
+    assert.equal(pageLoads, 1)
+    await mobile.getByRole('button', { name: '反馈给 Agent' }).click()
+    const feedback = mobile.getByRole('dialog', { name: '反馈给 Agent' })
+    await feedback.getByText(/localhost:5173\/orders/).waitFor()
+    assert.equal((await feedback.innerText()).includes('key=hidden'), false)
+    await feedback.getByRole('button', { name: '取消反馈' }).click()
+
+    console.log('Adapted editor, explorer, Git, preview and AGY presentation smoke passed.')
   } finally {
     await context.close()
   }

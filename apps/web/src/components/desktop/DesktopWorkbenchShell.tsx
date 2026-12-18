@@ -19,6 +19,7 @@ import {
   FolderOpen,
   Focus,
   GitBranch,
+  Globe,
   Link2,
   Unlink2,
   PanelLeft,
@@ -74,6 +75,8 @@ import CommandPalette from './CommandPalette'
 import DesktopAgentSidebar from './DesktopAgentSidebar'
 import { DesktopSessionActionsProvider, useDesktopSessionActions } from './DesktopSessionActions'
 import CompactSessionRow from './CompactSessionRow'
+import GitPanel from '../GitPanel'
+import { PreviewPane } from '../PortPreviewSheet'
 import DesktopFileSidebar from './DesktopFileSidebar'
 import FileUploadQueue from '../FileUploadQueue'
 import './workbench.css'
@@ -81,7 +84,7 @@ import './workbench.css'
 const Chat = lazy(() => import('../../pages/Chat'))
 const Files = lazy(() => import('../../pages/Files'))
 const Settings = lazy(() => import('../../pages/Settings'))
-const SIDEBAR_LABELS = { agents: '会话', files: '资源管理器', favorites: '收藏' }
+const SIDEBAR_LABELS = { agents: '会话', files: '资源管理器', favorites: '收藏', git: '源代码管理' }
 // Keep recently visited panes warm without retaining every transcript and file DOM.
 const MAX_MOUNTED_CHATS = 5
 const MAX_MOUNTED_FILES = 3
@@ -199,6 +202,8 @@ const WorkbenchPane = memo(function WorkbenchPane({
 }) {
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
+  const updatePreview = useWorkbenchStore((s) => s.updatePreview)
+  const onPreviewAddress = useCallback((address: string) => updatePreview(tab.id, address), [updatePreview, tab.id])
   const updateChatTabMeta = useWorkbenchStore((s) => s.updateChatTabMeta)
   const closeTab = useWorkbenchStore((s) => s.closeTab)
   const setSidebarTab = useWorkbenchStore((s) => s.setSidebarTab)
@@ -211,12 +216,13 @@ const WorkbenchPane = memo(function WorkbenchPane({
   const threadId = tab.kind === 'chat' ? tab.threadId : undefined
   const path = tab.kind === 'file' || tab.kind === 'diff' ? tab.path : undefined
   const fileName = tab.kind === 'file' ? tab.title : undefined
+  const git = tab.kind === 'diff' ? tab.git : undefined
   const directory = tab.kind === 'diff' ? tab.directory : undefined
   const fixedView = useMemo(() => {
     if (path !== undefined && fileName !== undefined) return { kind: 'file' as const, path, name: fileName }
-    if (tab.kind === 'diff') return { kind: 'diff' as const, path, directory }
+    if (tab.kind === 'diff') return { kind: 'diff' as const, path, directory, git }
     return undefined
-  }, [path, fileName, tab.kind, directory])
+  }, [path, fileName, tab.kind, directory, git])
   const handleViewState = useCallback(
     (viewState: 'loading' | 'ready' | 'readOnly' | 'error') => {
       if (threadId) updateChatTabMeta(threadId, { viewState }, runnerId)
@@ -276,6 +282,14 @@ const WorkbenchPane = memo(function WorkbenchPane({
               onOpenFileTab={openChatFile}
               onSelectSession={(session) => onSelectSession(session, runnerId)}
               onExit={exitChat}
+            />
+          ) : tab.kind === 'preview' ? (
+            <PreviewPane
+              key={tab.revision}
+              onAddress={onPreviewAddress}
+              target={tab.target}
+              cwd={tab.cwd}
+              threadId={tab.threadId}
             />
           ) : fixedView ? (
             <Files
@@ -415,6 +429,9 @@ function WorkbenchShell({
   const columnWidths = useWorkbenchStore((s) => s.columnWidths)
   const setColumnRatio = useWorkbenchStore((s) => s.setColumnRatio)
 
+  const [gitCount, setGitCount] = useState(0)
+  const [requestedTarget, setRequestedTarget] = useState<{ scope: string; cwd: string }>()
+  const openPreviewTab = useWorkbenchStore((s) => s.openPreviewTab)
   const [creatingSession, setCreatingSession] = useState(false)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const [filesVisited, setFilesVisited] = useState(sidebarTab === 'files')
@@ -523,6 +540,9 @@ function WorkbenchShell({
       ? explorerAgent.cwd || ''
       : lastExplorerPath || explorerDefaultCwd
   const explorerTabRunner = runnerSnapshot ? explorerRunnerId : undefined
+  useEffect(() => {
+    setGitCount(0)
+  }, [explorerRunnerId, explorerRoot])
 
   useEffect(() => {
     void explorerWorkspace.getState().load()
@@ -585,7 +605,7 @@ function WorkbenchShell({
       if (kind === 'chat' && chats < MAX_MOUNTED_CHATS) {
         retained.push(id)
         chats += 1
-      } else if (kind === 'file' && files < MAX_MOUNTED_FILES) {
+      } else if ((kind === 'file' || kind === 'preview' || kind === 'diff') && files < MAX_MOUNTED_FILES) {
         retained.push(id)
         files += 1
       }
@@ -970,12 +990,57 @@ function WorkbenchShell({
               <FilesIcon className="size-[18px]" strokeWidth={1.65} />
             </ChromeButton>
             <ChromeButton
-              label="工作区改动"
-              active={activeTab?.kind === 'diff'}
+              label="源代码管理"
+              active={sidebarOpen && sidebarTab === 'git'}
               disabled={!explorerRoot}
-              onClick={() => openDiffTab({ path: explorerRoot, directory: true, runnerId: explorerTabRunner })}
+              onClick={() => {
+                setSidebarTab('git')
+                if (activeTab?.kind !== 'diff')
+                  openDiffTab(
+                    {
+                      path: explorerRoot,
+                      directory: true,
+                      git: {
+                        repo: explorerRoot,
+                        cwd: explorerRoot,
+                        threadId:
+                          explorerAgent?.kind === 'chat' &&
+                          explorerAgent.cwd === explorerRoot &&
+                          (explorerAgent.runnerId ?? primaryRunner) === explorerRunnerId
+                            ? explorerAgent.threadId
+                            : undefined,
+                      },
+                      runnerId: explorerTabRunner,
+                    },
+                    { inSecondary: true },
+                  )
+              }}
             >
-              <GitBranch className="size-[17px]" strokeWidth={1.65} />
+              <span className="relative">
+                <GitBranch className="size-[17px]" strokeWidth={1.65} />
+                {gitCount > 0 && (
+                  <span className="absolute -right-2 -top-2 rounded-full bg-primary px-1 text-[10px] font-medium leading-4 text-primary-foreground">
+                    {gitCount}
+                  </span>
+                )}
+              </span>
+            </ChromeButton>
+            <ChromeButton
+              label="应用预览"
+              active={activeTab?.kind === 'preview'}
+              onClick={() =>
+                openPreviewTab(
+                  {
+                    runnerId:
+                      explorerAgent?.kind === 'chat' ? (explorerAgent.runnerId ?? primaryRunner) : explorerRunnerId,
+                    cwd: explorerAgent?.kind === 'chat' ? explorerAgent.cwd : explorerRoot,
+                    threadId: explorerAgent?.kind === 'chat' ? explorerAgent.threadId : undefined,
+                  },
+                  { inSecondary: true },
+                )
+              }
+            >
+              <Globe className="size-[17px]" />
             </ChromeButton>
             <ChromeButton
               label="收藏"
@@ -1055,11 +1120,42 @@ function WorkbenchShell({
                 visibleThreadIds={visibleThreadIds}
                 visibleSessions={visibleSessions}
                 creating={creatingSession}
-                setCreating={setCreatingSession}
+                requestedTarget={requestedTarget}
+                setCreating={(value) => {
+                  if (!value) setRequestedTarget(undefined)
+                  setCreatingSession(value)
+                }}
                 onSelectSession={handleSelectSession}
                 onRunnerRenamed={onRunnerRenamed}
               />
             </div>
+            {sidebarTab === 'git' && (
+              <div className="min-h-0 flex-1">
+                <RunnerScopeContext.Provider value={explorerRunnerId}>
+                  <GitPanel
+                    key={JSON.stringify([explorerRunnerId, explorerRoot])}
+                    root={explorerRoot}
+                    runnerName={runnerName(explorerRunnerId) || scopedRunnerName}
+                    onCount={setGitCount}
+                    threadId={
+                      explorerAgent?.kind === 'chat' &&
+                      explorerAgent.cwd === explorerRoot &&
+                      (explorerAgent.runnerId ?? primaryRunner) === explorerRunnerId
+                        ? explorerAgent.threadId
+                        : undefined
+                    }
+                    onOpenDiff={(path, directory, git) =>
+                      openDiffTab({ path, directory, git, runnerId: explorerTabRunner }, { inSecondary: true })
+                    }
+                    onCreateSessionInDir={(cwd) => {
+                      setRequestedTarget({ scope: explorerRunnerId, cwd })
+                      setSidebarTab('agents')
+                      setCreatingSession(true)
+                    }}
+                  />
+                </RunnerScopeContext.Provider>
+              </div>
+            )}
             {sidebarTab === 'favorites' && (
               <DesktopFavoritesSidebar
                 activeTab={activeTab}
@@ -1089,12 +1185,12 @@ function WorkbenchShell({
                     onSplitFile={(path, name) =>
                       openFileTab({ path, title: name, runnerId: explorerTabRunner }, { split: true })
                     }
-                    onOpenDiff={(path, directory) =>
-                      openDiffTab({ path, directory, runnerId: explorerTabRunner }, { inSecondary: true })
-                    }
-                    onCreateSessionInDir={(cwd) => {
-                      setExplorerLocation(false, explorerRunnerId, cwd)
-                      createSession()
+                    onOpenDiff={(path, directory) => {
+                      setSidebarTab('git')
+                      openDiffTab(
+                        { path, directory, runnerId: explorerTabRunner, git: { repo: explorerRoot } },
+                        { inSecondary: true },
+                      )
                     }}
                   />
                 </RunnerScopeContext.Provider>

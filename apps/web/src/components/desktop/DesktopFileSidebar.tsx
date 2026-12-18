@@ -11,7 +11,6 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
-  Globe,
   RefreshCw,
   Search,
   Upload,
@@ -28,8 +27,6 @@ import { useFileUploadPicker } from '../FileUploadPicker'
 import { onFileUploaded } from '../../lib/fileUploads'
 import { useWorkspaceStore } from '../../lib/workspace'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
-import GitPanel from '../GitPanel'
-import PortPreviewSheet from '../PortPreviewSheet'
 import WorkspaceSearchPanel from '../WorkspaceSearchPanel'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
 import {
@@ -53,7 +50,6 @@ interface SidebarProps {
   onOpenFile: (path: string, name: string, line?: number) => void
   onSplitFile: (path: string, name: string) => void
   onOpenDiff: (path: string, directory: boolean) => void
-  onCreateSessionInDir?: (cwd: string) => void
 }
 
 interface Directory {
@@ -700,8 +696,7 @@ export default function DesktopFileSidebar({
   const workspaceError = useWorkspaceStore((state) => state.error)
   const loadWorkspace = useWorkspaceStore((state) => state.load)
   const [pickingDirectory, setPickingDirectory] = useState(false)
-  const [panelMode, setPanelMode] = useState<'files' | 'search' | 'git'>('files')
-  const [previewOpen, setPreviewOpen] = useState(false)
+  const [panelMode, setPanelMode] = useState<'files' | 'search'>('files')
 
   if (workspaceLoaded && rootPath) {
     return (
@@ -711,7 +706,6 @@ export default function DesktopFileSidebar({
             [
               { id: 'files', label: '文件', Icon: FolderOpen },
               { id: 'search', label: '搜索', Icon: Search },
-              { id: 'git', label: 'Git', Icon: GitBranch },
             ] as const
           ).map(({ id, label, Icon }) => (
             <button
@@ -729,15 +723,6 @@ export default function DesktopFileSidebar({
               {label}
             </button>
           ))}
-          <button
-            type="button"
-            title="端口预览"
-            aria-label="打开端口预览"
-            onClick={() => setPreviewOpen(true)}
-            className="ml-auto flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
-          >
-            <Globe className="size-3.5" strokeWidth={1.6} />
-          </button>
         </div>
         <div className="min-h-0 flex-1">
           {panelMode === 'files' ? (
@@ -747,19 +732,11 @@ export default function DesktopFileSidebar({
               onChooseDirectory={() => setPickingDirectory(true)}
               {...props}
             />
-          ) : panelMode === 'search' ? (
+          ) : (
             <WorkspaceSearchPanel
               key={JSON.stringify(['search', runnerId, rootPath])}
               root={rootPath}
               onOpenFile={(path, name, line) => props.onOpenFile(path, name, line)}
-            />
-          ) : (
-            <GitPanel
-              key={JSON.stringify(['git', runnerId, rootPath])}
-              root={rootPath}
-              onOpenDiff={(path, directory) => props.onOpenDiff(path ?? rootPath, Boolean(directory))}
-              onOpenFile={(path, name) => props.onOpenFile(path, name)}
-              onCreateSessionInDir={props.onCreateSessionInDir}
             />
           )}
         </div>
@@ -776,7 +753,6 @@ export default function DesktopFileSidebar({
             }}
           />
         )}
-        <PortPreviewSheet open={previewOpen} onOpenChange={setPreviewOpen} runnerName={props.runnerName} />
       </div>
     )
   }

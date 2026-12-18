@@ -1,4 +1,5 @@
 import type { FileContent } from '@aiveos/protocol'
+import GitDiffActions from '../GitDiffActions'
 import {
   Check,
   ChevronRight,
@@ -34,7 +35,13 @@ import {
 
 export type FilePaneView =
   | { kind: 'file'; path: string; name: string }
-  | { kind: 'diff'; path: string | undefined; directory?: boolean }
+  | {
+      kind: 'diff'
+      path: string | undefined
+      directory?: boolean
+      git?: import('../../lib/gitReview').GitSelection
+      returnDir?: string
+    }
 
 const toolClass =
   'grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-40'
@@ -272,6 +279,7 @@ export default function DesktopFilePane({
         <p className="shrink-0 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{editBlockedBy}</p>
       )}
 
+      {view.kind === 'diff' && view.git && !error && <GitDiffActions git={view.git} diff={loading ? '' : diff} />}
       <div ref={scrollRef} onScroll={onScroll} className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
         {loading ? (
           <div role="status" className="grid h-full place-content-center text-xs text-muted-foreground">
@@ -296,7 +304,7 @@ export default function DesktopFilePane({
           </div>
         ) : view.kind === 'diff' ? (
           diff.trim() ? (
-            <UnifiedDiff diff={diff} root={root} desktop onOpenFile={onOpenFile} />
+            <UnifiedDiff diff={diff} git={view.git} root={root} desktop onOpenFile={onOpenFile} />
           ) : (
             <p className="grid h-full place-content-center text-xs text-muted-foreground">没有文件改动</p>
           )

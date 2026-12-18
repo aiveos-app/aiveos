@@ -434,7 +434,8 @@ function createRunnerApi(scope: string) {
         method: 'PUT',
         body: JSON.stringify({ path, text, ...(rev ? { rev } : {}) }),
       }),
-    fileDiff: (root?: string, path?: string) => request<{ diff: string }>(`/api/files/diff${qs({ root, path })}`),
+    fileDiff: (root?: string, path?: string) =>
+      request<{ diff: string; repoRoot?: string }>(`/api/files/diff${qs({ root, path })}`),
     findFiles: (root: string, q = '', limit = 50, signal?: AbortSignal) =>
       request<FileFindResponse>(`/api/files/find${qs({ root, q, limit })}`, { signal }),
     searchFiles: (
@@ -455,17 +456,24 @@ function createRunnerApi(scope: string) {
       ),
     gitStatus: (root?: string) => request<GitStatusResponse>(`/api/git/status${qs({ root })}`),
     gitDiff: (root?: string, path?: string, staged?: boolean) =>
-      request<{ diff: string }>(
+      request<{ diff: string; repoRoot?: string }>(
         `/api/git/diff${qs({ root, path, staged: staged === undefined ? undefined : staged ? 'true' : 'false' })}`,
       ),
+    gitStageHunk: (root: string, path: string, hunk: string) =>
+      request<{ ok: true }>('/api/git/stage-hunk', { method: 'POST', body: JSON.stringify({ root, path, hunk }) }),
+    gitWorktreeTarget: (root: string, branch: string, path?: string) =>
+      request<{ targetPath: string }>(`/api/git/worktree-target${qs({ root, branch, path })}`),
     gitStage: (root: string, paths?: string[], all?: boolean) =>
       request<{ ok: true }>('/api/git/stage', { method: 'POST', body: JSON.stringify({ root, paths, all }) }),
     gitUnstage: (root: string, paths?: string[], all?: boolean) =>
       request<{ ok: true }>('/api/git/unstage', { method: 'POST', body: JSON.stringify({ root, paths, all }) }),
     gitDiscard: (root: string, paths: string[]) =>
       request<{ ok: true }>('/api/git/discard', { method: 'POST', body: JSON.stringify({ root, paths }) }),
-    gitCommit: (root: string, message: string) =>
-      request<GitCommitResult>('/api/git/commit', { method: 'POST', body: JSON.stringify({ root, message }) }),
+    gitCommit: (root: string, message: string, stagedRevision?: string) =>
+      request<GitCommitResult>('/api/git/commit', {
+        method: 'POST',
+        body: JSON.stringify({ root, message, stagedRevision }),
+      }),
     gitPush: (root: string) =>
       request<{ ok: true; output: string }>('/api/git/push', { method: 'POST', body: JSON.stringify({ root }) }),
     gitBranches: (root?: string) => request<GitBranchesResponse>(`/api/git/branches${qs({ root })}`),
@@ -486,10 +494,6 @@ function createRunnerApi(scope: string) {
         body: JSON.stringify({ root, path, force }),
       }),
     previewPorts: () => request<PreviewPortsResponse>('/api/preview/ports'),
-    previewUrl: (port: number, subPath = '') => {
-      const clean = subPath.replace(/^\/+/, '')
-      return mediaUrl(scope, `/api/preview/${port}/${clean}`)
-    },
   }
 }
 

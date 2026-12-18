@@ -1,3 +1,4 @@
+import { isolatePreview, registerPreviewGateway } from '../routes/previewGateway.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import Fastify from 'fastify'
@@ -139,10 +140,15 @@ export async function createHub(
     !origin ||
     (publicOrigins.length ? publicOrigins.includes(origin.toLowerCase()) : origin === `${protocol}://${host}`)
   app.addHook('onRequest', async (req, reply) => {
+    if (req.headers.origin === 'null' && /^\/(?:api|ws)\/preview-app\/[a-f0-9]{48}\//.test(req.url)) return
     if (!sameOrigin(req.headers.origin, req.protocol, req.headers.host))
       return reply.code(403).send({ error: 'origin_not_allowed' })
   })
-  registerAuthRoutes(app, config, (session, all) => closeWorkbenchPeers((peer) => all || peer.session === session))
+  const revokePreview = registerPreviewGateway(app, config, (runner) => tunnelFor(runner))
+  registerAuthRoutes(app, config, (session, all) => {
+    revokePreview(session, all)
+    closeWorkbenchPeers((peer) => all || peer.session === session)
+  })
   registerSystemRoutes(app, config)
   const startupMemory = memoryClient(app)
   const memorySettings = new MemorySettings(config.stateDir, startupMemory, !process.env.AIVEOS_MEMORY_BIN?.trim())
@@ -559,6 +565,7 @@ export async function createHub(
       // Pass the Hub-scoped mount prefix to preview routes so HTML base/src/href and redirects stay scoped to this runner.
       const previewMatch = path.match(/^\/api\/preview\/(\d{4,5})(?:\/|\?|$)/)
       if (previewMatch) {
+        isolatePreview(reply)
         const prefix = `/r/${req.params.runner}/api/preview/${previewMatch[1]}`
         const sep = path.includes('?') ? '&' : '?'
         path = `${path}${sep}__aiveos_prefix=${encodeURIComponent(prefix)}`

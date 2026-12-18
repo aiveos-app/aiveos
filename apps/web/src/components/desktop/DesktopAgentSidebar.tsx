@@ -81,6 +81,7 @@ interface SidebarProps {
   visibleSessions?: SessionTarget[]
   runners?: RunnerInfo[]
   defaultRunnerId?: string
+  requestedTarget?: { scope: string; cwd: string }
   creating: boolean
   setCreating: (creating: boolean) => void
   onSelectSession: (session: SessionSummary, runnerId: string) => void
@@ -244,7 +245,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
 
   const fetching = loadingScopes.length > 0
 
-  const creationId = creationTarget?.scope ?? toolbarScope
+  const creationId = props.requestedTarget?.scope ?? creationTarget?.scope ?? toolbarScope
   const creationRunner = runners?.find((runner) => runner.id === creationId)
 
   return (
@@ -502,7 +503,11 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
         <RunnerScopeContext.Provider key={creationId} value={creationId}>
           <DesktopSessionCreation
             filter={filter}
-            cwd={creationTarget?.cwd ?? (project?.scope === creationId ? project.path : undefined)}
+            cwd={
+              props.requestedTarget?.cwd ??
+              creationTarget?.cwd ??
+              (project?.scope === creationId ? project.path : undefined)
+            }
             runner={creationRunner}
             onClose={() => setCreating(false)}
             onCreated={(session) => {
@@ -517,13 +522,15 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
   )
 })
 
-function DesktopSessionCreation({
+export function DesktopSessionCreation({
+  mobile = false,
   filter,
   cwd,
   runner,
   onClose,
   onCreated,
 }: {
+  mobile?: boolean
   filter: ProviderFilter
   cwd?: string
   runner?: RunnerInfo
@@ -594,6 +601,7 @@ function DesktopSessionCreation({
 
   return (
     <NewSessionSheet
+      mobile={mobile}
       provider={provider}
       providers={providers}
       onProviderChange={setProvider}

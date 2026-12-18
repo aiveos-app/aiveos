@@ -5,6 +5,8 @@ import Sheet from '../components/Sheet'
 import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
 import { Button } from '../components/ui/button'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { findPreviewLink, previewAddress, previewTarget, openMobilePreview, rememberService } from '../lib/preview'
+import { useWorkbenchStore } from '../lib/workbench'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -67,6 +69,8 @@ export default function TerminalPage({
   onStatusChange,
 }: TerminalPageProps = {}) {
   const runnerId = useRunnerId()
+  const [preview, setPreview] = useState<string>()
+  const previewTab = useWorkbenchStore((s) => s.openPreviewTab)
   const storageKey = terminalSessionKey(runnerId, terminalKey)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
   const projects = useWorkspaceStore((state) => state.projects)
@@ -258,6 +262,8 @@ export default function TerminalPage({
   // biome-ignore lint/correctness/useExhaustiveDependencies: Advancing the generation reconnects the same terminal.
   useEffect(() => {
     if (!sized || !canConnect) return
+    setPreview(undefined)
+    let outputTail = ''
     let disposed = false
     exitedRef.current = false
 
@@ -323,11 +329,22 @@ export default function TerminalPage({
           break
         }
         case 'snapshot':
+        case 'output': {
           term?.write(msg.data)
+          const chunk = outputTail + msg.data
+          const link = findPreviewLink(chunk)
+          outputTail =
+            chunk
+              .slice(-240)
+              .split(/[\r\n]/)
+              .at(-1) || ''
+          if (link) {
+            setPreview(link)
+            const parsed = previewTarget(link)
+            if (parsed) rememberService(runnerId, { cwd: reportedCwd.current }, parsed.port)
+          }
           break
-        case 'output':
-          term?.write(msg.data)
-          break
+        }
         case 'exit':
           exitedRef.current = true
           changeStatus('exited')
@@ -513,6 +530,32 @@ export default function TerminalPage({
           <Button type="button" size="sm" variant="secondary" disabled={!inputAllowed} onClick={onReopen}>
             重连
           </Button>
+        </div>
+      )}
+      {preview && (
+        <div className="flex items-center gap-2 border-b border-border px-3 text-xs">
+          <span className="min-w-0 flex-1 truncate font-mono">{preview}</span>
+          <button
+            type="button"
+            className="min-h-11 shrink-0 text-primary md:min-h-8"
+            onClick={() => {
+              const parsed = previewTarget(preview)
+              if (!parsed) return
+              const target = previewAddress(parsed) + parsed.path
+              if (embedded) previewTab({ runnerId, cwd: reportedCwd.current, target }, { inSecondary: true })
+              else openMobilePreview(runnerId, target, { cwd: reportedCwd.current })
+            }}
+          >
+            在执行机预览
+          </button>
+          <button
+            type="button"
+            aria-label="忽略预览"
+            className="size-11 md:size-8"
+            onClick={() => setPreview(undefined)}
+          >
+            ×
+          </button>
         </div>
       )}
       <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden px-1 pt-1" />

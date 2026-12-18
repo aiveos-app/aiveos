@@ -1,4 +1,7 @@
-import { isValidElement, memo, useState, type ComponentProps, type ReactNode } from 'react'
+import { useRunnerId } from '../lib/runnerScope'
+import { useWorkbenchStore } from '../lib/workbench'
+import { PreviewContext, openMobilePreview, previewAddress, previewTarget, rememberService } from '../lib/preview'
+import { useContext, useEffect, isValidElement, memo, useState, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { parseFileRef, type FileRef } from '../lib/fileLink'
@@ -115,6 +118,31 @@ export interface MarkdownProps {
  * Memoized on `text` so a long transcript does not re-parse every message on
  * each animation frame while one message is still streaming.
  */
+function ServiceLink({ href }: { href: string }) {
+  const context = useContext(PreviewContext)
+  const runnerId = useRunnerId()
+  const open = useWorkbenchStore((s) => s.openPreviewTab)
+  const target = previewTarget(href)
+  const port = target?.port
+  useEffect(() => {
+    if (context && port) rememberService(runnerId, context, port)
+  }, [runnerId, context, port])
+  if (!context || !target) return null
+  return (
+    <button
+      type="button"
+      className="ml-2 inline-flex min-h-11 items-center rounded-md border border-border bg-secondary px-2 text-xs font-medium md:min-h-7"
+      onClick={() => {
+        const address = previewAddress(target) + target.path
+        if (context.mobile) openMobilePreview(runnerId, address, context)
+        else open({ runnerId, target: address, cwd: context.cwd, threadId: context.threadId }, { inSecondary: true })
+      }}
+    >
+      在执行机预览
+    </button>
+  )
+}
+
 const Markdown = memo(
   function Markdown({ text, cwd, onOpenFile }: MarkdownProps) {
     /* Only a real header is split off; `splitFrontmatter` returns null for an
@@ -185,9 +213,12 @@ const Markdown = memo(
                   }
                 }
                 return (
-                  <a {...props} href={href} target="_blank" rel="noreferrer noopener">
-                    <InsideLink.Provider value>{children}</InsideLink.Provider>
-                  </a>
+                  <>
+                    <a {...props} href={href} target="_blank" rel="noreferrer noopener">
+                      <InsideLink.Provider value>{children}</InsideLink.Provider>
+                    </a>
+                    {href && previewTarget(href) && <ServiceLink href={href} />}
+                  </>
                 )
               },
             }}

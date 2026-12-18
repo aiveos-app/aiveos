@@ -34,6 +34,8 @@ import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import PlanCard from '../components/PlanCard'
 import { MessagesSquare } from 'lucide-react'
 import ChatHeader from '../components/ChatHeader'
+import TurnReview from '../components/TurnReview'
+import { latestTurnItems } from '../lib/turnReview'
 import ChatItemList from '../components/ChatItemList'
 import ChatLoadError from '../components/ChatLoadError'
 import ChatOverlays from '../components/ChatOverlays'
@@ -44,6 +46,8 @@ import Sheet, { SheetPresentation } from '../components/Sheet'
 import ConnectionBanner from '../components/ConnectionBanner'
 import { PERMISSIONS, permissionCardFor, permissionCardsFor, type PermissionCard } from '../lib/permission'
 import { retryInput } from '../lib/retry'
+import { gitChanged } from '../lib/gitReview'
+import { PreviewContext } from '../lib/preview'
 import { useRunnerId } from '../lib/runnerScope'
 import type { FileRef } from '../lib/fileLink'
 import { forgetConversationSend, pendingConversationSend, rememberConversationSend } from '../lib/chatDrafts'
@@ -281,6 +285,11 @@ function ChatView({
   const status = useStore(chatStore, (s) => s.status)
   const turnId = useStore(chatStore, (s) => s.turnId)
   const turnStatus = useStore(chatStore, (s) => s.turnStatus)
+  const reviewItems = useMemo(
+    () =>
+      turnStatus === 'completed' && visible ? latestTurnItems(items, turnId, chatStore.getState().turnIdOfItem) : [],
+    [turnId, turnStatus, items, visible, chatStore],
+  )
   const retryNotice = useStore(chatStore, (s) => s.retryNotice)
   const plan = useStore(chatStore, (s) => s.plan)
   const diff = useStore(chatStore, (s) => s.diff)
@@ -551,6 +560,7 @@ function ChatView({
     const unsubscribe = socket.onEvent((event) => {
       chatStore.getState().applyEvent(event)
       if (!('threadId' in event) || event.threadId !== threadId) return
+      if (event.kind === 'turn.completed' && session?.cwd) gitChanged(runnerId, session.cwd)
       if (event.kind === 'turn.started' || event.kind === 'turn.completed' || event.kind === 'session.status') {
         conversationEventVersion.current++
       }
@@ -596,7 +606,7 @@ function ChatView({
       unsubscribe()
       socket.unsubscribe(threadId)
     }
-  }, [chatStore, socket, threadId, loading, loadError, readOnly, runnerId, embedded])
+  }, [chatStore, socket, threadId, loading, loadError, readOnly, runnerId, embedded, session?.cwd])
 
   // ---------------------------------------------------------- re-sync
 
@@ -1408,6 +1418,17 @@ function ChatView({
               forking={forking}
               desktop={compact}
             />
+            {visible && !running && !readOnly && threadId && session?.cwd && turnStatus === 'completed' && (
+              <TurnReview
+                key={reviewItems[0]?.id ?? turnId}
+                items={reviewItems}
+                hasDiff={!!diff.trim()}
+                showDiff={() => setShowDiff(true)}
+                desktop={embedded}
+                cwd={session.cwd}
+                threadId={threadId}
+              />
+            )}
             {settledPlan && !hidePlan && (
               <div className="mt-4">
                 <PlanCard
@@ -1624,5 +1645,9 @@ function ChatView({
       )}
     </div>
   )
-  return embedded ? <SheetPresentation centered={compact}>{conversation}</SheetPresentation> : conversation
+  return (
+    <PreviewContext.Provider value={{ mobile: !embedded, cwd: session?.cwd, threadId }}>
+      {embedded ? <SheetPresentation centered={compact}>{conversation}</SheetPresentation> : conversation}
+    </PreviewContext.Provider>
+  )
 }

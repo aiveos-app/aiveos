@@ -1,6 +1,10 @@
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useContext, useRef, useCallback, useEffect, useMemo, useState } from 'react'
 import type { FileChange } from '@aiveos/protocol'
-import { Check, ChevronRight, ExternalLink, FileDiff, MessageSquarePlus, Send, X } from 'lucide-react'
+import { ChevronLeft, Check, ChevronRight, ExternalLink, FileDiff, MessageSquarePlus, Send, X } from 'lucide-react'
+import { PreviewContext } from '../lib/preview'
+import { useRunnerId } from '../lib/runnerScope'
+import { useRunnerApi } from '../lib/api'
+import { gitChanged, useGitRefresh, type GitSelection } from '../lib/gitReview'
 import type { FileRef } from '../lib/fileLink'
 import { formatDiffReviewPrompt, requestComposerInsert } from '../lib/composerBridge'
 
@@ -26,13 +30,15 @@ function classify(line: string): DiffLine['kind'] {
   return 'context'
 }
 
-function parseDiffLines(text: string): DiffLine[] {
+export function parseDiffLines(text: string): DiffLine[] {
   const rawLines = text.split(/\r?\n/)
+  if (rawLines.at(-1) === '') rawLines.pop()
   let oldNum = 0
   let newNum = 0
   let inHunk = false
   return rawLines.map((raw) => {
-    const kind = classify(raw)
+    if (raw.startsWith('\\ ')) return { kind: 'meta', text: raw }
+    const kind = inHunk && raw.startsWith('+') ? 'add' : inHunk && raw.startsWith('-') ? 'del' : classify(raw)
     if (kind === 'hunk') {
       const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
       if (m) {
@@ -64,23 +70,52 @@ const lineClass: Record<DiffLine['kind'], string> = {
 }
 
 function DiffBody({
+  changesOnly = false,
+  git,
   text,
   filePath,
   root,
   desktop = false,
   onOpenFile,
 }: {
+  changesOnly?: boolean
+  git?: GitSelection
   text: string
   filePath?: string
   root?: string
   desktop?: boolean
   onOpenFile?: (ref: FileRef) => void
 }) {
+  const runnerId = useRunnerId(),
+    api = useRunnerApi()
+  const source = useContext(PreviewContext)
+  const threadId = git?.threadId ?? source?.threadId
+  const [extend, setExtend] = useState(false)
+  const [staging, setStaging] = useState(false)
+  const stageHunk = async (i: number) => {
+    if (!git?.relative || staging) return
+    const end = lines.findIndex((l, n) => n > i && l.kind === 'hunk')
+    const hunk =
+      lines
+        .slice(i, end < 0 ? undefined : end)
+        .map((l) => l.text)
+        .join('\n') + '\n'
+    setStaging(true)
+    try {
+      await api.gitStageHunk(git.repo, git.relative, hunk)
+      gitChanged(runnerId, git.repo)
+    } catch (e) {
+      setFeedback(e instanceof Error ? e.message : '暂存失败')
+    } finally {
+      setStaging(false)
+    }
+  }
   const lines = useMemo<DiffLine[]>(() => parseDiffLines(text), [text])
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null)
   const [comment, setComment] = useState('')
   const [feedback, setFeedback] = useState<string | null>(null)
 
+  const hasHunks = lines.some((line) => line.kind === 'hunk')
   const selectable = Boolean(filePath)
   const selMin = selection ? Math.min(selection.start, selection.end) : -1
   const selMax = selection ? Math.max(selection.start, selection.end) : -1
@@ -92,12 +127,12 @@ function DiffBody({
       if (!line || line.kind === 'meta' || line.kind === 'hunk') return
       setFeedback(null)
       setSelection((prev) => {
-        if (shiftKey && prev) return { start: prev.start, end: index }
+        if ((shiftKey || extend) && prev) return { start: prev.start, end: index }
         if (prev && prev.start === index && prev.end === index) return null
         return { start: index, end: index }
       })
     },
-    [lines, selectable],
+    [lines, selectable, extend],
   )
 
   const submitReview = useCallback(
@@ -116,18 +151,21 @@ function DiffBody({
         snippet: slice.map((l) => l.text).join('\n'),
         comment,
       })
-      const delivered = requestComposerInsert({ text: prompt, send })
+      const delivered = requestComposerInsert({
+        text: prompt,
+        send,
+        runnerId,
+        cwd: threadId ? undefined : (git?.cwd ?? root),
+        threadId,
+      })
       setComment('')
       setSelection(null)
+      setExtend(false)
       setFeedback(
-        delivered
-          ? send
-            ? '已发送审查意见给 Agent'
-            : '已插入当前对话输入框'
-          : '已暂存审查意见，打开任意会话将自动填入',
+        delivered ? (send ? '已发送审查意见给 Agent' : '已插入当前对话输入框') : '已保存审查意见，打开对应会话后可发送',
       )
     },
-    [selection, filePath, comment, lines],
+    [selection, filePath, comment, lines, runnerId, git, root, threadId],
   )
 
   if (!text.trim()) {
@@ -151,12 +189,24 @@ function DiffBody({
       )}
       <div
         className={
-          desktop ? 'scroll-x font-mono text-xs leading-[1.7]' : 'scroll-x max-h-96 font-mono text-[11px] leading-[1.5]'
+          desktop
+            ? 'scroll-x font-mono text-xs leading-[1.7]'
+            : git
+              ? 'scroll-x font-mono text-xs leading-5'
+              : 'scroll-x max-h-96 font-mono text-[11px] leading-[1.5]'
         }
       >
         {lines.map((line, i) => {
           const isCodeLine = line.kind !== 'meta' && line.kind !== 'hunk'
           const isSelected = selMin !== -1 && i >= selMin && i <= selMax
+          // Filter only while rendering. Hunk patches and review ranges always use the original indices.
+          if (
+            hasHunks &&
+            line.kind === 'meta' &&
+            /^(index |--- |\+\+\+ |diff --git |new file mode |deleted file mode )/.test(line.text)
+          )
+            return null
+          if (hasHunks && changesOnly && line.kind === 'context' && !isSelected) return null
           const lineNum = line.newLine ?? line.oldLine
           return (
             <div key={i}>
@@ -169,7 +219,7 @@ function DiffBody({
                   <button
                     type="button"
                     disabled={!isCodeLine}
-                    title={isCodeLine ? '点击批注此行（Shift+点击选择多行）' : undefined}
+                    title={isCodeLine ? (desktop ? '点击批注此行（Shift+点击选择多行）' : '批注此行') : undefined}
                     onClick={(e) => handleLineClick(i, e.shiftKey)}
                     className={`flex w-12 shrink-0 select-none items-center justify-end gap-1 border-r border-border/40 px-1.5 text-right text-[10px] text-muted-foreground/70 ${
                       isCodeLine ? 'cursor-pointer hover:bg-primary/15 hover:text-primary' : 'cursor-default'
@@ -191,15 +241,39 @@ function DiffBody({
                       ? () => onOpenFile({ path: resolveDiffFilePath(filePath, root), line: lineNum })
                       : undefined
                   }
-                  className={`min-w-0 flex-1 whitespace-pre px-3 ${selectable && isCodeLine ? 'cursor-pointer' : ''}`}
+                  className={`min-w-0 flex-1 whitespace-pre px-3 ${git && isCodeLine && !desktop ? (isSelected || extend ? 'min-h-11 py-3' : 'min-h-6 py-0.5') : ''} ${selectable && isCodeLine ? 'cursor-pointer' : ''}`}
                 >
                   {line.text || ' '}
+                  {line.kind === 'hunk' &&
+                    git?.range === 'working' &&
+                    git.relative &&
+                    !git.untracked &&
+                    !git.deleted && (
+                      <button
+                        type="button"
+                        disabled={staging}
+                        className="ml-2 min-h-11 rounded-md border border-border bg-background px-2 font-sans text-xs md:min-h-7"
+                        onClick={() => void stageHunk(i)}
+                      >
+                        暂存此块
+                      </button>
+                    )}
                 </div>
               </div>
               {selection && i === selMax && filePath && (
                 <div className="border-y border-primary/40 bg-card px-3 py-2.5 font-sans text-xs text-foreground">
                   <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                     <span>
+                      {!desktop && (
+                        <button
+                          type="button"
+                          aria-pressed={extend}
+                          className="min-h-11 rounded-lg border border-border px-2"
+                          onClick={() => setExtend(!extend)}
+                        >
+                          {extend ? '点选结束行' : '选择多行'}
+                        </button>
+                      )}
                       批注 <code className="font-mono text-foreground">{filePath}</code>
                       {lines[selMin]?.newLine || lines[selMin]?.oldLine
                         ? ` · L${lines[selMin]?.newLine ?? lines[selMin]?.oldLine}${
@@ -213,9 +287,10 @@ function DiffBody({
                       type="button"
                       onClick={() => {
                         setSelection(null)
+                        setExtend(false)
                         setComment('')
                       }}
-                      className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      className="grid size-11 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground md:size-6"
                       aria-label="取消批注"
                     >
                       <X className="size-3.5" />
@@ -230,18 +305,19 @@ function DiffBody({
                         submitReview(true)
                       } else if (e.key === 'Escape') {
                         setSelection(null)
+                        setExtend(false)
                       }
                     }}
                     rows={2}
-                    placeholder="输入修改意见，Ctrl/⌘+Enter 直接发送给 Agent…"
-                    className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+                    placeholder={desktop ? '输入修改意见，Ctrl/⌘+Enter 直接发送给 Agent…' : '输入修改意见…'}
+                    className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-base md:text-xs text-foreground outline-none focus:border-primary"
                   />
                   <div className="mt-2 flex items-center justify-end gap-1.5">
                     <button
                       type="button"
                       disabled={!comment.trim()}
                       onClick={() => submitReview(false)}
-                      className="rounded-md border border-border bg-secondary px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary/80 disabled:opacity-40"
+                      className="rounded-md border border-border bg-secondary min-h-11 px-2.5 py-1 text-xs md:min-h-7 md:text-[11px] font-medium text-foreground hover:bg-secondary/80 disabled:opacity-40"
                     >
                       插入输入框
                     </button>
@@ -249,7 +325,7 @@ function DiffBody({
                       type="button"
                       disabled={!comment.trim()}
                       onClick={() => submitReview(true)}
-                      className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded-md bg-primary min-h-11 px-2.5 py-1 text-xs md:min-h-7 md:text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
                     >
                       <Send className="size-3" />
                       发送给 Agent
@@ -414,17 +490,45 @@ function CollapsibleFileDiff({
 /** Render a whole unified diff, split into per-file sections. */
 export const UnifiedDiff = memo(function UnifiedDiff({
   diff,
+  git,
   root,
   desktop = false,
   collapsible = false,
+  onSwitchFile,
   onOpenFile,
 }: {
   diff: string
+  git?: GitSelection
   root?: string
   desktop?: boolean
   collapsible?: boolean
+  onSwitchFile?: (path: string, git: GitSelection) => void
   onOpenFile?: (ref: FileRef) => void
 }) {
+  const api = useRunnerApi()
+  const [paths, setPaths] = useState<Awaited<ReturnType<typeof api.gitStatus>>['files']>([])
+  const [update, refresh] = useState(0)
+  const refreshPaths = useCallback(() => refresh((n) => n + 1), [])
+  const single = onSwitchFile && git?.relative ? git.repo : undefined
+  useGitRefresh(single, refreshPaths)
+  useEffect(() => {
+    if (!single) return
+    let active = true
+    setPaths([])
+    void api.gitStatus(single).then(
+      (result) => {
+        if (active) setPaths(result.files)
+      },
+      () => {},
+    )
+    return () => {
+      active = false
+    }
+  }, [api, single, update])
+  const candidates = paths.filter((file) => (git?.range === 'staged' ? file.staged : file.unstaged || file.untracked))
+  const current = candidates.findIndex((file) => file.path === git?.relative)
+  const [changesOnly, setChangesOnly] = useState(false)
+  const sectionsRef = useRef<HTMLDivElement>(null)
   const [reviewedSet, setReviewedSet] = useState<ReadonlySet<string>>(() => new Set())
   const [collapsedSet, setCollapsedSet] = useState<ReadonlySet<string>>(() => new Set())
 
@@ -444,6 +548,16 @@ export const UnifiedDiff = memo(function UnifiedDiff({
     }
     return sections
   }, [diff, collapsible])
+
+  useEffect(() => {
+    const available = new Set(files.map((file) => file.header + file.body))
+    const prune = (prev: ReadonlySet<string>) => {
+      const next = new Set([...prev].filter((key) => available.has(key)))
+      return next.size === prev.size ? prev : next
+    }
+    setReviewedSet(prune)
+    setCollapsedSet(prune)
+  }, [files])
 
   const toggleReviewed = useCallback((key: string) => {
     setReviewedSet((prev) => {
@@ -467,7 +581,7 @@ export const UnifiedDiff = memo(function UnifiedDiff({
     return <div className="px-3 py-4 text-center text-[12px] text-muted-foreground/70">本次没有文件改动</div>
   }
 
-  const reviewedCount = files.filter((f) => reviewedSet.has(fileLabel(f))).length
+  const reviewedCount = files.filter((f) => reviewedSet.has(f.header + f.body)).length
 
   if (collapsible) {
     return (
@@ -481,14 +595,13 @@ export const UnifiedDiff = memo(function UnifiedDiff({
           </div>
         )}
         {files.map((file) => {
-          const label = fileLabel(file)
           return (
             <CollapsibleFileDiff
               key={file.header}
               file={file}
               root={root}
-              reviewed={reviewedSet.has(label)}
-              onToggleReviewed={() => toggleReviewed(label)}
+              reviewed={reviewedSet.has(file.header + file.body)}
+              onToggleReviewed={() => toggleReviewed(file.header + file.body)}
               onOpenFile={onOpenFile}
             />
           )
@@ -498,46 +611,115 @@ export const UnifiedDiff = memo(function UnifiedDiff({
   }
 
   return (
-    <div className="divide-y divide-border">
-      {files.length > 0 && (
-        <div className="flex items-center justify-between bg-secondary/40 px-3 py-1.5 text-[11px] text-muted-foreground">
-          <span>点击行号或代码行可添加批注并发送给 Agent（Shift+点击选多行）</span>
-          {files.length > 1 && (
-            <span className="shrink-0 tabular-nums">
-              已审 {reviewedCount} / {files.length}
-            </span>
-          )}
+    <div className="divide-y divide-border" ref={sectionsRef}>
+      {git ? (
+        <div className="flex items-center justify-between gap-1 bg-secondary/40 px-2 text-xs text-muted-foreground">
+          <button
+            type="button"
+            className="min-h-11 shrink-0 px-1 text-foreground md:min-h-8"
+            aria-pressed={changesOnly}
+            onClick={() => setChangesOnly(!changesOnly)}
+          >
+            {changesOnly ? '显示上下文' : '仅看修改'}
+          </button>
+          <span>
+            {files.length > 1
+              ? '已审 ' + reviewedCount + ' / ' + files.length
+              : desktop
+                ? '点击行号批注 · Shift 多选'
+                : '轻点代码行批注'}
+          </span>
         </div>
+      ) : (
+        files.length > 0 && (
+          <div className="flex items-center justify-between bg-secondary/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+            <span>
+              {desktop
+                ? '点击行号或代码行可添加批注并发送给 Agent（Shift+点击选多行）'
+                : '轻点代码行批注，选择多行可指定结束行'}
+            </span>
+            {files.length > 1 && (
+              <span className="shrink-0 tabular-nums">
+                已审 {reviewedCount} / {files.length}
+              </span>
+            )}
+          </div>
+        )
       )}
       {files.map((file, i) => {
         const label = fileLabel(file)
-        const reviewed = reviewedSet.has(label)
-        const collapsed = collapsedSet.has(label)
+        const reviewed = reviewedSet.has(file.header + file.body)
+        const collapsed = collapsedSet.has(file.header + file.body)
         return (
           <div key={`${label}-${i}`}>
             <div
-              title={desktop ? label : undefined}
-              className={`flex items-center gap-2 px-3 py-1.5 font-mono text-[11px] text-foreground/90 ${
-                desktop ? 'sticky top-0 z-1 border-b border-border bg-card font-medium' : 'bg-secondary'
+              tabIndex={-1}
+              title={label}
+              className={`flex items-center gap-2 px-3 py-1.5 font-mono focus:ring-1 focus:ring-inset focus:ring-primary text-[11px] text-foreground/90 ${
+                desktop
+                  ? 'sticky top-0 z-1 border-b border-border bg-card font-medium'
+                  : git
+                    ? 'sticky top-0 z-1 bg-secondary py-0! px-1! gap-0!'
+                    : 'bg-secondary'
               }`}
             >
               <button
                 type="button"
                 aria-label={collapsed ? '展开差异' : '折叠差异'}
-                onClick={() => toggleCollapsed(label)}
-                className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                onClick={() => toggleCollapsed(file.header + file.body)}
+                className="grid size-11 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground md:size-6"
               >
                 <ChevronRight className={`size-3.5 transition-transform ${collapsed ? '' : 'rotate-90'}`} />
               </button>
               <span className={`min-w-0 flex-1 truncate ${reviewed ? 'line-through text-muted-foreground' : ''}`}>
-                {label}
+                {!desktop && label.includes('/') ? (
+                  <>
+                    <span className="block truncate font-semibold">{label.slice(label.lastIndexOf('/') + 1)}</span>
+                    <span className="block truncate text-[10px] text-muted-foreground">
+                      {label.slice(0, label.lastIndexOf('/') + 1)}
+                    </span>
+                  </>
+                ) : (
+                  label
+                )}
               </span>
-              {onOpenFile && (
+              {git &&
+                (files.length > 1 || (git.relative && onSwitchFile && current >= 0 && candidates.length > 1)) &&
+                ([-1, 1] as const).map((direction) => (
+                  <button
+                    key={direction}
+                    type="button"
+                    aria-label={direction === -1 ? '上一个文件' : '下一个文件'}
+                    className="grid size-11 shrink-0 place-items-center rounded hover:bg-background disabled:opacity-30 md:size-7"
+                    disabled={files.length > 1 ? !files[i + direction] : !candidates[current + direction]}
+                    onClick={() => {
+                      if (files.length > 1) {
+                        const next = sectionsRef.current?.children[i + direction + 1]
+                        next?.scrollIntoView({ block: 'start' })
+                        if (next?.firstElementChild instanceof HTMLElement)
+                          next.firstElementChild.focus({ preventScroll: true })
+                      } else {
+                        const adjacent = candidates[current + direction]
+                        if (adjacent)
+                          onSwitchFile?.(adjacent.fullPath, {
+                            ...git,
+                            relative: adjacent.path,
+                            untracked: adjacent.untracked,
+                            renamedFrom: adjacent.index === 'R' ? adjacent.origPath : undefined,
+                            deleted: (git.range === 'staged' ? adjacent.index : adjacent.working) === 'D',
+                          })
+                      }
+                    }}
+                  >
+                    {direction === -1 ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+                  </button>
+                ))}
+              {onOpenFile && !git?.deleted && (
                 <button
                   type="button"
                   title="打开文件"
                   onClick={() => onOpenFile({ path: resolveDiffFilePath(label, root), line: null })}
-                  className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  className="grid size-11 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground md:size-6"
                 >
                   <ExternalLink className="size-3" />
                 </button>
@@ -547,21 +729,30 @@ export const UnifiedDiff = memo(function UnifiedDiff({
                 aria-pressed={reviewed}
                 onClick={() => {
                   const nextReviewed = !reviewed
-                  toggleReviewed(label)
-                  if (nextReviewed && !collapsed) toggleCollapsed(label)
+                  toggleReviewed(file.header + file.body)
+                  if (nextReviewed && !collapsed) toggleCollapsed(file.header + file.body)
                 }}
-                className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
+                className={`inline-flex min-h-11 md:min-h-5 shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
                   reviewed
                     ? 'border-success/40 bg-success/15 text-success'
                     : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground'
                 }`}
               >
                 <Check className="size-2.5" />
-                {reviewed ? '已审' : '已审'}
+                {reviewed ? '已审' : '标记已审'}
               </button>
             </div>
             {!collapsed && (
-              <DiffBody text={file.body} filePath={label} root={root} desktop={desktop} onOpenFile={onOpenFile} />
+              <DiffBody
+                key={file.body}
+                changesOnly={changesOnly}
+                git={git}
+                text={file.body}
+                filePath={label}
+                root={root}
+                desktop={desktop}
+                onOpenFile={onOpenFile}
+              />
             )}
           </div>
         )

@@ -19,7 +19,8 @@ import { registerSessionRoutes } from './routes/sessions.js'
 import { SessionColors } from './providers/sessionColors.js'
 import { registerFileRoutes } from './routes/files.js'
 import { registerGitRoutes } from './routes/git.js'
-import { registerPreviewRoutes } from './routes/preview.js'
+import { registerPreviewGateway } from './routes/previewGateway.js'
+import { registerPreviewRoutes, registerPreviewSocket } from './routes/preview.js'
 import { registerImageRoutes } from './routes/images.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerAgentRoutes } from './routes/agents.js'
@@ -256,7 +257,8 @@ app.addHook('onClose', async () => {
 // ------------------------------------------------------------------ routes
 
 registerHealthRoutes(app, config)
-registerAuthRoutes(app, config)
+const revokePreview = serviceToken ? undefined : registerPreviewGateway(app, config)
+registerAuthRoutes(app, config, revokePreview)
 registerAgentRoutes(app, config, {
   codex: () => codex.restartAppServer().finally(() => clearProviderModels(codex)),
   opencode: () => opencode.restartServer().finally(() => clearProviderModels(opencode)),
@@ -342,6 +344,7 @@ registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, s
 registerFileRoutes(app, config)
 registerGitRoutes(app, config)
 registerPreviewRoutes(app, config)
+if (serviceToken) registerPreviewSocket(app, config)
 registerImageRoutes(app, config)
 registerTerminal(app, config)
 

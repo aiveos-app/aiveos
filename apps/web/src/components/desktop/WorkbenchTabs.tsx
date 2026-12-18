@@ -1,6 +1,6 @@
 import { SessionMark, SessionPalette } from '../SessionColors'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Settings, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { WorkbenchTab } from '../../lib/workbench'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
@@ -34,6 +34,8 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
       ) : (
         <FileCode2 className={cls} strokeWidth={1.5} />
       )
+    case 'preview':
+      return <Globe className={cls} />
     case 'diff':
       return <GitBranch className={cls} strokeWidth={1.5} />
     case 'settings':

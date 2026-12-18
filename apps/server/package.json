@@ -1,6 +1,6 @@
 {
   "name": "@aiveos/server",
-  "version": "0.1.132",
+  "version": "0.1.134",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -28,6 +28,7 @@
     "@xterm/headless": "^5.5.0",
     "diff": "^9.0.0",
     "drizzle-orm": "1.0.0-rc.6",
+    "es-module-lexer": "2.3.2",
     "fastify": "^5.2.1",
     "jsonc-parser": "^3.3.1",
     "jsonwebtoken": "^9.0.2",

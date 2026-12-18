@@ -18,6 +18,8 @@ import { registerAuthRoutes } from './routes/auth.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { SessionColors } from './providers/sessionColors.js'
 import { registerFileRoutes } from './routes/files.js'
+import { registerGitRoutes } from './routes/git.js'
+import { registerPreviewRoutes } from './routes/preview.js'
 import { registerImageRoutes } from './routes/images.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerAgentRoutes } from './routes/agents.js'
@@ -338,6 +340,8 @@ registerAgentGlobalRoutes(
 )
 registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, sessionColors)
 registerFileRoutes(app, config)
+registerGitRoutes(app, config)
+registerPreviewRoutes(app, config)
 registerImageRoutes(app, config)
 registerTerminal(app, config)
 

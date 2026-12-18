@@ -22,6 +22,7 @@ import {
   FileWarning,
   WrapText,
   Download,
+  Globe,
   Upload,
 } from 'lucide-react'
 import {
@@ -52,6 +53,9 @@ import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 import { useRunnerId } from '../lib/runnerScope'
 import { parentPath, useWorkspaceStore, workspaceRootFor } from '../lib/workspace'
 import { UnifiedDiff } from '../components/DiffView'
+import GitPanel from '../components/GitPanel'
+import PortPreviewSheet from '../components/PortPreviewSheet'
+import WorkspaceSearchPanel from '../components/WorkspaceSearchPanel'
 import FileBody, { isRenderable } from '../components/FileBody'
 import MediaFilePreview from '../components/MediaFilePreview'
 import FileActions from '../components/FileActions'
@@ -163,6 +167,8 @@ export default function Files({
   const [query, setQuery] = useState('')
   const searchDirectory = useRef<string | null>(null)
   const [sortByName, setSortByName] = useState(false)
+  const [mobileTool, setMobileTool] = useState<'none' | 'git' | 'search'>('none')
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [pickingDirectory, setPickingDirectory] = useState(false)
@@ -744,6 +750,7 @@ export default function Files({
                   {view.kind !== 'diff' && (
                     <DropdownMenuItem
                       onSelect={() => {
+                        setMobileTool('none')
                         if (onOpenDiffTab) onOpenDiffTab(view.path, view.kind === 'list')
                         else go({ kind: 'diff', path: view.path, directory: view.kind === 'list' })
                       }}
@@ -753,6 +760,24 @@ export default function Files({
                       查看改动
                     </DropdownMenuItem>
                   )}
+                  <DropdownMenuItem
+                    onSelect={() => setMobileTool((m) => (m === 'git' ? 'none' : 'git'))}
+                    className="min-h-11 rounded-lg"
+                  >
+                    <GitBranch />
+                    {mobileTool === 'git' ? '返回文件列表' : 'Git 与 Worktree'}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => setMobileTool((m) => (m === 'search' ? 'none' : 'search'))}
+                    className="min-h-11 rounded-lg"
+                  >
+                    <Search />
+                    {mobileTool === 'search' ? '返回文件列表' : '工作区全局搜索'}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setPreviewOpen(true)} className="min-h-11 rounded-lg">
+                    <Globe />
+                    端口预览
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={refresh} className="min-h-11 rounded-lg">
                     <RefreshCw />
@@ -818,7 +843,27 @@ export default function Files({
         </div>
       )}
       <div ref={scrollRef} onScroll={onScroll} className="scroll-y min-h-0 min-w-0 flex-1">
-        {editing && view.kind === 'file' ? (
+        {mobileTool === 'git' ? (
+          <GitPanel
+            root={browsingRoot}
+            onOpenDiff={(path, directory) => {
+              setMobileTool('none')
+              go({ kind: 'diff', path: path ?? browsingRoot, directory: Boolean(directory) })
+            }}
+            onOpenFile={(path, name) => {
+              setMobileTool('none')
+              go({ kind: 'file', path, name })
+            }}
+          />
+        ) : mobileTool === 'search' ? (
+          <WorkspaceSearchPanel
+            root={browsingRoot}
+            onOpenFile={(path, name) => {
+              setMobileTool('none')
+              go({ kind: 'file', path, name })
+            }}
+          />
+        ) : editing && view.kind === 'file' ? (
           <FileEditor
             path={view.path}
             value={draft}
@@ -873,9 +918,14 @@ export default function Files({
             )
           )
         ) : (
-          <UnifiedDiff diff={diff} />
+          <UnifiedDiff
+            diff={diff}
+            root={browsingRoot}
+            onOpenFile={(ref) => go({ kind: 'file', path: ref.path, name: ref.path.split(/[\\/]/).at(-1) || ref.path })}
+          />
         )}
       </div>
+      <PortPreviewSheet open={previewOpen} onOpenChange={setPreviewOpen} />
       {discardDialog}
       {creating && visible && view.kind === 'list' && (
         <FileCreateForm

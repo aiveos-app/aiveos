@@ -3,7 +3,6 @@ import type { FileEntry } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { requireAuth } from './guards.js'
 import {
-  gitDiff,
   listDirectory,
   mountedFilesystemRoots,
   resolveInside,
@@ -16,6 +15,8 @@ import {
   deleteWorkspaceFile,
   WorkspaceError,
 } from '../files/workspace.js'
+import { gitFileDiff } from '../files/git.js'
+import { findWorkspaceFiles, searchWorkspaceContent } from '../files/search.js'
 import { sendFileTransfer } from '../files/transfer.js'
 import { registerUploadRoutes } from './uploads.js'
 
@@ -160,9 +161,42 @@ export function registerFileRoutes(app: FastifyInstance, config: Config): void {
     },
   )
 
+  app.get<{ Querystring: { root?: string; q?: string; limit?: string } }>(
+    '/api/files/find',
+    auth,
+    async (req, reply) => {
+      const root = req.query.root || config.workspaceDefaultCwd || config.workspaceRoots[0] || ''
+      const limit = req.query.limit ? Number(req.query.limit) : undefined
+      return wrap(() => findWorkspaceFiles(accessRoots(), root, req.query.q ?? '', limit), reply)
+    },
+  )
+
+  app.get<{ Querystring: { root?: string; q?: string; caseSensitive?: string; regex?: string; limit?: string } }>(
+    '/api/files/search',
+    auth,
+    async (req, reply) => {
+      const root = req.query.root || config.workspaceDefaultCwd || config.workspaceRoots[0] || ''
+      if (!req.query.q?.trim()) return reply.code(400).send({ error: 'q is required' })
+      const limit = req.query.limit ? Number(req.query.limit) : undefined
+      return wrap(
+        () =>
+          searchWorkspaceContent(accessRoots(), root, {
+            query: req.query.q!,
+            caseSensitive: req.query.caseSensitive === 'true',
+            regex: req.query.regex === 'true',
+            limit,
+          }),
+        reply,
+      )
+    },
+  )
+
   app.get<{ Querystring: { root?: string; path?: string } }>('/api/files/diff', auth, async (req, reply) => {
     const root = req.query.root ?? config.workspaceDefaultCwd ?? config.workspaceRoots[0] ?? ''
-    const result = await wrap(() => gitDiff(accessRoots(), root, req.query.path), reply)
+    const result = await wrap(
+      () => gitFileDiff(accessRoots(), root, { path: req.query.path, includeUntracked: true }),
+      reply,
+    )
     return result === undefined ? undefined : { diff: result }
   })
 }

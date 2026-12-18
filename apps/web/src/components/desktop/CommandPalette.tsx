@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Columns2,
+  FileCode2,
   FolderOpen,
   GitBranch,
   MessageSquare,
@@ -10,7 +11,7 @@ import {
   Settings,
   Terminal,
 } from 'lucide-react'
-import type { RunnerInfo } from '@aiveos/protocol'
+import type { FileFindEntry, RunnerInfo } from '@aiveos/protocol'
 import { chatTabId, useWorkbenchStore } from '../../lib/workbench'
 import { getRunnerApi } from '../../lib/api'
 import { SessionMark } from '../SessionColors'
@@ -56,11 +57,13 @@ export default function CommandPalette({
   const addTerminal = useWorkbenchStore((s) => s.addTerminal)
   const toggleSplit = useWorkbenchStore((s) => s.toggleSplit)
   const toggleInspector = useWorkbenchStore((s) => s.toggleInspector)
+  const openFileTab = useWorkbenchStore((s) => s.openFileTab)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
   const openSettingsTab = useWorkbenchStore((s) => s.openSettingsTab)
 
   const [query, setQuery] = useState('')
   const [remote, setRemote] = useState<{ query: string; sessions: WorkbenchSession[]; error?: boolean } | null>(null)
+  const [fileMatches, setFileMatches] = useState<{ query: string; files: FileFindEntry[] } | null>(null)
   const needle = query.trim().toLocaleLowerCase()
   const scope = useRunnerId()
   const unified = Boolean(runners)
@@ -106,9 +109,32 @@ export default function CommandPalette({
   }, [open, needle, sources, unified])
 
   useEffect(() => {
+    if (!open || !needle || !diffRoot) {
+      setFileMatches(null)
+      return
+    }
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => {
+      void getRunnerApi(diffRunnerId ?? scope)
+        .findFiles(diffRoot, needle, 12, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) setFileMatches({ query: needle, files: res.data })
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setFileMatches({ query: needle, files: [] })
+        })
+    }, 200)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timeout)
+    }
+  }, [open, needle, diffRoot, diffRunnerId, scope])
+
+  useEffect(() => {
     if (!open) return
     setQuery('')
     setRemote(null)
+    setFileMatches(null)
   }, [open])
 
   const items = useMemo<CommandItem[]>(() => {
@@ -204,7 +230,18 @@ export default function CommandPalette({
       run: () => onSelectSession(session),
     }))
 
-    const all = [...sessionItems, ...actions]
+    const fileItems: CommandItem[] =
+      fileMatches?.query === needle
+        ? fileMatches.files.map((entry) => ({
+            id: `file:${entry.path}`,
+            label: entry.name,
+            hint: entry.relativePath,
+            icon: <FileCode2 className="size-4 text-muted-foreground" strokeWidth={1.5} />,
+            run: () => openFileTab({ path: entry.path, title: entry.name, runnerId: diffRunnerId }),
+          }))
+        : []
+
+    const all = [...sessionItems, ...fileItems, ...actions]
     if (!needle) return [...actions.slice(0, 4), ...sessionItems.slice(0, 6), ...actions.slice(4)]
     return all
       .filter(
@@ -215,6 +252,7 @@ export default function CommandPalette({
     sessions,
     needle,
     remote,
+    fileMatches,
     mod,
     toggleSidebar,
     setSidebarTab,
@@ -222,6 +260,7 @@ export default function CommandPalette({
     addTerminal,
     toggleSplit,
     toggleInspector,
+    openFileTab,
     openDiffTab,
     diffRoot,
     diffRunnerId,

@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   Eye,
+  FileCode2,
   GitFork,
   Image as ImageIcon,
   LoaderCircle,
@@ -13,7 +14,9 @@ import {
   Square,
   TriangleAlert,
 } from 'lucide-react'
-import type { AgentInput, ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
+import type { AgentInput, ApprovalPolicy, FileFindEntry, SandboxMode } from '@aiveos/protocol'
+import { useRunnerApi } from '../lib/api'
+import { subscribeComposerInsert } from '../lib/composerBridge'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
@@ -38,6 +41,7 @@ interface Props {
   sendStatus?: string
   disabled?: boolean
   sessionId?: string
+  cwd?: string
   visible?: boolean
   desktopSessionId?: string
   agent?: { id: string; choices: ComposerModelGroup[]; onModelChange: (provider: string, model: string) => void }
@@ -117,6 +121,7 @@ const Composer = memo(function Composer({
   sendStatus,
   disabled,
   sessionId,
+  cwd,
   visible = true,
   desktopSessionId,
   agent,
@@ -134,10 +139,12 @@ const Composer = memo(function Composer({
   readOnly,
 }: Props) {
   const runnerId = useRunnerId()
+  const api = useRunnerApi()
   const desktop = Boolean(desktopSessionId)
   const threadId = sessionId ?? desktopSessionId
   const draftId = threadId ? JSON.stringify([runnerId, threadId]) : undefined
   const [text, setText] = useState(() => (draftId ? (chatDrafts.get(draftId)?.text ?? '') : ''))
+  const [cursor, setCursor] = useState(0)
   const [images, setImages] = useState<PreparedImage[]>(() => (draftId ? (chatDrafts.get(draftId)?.images ?? []) : []))
   const [imageError, setImageError] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
@@ -147,6 +154,9 @@ const Composer = memo(function Composer({
   const [toolsOpen, setToolsOpen] = useState(false)
   const [openSelect, setOpenSelect] = useState<'permission' | 'model' | 'quota' | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
+  const [mentionEntries, setMentionEntries] = useState<FileFindEntry[]>([])
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const [mentionDismissed, setMentionDismissed] = useState(false)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -169,6 +179,17 @@ const Composer = memo(function Composer({
   const slashMatches =
     slashQuery === null || disabled ? [] : commands.filter((command) => command.startsWith(slashQuery))
   const slashOpen = slashMatches.length > 0
+
+  const mentionMatch = (() => {
+    if (!cwd || disabled || slashOpen || mentionDismissed) return null
+    const before = text.slice(0, cursor)
+    const m = /(?:^|\s)@([^\s@]*)$/.exec(before)
+    if (!m) return null
+    const atIndex = before.length - m[1].length - 1
+    return { query: m[1], start: atIndex, end: cursor }
+  })()
+  const mentionQuery = mentionMatch?.query ?? null
+  const mentionOpen = mentionMatch !== null && mentionEntries.length > 0
 
   // One button, two jobs. While a turn runs the primary action is "stop", but
   // only until there is something to say: as soon as the box has text the same
@@ -223,6 +244,62 @@ const Composer = memo(function Composer({
   useEffect(() => {
     if (visible) activeSlashRef.current?.scrollIntoView({ block: 'nearest' })
   }, [slashIndex, visible])
+
+  useEffect(() => {
+    if (!cwd || mentionQuery === null) {
+      setMentionEntries([])
+      return
+    }
+    setMentionIndex(0)
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void api
+        .findFiles(cwd, mentionQuery, 15, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) setMentionEntries(res.data)
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setMentionEntries([])
+        })
+    }, 150)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [api, cwd, mentionQuery])
+
+  useEffect(() => {
+    return subscribeComposerInsert((payload) => {
+      if (!visible || readOnly || disabled) return false
+      if (payload.send && !sendDisabled && !sendStatus && permission) {
+        const selectedPermission = PERMISSIONS[permission]
+        void onSend([{ type: 'text', text: payload.text }], {
+          approvalPolicy: selectedPermission.approvalPolicy,
+          sandbox: selectedPermission.sandbox,
+          effort: effort || undefined,
+        })
+        return true
+      }
+      setText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${payload.text}` : payload.text))
+      window.setTimeout(() => textareaRef.current?.focus(), 0)
+      return true
+    })
+  }, [disabled, effort, onSend, permission, readOnly, sendDisabled, sendStatus, visible])
+
+  function insertMention(entry: FileFindEntry) {
+    if (!mentionMatch) return
+    const nextText = `${text.slice(0, mentionMatch.start)}@${entry.relativePath} ${text.slice(mentionMatch.end)}`
+    const nextCursor = mentionMatch.start + entry.relativePath.length + 2
+    setText(nextText)
+    setCursor(nextCursor)
+    setMentionEntries([])
+    window.setTimeout(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(nextCursor, nextCursor)
+    }, 0)
+  }
 
   /**
    * Put a command in the box — it is not sent.
@@ -499,6 +576,25 @@ const Composer = memo(function Composer({
           </div>
         )}
 
+        {mentionOpen && (
+          <div className={`scroll-y mb-1 max-h-[36dvh] border-b border-border pb-1 ${desktop ? 'px-1 py-1' : ''}`}>
+            {mentionEntries.map((entry, i) => (
+              <button
+                key={entry.path}
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => insertMention(entry)}
+                className={`flex w-full items-center gap-2 rounded-lg px-2 text-left font-mono ${desktop ? 'py-1.5 text-xs' : 'py-2 text-[13px]'} ${
+                  i === mentionIndex ? 'bg-secondary text-foreground' : 'text-muted-foreground'
+                }`}
+              >
+                <FileCode2 aria-hidden="true" className="size-3.5 shrink-0 text-primary/80" />
+                <span className="truncate">{entry.relativePath}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           data-workbench-composer={desktop ? '' : undefined}
@@ -507,7 +603,13 @@ const Composer = memo(function Composer({
           rows={1}
           value={text}
           disabled={disabled}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setMentionDismissed(false)
+            setText(event.target.value)
+            setCursor(event.target.selectionStart ?? event.target.value.length)
+          }}
+          onClick={(event) => setCursor(event.currentTarget.selectionStart ?? text.length)}
+          onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? text.length)}
           // Screenshots arrive on the clipboard as a file and nothing else —
           // there is no text form to lose, so the default insertion is
           // suppressed. When a paste carries both (a picture copied off a web
@@ -532,6 +634,32 @@ const Composer = memo(function Composer({
             // the opposite of what the keys do otherwise, which is the
             // convention everywhere else and what makes this usable without a
             // touch screen.
+            if (mentionOpen) {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                setMentionIndex((i) => Math.min(i + 1, mentionEntries.length - 1))
+                return
+              }
+              if (event.key === 'ArrowUp') {
+                event.preventDefault()
+                setMentionIndex((i) => Math.max(i - 1, 0))
+                return
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setMentionDismissed(true)
+                return
+              }
+              if (
+                (event.key === 'Enter' || event.key === 'Tab') &&
+                !event.shiftKey &&
+                (!desktop || !isSendKey(event.nativeEvent))
+              ) {
+                event.preventDefault()
+                insertMention(mentionEntries[mentionIndex])
+                return
+              }
+            }
             if (slashOpen) {
               if (event.key === 'ArrowDown') {
                 event.preventDefault()

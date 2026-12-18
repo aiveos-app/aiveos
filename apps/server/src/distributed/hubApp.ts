@@ -549,14 +549,28 @@ export async function createHub(
     })
   }
   app.route<{ Params: { runner: string; '*': string } }>({
-    method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
     url: '/r/:runner/api/*',
     ...auth,
     handler: async (req, reply) => {
-      const path = `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`
+      let path = `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`
       if (path.startsWith('/api/memory-source/') || !allowedPath(path))
         return reply.code(404).send({ error: 'path_not_allowed' })
-      const body = req.body === undefined ? undefined : Buffer.from(JSON.stringify(req.body)).toString('base64')
+      // Pass the Hub-scoped mount prefix to preview routes so HTML base/src/href and redirects stay scoped to this runner.
+      const previewMatch = path.match(/^\/api\/preview\/(\d{4,5})(?:\/|\?|$)/)
+      if (previewMatch) {
+        const prefix = `/r/${req.params.runner}/api/preview/${previewMatch[1]}`
+        const sep = path.includes('?') ? '&' : '?'
+        path = `${path}${sep}__aiveos_prefix=${encodeURIComponent(prefix)}`
+      }
+      const body =
+        req.body === undefined
+          ? undefined
+          : Buffer.isBuffer(req.body)
+            ? req.body.toString('base64')
+            : typeof req.body === 'string'
+              ? Buffer.from(req.body).toString('base64')
+              : Buffer.from(JSON.stringify(req.body)).toString('base64')
       const controller = req.method === 'GET' ? new AbortController() : undefined
       if (controller)
         reply.raw.once('close', () => {

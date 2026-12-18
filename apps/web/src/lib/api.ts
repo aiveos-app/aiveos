@@ -22,17 +22,25 @@ import type {
   CodexPlugins,
   FileContent,
   FileEntry,
+  FileFindResponse,
+  FileSearchResponse,
   FileUploadCapabilities,
   FileUploadConflict,
   FileUploadPolicy,
   FileUploadRequest,
   FileUploadSource,
   FileUploadStatus,
+  GitBranchesResponse,
+  GitCommitResult,
+  GitStatusResponse,
+  GitWorktree,
+  GitWorktreesResponse,
   GlobalSettingsAgent,
   HealthResponse,
   LoginResponse,
   AccountQuota,
   ModelInfo,
+  PreviewPortsResponse,
   Project,
   ProjectName,
   ProviderStatus,
@@ -427,6 +435,61 @@ function createRunnerApi(scope: string) {
         body: JSON.stringify({ path, text, ...(rev ? { rev } : {}) }),
       }),
     fileDiff: (root?: string, path?: string) => request<{ diff: string }>(`/api/files/diff${qs({ root, path })}`),
+    findFiles: (root: string, q = '', limit = 50, signal?: AbortSignal) =>
+      request<FileFindResponse>(`/api/files/find${qs({ root, q, limit })}`, { signal }),
+    searchFiles: (
+      root: string,
+      q: string,
+      opts?: { caseSensitive?: boolean; regex?: boolean; limit?: number },
+      signal?: AbortSignal,
+    ) =>
+      request<FileSearchResponse>(
+        `/api/files/search${qs({
+          root,
+          q,
+          caseSensitive: opts?.caseSensitive ? 'true' : undefined,
+          regex: opts?.regex ? 'true' : undefined,
+          limit: opts?.limit,
+        })}`,
+        { signal },
+      ),
+    gitStatus: (root?: string) => request<GitStatusResponse>(`/api/git/status${qs({ root })}`),
+    gitDiff: (root?: string, path?: string, staged?: boolean) =>
+      request<{ diff: string }>(
+        `/api/git/diff${qs({ root, path, staged: staged === undefined ? undefined : staged ? 'true' : 'false' })}`,
+      ),
+    gitStage: (root: string, paths?: string[], all?: boolean) =>
+      request<{ ok: true }>('/api/git/stage', { method: 'POST', body: JSON.stringify({ root, paths, all }) }),
+    gitUnstage: (root: string, paths?: string[], all?: boolean) =>
+      request<{ ok: true }>('/api/git/unstage', { method: 'POST', body: JSON.stringify({ root, paths, all }) }),
+    gitDiscard: (root: string, paths: string[]) =>
+      request<{ ok: true }>('/api/git/discard', { method: 'POST', body: JSON.stringify({ root, paths }) }),
+    gitCommit: (root: string, message: string) =>
+      request<GitCommitResult>('/api/git/commit', { method: 'POST', body: JSON.stringify({ root, message }) }),
+    gitPush: (root: string) =>
+      request<{ ok: true; output: string }>('/api/git/push', { method: 'POST', body: JSON.stringify({ root }) }),
+    gitBranches: (root?: string) => request<GitBranchesResponse>(`/api/git/branches${qs({ root })}`),
+    gitCheckout: (root: string, branch: string, create?: boolean) =>
+      request<{ ok: true }>('/api/git/checkout', { method: 'POST', body: JSON.stringify({ root, branch, create }) }),
+    gitWorktrees: (root?: string) => request<GitWorktreesResponse>(`/api/git/worktrees${qs({ root })}`),
+    gitCreateWorktree: (
+      root: string,
+      opts: { branch: string; path?: string; baseBranch?: string; createBranch?: boolean },
+    ) =>
+      request<{ worktree: GitWorktree }>('/api/git/worktrees', {
+        method: 'POST',
+        body: JSON.stringify({ root, ...opts }),
+      }),
+    gitRemoveWorktree: (root: string, path: string, force?: boolean) =>
+      request<{ ok: true }>('/api/git/worktrees', {
+        method: 'DELETE',
+        body: JSON.stringify({ root, path, force }),
+      }),
+    previewPorts: () => request<PreviewPortsResponse>('/api/preview/ports'),
+    previewUrl: (port: number, subPath = '') => {
+      const clean = subPath.replace(/^\/+/, '')
+      return mediaUrl(scope, `/api/preview/${port}/${clean}`)
+    },
   }
 }
 

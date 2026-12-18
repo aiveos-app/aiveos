@@ -296,7 +296,7 @@ export default function DesktopFilePane({
           </div>
         ) : view.kind === 'diff' ? (
           diff.trim() ? (
-            <UnifiedDiff diff={diff} desktop />
+            <UnifiedDiff diff={diff} root={root} desktop onOpenFile={onOpenFile} />
           ) : (
             <p className="grid h-full place-content-center text-xs text-muted-foreground">没有文件改动</p>
           )

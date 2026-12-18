@@ -60,8 +60,12 @@ export function allowedPath(value: string, ws = false): boolean {
     )
   )
     return true
+  if (/^\/api\/git\/(?:status|diff|stage|unstage|discard|commit|push|branches|checkout|worktrees)$/.test(pathname))
+    return true
+  if (pathname === '/api/preview/ports' || /^\/api\/preview\/\d{4,5}(?:\/.*)?$/.test(pathname))
+    return !/%(?:2f|5c|2e)/i.test(pathname) && !pathname.includes('..')
   return (
-    /^\/api\/(?:health|features|providers(?:\/[^/]+\/models)?|projects|sessions(?:\/[^/]+(?:\/(?:open|fork|fork-turn))?)?|files(?:\/(?:locations|content|diff|image|download|video))?|images\/[^/]+|agents(?:\/[^/]+\/(?:update|check))?|agent-profiles(?:\/(?:codex|claude|opencode|antigravity)(?:\/(?:profile-[a-f0-9]{16}|native)(?:\/activate|\/models)?|\/models)?)?|system\/update(?:\/check)?)$/.test(
+    /^\/api\/(?:health|features|providers(?:\/[^/]+\/models)?|projects|sessions(?:\/[^/]+(?:\/(?:open|fork|fork-turn))?)?|files(?:\/(?:locations|content|diff|find|search|image|download|video))?|images\/[^/]+|agents(?:\/[^/]+\/(?:update|check))?|agent-profiles(?:\/(?:codex|claude|opencode|antigravity)(?:\/(?:profile-[a-f0-9]{16}|native)(?:\/activate|\/models)?|\/models)?)?|system\/update(?:\/check)?)$/.test(
       pathname,
     ) && !/%(?:2f|5c|2e)/i.test(pathname)
   )
@@ -133,7 +137,7 @@ export function sendData(socket: WebSocket, raw: RawData, binary: boolean): bool
   return true
 }
 
-export const RESPONSE_HEADERS = ['content-type', 'cache-control', 'x-content-type-options', 'retry-after']
+export const RESPONSE_HEADERS = ['content-type', 'cache-control', 'x-content-type-options', 'retry-after', 'location']
 export const TRANSFER_HEADERS = ['content-disposition', 'content-length', 'content-range', 'accept-ranges', 'etag']
 
 export function rawBuffer(raw: RawData): Buffer {

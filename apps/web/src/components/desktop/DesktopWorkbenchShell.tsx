@@ -1081,10 +1081,10 @@ function WorkbenchShell({
                     activeFilePath={
                       activeFile && (activeFile.runnerId ?? primaryRunner) === explorerRunnerId ? activeFile.path : null
                     }
-                    onOpenFile={(path, name) => {
+                    onOpenFile={(path, name, line) => {
                       const targetPane = browsePane.current?.index
                       browsePane.current = undefined
-                      openFileTab({ path, title: name, runnerId: explorerTabRunner }, { targetPane })
+                      openFileTab({ path, title: name, line, runnerId: explorerTabRunner }, { targetPane })
                     }}
                     onSplitFile={(path, name) =>
                       openFileTab({ path, title: name, runnerId: explorerTabRunner }, { split: true })
@@ -1092,6 +1092,10 @@ function WorkbenchShell({
                     onOpenDiff={(path, directory) =>
                       openDiffTab({ path, directory, runnerId: explorerTabRunner }, { inSecondary: true })
                     }
+                    onCreateSessionInDir={(cwd) => {
+                      setExplorerLocation(false, explorerRunnerId, cwd)
+                      createSession()
+                    }}
                   />
                 </RunnerScopeContext.Provider>
               )}

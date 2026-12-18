@@ -776,3 +776,100 @@ export type ServerMessage =
   | { type: 'ack'; requestId: string; ok: true; data?: unknown }
   | { type: 'nack'; requestId: string; ok: false; error: string }
   | { type: 'pong' }
+
+// ------------------------------------------------------------ git & worktree
+
+export interface GitFileStatus {
+  /** Path relative to the Git repository root, POSIX slashes. */
+  path: string
+  /** Original relative path when renamed or copied. */
+  origPath?: string
+  /** Absolute path on the runner filesystem. */
+  fullPath: string
+  /** Single-character index (staged) status from `git status --porcelain=v1`. */
+  index: string
+  /** Single-character working-tree (unstaged) status from `git status --porcelain=v1`. */
+  working: string
+  untracked: boolean
+  staged: boolean
+  unstaged: boolean
+}
+
+export interface GitStatusResponse {
+  isRepo: boolean
+  repoRoot: string
+  branch: string | null
+  upstream: string | null
+  ahead: number
+  behind: number
+  files: GitFileStatus[]
+}
+
+export interface GitBranchesResponse {
+  current: string | null
+  branches: string[]
+}
+
+export interface GitCommitResult {
+  hash: string
+  summary: string
+}
+
+export interface GitWorktree {
+  path: string
+  head: string
+  branch: string | null
+  detached: boolean
+  bare: boolean
+  main: boolean
+}
+
+export interface GitWorktreesResponse {
+  repoRoot: string
+  worktrees: GitWorktree[]
+}
+
+// ------------------------------------------------------------ workspace search
+
+export interface FileFindEntry {
+  /** Absolute path on the runner filesystem. */
+  path: string
+  /** Path relative to the searched root, POSIX slashes. */
+  relativePath: string
+  name: string
+}
+
+export interface FileFindResponse {
+  root: string
+  data: FileFindEntry[]
+  truncated: boolean
+}
+
+export interface FileSearchMatch {
+  /** Absolute path on the runner filesystem. */
+  path: string
+  /** Path relative to the searched root, POSIX slashes. */
+  relativePath: string
+  line: number
+  column: number
+  text: string
+}
+
+export interface FileSearchResponse {
+  root: string
+  data: FileSearchMatch[]
+  truncated: boolean
+}
+
+// --------------------------------------------------------------- port preview
+
+export interface PreviewPortInfo {
+  port: number
+  address: string
+  pid?: number
+  process?: string
+}
+
+export interface PreviewPortsResponse {
+  data: PreviewPortInfo[]
+}

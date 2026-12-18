@@ -1522,6 +1522,7 @@ function ChatView({
         sendStatus={sendStatus}
         disabled={readOnly}
         sessionId={threadId}
+        cwd={session?.cwd}
         visible={visible}
         desktopSessionId={compact ? threadId : undefined}
         agent={

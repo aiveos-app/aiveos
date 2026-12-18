@@ -11,7 +11,9 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  Globe,
   RefreshCw,
+  Search,
   Upload,
 } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
@@ -26,6 +28,9 @@ import { useFileUploadPicker } from '../FileUploadPicker'
 import { onFileUploaded } from '../../lib/fileUploads'
 import { useWorkspaceStore } from '../../lib/workspace'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
+import GitPanel from '../GitPanel'
+import PortPreviewSheet from '../PortPreviewSheet'
+import WorkspaceSearchPanel from '../WorkspaceSearchPanel'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
 import {
   DropdownMenu,
@@ -45,9 +50,10 @@ interface SidebarProps {
   visible?: boolean
   canSplit: boolean
   runnerName?: string
-  onOpenFile: (path: string, name: string) => void
+  onOpenFile: (path: string, name: string, line?: number) => void
   onSplitFile: (path: string, name: string) => void
   onOpenDiff: (path: string, directory: boolean) => void
+  onCreateSessionInDir?: (cwd: string) => void
 }
 
 interface Directory {
@@ -694,16 +700,69 @@ export default function DesktopFileSidebar({
   const workspaceError = useWorkspaceStore((state) => state.error)
   const loadWorkspace = useWorkspaceStore((state) => state.load)
   const [pickingDirectory, setPickingDirectory] = useState(false)
+  const [panelMode, setPanelMode] = useState<'files' | 'search' | 'git'>('files')
+  const [previewOpen, setPreviewOpen] = useState(false)
 
   if (workspaceLoaded && rootPath) {
     return (
-      <>
-        <WorkspaceFileTree
-          key={JSON.stringify([runnerId, rootPath])}
-          rootPath={rootPath}
-          onChooseDirectory={() => setPickingDirectory(true)}
-          {...props}
-        />
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1 text-[11px]">
+          {(
+            [
+              { id: 'files', label: '文件', Icon: FolderOpen },
+              { id: 'search', label: '搜索', Icon: Search },
+              { id: 'git', label: 'Git', Icon: GitBranch },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={panelMode === id}
+              onClick={() => setPanelMode(id)}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                panelMode === id
+                  ? 'bg-secondary text-foreground'
+                  : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+              }`}
+            >
+              <Icon className="size-3" strokeWidth={1.6} />
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            title="端口预览"
+            aria-label="打开端口预览"
+            onClick={() => setPreviewOpen(true)}
+            className="ml-auto flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
+            <Globe className="size-3.5" strokeWidth={1.6} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1">
+          {panelMode === 'files' ? (
+            <WorkspaceFileTree
+              key={JSON.stringify([runnerId, rootPath])}
+              rootPath={rootPath}
+              onChooseDirectory={() => setPickingDirectory(true)}
+              {...props}
+            />
+          ) : panelMode === 'search' ? (
+            <WorkspaceSearchPanel
+              key={JSON.stringify(['search', runnerId, rootPath])}
+              root={rootPath}
+              onOpenFile={(path, name, line) => props.onOpenFile(path, name, line)}
+            />
+          ) : (
+            <GitPanel
+              key={JSON.stringify(['git', runnerId, rootPath])}
+              root={rootPath}
+              onOpenDiff={(path, directory) => props.onOpenDiff(path ?? rootPath, Boolean(directory))}
+              onOpenFile={(path, name) => props.onOpenFile(path, name)}
+              onCreateSessionInDir={props.onCreateSessionInDir}
+            />
+          )}
+        </div>
         {pickingDirectory && (
           <DirectoryPickerSheet
             key={runnerId}
@@ -717,7 +776,8 @@ export default function DesktopFileSidebar({
             }}
           />
         )}
-      </>
+        <PortPreviewSheet open={previewOpen} onOpenChange={setPreviewOpen} runnerName={props.runnerName} />
+      </div>
     )
   }
 

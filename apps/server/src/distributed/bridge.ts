@@ -245,7 +245,8 @@ export function bindExecutionBridge(
         return
       }
       const transfer = isFileTransferPath(frame.path)
-      if ((frame.range || frame.method === 'HEAD') && !transfer) {
+      const isPreview = /^\/api\/preview\/\d{4,5}(?:\/|\?|$)/.test(frame.path)
+      if ((frame.range && !transfer) || (frame.method === 'HEAD' && !transfer && !isPreview)) {
         fail(frame.id, 'path_not_allowed')
         return
       }

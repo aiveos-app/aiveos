@@ -526,7 +526,7 @@ const ItemCard = memo(function ItemCard({
           subtitle={paths.join(', ')}
           status={item.status}
         >
-          <DiffView changes={item.changes} />
+          <DiffView changes={item.changes} onOpenFile={onOpenFile} />
         </Collapsible>
       )
     }

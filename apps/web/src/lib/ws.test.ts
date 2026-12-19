@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ClientMessage, ServerMessage } from '@aiveos/protocol'
 import { acquireRunnerSocket, getRunnerSocket } from './ws'
 import { useColors } from './sessionColors'
+import { clearSessionFavorites, useSessionFavorites } from './sessionFavorites'
 
 type SentMessage = ClientMessage & { clientRequestId?: string }
 
@@ -58,6 +59,46 @@ afterEach(async () => {
   FakeWebSocket.sockets.length = 0
   vi.unstubAllGlobals()
   vi.useRealTimers()
+  clearSessionFavorites()
+})
+
+it('rolls back rejected favorite edits and syncs favorites across broadcasts and reconnects', async () => {
+  connect('favs')
+  const [ws] = FakeWebSocket.sockets
+  ws.open()
+  ws.receive({
+    type: 'hello',
+    subscribed: [],
+    sessionFavorites: [{ id: 's1', provider: 'codex', title: 'Initial', createdAt: 1, updatedAt: 1, favoritedAt: 100 }],
+  })
+  expect(useSessionFavorites.getState().supported.has('favs')).toBe(true)
+  expect(useSessionFavorites.getState().saved.get('favs')?.map((f) => f.id)).toEqual(['s1'])
+
+  const result = getRunnerSocket('favs').setSessionFavorite('s2', {
+    provider: 'claude',
+    title: 'Second',
+    createdAt: 2,
+    updatedAt: 2,
+  })
+  expect(useSessionFavorites.getState().pending.size).toBe(1)
+  ws.receive({ type: 'nack', requestId: ws.sent.at(-1)!.clientRequestId!, ok: false, error: 'disk full' })
+  expect(await result).toBe(false)
+  expect(useSessionFavorites.getState().pending.size).toBe(0)
+  expect(useSessionFavorites.getState().saved.get('favs')?.map((f) => f.id)).toEqual(['s1'])
+
+  ws.receive({
+    type: 'session.favorite',
+    threadId: 's2',
+    favorite: { id: 's2', provider: 'claude', title: 'Second', createdAt: 2, updatedAt: 2, favoritedAt: 200 },
+  })
+  expect(useSessionFavorites.getState().saved.get('favs')?.map((f) => f.id)).toEqual(['s2', 's1'])
+
+  ws.close()
+  vi.advanceTimersByTime(500)
+  const next = FakeWebSocket.sockets[1]
+  next.open()
+  next.receive({ type: 'hello', subscribed: [], sessionFavorites: [] })
+  expect(useSessionFavorites.getState().saved.get('favs')).toEqual([])
 })
 
 it('rolls back rejected color edits and replaces stale colors on reconnect', async () => {

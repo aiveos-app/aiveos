@@ -11,6 +11,7 @@ import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '
 import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
 import type { Config } from '../config.js'
 import type { SessionColors } from '../providers/sessionColors.js'
+import type { SessionFavorites } from '../providers/sessionFavorites.js'
 import type { ConversationService } from '../conversations/service.js'
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import { registry } from '../providers/registry.js'
@@ -47,6 +48,7 @@ export function registerHub(
   lessonRecall?: FirstTurnLessons,
   conversations?: ConversationService,
   sessionColors?: SessionColors,
+  sessionFavorites?: SessionFavorites,
 ): () => boolean {
   const clients = new Set<Client>()
   const activeSessions = new Set<string>()
@@ -78,6 +80,10 @@ export function registerHub(
   if (sessionColors)
     sessionColors.onChange = (threadId, color) => {
       for (const client of clients) send(client, { type: 'session.color', threadId, color })
+    }
+  if (sessionFavorites)
+    sessionFavorites.onChange = (threadId, favorite) => {
+      for (const client of clients) send(client, { type: 'session.favorite', threadId, favorite })
     }
   const broadcast = (event: AgentEvent) => {
     if (event.kind === 'approval.requested') {
@@ -197,6 +203,7 @@ export function registerHub(
       subscribed: [],
       pendingApprovalIds: [...approvals.pending.keys()],
       sessionColors: sessionColors?.snapshot(),
+      sessionFavorites: sessionFavorites?.snapshot(),
     })
 
     // Replay anything still blocked on a human. Without this, reloading the
@@ -229,6 +236,7 @@ export function registerHub(
         lessonRecall,
         conversations,
         sessionColors,
+        sessionFavorites,
       )
         .catch((err) => {
           send(client, {
@@ -263,6 +271,7 @@ async function handleClientMessage(
   lessonRecall?: FirstTurnLessons,
   conversations?: ConversationService,
   sessionColors?: SessionColors,
+  sessionFavorites?: SessionFavorites,
 ): Promise<void> {
   // The id must be the one the client sent — echoing a literal command name
   // here would leave the client waiting on a reply it can never match. It is
@@ -275,6 +284,10 @@ async function handleClientMessage(
       if (!sessionColors) throw new Error('Session colors unavailable')
       sessionColors.set(msg.threadId, msg.color)
       reply()
+      return
+    case 'session.favorite':
+      if (!sessionFavorites) throw new Error('Session favorites unavailable')
+      reply(sessionFavorites.set(msg.threadId, msg.favorite))
       return
     case 'ping':
       send(client, { type: 'pong' })

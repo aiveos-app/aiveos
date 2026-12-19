@@ -3,6 +3,7 @@ import type { ApprovalPolicy, SandboxMode, SessionSummary } from '@aiveos/protoc
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import type { Config } from '../config.js'
 import type { SessionColors } from '../providers/sessionColors.js'
+import type { SessionFavorites } from '../providers/sessionFavorites.js'
 import type { ConversationService } from '../conversations/service.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
@@ -73,6 +74,7 @@ export function registerSessionRoutes(
   lessonRecall?: FirstTurnLessons,
   conversations?: ConversationService,
   sessionColors?: SessionColors,
+  sessionFavorites?: SessionFavorites,
 ): void {
   const auth = { preHandler: requireAuth(config) }
 
@@ -359,6 +361,7 @@ export function registerSessionRoutes(
         ...(typeof req.body?.archived === 'boolean' ? { archived: req.body.archived } : {}),
         ...(typeof req.body?.pinned === 'boolean' ? { pinned: req.body.pinned } : {}),
       })
+      if (typeof req.body?.name === 'string') updateFavoriteTitle(req.params.id, req.body.name)
       return { ok: true }
     }
     if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
@@ -376,6 +379,7 @@ export function registerSessionRoutes(
     try {
       if (typeof req.body?.name === 'string') {
         await provider.renameSession(req.params.id, req.body.name)
+        updateFavoriteTitle(req.params.id, req.body.name)
       }
       if (typeof req.body?.archived === 'boolean' && provider.archiveSession) {
         await provider.archiveSession(req.params.id, req.body.archived)
@@ -389,11 +393,24 @@ export function registerSessionRoutes(
     return { ok: true }
   })
 
+  function updateFavoriteTitle(id: string, title: string) {
+    try {
+      sessionFavorites?.updateTitle(id, title)
+    } catch (err) {
+      app.log.warn({ err }, 'Could not update favorited session title')
+    }
+  }
+
   function forgetColor(id: string) {
     try {
       sessionColors?.set(id, null)
     } catch (err) {
       app.log.warn({ err }, 'Could not remove deleted session color')
+    }
+    try {
+      sessionFavorites?.set(id, null)
+    } catch (err) {
+      app.log.warn({ err }, 'Could not remove deleted session favorite')
     }
   }
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', auth, async (req, reply) => {

@@ -13,7 +13,8 @@ import type {
 import { runnerId } from './runner'
 import { runnerReady } from './runnerReads'
 import { receiveColors, receiveColor, useColors } from './sessionColors'
-import type { SessionColor } from '@aiveos/protocol'
+import { receiveFavorite, receiveFavorites, useSessionFavorites } from './sessionFavorites'
+import type { SessionColor, SessionFavorite, SessionFavoriteInput } from '@aiveos/protocol'
 import { openRunnerSocket, runnerWorkbenchSignal, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
@@ -142,6 +143,7 @@ class AgentSocket {
         case 'hello':
           if (this.#state === 'open') break
           receiveColors(this.scope, msg.sessionColors ?? {})
+          if (Array.isArray(msg.sessionFavorites)) receiveFavorites(this.scope, msg.sessionFavorites)
           // The Hub can upgrade the browser socket before an offline runner is rejected.
           // Only the runner's handshake confirms readiness and resets the backoff.
           this.#attempt = 0
@@ -155,6 +157,9 @@ class AgentSocket {
           break
         case 'session.color':
           receiveColor(this.scope, msg.threadId, msg.color)
+          break
+        case 'session.favorite':
+          receiveFavorite(this.scope, msg.threadId, msg.favorite)
           break
         case 'event':
           if (msg.event.kind === 'thread.title' && msg.event.title !== null)
@@ -307,6 +312,33 @@ class AgentSocket {
       useColors.setState({ error: '会话颜色保存失败，请检查 Runner 连接和版本后重试。' })
     } finally {
       useColors.setState(({ pending }) => {
+        const next = new Map(pending)
+        next.delete(key)
+        return { pending: next }
+      })
+    }
+  }
+
+  async setSessionFavorite(threadId: string, favorite: SessionFavoriteInput | null): Promise<boolean> {
+    const key = JSON.stringify([this.scope, threadId])
+    if (useSessionFavorites.getState().pending.has(key)) return false
+    const optimistic: SessionFavorite | null = favorite ? { ...favorite, id: threadId, favoritedAt: Date.now() } : null
+    useSessionFavorites.setState(({ pending }) => ({
+      pending: new Map(pending).set(key, optimistic),
+      error: undefined,
+    }))
+    try {
+      const saved = (await this.#command({ type: 'session.favorite', threadId, favorite })) as
+        | SessionFavorite
+        | null
+        | undefined
+      receiveFavorite(this.scope, threadId, favorite ? (saved ?? optimistic) : null)
+      return true
+    } catch {
+      useSessionFavorites.setState({ error: '收藏保存失败，请检查执行机连接和版本后重试。' })
+      return false
+    } finally {
+      useSessionFavorites.setState(({ pending }) => {
         const next = new Map(pending)
         next.delete(key)
         return { pending: next }

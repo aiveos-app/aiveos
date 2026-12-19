@@ -3,9 +3,10 @@ import { X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import type { SessionSummary } from '@aiveos/protocol'
+import type { SessionFavorite, SessionFavoriteInput, SessionSummary } from '@aiveos/protocol'
 import { ApiError, getRunnerApi } from '../../lib/api'
 import { workbenchNamespace } from '../../lib/runtime'
+import { useSessionFavorites } from '../../lib/sessionFavorites'
 import { notifySessionMutated, onSessionMutated, onSessionRenamed, type SessionMutation } from '../../lib/sessionLists'
 import { useRunnerId, RunnerScopeContext } from '../../lib/runnerScope'
 import { useRenameWorkbenchSession } from '../../lib/workbenchRunners'
@@ -54,6 +55,51 @@ function readFavorites(key: string): SessionTarget[] {
   }
 }
 
+function toSessionSummary(fav: SessionFavorite): SessionSummary {
+  return {
+    id: fav.id,
+    provider: fav.provider,
+    title: fav.title,
+    preview: '',
+    cwd: fav.cwd ?? '',
+    model: fav.model,
+    status: 'idle',
+    createdAt: fav.createdAt,
+    updatedAt: fav.updatedAt,
+    needsAttention: false,
+  }
+}
+
+function toFavoriteInput(session: SessionSummary): SessionFavoriteInput {
+  return {
+    provider: session.provider,
+    title: session.title,
+    ...(session.cwd ? { cwd: session.cwd } : {}),
+    ...(session.model ? { model: session.model } : {}),
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+  }
+}
+
+function readMigratedScopes(key: string): Set<string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? '[]') as unknown
+    return Array.isArray(parsed) ? new Set(parsed.filter((s): s is string => typeof s === 'string')) : new Set()
+  } catch {
+    return new Set()
+  }
+}
+
+function markScopeMigrated(key: string, scope: string) {
+  try {
+    const set = readMigratedScopes(key)
+    set.add(scope)
+    localStorage.setItem(key, JSON.stringify([...set]))
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function DesktopSessionActionsProvider({
   canSplit,
   container,
@@ -62,15 +108,86 @@ export function DesktopSessionActionsProvider({
   reveal,
   children,
 }: Pick<Actions, 'canSplit' | 'container' | 'isOnline' | 'split' | 'reveal'> & { children: ReactNode }) {
-  const storageKey = 'aiveos.workbench.favorites.v1.' + workbenchNamespace()
-  const [favorites, setFavorites] = useState(() => readFavorites(storageKey))
+  const ns = workbenchNamespace()
+  const storageKey = 'aiveos.workbench.favorites.v1.' + ns
+  const migratedKey = 'aiveos.workbench.favorites.migrated.v1.' + ns
+  const [localFavorites, setLocalFavorites] = useState(() => readFavorites(storageKey))
+  const loadedKeyRef = useRef(storageKey)
+  const [liveOverrides, setLiveOverrides] = useState<Map<string, Partial<SessionSummary>>>(() => new Map())
   const [selected, setSelected] = useState<{ target: SessionTarget; mode: ActionMode }>()
   const [error, setError] = useState<string>()
   const pending = useRef(new Set<string>())
   const rename = useRenameWorkbenchSession()
+
+  const serverSaved = useSessionFavorites((s) => s.saved)
+  const serverSupported = useSessionFavorites((s) => s.supported)
+  const serverPending = useSessionFavorites((s) => s.pending)
+  const favoriteError = useSessionFavorites((s) => s.error)
+
+  // Re-read localStorage when namespace changes instead of overwriting the new key with stale state.
+  useEffect(() => {
+    if (loadedKeyRef.current === storageKey) return
+    loadedKeyRef.current = storageKey
+    setLocalFavorites(readFavorites(storageKey))
+  }, [storageKey])
+
+  // One-time migration: push any legacy browser-only favorites up to Runners that now support server persistence.
+  useEffect(() => {
+    const migrated = readMigratedScopes(migratedKey)
+    for (const scope of serverSupported) {
+      if (migrated.has(scope)) continue
+      markScopeMigrated(migratedKey, scope)
+      const existingIds = new Set((serverSaved.get(scope) ?? []).map((f) => f.id))
+      const legacy = localFavorites.filter((item) => item.scope === scope && !existingIds.has(item.session.id))
+      for (const item of legacy) {
+        void getRunnerSocket(scope).setSessionFavorite(item.session.id, toFavoriteInput(item.session))
+      }
+    }
+  }, [localFavorites, migratedKey, serverSaved, serverSupported])
+
+  const favorites = useMemo<SessionTarget[]>(() => {
+    const byKey = new Map<string, { target: SessionTarget; order: number }>()
+    let fallbackOrder = 0
+    for (const scope of serverSupported) {
+      for (const fav of serverSaved.get(scope) ?? []) {
+        const key = JSON.stringify([scope, fav.id])
+        const patch = liveOverrides.get(key)
+        byKey.set(key, {
+          target: { scope, session: { ...toSessionSummary(fav), ...patch } },
+          order: fav.favoritedAt,
+        })
+      }
+    }
+    for (const item of localFavorites) {
+      if (serverSupported.has(item.scope)) continue
+      const key = JSON.stringify([item.scope, item.session.id])
+      if (byKey.has(key)) continue
+      const patch = liveOverrides.get(key)
+      byKey.set(key, {
+        target: { scope: item.scope, session: { ...item.session, ...patch } },
+        order: fallbackOrder--,
+      })
+    }
+    for (const [key, fav] of serverPending) {
+      if (fav === null) {
+        byKey.delete(key)
+      } else {
+        const [scope] = JSON.parse(key) as [string, string]
+        const patch = liveOverrides.get(key)
+        byKey.set(key, {
+          target: { scope, session: { ...toSessionSummary(fav), ...patch } },
+          order: fav.favoritedAt,
+        })
+      }
+    }
+    return [...byKey.values()].sort((a, b) => b.order - a.order).map((v) => v.target)
+  }, [liveOverrides, localFavorites, serverPending, serverSaved, serverSupported])
+
   const favoriteScopes = JSON.stringify([...new Set(favorites.map(({ scope }) => scope))].sort())
 
+  // Mirror unified favorites into localStorage as an offline cache, only when storageKey matches loaded state.
   useEffect(() => {
+    if (loadedKeyRef.current !== storageKey) return
     try {
       localStorage.setItem(storageKey, JSON.stringify(favorites))
     } catch {
@@ -81,12 +198,25 @@ export function DesktopSessionActionsProvider({
   useEffect(() => {
     const unsubscribe = (JSON.parse(favoriteScopes) as string[]).flatMap((scope) => {
       const update = (id: string, change: Partial<SessionSummary> | null) => {
-        setFavorites((current) => {
-          const entry = current.find((item) => item.scope === scope && item.session.id === id)
-          if (!entry) return current
-          if (change === null) return current.filter((item) => item !== entry)
-          return current.map((item) => (item === entry ? { ...entry, session: { ...entry.session, ...change } } : item))
-        })
+        const key = JSON.stringify([scope, id])
+        if (change === null) {
+          setLocalFavorites((current) => current.filter((item) => !(item.scope === scope && item.session.id === id)))
+          setLiveOverrides((current) => {
+            if (!current.has(key)) return current
+            const next = new Map(current)
+            next.delete(key)
+            return next
+          })
+          return
+        }
+        setLocalFavorites((current) =>
+          current.map((item) =>
+            item.scope === scope && item.session.id === id
+              ? { ...item, session: { ...item.session, ...change } }
+              : item,
+          ),
+        )
+        setLiveOverrides((current) => new Map(current).set(key, { ...current.get(key), ...change }))
       }
       return [
         onSessionRenamed(scope, (id, title) => update(id, { title })),
@@ -103,13 +233,21 @@ export function DesktopSessionActionsProvider({
     }
   }, [favoriteScopes])
 
-  const toggleFavorite = useCallback(({ scope, session }: SessionTarget) => {
-    setFavorites((current) => {
-      const existing = current.find((item) => item.scope === scope && item.session.id === session.id)
-      if (existing) return current.filter((item) => item !== existing)
-      return [{ scope, session: { ...session, preview: '' } }, ...current]
-    })
-  }, [])
+  const toggleFavorite = useCallback(
+    ({ scope, session }: SessionTarget) => {
+      const isFav = favorites.some((item) => item.scope === scope && item.session.id === session.id)
+      if (serverSupported.has(scope)) {
+        void getRunnerSocket(scope).setSessionFavorite(session.id, isFav ? null : toFavoriteInput(session))
+      }
+      setLocalFavorites((current) => {
+        const existing = current.find((item) => item.scope === scope && item.session.id === session.id)
+        if (isFav) return existing ? current.filter((item) => item !== existing) : current
+        if (existing) return current
+        return [{ scope, session: { ...session, preview: '' } }, ...current]
+      })
+    },
+    [favorites, serverSupported],
+  )
 
   const open = useCallback((target: SessionTarget, mode: ActionMode = 'menu') => {
     if (!pending.current.has(JSON.stringify([target.scope, target.session.id]))) setSelected({ target, mode })
@@ -153,13 +291,20 @@ export function DesktopSessionActionsProvider({
     <SheetPresentation centered container={container}>
       <DesktopActionsContext.Provider value={actions}>
         {children}
-        {error && (
+        {(error || favoriteError) && (
           <div
             role="alert"
             className="fixed bottom-10 left-1/2 z-30 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-md border border-destructive/30 bg-popover px-3 py-2 text-xs text-destructive shadow-md"
           >
-            <span>{error}</span>
-            <button type="button" aria-label="关闭错误提示" onClick={() => setError(undefined)}>
+            <span>{error ?? favoriteError}</span>
+            <button
+              type="button"
+              aria-label="关闭错误提示"
+              onClick={() => {
+                setError(undefined)
+                useSessionFavorites.setState({ error: undefined })
+              }}
+            >
               <X className="size-4" />
             </button>
           </div>

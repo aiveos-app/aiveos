@@ -17,6 +17,7 @@ import { findCli, nativeApiKeyConnection } from './antigravity/connection.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { SessionColors } from './providers/sessionColors.js'
+import { SessionFavorites } from './providers/sessionFavorites.js'
 import { registerFileRoutes } from './routes/files.js'
 import { registerGitRoutes } from './routes/git.js'
 import { registerPreviewGateway } from './routes/previewGateway.js'
@@ -300,7 +301,8 @@ const conversations: ConversationService = new ConversationService(new Conversat
   warn: (err, message) => app.log.warn({ err }, message),
 })
 const sessionColors = new SessionColors(config.stateDir)
-const hasActiveTasks = registerHub(app, config, lessonRecall, conversations, sessionColors)
+const sessionFavorites = new SessionFavorites(config.stateDir)
+const hasActiveTasks = registerHub(app, config, lessonRecall, conversations, sessionColors, sessionFavorites)
 app.addHook('onClose', () => conversations.close())
 registerSystemRoutes(app, config, hasActiveTasks)
 const codexGlobal = new CodexGlobalStore({ skills: () => codex.listGlobalSkills() })
@@ -340,7 +342,7 @@ registerAgentGlobalRoutes(
     proxyEnv: () => agentNetworkProxies.env('antigravity'),
   }),
 )
-registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, sessionColors)
+registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, sessionColors, sessionFavorites)
 registerFileRoutes(app, config)
 registerGitRoutes(app, config)
 registerPreviewRoutes(app, config)

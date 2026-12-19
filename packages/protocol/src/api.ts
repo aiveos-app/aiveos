@@ -705,8 +705,22 @@ export interface MeResponse {
 
 export type SessionColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'pink'
 
+export interface SessionFavorite {
+  id: string
+  provider: ProviderId
+  title: string
+  cwd?: string
+  model?: string
+  createdAt: number
+  updatedAt: number
+  favoritedAt: number
+}
+
+export type SessionFavoriteInput = Omit<SessionFavorite, 'id' | 'favoritedAt'>
+
 export type ClientMessage =
   | { type: 'session.color'; threadId: string; color: SessionColor | null }
+  | { type: 'session.favorite'; threadId: string; favorite: SessionFavoriteInput | null }
   | { type: 'subscribe'; threadId: string }
   | { type: 'unsubscribe'; threadId: string }
   | {
@@ -770,8 +784,15 @@ export type ClientRequest = ClientMessage & { clientRequestId?: string }
 // -------------------------------------------------------- ws: server -> client
 
 export type ServerMessage =
-  | { type: 'hello'; subscribed: string[]; pendingApprovalIds?: string[]; sessionColors?: Record<string, SessionColor> }
+  | {
+      type: 'hello'
+      subscribed: string[]
+      pendingApprovalIds?: string[]
+      sessionColors?: Record<string, SessionColor>
+      sessionFavorites?: SessionFavorite[]
+    }
   | { type: 'session.color'; threadId: string; color: SessionColor | null }
+  | { type: 'session.favorite'; threadId: string; favorite: SessionFavorite | null }
   | { type: 'event'; event: AgentEvent }
   | { type: 'ack'; requestId: string; ok: true; data?: unknown }
   | { type: 'nack'; requestId: string; ok: false; error: string }

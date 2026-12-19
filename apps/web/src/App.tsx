@@ -31,6 +31,7 @@ import { clearPendingInserts } from './lib/composerBridge'
 import { clearPreviewHistory } from './lib/preview'
 import { gitDrafts, gitSelected, gitScroll } from './lib/gitReview'
 import { clearChatDrafts } from './lib/chatDrafts'
+import { clearSessionFavorites } from './lib/sessionFavorites'
 
 // The landing page stays eager; everything else is fetched when its route is
 // opened. That keeps xterm (Terminal) and react-markdown (Chat / Files) out of
@@ -159,6 +160,7 @@ export default function App() {
     clearProviderSnapshots()
     clearApprovalStores()
     clearChatDrafts()
+    clearSessionFavorites()
     clearPendingInserts()
     clearCommitRequests()
     clearPreviewHistory()

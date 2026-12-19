@@ -28,7 +28,7 @@ import { opencodeProfileEnv, type AgentConnection } from '../agents/profileRunti
 import type { OpencodeInfo } from './types.js'
 
 // Keep existing runtime packs and external services usable during an app upgrade.
-const supportedVersionLines = ['2.3', '2.4']
+const supportedVersionLines = ['2.3', '2.4', '2.6']
 const supportedVersions = supportedVersionLines.map((line) => `${line}.x`).join(' or ')
 
 export interface ServiceRecord {

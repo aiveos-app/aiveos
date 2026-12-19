@@ -28,9 +28,9 @@ export interface AgentRuntimeSpec {
  * but the patch line above is.
  */
 export const AGENT_RUNTIMES: Record<AgentRuntimeId, AgentRuntimeSpec> = {
-  codex: { displayName: 'Codex', package: '@openai/codex', range: '~0.174.0' },
-  claude: { displayName: 'Claude', package: '@anthropic-ai/claude-code', range: '~2.1.336' },
-  opencode: { displayName: 'OpenCode', package: '@opencode/cli', range: '2.4.4' },
+  codex: { displayName: 'Codex', package: '@openai/codex', range: '~0.179.0' },
+  claude: { displayName: 'Claude', package: '@anthropic-ai/claude-code', range: '~2.1.353' },
+  opencode: { displayName: 'OpenCode', package: '@opencode/cli', range: '2.6.6' },
 }
 
 export const AGENT_IDS = ['codex', 'claude', 'opencode'] as const satisfies readonly AgentRuntimeId[]

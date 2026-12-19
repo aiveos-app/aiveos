@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.135` / `web 0.1.234`。
+当前 workspace 版本：`server 0.1.136` / `web 0.1.234`。
+
+- 更新 Codex 至 `0.179.0`、Claude Code 至 `2.1.353`（Agent SDK `0.3.353`）、OpenCode 至 `2.6.6`，以及 Antigravity 使用的 ACP SDK 至 `2.15.0`。保留对 OpenCode `2.3.x` 和 `2.4.x` 服务的支持。
 
 - 会话收藏改为服务端持久化并跨设备实时同步，自动迁移旧版浏览器本地收藏，删除或重命名会话时同步更新收藏列表。
 

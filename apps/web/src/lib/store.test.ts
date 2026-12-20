@@ -448,4 +448,14 @@ describe('visible provider failures', () => {
     await settled()
     expect(chatStore.getState().items.filter((i) => i.kind === 'error')).toHaveLength(1)
   })
+
+  it('clears active working status when the focused turn completes without a trailing session.status', async () => {
+    apply({ kind: 'turn.started', threadId: THREAD, turnId: TURN })
+    apply({ kind: 'session.status', threadId: THREAD, status: 'working' })
+    expect(chatStore.getState().status).toBe('working')
+    apply({ kind: 'turn.completed', threadId: THREAD, turnId: TURN, status: 'completed' })
+    await settled()
+    expect(chatStore.getState().turnStatus).toBe('completed')
+    expect(chatStore.getState().status).toBe('idle')
+  })
 })

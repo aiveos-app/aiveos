@@ -35,6 +35,72 @@ import type { AgentConnection } from '../agents/profileRuntime.js'
 import { CodexGlobalError, type GlobalSkillLocation } from '../agents/codexGlobal.js'
 import { codexNativeModelProvider } from '../agents/codexNativeProvider.js'
 
+const CODEX_REASONING_MODEL_RE = /^(?:gpt-(?:[5-9]|\d{2,})(?:[.-]|$)|o\d+(?:[.-]|$)|codex(?:[.-]|$))/i
+const DEFAULT_CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh']
+
+function effortFields(value: any): { efforts?: string[]; defaultEffort?: string } {
+  const rawList =
+    value?.supportedReasoningEfforts ??
+    value?.supported_reasoning_efforts ??
+    value?.reasoningEfforts ??
+    value?.reasoning_efforts ??
+    value?.efforts
+  const efforts = Array.isArray(rawList)
+    ? [
+        ...new Set(
+          rawList
+            .map((e: any) =>
+              typeof e === 'string' ? e.trim() : (e?.reasoningEffort ?? e?.reasoning_effort ?? e?.effort ?? '').trim(),
+            )
+            .filter(Boolean),
+        ),
+      ]
+    : undefined
+  const rawDefault =
+    value?.defaultReasoningEffort ?? value?.default_reasoning_effort ?? value?.defaultEffort ?? value?.default_effort
+  const defaultEffort = typeof rawDefault === 'string' && rawDefault.trim() ? rawDefault.trim() : undefined
+  return {
+    efforts: efforts?.length ? efforts : undefined,
+    defaultEffort,
+  }
+}
+
+function bareModelId(id: string): string {
+  const trimmed = id.trim()
+  const slash = trimmed.lastIndexOf('/')
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed
+}
+
+function modelVariantSuffix(bareId: string): string | null {
+  const match = /^gpt-\d+(?:\.\d+)?-([a-z0-9-]+)$/i.exec(bareId)
+  return match ? match[1].toLowerCase() : null
+}
+
+function enrichCodexModel(model: ModelInfo, catalog: ModelInfo[]): ModelInfo {
+  if (model.efforts?.length) return model
+  const bare = bareModelId(model.id).toLowerCase()
+  const exact = catalog.find((item) => item.efforts?.length && bareModelId(item.id).toLowerCase() === bare)
+  if (exact) {
+    return {
+      ...model,
+      efforts: exact.efforts,
+      defaultEffort: model.defaultEffort ?? exact.defaultEffort,
+      ...(model.contextWindow || !exact.contextWindow ? {} : { contextWindow: exact.contextWindow }),
+    }
+  }
+  if (!CODEX_REASONING_MODEL_RE.test(bare)) return model
+  const suffix = modelVariantSuffix(bare)
+  const sibling = suffix
+    ? catalog.find((item) => item.efforts?.length && modelVariantSuffix(bareModelId(item.id)) === suffix)
+    : undefined
+  const fallback = sibling ?? catalog.find((item) => item.efforts?.length)
+  return {
+    ...model,
+    efforts: fallback?.efforts ?? DEFAULT_CODEX_EFFORTS,
+    defaultEffort: model.defaultEffort ?? fallback?.defaultEffort ?? 'medium',
+  }
+}
+
 async function gatewayModels({ url, headers }: { url: URL; headers: Headers }): Promise<ModelInfo[]> {
   const base = url.pathname.replace(/\/+$/, '')
   const signal = AbortSignal.timeout(4000)
@@ -56,7 +122,16 @@ async function gatewayModels({ url, headers }: { url: URL; headers: Headers }): 
         row?.visibility === 'hide'
       )
         return []
-      return [{ id: id.trim(), displayName: id.trim(), ...contextWindowField(row) }]
+      const parsedEfforts = effortFields(row)
+      return [
+        {
+          id: id.trim(),
+          displayName: id.trim(),
+          ...(parsedEfforts.efforts ? { efforts: parsedEfforts.efforts } : {}),
+          ...(parsedEfforts.defaultEffort ? { defaultEffort: parsedEfforts.defaultEffort } : {}),
+          ...contextWindowField(row),
+        },
+      ]
     })
   }
   return []
@@ -637,13 +712,14 @@ export class CodexProvider extends EventEmitter {
     if (!this.ready) await this.start()
     const configured = await this.#client.request<{ config?: { model?: unknown } }>('config/read', { cwd })
     if (typeof configured.config?.model === 'string' && configured.config.model) return configured.config.model
-    const fallback = (await this.#catalog()).find((model) => model.isDefault)?.id
+    const fallback = (await this.#catalog()).visible.find((model) => model.isDefault)?.id
     if (!fallback) throw new Error('The Codex runtime did not report a default model')
     return fallback
   }
 
   async #catalog() {
     const models = new Map<string, ModelInfo & { isDefault?: boolean }>()
+    const hidden = new Map<string, ModelInfo>()
     const seen = new Set<string>()
     let cursor: string | undefined
     do {
@@ -653,21 +729,27 @@ export class CodexProvider extends EventEmitter {
       )
       for (const m of page.data ?? page.models ?? []) {
         const id = m.id ?? m.model ?? m.slug
-        if (!id || m.hidden || models.has(id)) continue
-        models.set(id, {
+        if (!id || models.has(id)) continue
+        const parsedEfforts = effortFields(m)
+        const entry: ModelInfo & { isDefault?: boolean } = {
           id,
           displayName: m.displayName ?? m.name ?? id,
-          efforts: m.supportedReasoningEfforts?.map((e: any) => e.reasoningEffort ?? e),
-          defaultEffort: m.defaultReasoningEffort ?? undefined,
+          efforts: parsedEfforts.efforts,
+          defaultEffort: parsedEfforts.defaultEffort,
           ...contextWindowField(m),
           ...(m.isDefault ? { isDefault: true } : {}),
-        })
+        }
+        if (m.hidden) {
+          if (!hidden.has(id)) hidden.set(id, entry)
+          continue
+        }
+        models.set(id, entry)
       }
       cursor = page.nextCursor ?? undefined
       if (!cursor || seen.has(cursor)) break
       seen.add(cursor)
     } while (cursor)
-    return [...models.values()]
+    return { visible: [...models.values()], all: [...models.values(), ...hidden.values()] }
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -679,10 +761,12 @@ export class CodexProvider extends EventEmitter {
       // A missing or unreadable local file must not disable the running app-server's catalog.
       if (hasProviderModels(this)) throw error
     }
-    const [catalog, extra] = await Promise.all([
+    const [catalogResult, extra] = await Promise.all([
       this.#catalog(),
       source?.gateway ? gatewayModels(source.gateway).catch(() => []) : [],
     ])
+    const catalog = catalogResult.visible
+    const metadataSource = catalogResult.all
     // Some gateways never implement /models. Their native catalogue can
     // still change, but losing a previously available supplement is a failure.
     if (
@@ -694,7 +778,7 @@ export class CodexProvider extends EventEmitter {
     const models: ModelInfo[] = catalog.map(({ isDefault: _, ...model }) => model)
     const known = new Set(models.map((model) => model.id))
     for (const model of extra) {
-      if (!known.has(model.id)) models.push(model)
+      if (!known.has(model.id)) models.push(enrichCodexModel(model, metadataSource))
       known.add(model.id)
     }
     this.#gatewayContributedModels = models.length > catalog.length
@@ -702,10 +786,18 @@ export class CodexProvider extends EventEmitter {
     // models from the native config and other profiles as well. When the
     // active profile has an explicit model list, that list is the authority
     // for the session picker; otherwise keep the catalogue fallback.
-    const visible = profile?.models.length ? models.filter((model) => profile.models.includes(model.id)) : models
+    let visible: ModelInfo[]
+    if (profile?.models.length) {
+      const byId = new Map(models.map((model) => [model.id, model]))
+      visible = profile.models.map((id) => byId.get(id) ?? enrichCodexModel({ id, displayName: id }, metadataSource))
+    } else {
+      visible = models
+    }
     const configured = profile?.model ?? source?.model
     if (configured) {
-      const entry = visible.find((model) => model.id === configured) ?? { id: configured, displayName: configured }
+      const entry =
+        visible.find((model) => model.id === configured) ??
+        enrichCodexModel({ id: configured, displayName: configured }, metadataSource)
       return [entry, ...visible.filter((model) => model.id !== configured)]
     }
     return visible

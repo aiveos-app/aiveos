@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.136` / `web 0.1.234`。
+当前 workspace 版本：`server 0.1.137` / `web 0.1.235`。
+
+- Codex 自定义网关、隐藏及新版推理模型自动解析并继承同族思考强度档位；修复 AGY 等会话在回合已结束但界面未及时同步时报错「This turn is no longer active」需刷新恢复的问题，支持自动重同步并继续发送。
 
 - 更新 Codex 至 `0.179.0`、Claude Code 至 `2.1.353`（Agent SDK `0.3.353`）、OpenCode 至 `2.6.6`，以及 Antigravity 使用的 ACP SDK 至 `2.15.0`。保留对 OpenCode `2.3.x` 和 `2.4.x` 服务的支持。
 

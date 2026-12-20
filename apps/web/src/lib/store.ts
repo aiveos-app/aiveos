@@ -486,8 +486,19 @@ export function createChatStore(initialThreadId: string | null = null) {
               }
             }
             const focused = state.turnId === null || state.turnId === event.turnId
+            const activeStatus =
+              state.status === 'working' || state.status === 'waitingApproval' || state.status === 'waitingInput'
             set({
-              ...(focused ? { retryNotice: null, turnId: event.turnId, turnStatus: event.status } : {}),
+              ...(focused
+                ? {
+                    retryNotice: null,
+                    turnId: event.turnId,
+                    turnStatus: event.status,
+                    ...(event.status !== 'inProgress' && activeStatus
+                      ? { status: event.status === 'failed' ? 'error' : 'idle' }
+                      : {}),
+                  }
+                : {}),
               ...(event.status === 'inProgress'
                 ? {}
                 : {

@@ -209,6 +209,61 @@ describe('CodexProvider session listing', () => {
     await provider.stop()
   })
 
+  it('inherits reasoning efforts for newer or hidden Codex models from sibling catalog entries and gateway metadata', async () => {
+    vi.spyOn(AppServerClient.prototype, 'request').mockResolvedValue({
+      data: [
+        {
+          id: 'gpt-6.2-astra',
+          displayName: 'GPT-6.2-Astra',
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+            { reasoningEffort: 'high' },
+            { reasoningEffort: 'xhigh' },
+            { reasoningEffort: 'max' },
+            { reasoningEffort: 'ultra' },
+          ],
+          defaultReasoningEffort: 'low',
+        },
+        {
+          id: 'gpt-6.3-hidden',
+          hidden: true,
+          supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }],
+          defaultReasoningEffort: 'high',
+        },
+      ],
+    })
+    vi.spyOn(NativeAgentConfigStore.prototype, 'codexModelSource').mockImplementation(() => ({
+      model: 'gpt-6.3-astra',
+      gateway: { url: new URL('https://gateway.example.test/v1'), headers: new Headers() },
+    }))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        data: [
+          { id: 'gpt-6.3-astra' },
+          { id: 'gpt-6.3-hidden' },
+          { id: 'gpt-6.4-custom', supported_reasoning_efforts: ['low', 'high'], default_reasoning_effort: 'high' },
+        ],
+      }),
+    )
+
+    const provider = new CodexProvider({ workspaceRoots: [], stateDir: 'test' })
+    const list = await provider.listModels()
+    expect(list.find((m) => m.id === 'gpt-6.3-astra')).toMatchObject({
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      defaultEffort: 'low',
+    })
+    expect(list.find((m) => m.id === 'gpt-6.3-hidden')).toMatchObject({
+      efforts: ['medium', 'high'],
+      defaultEffort: 'high',
+    })
+    expect(list.find((m) => m.id === 'gpt-6.4-custom')).toMatchObject({
+      efforts: ['low', 'high'],
+      defaultEffort: 'high',
+    })
+    await provider.stop()
+  })
+
   it('resumes an existing thread with the active profile provider', async () => {
     const request = vi.spyOn(AppServerClient.prototype, 'request').mockResolvedValue({
       thread: { id: 'thread-1', name: 'Existing', status: 'idle', model: 'gpt-4o' },

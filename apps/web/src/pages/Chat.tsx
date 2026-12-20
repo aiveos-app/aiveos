@@ -64,6 +64,11 @@ import {
 const PAGE_ITEMS = 60
 const AGY_SEND_NOTICE_DELAY_MS = 1000
 
+function isStaleTurnError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /this turn is no longer active|回合已结束|no active turn/i.test(message)
+}
+
 type SessionRename = { threadId: string; title: string }
 type SendNotice = { kind: 'error' | 'unconfirmed'; message: string }
 const EMPTY_MODELS: ModelInfo[] = []
@@ -962,7 +967,10 @@ function ChatView({
         retained.target.useDefaultModel === currentTarget.useDefaultModel &&
         retained.approvalPolicy === opts?.approvalPolicy &&
         retained.sandbox === opts?.sandbox
-      const steerTurnId = running && !queueOnSend && !pending && !currentTarget?.useDefaultModel ? turnId : null
+      const steerTurnId =
+        running && turnStatus === 'inProgress' && !queueOnSend && !pending && !currentTarget?.useDefaultModel
+          ? turnId
+          : null
       const noticeTimer =
         !steerTurnId && agy && !managed
           ? window.setTimeout(() => setSendStatus('正在等待 AGY 启动回合…'), AGY_SEND_NOTICE_DELAY_MS)
@@ -982,27 +990,50 @@ function ChatView({
           setSendNotice({ kind: 'unconfirmed', message: '请先用原消息和原发送设置确认上一次发送结果。' })
           return false
         }
-        if (steerTurnId) {
-          await socket.steer(threadId, steerTurnId, input, managed && canConfirmSends ? currentTarget : undefined)
-        } else if (managed && currentTarget) {
-          const command = (!canConfirmSends ? retained : undefined) ?? {
-            threadId,
-            clientMessageId: conversationMessageId(),
-            input,
-            target: currentTarget,
-            approvalPolicy: opts?.approvalPolicy,
-            sandbox: opts?.sandbox,
+        const dispatchFreshTurn = async () => {
+          if (managed && currentTarget) {
+            const command = (!canConfirmSends ? retained : undefined) ?? {
+              threadId,
+              clientMessageId: conversationMessageId(),
+              input,
+              target: currentTarget,
+              approvalPolicy: opts?.approvalPolicy,
+              sandbox: opts?.sandbox,
+            }
+            sendingId = command.clientMessageId
+            rememberConversationSend(draftId, command, canConfirmSends)
+            await socket.sendConversationTurn(command)
+            forgetConversationSend(draftId, command.clientMessageId)
+          } else {
+            await socket.startTurn(threadId, input, {
+              ...opts,
+              model: agy ? turnModel || undefined : model || undefined,
+              effort: agy ? selectedEffort || undefined : effort || undefined,
+            })
           }
-          sendingId = command.clientMessageId
-          rememberConversationSend(draftId, command, canConfirmSends)
-          await socket.sendConversationTurn(command)
-          forgetConversationSend(draftId, command.clientMessageId)
+        }
+        if (steerTurnId) {
+          try {
+            await socket.steer(threadId, steerTurnId, input, managed && canConfirmSends ? currentTarget : undefined)
+          } catch (steerError) {
+            if (!isStaleTurnError(steerError)) throw steerError
+            // The turn ended on the server before this tab noticed. Resync
+            // authoritative state and resend as a fresh turn so the user never
+            // has to reload the page to recover.
+            await refreshLatestTranscript().catch(() => undefined)
+            const latest = chatStore.getState()
+            const stillActive =
+              latest.turnStatus === 'inProgress' ||
+              latest.status === 'working' ||
+              latest.status === 'waitingApproval' ||
+              latest.status === 'waitingInput'
+            if (stillActive && latest.turnId === steerTurnId) {
+              chatStore.setState({ turnId: null, turnStatus: null, status: 'idle' })
+            }
+            await dispatchFreshTurn()
+          }
         } else {
-          await socket.startTurn(threadId, input, {
-            ...opts,
-            model: agy ? turnModel || undefined : model || undefined,
-            effort: agy ? selectedEffort || undefined : effort || undefined,
-          })
+          await dispatchFreshTurn()
         }
         return true
       } catch (error) {
@@ -1020,6 +1051,7 @@ function ChatView({
       threadId,
       readOnly,
       running,
+      turnStatus,
       queueOnSend,
       turnId,
       managed,
@@ -1035,6 +1067,8 @@ function ChatView({
       turnModel,
       selectedEffort,
       useDefaultModel,
+      chatStore,
+      refreshLatestTranscript,
       showSendFailure,
     ],
   )
@@ -1106,11 +1140,18 @@ function ChatView({
     try {
       await socket.interrupt(threadId, turnId)
     } catch (err) {
-      setSendNotice({ kind: 'error', message: (err as Error).message })
+      if (isStaleTurnError(err)) {
+        await refreshLatestTranscript().catch(() => undefined)
+        const latest = chatStore.getState()
+        if (latest.turnId === turnId) chatStore.setState({ turnStatus: 'interrupted', status: 'idle' })
+        setSendNotice(null)
+      } else {
+        setSendNotice({ kind: 'error', message: (err as Error).message })
+      }
     } finally {
       busy.current = false
     }
-  }, [readOnly, socket, threadId, turnId])
+  }, [chatStore, readOnly, refreshLatestTranscript, socket, threadId, turnId])
 
   const requestSessionExport = useCallback(() => {
     if (!session || exporting) return

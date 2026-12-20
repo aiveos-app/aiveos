@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.137` / `web 0.1.235`。
+当前 workspace 版本：`server 0.1.137` / `web 0.1.236`。
+
+- Git 面板的推送、放弃修改、替换草稿和移除工作树确认弹窗改用应用内置 `AlertDialog`，统一深浅色主题样式。
 
 - Codex 自定义网关、隐藏及新版推理模型自动解析并继承同族思考强度档位；修复 AGY 等会话在回合已结束但界面未及时同步时报错「This turn is no longer active」需刷新恢复的问题，支持自动重同步并继续发送。
 

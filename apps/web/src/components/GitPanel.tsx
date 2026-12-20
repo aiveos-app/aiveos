@@ -29,6 +29,16 @@ import {
 import { requestCommitTitle, commitTitleFor, dismissCommitTitle } from '../lib/commitSuggestion'
 import { requestComposerInsert } from '../lib/composerBridge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from './ui/alert-dialog'
 import { DesktopSessionCreation } from './desktop/DesktopAgentSidebar'
 import { getRunnerSnapshot } from '../lib/runnerSnapshot'
 import { useNavigate } from 'react-router-dom'
@@ -83,6 +93,13 @@ export default function GitPanel({
     [path, setPath] = useState('')
   const [target, setTarget] = useState<{ key: string; path?: string; error?: string }>()
   const [session, setSession] = useState('')
+  const [confirmState, setConfirmState] = useState<{
+    title: string
+    description: string
+    confirmLabel: string
+    destructive?: boolean
+    onConfirm: () => void
+  } | null>(null)
   const [, redraw] = useState(0)
   const serial = useRef(0)
   const repo = status?.repoRoot || root
@@ -356,16 +373,15 @@ export default function GitPanel({
                     <DropdownMenuItem
                       className="min-h-11 text-destructive"
                       onSelect={() => {
-                        if (
-                          window.confirm(
-                            (file.untracked
-                              ? '永久删除未跟踪文件？此操作无法撤销。'
-                              : '放弃该文件未暂存的修改？已暂存内容会保留。') +
-                              '\n' +
-                              file.path,
-                          )
-                        )
-                          void action(() => api.gitDiscard(repo, [file.path]))
+                        setConfirmState({
+                          title: file.untracked ? '永久删除未跟踪文件？' : '放弃未暂存的修改？',
+                          description: `${file.untracked ? '此操作无法撤销。' : '已暂存内容会保留。'}\n${file.path}`,
+                          confirmLabel: file.untracked ? '永久删除' : '放弃修改',
+                          destructive: true,
+                          onConfirm: () => {
+                            void action(() => api.gitDiscard(repo, [file.path]))
+                          },
+                        })
                       }}
                     >
                       {file.untracked ? '永久删除文件' : '放弃未暂存修改'}
@@ -530,11 +546,18 @@ export default function GitPanel({
                             gitChanged(runner, repo)
                             throw new Error('暂存区或建议已变化，请重新生成。')
                           }
-                          if (
-                            gitDrafts.get(draftKey)?.trim() &&
-                            !window.confirm('用以下建议替换当前提交草稿？\n' + suggestion)
-                          )
+                          if (gitDrafts.get(draftKey)?.trim()) {
+                            setConfirmState({
+                              title: '替换当前提交草稿？',
+                              description: suggestion,
+                              confirmLabel: '替换草稿',
+                              onConfirm: () => {
+                                edit(suggestion)
+                                dismissCommitTitle(runner, status)
+                              },
+                            })
                             return
+                          }
                           edit(suggestion)
                           dismissCommitTitle(runner, status)
                         })
@@ -608,11 +631,20 @@ export default function GitPanel({
                     className={btn + ' w-full border border-border'}
                     disabled={busy || !status.ahead}
                     onClick={() => {
-                      if (window.confirm('推送到 ' + status.upstream + '？'))
-                        void action(async () => {
-                          const r = await api.gitPush(repo)
-                          setNotice(r.output)
-                        })
+                      const upstream = status.upstream
+                      if (!upstream) return
+                      const ahead = status.ahead
+                      setConfirmState({
+                        title: '确认推送提交？',
+                        description: `将本地 ${ahead} 条提交推送到 ${upstream}。`,
+                        confirmLabel: '确认推送',
+                        onConfirm: () => {
+                          void action(async () => {
+                            const r = await api.gitPush(repo)
+                            setNotice(r.output)
+                          })
+                        },
+                      })
                     }}
                   >
                     <ArrowUp className="size-4" />
@@ -739,8 +771,15 @@ export default function GitPanel({
                       disabled={busy}
                       className={btn + ' text-destructive'}
                       onClick={() => {
-                        if (window.confirm('确定移除工作树 ' + t.path + '？'))
-                          void action(() => api.gitRemoveWorktree(repo, t.path))
+                        setConfirmState({
+                          title: '移除工作树？',
+                          description: t.path,
+                          confirmLabel: '确认移除',
+                          destructive: true,
+                          onConfirm: () => {
+                            void action(() => api.gitRemoveWorktree(repo, t.path))
+                          },
+                        })
                       }}
                     >
                       移除
@@ -764,6 +803,29 @@ export default function GitPanel({
           }}
         />
       )}
+      <AlertDialog open={Boolean(confirmState)} onOpenChange={(open) => !open && setConfirmState(null)}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmState?.title}</AlertDialogTitle>
+            <AlertDialogDescription className="break-all whitespace-pre-wrap">
+              {confirmState?.description}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant={confirmState?.destructive ? 'destructive' : 'default'}
+              onClick={() => {
+                const run = confirmState?.onConfirm
+                setConfirmState(null)
+                run?.()
+              }}
+            >
+              {confirmState?.confirmLabel}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

@@ -72,7 +72,12 @@ it('rolls back rejected favorite edits and syncs favorites across broadcasts and
     sessionFavorites: [{ id: 's1', provider: 'codex', title: 'Initial', createdAt: 1, updatedAt: 1, favoritedAt: 100 }],
   })
   expect(useSessionFavorites.getState().supported.has('favs')).toBe(true)
-  expect(useSessionFavorites.getState().saved.get('favs')?.map((f) => f.id)).toEqual(['s1'])
+  expect(
+    useSessionFavorites
+      .getState()
+      .saved.get('favs')
+      ?.map((f) => f.id),
+  ).toEqual(['s1'])
 
   const result = getRunnerSocket('favs').setSessionFavorite('s2', {
     provider: 'claude',
@@ -84,14 +89,24 @@ it('rolls back rejected favorite edits and syncs favorites across broadcasts and
   ws.receive({ type: 'nack', requestId: ws.sent.at(-1)!.clientRequestId!, ok: false, error: 'disk full' })
   expect(await result).toBe(false)
   expect(useSessionFavorites.getState().pending.size).toBe(0)
-  expect(useSessionFavorites.getState().saved.get('favs')?.map((f) => f.id)).toEqual(['s1'])
+  expect(
+    useSessionFavorites
+      .getState()
+      .saved.get('favs')
+      ?.map((f) => f.id),
+  ).toEqual(['s1'])
 
   ws.receive({
     type: 'session.favorite',
     threadId: 's2',
     favorite: { id: 's2', provider: 'claude', title: 'Second', createdAt: 2, updatedAt: 2, favoritedAt: 200 },
   })
-  expect(useSessionFavorites.getState().saved.get('favs')?.map((f) => f.id)).toEqual(['s2', 's1'])
+  expect(
+    useSessionFavorites
+      .getState()
+      .saved.get('favs')
+      ?.map((f) => f.id),
+  ).toEqual(['s2', 's1'])
 
   ws.close()
   vi.advanceTimersByTime(500)

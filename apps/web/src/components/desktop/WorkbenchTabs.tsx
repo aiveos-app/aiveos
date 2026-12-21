@@ -1,5 +1,5 @@
 import { SessionMark, SessionPalette } from '../SessionColors'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { WorkbenchTab } from '../../lib/workbench'
@@ -113,6 +113,23 @@ export default function WorkbenchTabs({
     activeRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     measure()
   }, [activeTabId, edges.overflow, measure])
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container || compact) return
+    const onWheel = (event: WheelEvent) => {
+      const scroll = scrollRef.current
+      if (!scroll || event.ctrlKey || scroll.scrollWidth <= scroll.clientWidth) return
+      const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+      if (raw === 0) return
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroll.clientWidth : 1
+      event.preventDefault()
+      scroll.scrollLeft += raw * scale
+      measure()
+    }
+    container.addEventListener('wheel', onWheel, { passive: false })
+    return () => container.removeEventListener('wheel', onWheel)
+  }, [compact, measure])
 
   function scrollTabs(direction: -1 | 1) {
     const scroll = scrollRef.current

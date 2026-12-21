@@ -56,6 +56,8 @@ describe('the rendered form of a file', () => {
     expect(isRenderable('D:/x/README.md')).toBe(true)
     expect(isRenderable('D:/x/notes.MARKDOWN')).toBe(true)
     expect(isRenderable('D:/x/diagram.SVG')).toBe(true)
+    expect(isRenderable('D:/x/index.html')).toBe(true)
+    expect(isRenderable('D:/x/demo.HTM')).toBe(true)
     expect(isRenderable('D:/x/Page.tsx')).toBe(false)
     expect(isRenderable('D:/x/md')).toBe(false)
   })
@@ -76,6 +78,25 @@ describe('the rendered form of a file', () => {
       <FileBody content={file(svg, { truncated: true })} path="D:/x/diagram.svg" preview />,
     )
     expect(truncated).not.toContain('<img')
+    expect(truncated).toContain('文件较大')
+  })
+
+  it('renders HTML in a sandboxed iframe without allow-same-origin and preserves source view', () => {
+    const html = '<!doctype html><html><body><h1>Hello</h1><script>console.log(1)</script></body></html>'
+    const rendered = renderToStaticMarkup(<FileBody content={file(html)} path="D:/x/index.html" preview />)
+    expect(rendered).toContain('<iframe')
+    expect(rendered).toContain('sandbox="allow-scripts allow-forms"')
+    expect(rendered).not.toContain('allow-same-origin')
+    expect(rendered).toContain('referrerPolicy="no-referrer"')
+
+    const source = renderToStaticMarkup(<FileBody content={file(html)} path="D:/x/index.html" />)
+    expect(source).not.toContain('<iframe')
+    expect(source).toContain('Hello')
+
+    const truncated = renderToStaticMarkup(
+      <FileBody content={file(html, { truncated: true })} path="D:/x/index.html" preview />,
+    )
+    expect(truncated).not.toContain('<iframe')
     expect(truncated).toContain('文件较大')
   })
 

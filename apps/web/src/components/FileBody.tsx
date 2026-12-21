@@ -19,10 +19,15 @@ const MAX_ROWS = 5000
 
 /** Documents that can also be shown rendered instead of as source. */
 const MARKDOWN = /\.(md|markdown)$/i
+const HTML = /\.(html|htm)$/i
+
+export function isHtmlFile(path: string): boolean {
+  return HTML.test(path)
+}
 
 /** Whether a file has a rendered form to switch to. */
 export function isRenderable(path: string): boolean {
-  return MARKDOWN.test(path) || isSvgImage(path)
+  return MARKDOWN.test(path) || isSvgImage(path) || isHtmlFile(path)
 }
 
 /**
@@ -71,10 +76,31 @@ interface FileBodyProps {
   onOpenFile?: (ref: FileRef) => void
 }
 
+function HtmlFilePreview({ path, html, rev }: { path: string; html: string; rev?: string }) {
+  const name = path.split(/[\\/]/).at(-1) || path
+  return (
+    <div className="flex h-full min-h-[320px] w-full flex-col bg-white">
+      <iframe
+        key={`${path}:${rev}`}
+        title={`预览 ${name}`}
+        srcDoc={html}
+        // Opaque origin only: never add allow-same-origin, so untrusted workspace
+        // HTML cannot read AiveOS cookies, localStorage, or the parent DOM.
+        sandbox="allow-scripts allow-forms"
+        referrerPolicy="no-referrer"
+        className="h-full min-h-0 w-full flex-1 border-0 bg-white"
+      />
+    </div>
+  )
+}
+
 export default function FileBody(props: FileBodyProps) {
   const { content, path, preview, desktop } = props
   if (preview && isSvgImage(path) && !content.truncated) {
     return <ImageFilePreview key={`${path}:${content.rev}`} path={path} svgText={content.text} desktop={desktop} />
+  }
+  if (preview && isHtmlFile(path) && !content.truncated) {
+    return <HtmlFilePreview path={path} html={content.text} rev={content.rev} />
   }
   return <TextFileBody {...props} />
 }

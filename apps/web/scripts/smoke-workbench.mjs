@@ -482,6 +482,77 @@ async function checkSplitPanes(browser, origin) {
   }
 }
 
+async function checkTabScrolling(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, serviceWorkers: 'block' })
+  const sessions = Array.from({ length: 8 }, (_, index) => ({
+    ...summary(runners[0]),
+    id: `00000000-0000-4000-8000-00000000001${index}`,
+    title: `用于检查桌面工作台标签栏滚动位置的会话 ${index + 1}`,
+  }))
+  try {
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname === '/r/local/api/sessions') return route.fulfill({ json: { data: sessions } })
+      const [, id, action] = /^\/r\/local\/api\/sessions\/([^/]+)(\/open)?$/.exec(pathname) ?? []
+      const session = sessions.find((entry) => entry.id === id)
+      if (!session) return routeHttp(route)
+      return route.fulfill({ json: action ? session : { session, turns: [] } })
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    const page = await context.newPage()
+    page.setDefaultTimeout(6000)
+    page.on('pageerror', (error) => faults.push(error.message))
+    await page.goto(origin, { timeout: 30_000 })
+
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    const bar = page.locator('.workbench-pane[data-slot="0"] .workbench-tabs')
+    const list = bar.getByRole('tablist')
+    const selectFromSidebar = (session) => sidebar.getByTitle(session.title, { exact: true }).click()
+    const selectedTab = (session) => list.getByRole('tab', { name: new RegExp(session.title), selected: true })
+    const position = () =>
+      list.evaluate((tablist) => {
+        const viewport = tablist.parentElement
+        const bounds = viewport.getBoundingClientRect()
+        const active = tablist.querySelector('[aria-selected="true"]').getBoundingClientRect()
+        return {
+          offset: viewport.scrollLeft,
+          leftGap: active.left - bounds.left,
+          rightGap: bounds.right - active.right,
+        }
+      })
+    for (const session of sessions) await selectFromSidebar(session)
+    await selectFromSidebar(sessions[0])
+    await selectedTab(sessions[0]).waitFor()
+
+    await bar.hover()
+    await page.mouse.wheel(0, 8000)
+    await page.waitForFunction(() => {
+      const viewport = document.querySelector('.workbench-tabs [role="tablist"]')?.parentElement
+      return viewport?.scrollLeft > 0 && viewport.scrollLeft + viewport.clientWidth >= viewport.scrollWidth - 1
+    })
+    const before = await position()
+    assert.ok(before.leftGap < 0, 'Manually scrolling can move the active tab out of view')
+    const visibleSession = sessions.at(-2)
+    await list.getByRole('tab', { name: new RegExp(visibleSession.title) }).click()
+    await selectedTab(visibleSession).waitFor()
+    assert.equal((await position()).offset, before.offset, 'Activating a fully visible tab preserves the scroll offset')
+
+    await selectFromSidebar(sessions[0])
+    await selectedTab(sessions[0]).waitFor()
+    const left = await position()
+    assert.ok(left.offset < before.offset && Math.abs(left.leftGap) <= 1, 'Reveals a hidden tab along the left edge')
+    const last = sessions.at(-1)
+    await selectFromSidebar(last)
+    await selectedTab(last).waitFor()
+    const right = await position()
+    assert.ok(right.offset > left.offset && Math.abs(right.rightGap) <= 1, 'Reveals a hidden tab along the right edge')
+    assert.deepEqual(faults, [])
+    console.log('Workbench tab scroll preservation and active tab reveal smoke passed.')
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkLegacyBoot(browser, origin, mode, base) {
   const context = await browser.newContext({ viewport: { width: 390, height: 820 }, serviceWorkers: 'block' })
   try {
@@ -2811,6 +2882,7 @@ try {
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
+  await checkTabScrolling(browser, origin)
   await checkMobileRunnerSwitch(browser, origin)
   await checkSplitPanes(browser, origin)
   await checkMemoryExperienceFilters(browser, origin)

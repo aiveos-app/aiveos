@@ -445,6 +445,7 @@ function WorkbenchShell({
   const sidebarDrag = useRef<{ x: number; width: number; next: number } | null>(null)
   const sidebarDragFrame = useRef<number | null>(null)
   const editorRef = useRef<HTMLElement>(null)
+  const tabScrollOffsets = useRef<number[]>([])
   const handledLocation = useRef<string | null>(null)
   const pendingPath = useRef<string | null>(null)
   const browsePane = useRef<{ index: number; kind: 'agents' | 'files'; panes: (string | null)[] } | undefined>(
@@ -1280,6 +1281,8 @@ function WorkbenchShell({
                         <div className="workbench-pane-header flex min-h-10 shrink-0 items-center border-b border-border bg-[var(--workbench-toolbar)]">
                           <WorkbenchTabs
                             tabs={tabs}
+                            paneIndex={index}
+                            scrollOffsets={tabScrollOffsets}
                             activeTabId={null}
                             secondaryTabId={null}
                             onSelect={setActiveTab}
@@ -1351,6 +1354,8 @@ function WorkbenchShell({
                             <>
                               <WorkbenchTabs
                                 tabs={paneIds.length === 1 ? tabs : paneTabs}
+                                paneIndex={index}
+                                scrollOffsets={tabScrollOffsets}
                                 compact={paneIds.length > 1 && paneTabs.length === 1}
                                 contextPath={paneWorkingDirectory(tab, workspace, projects)}
                                 contextRunner={tab.kind === 'chat' ? paneRunnerName : undefined}

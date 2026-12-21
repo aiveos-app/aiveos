@@ -1,5 +1,5 @@
 import { SessionMark, SessionPalette } from '../SessionColors'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { WorkbenchTab } from '../../lib/workbench'
@@ -45,6 +45,8 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
 
 export default function WorkbenchTabs({
   tabs,
+  paneIndex,
+  scrollOffsets,
   label = '打开的标签页',
   activeTabId,
   secondaryTabId,
@@ -61,6 +63,8 @@ export default function WorkbenchTabs({
   menuContainer,
 }: {
   tabs: WorkbenchTab[]
+  paneIndex: number
+  scrollOffsets: RefObject<number[]>
   label?: string
   activeTabId: string | null
   secondaryTabId: string | null
@@ -80,23 +84,47 @@ export default function WorkbenchTabs({
   const scrollRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLDivElement>(null)
-  const [edges, setEdges] = useState({ overflow: false, start: true, end: true })
+  const [edges, setEdges] = useState({ overflow: false, viewportWidth: 0, start: true, end: true })
 
   const measure = useCallback(() => {
     const container = containerRef.current
     const scroll = scrollRef.current
     const content = tabsRef.current
     if (!container || !scroll || !content) return
+    const viewportWidth = scroll.clientWidth
     const next = {
       overflow: content.offsetWidth > container.clientWidth,
+      viewportWidth,
       start: scroll.scrollLeft <= 1,
-      end: scroll.scrollLeft + scroll.clientWidth >= scroll.scrollWidth - 1,
+      end: scroll.scrollLeft + viewportWidth >= scroll.scrollWidth - 1,
     }
     setEdges((previous) =>
-      previous.overflow === next.overflow && previous.start === next.start && previous.end === next.end
+      previous.overflow === next.overflow &&
+      previous.viewportWidth === next.viewportWidth &&
+      previous.start === next.start &&
+      previous.end === next.end
         ? previous
         : next,
     )
+  }, [])
+
+  const syncScroll = useCallback(() => {
+    const scroll = scrollRef.current
+    if (scroll?.clientWidth) scrollOffsets.current[paneIndex] = scroll.scrollLeft
+    measure()
+  }, [measure, paneIndex, scrollOffsets])
+
+  const revealActiveTab = useCallback(() => {
+    const scroll = scrollRef.current
+    const active = activeRef.current
+    if (!scroll || !active) return
+    const viewport = scroll.getBoundingClientRect()
+    const tab = active.getBoundingClientRect()
+    if (tab.left < viewport.left || tab.width > viewport.width) {
+      scroll.scrollLeft += tab.left - viewport.left
+    } else if (tab.right > viewport.right) {
+      scroll.scrollLeft += tab.right - viewport.right
+    }
   }, [])
 
   useLayoutEffect(() => {
@@ -109,10 +137,17 @@ export default function WorkbenchTabs({
   }, [measure])
 
   useLayoutEffect(() => {
-    if (!activeTabId) return
-    activeRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    measure()
-  }, [activeTabId, edges.overflow, measure])
+    const scroll = scrollRef.current
+    if (!scroll?.clientWidth || !edges.viewportWidth) return
+    // The overflow arrows can change the viewport width after the first measurement.
+    if (scroll.clientWidth !== edges.viewportWidth) {
+      measure()
+      return
+    }
+    scroll.scrollLeft = scrollOffsets.current[paneIndex] ?? 0
+    if (activeTabId) revealActiveTab()
+    syncScroll()
+  }, [activeTabId, edges.viewportWidth, measure, paneIndex, revealActiveTab, scrollOffsets, syncScroll])
 
   useEffect(() => {
     const container = containerRef.current
@@ -125,15 +160,17 @@ export default function WorkbenchTabs({
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroll.clientWidth : 1
       event.preventDefault()
       scroll.scrollLeft += raw * scale
-      measure()
+      syncScroll()
     }
     container.addEventListener('wheel', onWheel, { passive: false })
     return () => container.removeEventListener('wheel', onWheel)
-  }, [compact, measure])
+  }, [compact, syncScroll])
 
   function scrollTabs(direction: -1 | 1) {
     const scroll = scrollRef.current
-    if (scroll) scroll.scrollBy({ left: scroll.clientWidth * 0.75 * direction })
+    if (!scroll) return
+    scroll.scrollBy({ left: scroll.clientWidth * 0.75 * direction })
+    syncScroll()
   }
 
   function focusSelectedTab() {
@@ -141,7 +178,7 @@ export default function WorkbenchTabs({
       const tab = activeRef.current?.isConnected
         ? activeRef.current
         : document.querySelector<HTMLElement>('.workbench-pane[data-focused="true"] [role="tab"][aria-selected="true"]')
-      tab?.focus()
+      tab?.focus({ preventScroll: true })
     })
   }
 
@@ -169,7 +206,7 @@ export default function WorkbenchTabs({
       )}
       <div
         ref={scrollRef}
-        onScroll={measure}
+        onScroll={syncScroll}
         className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <div
@@ -192,7 +229,13 @@ export default function WorkbenchTabs({
                     title={[tab.title, tab.runnerId && runnerName?.(tab.runnerId), isActive && contextPath]
                       .filter(Boolean)
                       .join('\n')}
-                    onClick={() => onSelect(tab.id)}
+                    onClick={() => {
+                      onSelect(tab.id)
+                      if (isActive) {
+                        revealActiveTab()
+                        syncScroll()
+                      }
+                    }}
                     onMouseDown={(e) => {
                       if (e.button === 1) {
                         e.preventDefault()

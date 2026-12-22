@@ -3,7 +3,7 @@
  */
 import fs from 'node:fs/promises'
 import crypto from 'node:crypto'
-import { existsSync, lstatSync, realpathSync, renameSync, type Dirent } from 'node:fs'
+import { existsSync, linkSync, lstatSync, realpathSync, renameSync, unlinkSync, type Dirent, type Stats } from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import type { FileContent, FileEntry } from '@aiveos/protocol'
@@ -402,19 +402,24 @@ export function validateNewEntryName(name: string): void {
   }
 }
 
-async function workspaceEntry(roots: string[], candidate: string, type: FileEntry['type']) {
+function workspaceEntry(roots: string[], candidate: string, type: FileEntry['type']) {
   const file = resolveInside(roots, candidate)
-  const stat = await fs.lstat(file).catch(() => null)
+  let stat: Stats | undefined
+  try {
+    stat = lstatSync(file, { throwIfNoEntry: false })
+  } catch {
+    // Unreadable entries are handled like missing entries.
+  }
+  if (!stat || (type === 'directory' ? !stat.isDirectory() : !stat.isFile())) {
+    throw new WorkspaceError(type === 'directory' ? 'not a directory' : 'not a regular file', 404)
+  }
   if (type === 'directory') {
-    if (!stat?.isDirectory()) throw new WorkspaceError('not a directory', 404)
     const real = realpathOfNearestExisting(file)
     if (roots.some((root) => isInside(root, file) || isInside(realpathOfNearestExisting(root), real))) {
       throw new WorkspaceError('cannot modify a workspace root', 403)
     }
-  } else if (!stat?.isFile()) {
-    throw new WorkspaceError('not a regular file', 404)
   }
-  return file
+  return { file, stat }
 }
 
 export async function renameWorkspaceFile(
@@ -423,42 +428,61 @@ export async function renameWorkspaceFile(
   name: string,
   type: FileEntry['type'] = 'file',
 ): Promise<FileEntry> {
-  const source = await workspaceEntry(roots, candidate, type)
+  const { file: source, stat } = workspaceEntry(roots, candidate, type)
   if (!validEntryName(name)) throw new WorkspaceError('invalid file name')
   const target = resolveInside(roots, path.join(path.dirname(source), name))
-  if (type === 'directory') {
-    if (source !== target) {
-      // Keep the existence check and rename together so concurrent requests
-      // cannot replace an existing empty destination directory.
-      try {
+  return relocateWorkspaceEntry(source, target, stat, 'rename')
+}
+
+export async function moveWorkspaceEntry(
+  roots: string[],
+  candidate: string,
+  directory: string,
+  type: FileEntry['type'],
+): Promise<FileEntry> {
+  const parent = await resolveDirectory(roots, directory)
+  const { file: source, stat } = workspaceEntry(roots, candidate, type)
+  if (type === 'directory' && isInside(realpathOfNearestExisting(parent), realpathOfNearestExisting(source))) {
+    throw new WorkspaceError('cannot move a directory into itself', 400, 'file_move_into_self')
+  }
+  const target = resolveInside(roots, path.join(parent, path.basename(source)))
+  return relocateWorkspaceEntry(source, target, stat, 'move')
+}
+
+function relocateWorkspaceEntry(source: string, target: string, stat: Stats, operation: 'rename' | 'move'): FileEntry {
+  const type = stat.isDirectory() ? 'directory' : 'file'
+  if (source !== target) {
+    // Keep the filesystem changes together across concurrent Runner requests.
+    try {
+      if (type === 'directory') {
         if (lstatSync(target, { throwIfNoEntry: false })) throw new WorkspaceError('file name already exists', 409)
         renameSync(source, target)
-      } catch (err) {
-        if (err instanceof WorkspaceError) throw err
-        if (['EEXIST', 'ENOTEMPTY'].includes((err as NodeJS.ErrnoException).code ?? ''))
-          throw new WorkspaceError('file name already exists', 409)
-        throw new WorkspaceError('cannot rename directory', 400)
+      } else {
+        // Linking reserves the destination without replacing a file there.
+        linkSync(source, target)
+        try {
+          unlinkSync(source)
+        } catch (error) {
+          try {
+            unlinkSync(target)
+          } catch {
+            // The source is still present if the destination cannot be removed.
+          }
+          throw error
+        }
       }
-    }
-    return { name, path: target, type }
-  }
-  if (source !== target) {
-    try {
-      // Linking reserves the destination without overwriting an existing file.
-      await fs.link(source, target)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new WorkspaceError('file name already exists', 409)
-      throw new WorkspaceError('cannot rename file', 400)
-    }
-    try {
-      await fs.unlink(source)
-    } catch {
-      await fs.unlink(target).catch(() => {})
-      throw new WorkspaceError('cannot rename file', 400)
+    } catch (error) {
+      if (error instanceof WorkspaceError) throw error
+      const { code } = error as NodeJS.ErrnoException
+      if (code === 'EEXIST' || code === 'ENOTEMPTY') throw new WorkspaceError('file name already exists', 409)
+      if (code === 'EXDEV' && operation === 'move') {
+        throw new WorkspaceError('cannot move across filesystem volumes', 400, 'file_move_cross_volume')
+      }
+      throw new WorkspaceError(`cannot ${operation} ${type}`, 400)
     }
   }
-  const stat = await fs.stat(target)
-  return { name, path: target, type: 'file', size: stat.size }
+  const name = path.basename(target)
+  return type === 'directory' ? { name, path: target, type } : { name, path: target, type, size: stat.size }
 }
 
 export async function deleteWorkspaceFile(
@@ -466,7 +490,7 @@ export async function deleteWorkspaceFile(
   candidate: string,
   type: FileEntry['type'] = 'file',
 ): Promise<void> {
-  const file = await workspaceEntry(roots, candidate, type)
+  const { file } = workspaceEntry(roots, candidate, type)
   try {
     if (type === 'directory') await fs.rm(file, { recursive: true })
     else await fs.unlink(file)

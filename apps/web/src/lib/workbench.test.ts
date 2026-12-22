@@ -518,6 +518,20 @@ describe('multi-runner workbench', () => {
     ])
   })
 
+  it('keeps a Git diff at its source after the open file moves out of the repository', () => {
+    const store = createWorkbenchStore('local')
+    const actions = store.getState()
+    const source = '/repo/file.ts'
+    const target = '/another-repo/file.ts'
+    actions.openFileTab({ path: source })
+    actions.openDiffTab({ path: source, git: { repo: '/repo', relative: 'file.ts', range: 'working' } })
+    actions.fileChanged(source, { path: target, name: 'file.ts', type: 'file' })
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual([
+      fileTabId(target, 'local'),
+      diffTabId(source, 'local', 'working'),
+    ])
+  })
+
   it('persists an independently pinned explorer Runner and path', () => {
     const saved = new Map<string, string>()
     vi.stubGlobal('localStorage', {

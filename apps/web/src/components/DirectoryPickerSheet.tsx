@@ -13,12 +13,16 @@ export default function DirectoryPickerSheet({
   projects,
   initialPath,
   title = '选择工作目录',
+  selectLabel = '选择此文件夹',
+  canSelect,
   onClose,
   onSelect,
 }: {
   projects: Project[]
   initialPath: string
   title?: string
+  selectLabel?: string
+  canSelect?: (path: string) => boolean
   onClose: () => void
   onSelect: (path: string) => void
 }) {
@@ -201,11 +205,17 @@ export default function DirectoryPickerSheet({
         <Button
           type="button"
           onClick={() => onSelect(resolvedPath)}
-          disabled={!resolvedPath || loading || Boolean(error) || directoryInput.trim() !== current}
+          disabled={
+            !resolvedPath ||
+            loading ||
+            Boolean(error) ||
+            directoryInput.trim() !== current ||
+            canSelect?.(resolvedPath) === false
+          }
           className="tap mt-3 h-auto min-h-12 w-full gap-2 text-[15px]"
         >
           <Check className="size-4" />
-          选择此文件夹
+          {selectLabel}
         </Button>
       </div>
     </Sheet>

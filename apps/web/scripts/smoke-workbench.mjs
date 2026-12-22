@@ -2313,6 +2313,8 @@ async function checkAdaptedFeatures(browser, origin) {
   const projectNames = { local: [], build: [] }
   const createdEntries = { local: new Map(), build: new Map() }
   const createRequests = []
+  const moveRequests = []
+  const sourceRefresh = Promise.withResolvers()
   const uploads = new Map()
   const uploadRequests = []
   let lostUploadAck = false
@@ -2440,6 +2442,21 @@ async function checkAdaptedFeatures(browser, origin) {
         }
         if (method === 'PATCH' || method === 'DELETE') {
           const body = route.request().postDataJSON()
+          if (method === 'PATCH' && body.directory) {
+            moveRequests.push({ runner, ...body })
+            const parent = body.path.slice(0, body.path.lastIndexOf('/'))
+            const from = createdEntries[runner].get(parent) ?? []
+            const into = createdEntries[runner].get(body.directory) ?? []
+            const source = from.find((entry) => entry.path === body.path)
+            assert.ok(source)
+            const replacement = { ...source, path: body.directory + '/' + source.name }
+            createdEntries[runner].set(
+              parent,
+              from.filter((entry) => entry !== source),
+            )
+            createdEntries[runner].set(body.directory, [...into, replacement])
+            return route.fulfill({ json: replacement })
+          }
           assert.equal(body.type, 'directory')
           assert.equal(body.path, sessionRoots[runner] + '/' + folders[runner])
           if (method === 'PATCH') {
@@ -2453,6 +2470,7 @@ async function checkAdaptedFeatures(browser, origin) {
           return route.fulfill({ json: { ok: true } })
         }
         const path = searchParams.get('path')
+        if (moveRequests.length === 1 && path === sessionRoots.build + '/scripts') await sourceRefresh.promise
         const added = createdEntries[runner].get(path) ?? []
         if (path === sessionRoots[runner]) {
           return route.fulfill({
@@ -2466,8 +2484,11 @@ async function checkAdaptedFeatures(browser, origin) {
             },
           })
         }
-        if (path === sessionRoots[runner] + '/' + folders[runner])
-          return route.fulfill({ json: { data: [{ name: 'child.txt', path: path + '/child.txt', type: 'file' }] } })
+        if (path === sessionRoots[runner] + '/' + folders[runner]) {
+          return route.fulfill({
+            json: { data: [{ name: 'child.txt', path: path + '/child.txt', type: 'file' }, ...added] },
+          })
+        }
         return route.fulfill({ json: { data: added } })
       }
       if (endpoint === '/api/files/content')
@@ -2665,6 +2686,39 @@ async function checkAdaptedFeatures(browser, origin) {
       { runner: 'build', path: sessionRoots.build, name: 'scripts', type: 'directory' },
       { runner: 'build', path: sessionRoots.build + '/scripts', name: '说明.md', type: 'file' },
     ])
+
+    const scripts = `${sessionRoots.build}/scripts`
+    const scratch = `${sessionRoots.build}/scratch`
+    const moveRow = (directory) => row('说明.md').and(sidebar.locator(`[data-drop-directory="${directory}"]`))
+    const editor = page.getByRole('region', { name: '说明.md · 构建机', exact: true })
+    await editor.getByRole('button', { name: '编辑文件' }).click()
+    await editor.getByRole('textbox', { name: '文件内容' }).fill('未保存的草稿')
+    await moveRow(scripts).dragTo(row('scratch'))
+    await sidebar.getByRole('alert').filter({ hasText: '请先完成文件编辑或等待保存完成，再移动。' }).waitFor()
+    assert.equal(moveRequests.length, 0)
+    await editor.getByRole('button', { name: '取消编辑' }).click()
+    await page.getByRole('button', { name: '放弃修改', exact: true }).click()
+
+    const movedRead = page.waitForRequest((request) => {
+      const url = new URL(request.url())
+      return url.pathname === '/r/build/api/files/content' && url.searchParams.get('path') === `${scratch}/说明.md`
+    })
+    await Promise.all([moveRow(scripts).dragTo(row('scratch')), moveRow(scratch).waitFor(), movedRead])
+    assert.equal(await moveRow(scripts).count(), 0)
+    sourceRefresh.resolve()
+    assert.equal(uploadRequests.length, 0)
+    await moveRow(scratch).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '移动到…', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: '移动 说明.md', exact: true })
+    await picker.getByRole('button', { name: 'scripts', exact: true }).click()
+    await picker.getByRole('button', { name: '移到此文件夹', exact: true }).click()
+    await moveRow(scripts).waitFor()
+    await moveRow(scratch).waitFor({ state: 'hidden' })
+    assert.deepEqual(moveRequests, [
+      { runner: 'build', path: `${scripts}/说明.md`, directory: scratch, type: 'file' },
+      { runner: 'build', path: `${scratch}/说明.md`, directory: scripts, type: 'file' },
+    ])
+    await row('scratch').click()
     await page.getByRole('button', { name: '关闭 说明.md', exact: true }).click()
 
     await row('scripts').focus()
@@ -2861,6 +2915,7 @@ async function checkAdaptedFeatures(browser, origin) {
 
     console.log('Adapted editor, explorer, Git, preview and AGY presentation smoke passed.')
   } finally {
+    sourceRefresh.resolve()
     await context.close()
   }
 }

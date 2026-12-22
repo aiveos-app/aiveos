@@ -3,6 +3,7 @@ import { ApiError, getRunnerApi } from './api'
 import { filePathKey, matchesFilePath } from './fileLink'
 import { runnerId as routeRunnerId } from './runner'
 import { useRunnerId } from './runnerScope'
+import { parentPath } from './workspace'
 
 const MAX_FILES = 12
 const FRESH_MS = 2_000
@@ -78,6 +79,16 @@ function createFileSnapshots(runnerId: string) {
         pendingDirectories.delete(key)
       }
     }
+  }
+
+  function invalidateEntrySnapshots(entry: FileEntry, replacement?: FileEntry) {
+    const isDirectory = entry.type === 'directory'
+    const paths = replacement ? [entry.path, replacement.path] : [entry.path]
+    for (const path of paths) {
+      invalidateFileSnapshot(path, isDirectory)
+      if (isDirectory) invalidateDirectorySnapshot(path, true)
+    }
+    for (const parent of new Set(paths.map(parentPath))) invalidateDirectorySnapshot(parent)
   }
 
   function readDirectorySnapshot(path: string, force = false, showHidden = false): Promise<FileEntry[]> {
@@ -172,6 +183,7 @@ function createFileSnapshots(runnerId: string) {
     rememberFileSnapshot,
     clearFileSnapshots,
     invalidateFileSnapshot,
+    invalidateEntrySnapshots,
     getDirectorySnapshot,
     invalidateDirectorySnapshot,
     readDirectorySnapshot,

@@ -12,6 +12,7 @@ import {
   writeFileText,
   createWorkspaceEntry,
   renameWorkspaceFile,
+  moveWorkspaceEntry,
   deleteWorkspaceFile,
   WorkspaceError,
 } from '../files/workspace.js'
@@ -111,13 +112,19 @@ export function registerFileRoutes(app: FastifyInstance, config: Config): void {
     },
   )
 
-  app.patch<{ Body: { path?: string; name?: string; type?: FileEntry['type'] } }>(
+  app.patch<{ Body: { path?: string; name?: string; directory?: string; type?: FileEntry['type'] } }>(
     '/api/files',
     auth,
     async (req, reply) => {
-      const { path, name, type = 'file' } = req.body ?? {}
-      if (typeof path !== 'string' || typeof name !== 'string' || (type !== 'file' && type !== 'directory'))
-        return reply.code(400).send({ error: 'path and name are required' })
+      const { path, name, directory, type = 'file' } = req.body ?? {}
+      if (typeof path !== 'string' || (type !== 'file' && type !== 'directory'))
+        return reply.code(400).send({ error: 'path and entry type are required' })
+      if (directory !== undefined) {
+        if (typeof directory !== 'string' || name !== undefined)
+          return reply.code(400).send({ error: 'provide a destination directory or a new name' })
+        return wrap(() => moveWorkspaceEntry(accessRoots(), path, directory, type), reply)
+      }
+      if (typeof name !== 'string') return reply.code(400).send({ error: 'path and name are required' })
       return wrap(() => renameWorkspaceFile(accessRoots(), path, name, type), reply)
     },
   )

@@ -147,8 +147,9 @@ async function performRequest<T>(
 
   if (!res.ok) {
     const details = body && typeof body === 'object' ? (body as Record<string, unknown>) : undefined
-    const code = typeof details?.error === 'string' ? details.error : undefined
-    const message = typeof details?.message === 'string' ? details.message : (code ?? `HTTP ${res.status}`)
+    const error = typeof details?.error === 'string' ? details.error : undefined
+    const code = typeof details?.code === 'string' ? details.code : error
+    const message = typeof details?.message === 'string' ? details.message : (error ?? code ?? `HTTP ${res.status}`)
     throw new ApiError(message, res.status, code)
   }
   return body as T
@@ -418,6 +419,11 @@ function createRunnerApi(scope: string) {
       request<FileEntry>('/api/files', {
         method: 'PATCH',
         body: JSON.stringify({ path, name, type }),
+      }),
+    moveFile: (path: string, directory: string, type: FileEntry['type']) =>
+      request<FileEntry>('/api/files', {
+        method: 'PATCH',
+        body: JSON.stringify({ path, directory, type }),
       }),
     deleteFile: (path: string, type: FileEntry['type'] = 'file') =>
       request<{ ok: true }>('/api/files', {

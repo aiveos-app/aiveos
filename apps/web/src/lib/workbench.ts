@@ -831,6 +831,7 @@ function initializeWorkbench(
           const exact = matchesFilePath(tab.path, filePath)
           const suffix = normalizeFilePath(tab.path.replace(/\\/g, '/')).slice(base.length)
           const path = exact ? replacement.path : replacement.path + (windows ? suffix.replace(/\//g, '\\') : suffix)
+          if (tab.kind === 'diff' && tab.git && !matchesFilePath(path, tab.git.repo, true)) return tab
           const id = tab.kind === 'file' ? fileTabId(path, scope) : diffTabId(path, scope, tab.git?.range)
           mapping.set(tab.id, id)
           return {

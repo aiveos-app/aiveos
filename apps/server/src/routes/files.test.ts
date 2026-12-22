@@ -177,6 +177,62 @@ describe('file transfer and management', () => {
     expect(fs.existsSync(renamed)).toBe(false)
     expect(fs.existsSync(existing)).toBe(true)
   })
+
+  it('moves files and populated directories between folders while preserving their contents', async () => {
+    const folder = path.join(dir, '来源')
+    const destination = path.join(dir, '目标')
+    fs.mkdirSync(folder)
+    fs.mkdirSync(destination)
+    const file = path.join(folder, '说明.txt')
+    fs.writeFileSync(file, 'content')
+    const move = (entry: string, directory: string, type: 'file' | 'directory') =>
+      app.inject({ method: 'PATCH', url: '/api/files', payload: { path: entry, directory, type } })
+
+    const fileResult = await move(file, destination, 'file')
+    const movedFile = path.join(destination, '说明.txt')
+    expect(fileResult.statusCode).toBe(200)
+    expect(fileResult.json()).toEqual({ path: movedFile, name: '说明.txt', type: 'file', size: 7 })
+    expect(fs.existsSync(file)).toBe(false)
+    expect(fs.readFileSync(movedFile, 'utf8')).toBe('content')
+
+    expect((await move(movedFile, folder, 'file')).statusCode).toBe(200)
+    const movedFolder = path.join(destination, '来源')
+    const folderResult = await move(folder, destination, 'directory')
+    expect(folderResult.statusCode).toBe(200)
+    expect(folderResult.json()).toEqual({ path: movedFolder, name: '来源', type: 'directory' })
+    expect(fs.existsSync(folder)).toBe(false)
+    expect(fs.readFileSync(path.join(movedFolder, '说明.txt'), 'utf8')).toBe('content')
+  })
+
+  it('rejects conflicting moves, inaccessible destinations and a directory moved into itself', async () => {
+    const folder = path.join(dir, 'source')
+    const nested = path.join(folder, 'nested')
+    const destination = path.join(dir, 'target')
+    const existing = path.join(destination, 'source')
+    fs.mkdirSync(nested, { recursive: true })
+    fs.mkdirSync(existing, { recursive: true })
+    const file = path.join(folder, 'example.txt')
+    const other = path.join(destination, 'example.txt')
+    fs.writeFileSync(file, 'source content')
+    fs.writeFileSync(other, 'destination content')
+    const move = (entry: string, directory: string, type: 'file' | 'directory') =>
+      app.inject({ method: 'PATCH', url: '/api/files', payload: { path: entry, directory, type } })
+
+    expect((await move(file, destination, 'file')).statusCode).toBe(409)
+    expect((await move(folder, destination, 'directory')).statusCode).toBe(409)
+    expect((await move(file, path.dirname(dir), 'file')).statusCode).toBe(403)
+    expect((await move(dir, destination, 'directory')).statusCode).toBe(403)
+    const alias = path.join(dir, 'alias')
+    fs.symlinkSync(nested, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    for (const directory of [folder, nested, alias]) {
+      const denied = await move(folder, directory, 'directory')
+      expect(denied.statusCode).toBe(400)
+      expect(denied.json().code).toBe('file_move_into_self')
+    }
+    expect(fs.readFileSync(other, 'utf8')).toBe('destination content')
+    expect(fs.readFileSync(file, 'utf8')).toBe('source content')
+    expect(fs.readdirSync(existing)).toEqual([])
+  })
 })
 
 afterEach(async () => {

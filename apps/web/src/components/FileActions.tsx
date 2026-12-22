@@ -1,13 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import { ContextMenu, Dialog, DropdownMenu } from 'radix-ui'
-import { Copy, Download, Ellipsis, FilePlus2, FolderPlus, Pencil, Trash2, Upload } from 'lucide-react'
+import { Copy, Download, Ellipsis, FilePlus2, FolderInput, FolderPlus, Pencil, Trash2, Upload } from 'lucide-react'
 import type { FileEntry } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import { copyText } from '../lib/clipboard'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 import { filePathKey } from '../lib/fileLink'
 import { useRunnerId } from '../lib/runnerScope'
-import { parentPath } from '../lib/workspace'
 import { useWorkbenchStoreApi } from '../lib/workbench'
 import { createPortal } from 'react-dom'
 
@@ -30,6 +29,7 @@ export default function FileActions({
   onFileChanged,
   onCreate,
   onUpload,
+  onMove,
   children,
   mobile = false,
 }: {
@@ -39,6 +39,7 @@ export default function FileActions({
   onFileChanged?: (path: string, replacement?: FileEntry) => void
   onCreate?: (type: FileEntry['type']) => void
   onUpload?: (folder: boolean) => void
+  onMove?: () => void
   children?: ReactElement
   mobile?: boolean
 }) {
@@ -53,7 +54,7 @@ export default function FileActions({
   const [notice, setNotice] = useState<{ text: string; x: number; y: number } | null>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
   const copyRequest = useRef(0)
-  const createAfterMenu = useRef<FileEntry['type'] | null>(null)
+  const afterMenu = useRef<(() => void) | null>(null)
   const isDirectory = entry.type === 'directory'
   const entryLabel = isDirectory ? '文件夹' : '文件'
   const Menu = mobile ? DropdownMenu : ContextMenu
@@ -94,13 +95,7 @@ export default function FileActions({
       let replacement: FileEntry | undefined
       if (operation === 'rename') replacement = await api.renameFile(entry.path, name, entry.type)
       else await api.deleteFile(entry.path, entry.type)
-      cache.invalidateFileSnapshot(entry.path, isDirectory)
-      if (replacement) cache.invalidateFileSnapshot(replacement.path, isDirectory)
-      if (isDirectory) {
-        cache.invalidateDirectorySnapshot(entry.path, true)
-        if (replacement) cache.invalidateDirectorySnapshot(replacement.path, true)
-      }
-      cache.invalidateDirectorySnapshot(parentPath(entry.path))
+      cache.invalidateEntrySnapshots(entry, replacement)
       if (onFileChanged) onFileChanged(entry.path, replacement)
       else workbench.getState().fileChanged(entry.path, replacement, runnerId, isDirectory)
       setOperation(null)
@@ -148,21 +143,21 @@ export default function FileActions({
             className={menuClass}
             aria-label={`${entryLabel}操作`}
             onCloseAutoFocus={(event) => {
-              const type = createAfterMenu.current
-              createAfterMenu.current = null
-              if (type && onCreate) {
+              const action = afterMenu.current
+              afterMenu.current = null
+              if (action) {
                 event.preventDefault()
-                onCreate(type)
+                action()
               }
             }}
           >
             {onCreate && isDirectory && (
               <>
-                <Menu.Item className={itemClass} onSelect={() => (createAfterMenu.current = 'file')}>
+                <Menu.Item className={itemClass} onSelect={() => (afterMenu.current = () => onCreate('file'))}>
                   <FilePlus2 className="size-3.5" />
                   新建文件
                 </Menu.Item>
-                <Menu.Item className={itemClass} onSelect={() => (createAfterMenu.current = 'directory')}>
+                <Menu.Item className={itemClass} onSelect={() => (afterMenu.current = () => onCreate('directory'))}>
                   <FolderPlus className="size-3.5" />
                   新建文件夹
                 </Menu.Item>
@@ -194,6 +189,12 @@ export default function FileActions({
               <Pencil className="size-3.5" />
               更名
             </Menu.Item>
+            {onMove && (
+              <Menu.Item className={itemClass} onSelect={() => (afterMenu.current = onMove)}>
+                <FolderInput className="size-3.5" />
+                移动到…
+              </Menu.Item>
+            )}
             <Menu.Item className={itemClass} onClick={(event) => copy(relativePath(root, entry.path), event)}>
               <Copy className="size-3.5" />
               复制相对路径

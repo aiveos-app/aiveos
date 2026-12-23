@@ -14,17 +14,18 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { useMemo, useState, type Ref } from 'react'
+import { useMemo, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { formatBytes } from '../../lib/format'
 import type { FileRef } from '../../lib/fileLink'
 import { isPathInside } from '../../lib/workspace'
 import CopyButton from '../CopyButton'
 import { UnifiedDiff } from '../DiffView'
-import FileBody, { isRenderable } from '../FileBody'
+import FileBody, { isHtmlFile, isRenderable } from '../FileBody'
 import MediaFilePreview, { FileDownloadLink } from '../MediaFilePreview'
 import { isImageFile, isNativeMedia, isVideoFile } from '../../lib/fileImage'
 import FileEditor from '../FileEditor'
+import { RecordingButton } from '../WorkbenchRecording'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -89,7 +90,7 @@ interface DesktopFilePaneProps {
   preview: boolean
   loading: boolean
   error: string | null
-  scrollRef: Ref<HTMLDivElement>
+  scrollRef: RefObject<HTMLDivElement | null>
   onScroll: () => void
   onPreview: (preview: boolean) => void
   onOpenFile?: (ref: FileRef) => void
@@ -135,6 +136,8 @@ export default function DesktopFilePane({
   const markdown = view.kind === 'file' && isRenderable(view.path)
   const nativeMedia = view.kind === 'file' && isNativeMedia(view.path)
   const rendered = markdown && preview
+  const recordable =
+    view.kind === 'file' && rendered && isHtmlFile(view.path) && content && !content.truncated && !loading && !error
   const selection = editor?.value ?? content?.text
   const lineCount = useMemo(() => selection?.split('\n').length, [selection])
   const saveEnabled = editor?.dirty && !editor.saving
@@ -216,6 +219,13 @@ export default function DesktopFilePane({
         ))}
       {!editor && (
         <div className="flex shrink-0 items-center gap-0.5">
+          {recordable && (
+            <RecordingButton
+              label="录制预览"
+              name={view.name}
+              getTarget={() => scrollRef.current?.querySelector('iframe') ?? null}
+            />
+          )}
           {view.kind === 'file' && <FileDownloadLink path={view.path} className={toolClass} />}
           {(view.path || root) && (
             <CopyButton getText={() => view.path || root} label="复制路径" className={toolClass} />

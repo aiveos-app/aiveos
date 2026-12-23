@@ -88,7 +88,7 @@ function HtmlFilePreview({ path, html, rev }: { path: string; html: string; rev?
         // HTML cannot read AiveOS cookies, localStorage, or the parent DOM.
         sandbox="allow-scripts allow-forms"
         referrerPolicy="no-referrer"
-        className="h-full min-h-0 w-full flex-1 border-0 bg-white"
+        className="isolate h-full min-h-0 w-full flex-1 border-0 bg-white"
       />
     </div>
   )

@@ -22,6 +22,7 @@ import {
 import { Dialog } from 'radix-ui'
 import type { PreviewPortInfo } from '@aiveos/protocol'
 import PreviewFeedback from './PreviewFeedback'
+import { RecordingButton } from './WorkbenchRecording'
 import { serviceKey, usePreviewServices } from '../lib/previewServices'
 import {
   DropdownMenu,
@@ -579,6 +580,13 @@ export function PreviewPane({ target: initial, mobile, threadId, cwd, onClose, o
               <MessageSquarePlus className="size-4" />
             </button>
           )}
+          {!mobile && page && !busy && !error && (
+            <RecordingButton
+              label="录制预览"
+              name={service?.name || `端口 ${page.port} 预览`}
+              getTarget={() => frame.current}
+            />
+          )}
           {page && !mobile && (
             <a
               title="在新标签页打开"
@@ -730,7 +738,7 @@ export function PreviewPane({ target: initial, mobile, threadId, cwd, onClose, o
                         transform: 'scale(' + scale + ')',
                       }
                 }
-                className="absolute top-0 block h-full w-full origin-top-left border-none bg-white"
+                className="absolute top-0 isolate block h-full w-full origin-top-left border-none bg-white"
               />
               {compare && (
                 <iframe

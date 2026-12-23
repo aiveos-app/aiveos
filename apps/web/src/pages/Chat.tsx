@@ -34,6 +34,7 @@ import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import PlanCard from '../components/PlanCard'
 import { MessagesSquare } from 'lucide-react'
 import ChatHeader from '../components/ChatHeader'
+import { RecordingButton } from '../components/WorkbenchRecording'
 import TurnReview from '../components/TurnReview'
 import { latestTurnItems } from '../lib/turnReview'
 import ChatItemList from '../components/ChatItemList'
@@ -1388,6 +1389,11 @@ function ChatView({
           touchLayout={touchLayout}
           showPaneTitle={showPaneTitle}
           toolbarHost={toolbarHost}
+          recordingAction={
+            compact && (
+              <RecordingButton label="录制会话" name={session?.title || '会话'} getTarget={() => scrollRef.current} />
+            )
+          }
           onDownload={requestSessionExport}
           onBack={() => onExit?.()}
           onShowDiff={() => setShowDiff(true)}
@@ -1406,7 +1412,7 @@ function ChatView({
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className={`scroll-y h-full ${embedded ? 'workbench-chat-scroll px-4 py-5 lg:px-6' : 'mobile-transcript px-4 py-5'}`}
+          className={`scroll-y h-full ${embedded ? 'workbench-chat-scroll isolate bg-background px-4 py-5 lg:px-6' : 'mobile-transcript px-4 py-5'}`}
         >
           <div className={embedded ? 'w-full min-w-0' : undefined}>
             {items.length === 0 && !loading && !embedded && !readOnly ? (

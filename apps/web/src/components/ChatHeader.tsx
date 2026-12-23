@@ -1,7 +1,7 @@
 import { SessionMark } from './SessionColors'
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
 import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'
@@ -34,6 +34,7 @@ export default function ChatHeader({
   touchLayout = false,
   showPaneTitle = false,
   toolbarHost,
+  recordingAction,
   onDownload,
   onBack,
   onShowDiff,
@@ -51,6 +52,7 @@ export default function ChatHeader({
   touchLayout?: boolean
   showPaneTitle?: boolean
   toolbarHost?: HTMLElement | null
+  recordingAction?: ReactNode
   onDownload: () => void
   onBack: () => void
   onShowDiff: () => void
@@ -125,6 +127,7 @@ export default function ChatHeader({
       )}
       {compact ? (
         <>
+          {recordingAction}
           <SessionInfo {...sessionInfo} />
           {hasDiff && (
             <Button

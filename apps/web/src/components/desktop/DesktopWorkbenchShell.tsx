@@ -79,6 +79,7 @@ import GitPanel from '../GitPanel'
 import { PreviewPane } from '../PortPreviewSheet'
 import DesktopFileSidebar from './DesktopFileSidebar'
 import FileUploadQueue from '../FileUploadQueue'
+import { WorkbenchRecordingProvider } from '../WorkbenchRecording'
 import './workbench.css'
 
 const Chat = lazy(() => import('../../pages/Chat'))
@@ -317,12 +318,15 @@ export default function DesktopWorkbenchShell({
   onLogout: () => void
   initialRunners?: WorkbenchRunnerSnapshot
 }) {
-  if (!initialRunners) return <WorkbenchShell onLogout={onLogout} />
+  const shell = (
+    <WorkbenchRecordingProvider key={workbenchNamespace()}>
+      <WorkbenchShell onLogout={onLogout} initialRunners={initialRunners} />
+    </WorkbenchRecordingProvider>
+  )
+  if (!initialRunners) return shell
   return (
     <WorkbenchStoreContext.Provider value={getUnifiedWorkbenchStore(initialRunners.default)}>
-      <RunnerScopeContext.Provider value={initialRunners.default}>
-        <WorkbenchShell onLogout={onLogout} initialRunners={initialRunners} />
-      </RunnerScopeContext.Provider>
+      <RunnerScopeContext.Provider value={initialRunners.default}>{shell}</RunnerScopeContext.Provider>
     </WorkbenchStoreContext.Provider>
   )
 }

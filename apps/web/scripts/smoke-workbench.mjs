@@ -2991,6 +2991,146 @@ async function checkAdaptedFeatures(browser, origin) {
   }
 }
 
+async function checkWorkbenchRecording(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
+  try {
+    const reportPath = '/mnt/data/recording-demo.html'
+    const report = '<!doctype html><h1>录制样例报告</h1>'
+    const mount = '/api/preview-app/' + '9'.repeat(48)
+    await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname.startsWith(mount + '/')) {
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: '<!doctype html><h1>录制样例应用</h1><script>parent.postMessage({type:"aiveos-preview",kind:"ready"},location.origin)</script>',
+        })
+      }
+      if (url.pathname === '/api/preview-session') return route.fulfill({ json: { mount } })
+      if (url.pathname === `/r/local/api/sessions/${threadId}`) {
+        const text = `[样例报告](sandbox:${reportPath}) · [样例应用](http://localhost:5173/orders)`
+        return route.fulfill({
+          json: {
+            session: summary(runners[0]),
+            turns: [
+              { id: 'recording-example', status: 'completed', items: [item('recording-links', 'assistant', text)] },
+            ],
+          },
+        })
+      }
+      if (url.pathname === '/r/local/api/files/content' && url.searchParams.get('path') === reportPath) {
+        return route.fulfill({
+          json: { path: reportPath, text: report, bytes: Buffer.byteLength(report), truncated: false },
+        })
+      }
+      return routeHttp(route)
+    })
+    await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
+    await context.addInitScript(() => {
+      if (window.top !== window) return
+      const capture = { surface: 'window', targets: [], frames: 0, stops: 0, audio: null }
+      window.fixtureRecording = capture
+      window.ImageCapture = class {
+        async grabFrame() {
+          throw new DOMException('The first frame is not ready', 'OperationError')
+        }
+      }
+      window.RestrictionTarget = {
+        async fromElement(target) {
+          capture.targets.push(target instanceof HTMLIFrameElement ? target.title : target.className)
+          return target
+        },
+      }
+      Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+        async value(options) {
+          capture.audio = options.audio
+          capture.frames = 0
+          // Simulate the managed browser picker while recording real video frames.
+          const canvas = document.createElement('canvas')
+          canvas.width = 160
+          canvas.height = 90
+          const draw = canvas.getContext('2d')
+          const timer = window.setInterval(() => {
+            draw.fillStyle = capture.frames++ % 2 === 0 ? 'navy' : 'green'
+            draw.fillRect(0, 0, 160, 90)
+          }, 50)
+          const stream = canvas.captureStream(20)
+          const [track] = stream.getVideoTracks()
+          track.getSettings = () => ({ displaySurface: capture.surface })
+          track.restrictTo = async () => {}
+          const stop = track.stop.bind(track)
+          track.stop = () => {
+            window.clearInterval(timer)
+            capture.stops++
+            stop()
+          }
+          return stream
+        },
+      })
+    })
+    const page = await context.newPage()
+    const faults = []
+    let downloads = 0
+    page.on('pageerror', (error) => faults.push(error.message))
+    page.on('download', () => downloads++)
+    await page.goto(origin + '/workbench')
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
+    const sessionButton = page.getByRole('button', { name: '录制会话', exact: true })
+    await sessionButton.click()
+    const denied = page.getByRole('dialog', { name: '无法录制' })
+    await denied.getByRole('alert').filter({ hasText: '选择当前 AiveOS 标签页' }).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.fixtureRecording.targets), [])
+    assert.equal(await page.evaluate(() => window.fixtureRecording.stops), 1)
+    await denied.getByRole('button', { name: '关闭', exact: true }).click()
+    await page.evaluate(() => {
+      window.fixtureRecording.surface = 'browser'
+    })
+
+    async function start(button) {
+      await button.click()
+      await page.getByRole('button', { name: '停止录制', exact: true }).waitFor()
+      await page.waitForFunction(() => window.fixtureRecording.frames >= 6)
+    }
+
+    const viewer = page.getByRole('dialog', { name: '录制预览' })
+    const stop = page.getByRole('button', { name: '停止录制', exact: true })
+    await start(sessionButton)
+    await stop.click()
+    await viewer.locator('video[src^="blob:"]').waitFor()
+    assert.equal(downloads, 0, 'stopping a recording must only open its preview')
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      viewer.getByRole('button', { name: '下载视频', exact: true }).click(),
+    ])
+    assert.match(download.suggestedFilename(), /\.(?:mp4|webm)$/)
+    assert.ok(readFileSync(await download.path()).length > 0, 'the recording must contain video data')
+    await viewer.getByRole('button', { name: '关闭', exact: true }).click()
+
+    await page.getByRole('link', { name: '样例报告', exact: true }).click()
+    const previewButton = page.getByRole('button', { name: '录制预览', exact: true })
+    await start(previewButton)
+    await page.getByRole('button', { name: '源码', exact: true }).click()
+    await viewer.locator('video[src^="blob:"]').waitFor()
+    await viewer.getByRole('button', { name: '关闭', exact: true }).click()
+
+    await page.getByRole('button', { name: '在执行机预览', exact: true }).click()
+    await page.frameLocator('iframe[title="端口 5173 预览"]').getByRole('heading', { name: '录制样例应用' }).waitFor()
+    await start(previewButton)
+    await stop.click()
+    await viewer.locator('video[src^="blob:"]').waitFor()
+    const capture = await page.evaluate(() => window.fixtureRecording)
+    assert.match(capture.targets[0], /workbench-chat-scroll/)
+    assert.deepEqual(capture.targets.slice(1), ['预览 recording-demo.html', '端口 5173 预览'])
+    assert.equal(capture.stops, 4)
+    assert.equal(capture.audio, false)
+    assert.equal(downloads, 1)
+    assert.deepEqual(faults, [])
+    console.log('Workbench session, HTML and app recording smoke passed.')
+  } finally {
+    await context.close()
+  }
+}
+
 const vite = await createServer({
   root: fileURLToPath(new URL('../', import.meta.url)),
   server: { host: '127.0.0.1', port: 0, open: false, watch: null, hmr: false },
@@ -3008,6 +3148,7 @@ try {
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   ].find(existsSync)
   browser = await chromium.launch({ executablePath, headless: true })
+  await checkWorkbenchRecording(browser, origin)
   await checkTabScrolling(browser, origin)
   await checkMobileRunnerSwitch(browser, origin)
   await checkSplitPanes(browser, origin)

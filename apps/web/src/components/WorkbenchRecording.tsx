@@ -4,6 +4,7 @@ import { downloadBlob } from '../lib/download'
 import { recordWorkbenchElement } from '../lib/workbenchRecording'
 import Sheet, { SheetPresentation } from './Sheet'
 import { Button } from './ui/button'
+import { DropdownMenuItem } from './ui/dropdown-menu'
 
 type RecordingView =
   | { kind: 'starting' | 'recording' | 'finishing' }
@@ -15,30 +16,28 @@ const RecordingContext = createContext<{
   start: (element: HTMLElement | null, name: string) => Promise<void>
 } | null>(null)
 
-export function RecordingButton({
+export function RecordingMenuItem({
   label,
   name,
   getTarget,
+  className,
 }: {
   label: string
   name: string
   getTarget: () => HTMLElement | null
+  className?: string
 }) {
   const recording = useContext(RecordingContext)
   if (!recording) return null
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      className="h-7 shrink-0 gap-1 rounded-md px-1.5 text-xs text-muted-foreground [&_svg]:size-3.5"
-      title={label}
-      aria-label={label}
+    <DropdownMenuItem
+      className={className}
       disabled={recording.busy}
-      onClick={() => void recording.start(getTarget(), name)}
+      onSelect={() => void recording.start(getTarget(), name)}
     >
       <Video aria-hidden="true" />
-      录制
-    </Button>
+      {label}
+    </DropdownMenuItem>
   )
 }
 

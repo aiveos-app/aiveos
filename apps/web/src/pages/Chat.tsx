@@ -34,7 +34,7 @@ import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import PlanCard from '../components/PlanCard'
 import { MessagesSquare } from 'lucide-react'
 import ChatHeader from '../components/ChatHeader'
-import { RecordingButton } from '../components/WorkbenchRecording'
+import { RecordingMenuItem } from '../components/WorkbenchRecording'
 import TurnReview from '../components/TurnReview'
 import { latestTurnItems } from '../lib/turnReview'
 import ChatItemList from '../components/ChatItemList'
@@ -1391,7 +1391,12 @@ function ChatView({
           toolbarHost={toolbarHost}
           recordingAction={
             compact && (
-              <RecordingButton label="录制会话" name={session?.title || '会话'} getTarget={() => scrollRef.current} />
+              <RecordingMenuItem
+                label="录制会话"
+                name={session?.title || '会话'}
+                getTarget={() => scrollRef.current}
+                className="min-h-8"
+              />
             )
           }
           onDownload={requestSessionExport}

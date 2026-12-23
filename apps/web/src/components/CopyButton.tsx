@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { Check, CircleAlert, Copy } from 'lucide-react'
 import { copyText } from '../lib/clipboard'
 
@@ -18,7 +18,9 @@ export default function CopyButton({
   className = DEFAULT_BUTTON,
   iconClassName = 'size-3.5',
   showLabel = false,
-}: {
+  onClick,
+  ...props
+}: Omit<ComponentProps<'button'>, 'children'> & {
   getText: () => string
   label: string
   className?: string
@@ -54,8 +56,12 @@ export default function CopyButton({
 
   return (
     <button
+      {...props}
       type="button"
-      onClick={(event) => void copy(event.currentTarget)}
+      onClick={(event) => {
+        onClick?.(event)
+        if (!event.defaultPrevented) void copy(event.currentTarget)
+      }}
       title={title}
       aria-label={title}
       className={className}

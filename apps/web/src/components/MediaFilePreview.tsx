@@ -4,6 +4,7 @@ import { useRunnerApi } from '../lib/api'
 import { downloadBlob } from '../lib/download'
 import { isVideoFile } from '../lib/fileImage'
 import ImageFilePreview from './ImageFilePreview'
+import { DropdownMenuItem } from './ui/dropdown-menu'
 
 const DOWNLOAD_LABEL = '下载文件'
 const DOWNLOAD_FAILED = '下载失败，请重试。'
@@ -14,24 +15,32 @@ const DOWNLOAD_ERRORS: Record<number, string> = {
 
 export function FileDownloadLink({
   path,
-  className,
-  children = <Download aria-hidden="true" className="size-4" />,
+  className = '',
+  inMenu = false,
+  children = (
+    <>
+      <Download aria-hidden="true" className="size-4" />
+      {inMenu && DOWNLOAD_LABEL}
+    </>
+  ),
 }: {
   path: string
-  className: string
+  className?: string
+  inMenu?: boolean
   children?: ReactNode
 }) {
   const { href, native } = useRunnerApi().fileDownloadTarget(path)
   if (native) {
-    return (
+    const link = (
       <a href={href} download aria-label={DOWNLOAD_LABEL} title={DOWNLOAD_LABEL} className={className}>
         {children}
       </a>
     )
+    return inMenu ? <DropdownMenuItem asChild>{link}</DropdownMenuItem> : link
   }
   const filename = path.split(/[\\/]/).at(-1) || path
   return (
-    <MediaDownloadButton key={href} href={href} filename={filename} className={className}>
+    <MediaDownloadButton key={href} href={href} filename={filename} className={className} inMenu={inMenu}>
       {children}
     </MediaDownloadButton>
   )
@@ -41,11 +50,13 @@ function MediaDownloadButton({
   href,
   filename,
   className,
+  inMenu,
   children,
 }: {
   href: string
   filename: string
   className: string
+  inMenu: boolean
   children: ReactNode
 }) {
   const [downloading, setDownloading] = useState(false)
@@ -69,19 +80,36 @@ function MediaDownloadButton({
     }
   }
 
+  const button = (
+    <button
+      type="button"
+      aria-label={DOWNLOAD_LABEL}
+      title={downloading ? '正在下载…' : DOWNLOAD_LABEL}
+      aria-busy={downloading || undefined}
+      disabled={downloading}
+      className={className}
+      onClick={() => void download()}
+    >
+      {downloading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : children}
+    </button>
+  )
+  if (inMenu) {
+    return (
+      <>
+        <DropdownMenuItem asChild disabled={downloading} onSelect={(event) => event.preventDefault()}>
+          {button}
+        </DropdownMenuItem>
+        {error && (
+          <p role="alert" className="max-w-48 px-2 py-1 text-xs text-destructive">
+            {error}
+          </p>
+        )}
+      </>
+    )
+  }
   return (
     <span className="relative inline-flex shrink-0">
-      <button
-        type="button"
-        aria-label={DOWNLOAD_LABEL}
-        title={downloading ? '正在下载…' : DOWNLOAD_LABEL}
-        aria-busy={downloading || undefined}
-        disabled={downloading}
-        className={className}
-        onClick={() => void download()}
-      >
-        {downloading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : children}
-      </button>
+      {button}
       {error && (
         <span
           role="alert"

@@ -25,7 +25,7 @@ import FileBody, { isHtmlFile, isRenderable } from '../FileBody'
 import MediaFilePreview, { FileDownloadLink } from '../MediaFilePreview'
 import { isImageFile, isNativeMedia, isVideoFile } from '../../lib/fileImage'
 import FileEditor from '../FileEditor'
-import { RecordingButton } from '../WorkbenchRecording'
+import { RecordingMenuItem } from '../WorkbenchRecording'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -218,47 +218,39 @@ export default function DesktopFilePane({
           </div>
         ))}
       {!editor && (
-        <div className="flex shrink-0 items-center gap-0.5">
-          {recordable && (
-            <RecordingButton
-              label="录制预览"
-              name={view.name}
-              getTarget={() => scrollRef.current?.querySelector('iframe') ?? null}
-            />
-          )}
-          {view.kind === 'file' && <FileDownloadLink path={view.path} className={toolClass} />}
-          {(view.path || root) && (
-            <CopyButton getText={() => view.path || root} label="复制路径" className={toolClass} />
-          )}
-          {view.kind === 'file' && !rendered && !nativeMedia ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button type="button" aria-label="更多文件操作" title="更多文件操作" className={toolClass}>
-                  <Ellipsis aria-hidden="true" className="size-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="desktop-workbench text-foreground">
-                <DropdownMenuCheckboxItem checked={wrap} onCheckedChange={setWrap} className="text-xs">
-                  自动换行
-                </DropdownMenuCheckboxItem>
-                <DropdownMenuItem onSelect={onRefresh} disabled={loading} className="text-xs">
-                  <RefreshCw aria-hidden="true" className="size-3.5" /> 刷新文件
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <button
-              type="button"
-              aria-label="刷新"
-              title="刷新"
-              disabled={loading}
-              onClick={onRefresh}
-              className={toolClass}
-            >
-              <RefreshCw aria-hidden="true" className="size-3.5" />
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button type="button" aria-label="更多文件操作" title="更多文件操作" className={toolClass}>
+              <Ellipsis aria-hidden="true" className="size-4" />
             </button>
-          )}
-        </div>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="desktop-workbench text-foreground data-[state=closed]:animate-none!"
+          >
+            {recordable && (
+              <RecordingMenuItem
+                label="录制预览"
+                name={view.name}
+                getTarget={() => scrollRef.current?.querySelector('iframe') ?? null}
+              />
+            )}
+            {view.kind === 'file' && <FileDownloadLink path={view.path} className="w-full" inMenu />}
+            {(view.path || root) && (
+              <DropdownMenuItem asChild onSelect={(event) => event.preventDefault()}>
+                <CopyButton getText={() => view.path || root} label="复制路径" className="w-full" showLabel />
+              </DropdownMenuItem>
+            )}
+            {view.kind === 'file' && !rendered && !nativeMedia && (
+              <DropdownMenuCheckboxItem checked={wrap} onCheckedChange={setWrap}>
+                自动换行
+              </DropdownMenuCheckboxItem>
+            )}
+            <DropdownMenuItem onSelect={onRefresh} disabled={loading}>
+              <RefreshCw aria-hidden="true" /> {view.kind === 'file' ? '刷新文件' : '刷新改动'}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </div>
   )

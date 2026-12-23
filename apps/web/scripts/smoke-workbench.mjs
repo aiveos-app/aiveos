@@ -16,6 +16,8 @@ const emptyProjectCwd = 'D:\\workspaces\\empty-project'
 const singleRunnerName = '独立构建机'
 const filePath = `${cwd}/same.txt`
 const imagePath = `${cwd}/same.png`
+const recordingReportPath = '/mnt/data/recording-demo.html'
+const recordingReport = '<!doctype html><h1>录制样例报告</h1>'
 const imageBytes = readFileSync(new URL('../public/icon-192.png', import.meta.url))
 const now = Date.now()
 const runners = [
@@ -811,7 +813,8 @@ async function checkTurnFork(browser, origin, width) {
       if (!(await inspector.isVisible())) await inspectorToggle.click()
       await recent.getByText(source.title, { exact: true }).waitFor()
       assert.equal(await page.getByText('— / 475k', { exact: true }).count(), 0)
-      await page.getByRole('button', { name: '会话运行信息', exact: true }).click()
+      await page.getByRole('button', { name: '更多会话操作', exact: true }).click()
+      await page.getByRole('menuitem', { name: '会话运行信息', exact: true }).click()
       const info = page.getByRole('dialog', { name: '会话运行信息', exact: true })
       const usage = info.getByRole('region', { name: '上下文用量', exact: true })
       await usage.getByText('— / 475k', { exact: true }).waitFor()
@@ -2867,8 +2870,10 @@ async function checkAdaptedFeatures(browser, origin) {
     await row('child.txt').click()
     const filePane = page.getByRole('region', { name: 'child.txt · 构建机', exact: true })
     await filePane.waitFor()
-    await filePane.getByRole('button', { name: '复制路径', exact: true }).click()
-    await filePane.getByRole('button', { name: '已复制', exact: true }).waitFor()
+    await filePane.getByRole('button', { name: '更多文件操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '复制路径', exact: true }).click()
+    await page.getByRole('menuitem', { name: '已复制', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
     await pasteTarget.fill('')
     await pasteTarget.press('ControlOrMeta+v')
     assert.equal(await pasteTarget.inputValue(), sessionRoots.build + '/scratch/child.txt')
@@ -2966,7 +2971,8 @@ async function checkAdaptedFeatures(browser, origin) {
     await preview.contentFrame().getByText('订单预览').waitFor()
     assert.equal(await preview.getAttribute('sandbox'), 'allow-scripts allow-forms')
     assert.ok((await preview.boundingBox()).height > 820 * 0.85)
-    await mobile.getByRole('button', { name: '全屏预览' }).click()
+    await mobile.getByRole('button', { name: '预览选项', exact: true }).click()
+    await mobile.getByRole('menuitem', { name: '全屏预览', exact: true }).click()
     await mobile.getByRole('button', { name: '退出全屏' }).click()
     await mobile.getByRole('button', { name: '返回服务列表' }).click()
     await mobile.getByRole('button', { name: '命名服务 5173' }).click()
@@ -2978,7 +2984,8 @@ async function checkAdaptedFeatures(browser, origin) {
     await mobile.getByRole('button', { name: '返回预览' }).click()
     await preview.contentFrame().getByText('订单预览').waitFor()
     assert.equal(pageLoads, 1)
-    await mobile.getByRole('button', { name: '反馈给 Agent' }).click()
+    await mobile.getByRole('button', { name: '预览选项', exact: true }).click()
+    await mobile.getByRole('menuitem', { name: '反馈给 Agent', exact: true }).click()
     const feedback = mobile.getByRole('dialog', { name: '反馈给 Agent' })
     await feedback.getByText(/localhost:5173\/orders/).waitFor()
     assert.equal((await feedback.innerText()).includes('key=hidden'), false)
@@ -2994,8 +3001,8 @@ async function checkAdaptedFeatures(browser, origin) {
 async function checkWorkbenchRecording(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
   try {
-    const reportPath = '/mnt/data/recording-demo.html'
-    const report = '<!doctype html><h1>录制样例报告</h1>'
+    const reportPath = recordingReportPath
+    const report = recordingReport
     const mount = '/api/preview-app/' + '9'.repeat(48)
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const url = new URL(route.request().url())
@@ -3022,18 +3029,14 @@ async function checkWorkbenchRecording(browser, origin) {
           json: { path: reportPath, text: report, bytes: Buffer.byteLength(report), truncated: false },
         })
       }
+      if (url.pathname === '/r/local/api/files/download') return route.continue()
       return routeHttp(route)
     })
     await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
     await context.addInitScript(() => {
       if (window.top !== window) return
-      const capture = { surface: 'window', targets: [], frames: 0, stops: 0, audio: null }
+      const capture = { surface: 'window', targets: [], frames: 0, stops: 0, audio: null, resize: false }
       window.fixtureRecording = capture
-      window.ImageCapture = class {
-        async grabFrame() {
-          throw new DOMException('The first frame is not ready', 'OperationError')
-        }
-      }
       window.RestrictionTarget = {
         async fromElement(target) {
           capture.targets.push(target instanceof HTMLIFrameElement ? target.title : target.className)
@@ -3044,14 +3047,20 @@ async function checkWorkbenchRecording(browser, origin) {
         async value(options) {
           capture.audio = options.audio
           capture.frames = 0
+          capture.resize = false
           // Simulate the managed browser picker while recording real video frames.
           const canvas = document.createElement('canvas')
           canvas.width = 160
           canvas.height = 90
           const draw = canvas.getContext('2d')
           const timer = window.setInterval(() => {
-            draw.fillStyle = capture.frames++ % 2 === 0 ? 'navy' : 'green'
-            draw.fillRect(0, 0, 160, 90)
+            if (capture.resize && canvas.width === 160) {
+              canvas.width = 94
+              canvas.height = 118
+            }
+            draw.fillStyle = capture.resize ? '#22953c' : '#1854b7'
+            draw.fillRect(0, 0, canvas.width, canvas.height)
+            capture.frames++
           }, 50)
           const stream = canvas.captureStream(20)
           const [track] = stream.getVideoTracks()
@@ -3075,28 +3084,63 @@ async function checkWorkbenchRecording(browser, origin) {
     await page.goto(origin + '/workbench')
     const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
     await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
-    const sessionButton = page.getByRole('button', { name: '录制会话', exact: true })
-    await sessionButton.click()
+    async function select(menu, name) {
+      await page.getByRole('button', { name: menu, exact: true }).click()
+      await page.getByRole('menuitem', { name, exact: true }).click()
+    }
+    const sessionMenu = '更多会话操作'
+    const fileMenu = '更多文件操作'
+    const appMenu = '预览选项'
+    assert.equal(await page.getByRole('button', { name: '录制会话', exact: true }).count(), 0)
+    await select(sessionMenu, '录制会话')
     const denied = page.getByRole('dialog', { name: '无法录制' })
     await denied.getByRole('alert').filter({ hasText: '选择当前 AiveOS 标签页' }).waitFor()
     assert.deepEqual(await page.evaluate(() => window.fixtureRecording.targets), [])
     assert.equal(await page.evaluate(() => window.fixtureRecording.stops), 1)
     await denied.getByRole('button', { name: '关闭', exact: true }).click()
+    await denied.waitFor({ state: 'hidden' })
+    await page.waitForFunction(() => document.body.style.pointerEvents !== 'none')
     await page.evaluate(() => {
       window.fixtureRecording.surface = 'browser'
     })
 
-    async function start(button) {
-      await button.click()
+    async function start(menu, name) {
+      await select(menu, name)
       await page.getByRole('button', { name: '停止录制', exact: true }).waitFor()
       await page.waitForFunction(() => window.fixtureRecording.frames >= 6)
     }
 
     const viewer = page.getByRole('dialog', { name: '录制预览' })
     const stop = page.getByRole('button', { name: '停止录制', exact: true })
-    await start(sessionButton)
+    await start(sessionMenu, '录制会话')
+    const framesBeforeResize = await page.evaluate(() => {
+      window.fixtureRecording.resize = true
+      return window.fixtureRecording.frames
+    })
+    await page.waitForFunction((before) => window.fixtureRecording.frames >= before + 12, framesBeforeResize)
     await stop.click()
-    await viewer.locator('video[src^="blob:"]').waitFor()
+    const player = viewer.locator('video[src^="blob:"]')
+    const playback = await player.evaluate(async (video) => {
+      video.muted = true
+      await video.play()
+      const canvas = document.createElement('canvas')
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      const sizes = new Set()
+      let blue = false
+      let green = false
+      for (let i = 0; i < 60 && !video.ended; i++) {
+        sizes.add(video.videoWidth + 'x' + video.videoHeight)
+        context.drawImage(video, 0, 0, canvas.width, canvas.height)
+        const [r, g, b] = context.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data
+        blue ||= b > r + 60 && b > g + 50
+        green ||= g > r + 60 && g > b + 50
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      }
+      return { sizes: [...sizes], blue, green, ended: video.ended }
+    })
+    assert.deepEqual(playback, { sizes: ['160x90'], blue: true, green: true, ended: true })
     assert.equal(downloads, 0, 'stopping a recording must only open its preview')
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -3105,17 +3149,23 @@ async function checkWorkbenchRecording(browser, origin) {
     assert.match(download.suggestedFilename(), /\.(?:mp4|webm)$/)
     assert.ok(readFileSync(await download.path()).length > 0, 'the recording must contain video data')
     await viewer.getByRole('button', { name: '关闭', exact: true }).click()
+    await viewer.waitFor({ state: 'hidden' })
 
     await page.getByRole('link', { name: '样例报告', exact: true }).click()
-    const previewButton = page.getByRole('button', { name: '录制预览', exact: true })
-    await start(previewButton)
+    await page.frameLocator('iframe[title="预览 recording-demo.html"]').getByRole('heading').waitFor()
+    assert.equal(await page.getByRole('button', { name: '录制预览', exact: true }).count(), 0)
+    const [reportDownload] = await Promise.all([page.waitForEvent('download'), select(fileMenu, '下载文件')])
+    assert.equal(reportDownload.suggestedFilename(), 'recording-demo.html')
+    assert.equal(readFileSync(await reportDownload.path(), 'utf8'), report)
+    await start(fileMenu, '录制预览')
     await page.getByRole('button', { name: '源码', exact: true }).click()
     await viewer.locator('video[src^="blob:"]').waitFor()
     await viewer.getByRole('button', { name: '关闭', exact: true }).click()
+    await viewer.waitFor({ state: 'hidden' })
 
     await page.getByRole('button', { name: '在执行机预览', exact: true }).click()
     await page.frameLocator('iframe[title="端口 5173 预览"]').getByRole('heading', { name: '录制样例应用' }).waitFor()
-    await start(previewButton)
+    await start(appMenu, '录制预览')
     await stop.click()
     await viewer.locator('video[src^="blob:"]').waitFor()
     const capture = await page.evaluate(() => window.fixtureRecording)
@@ -3123,7 +3173,7 @@ async function checkWorkbenchRecording(browser, origin) {
     assert.deepEqual(capture.targets.slice(1), ['预览 recording-demo.html', '端口 5173 预览'])
     assert.equal(capture.stops, 4)
     assert.equal(capture.audio, false)
-    assert.equal(downloads, 1)
+    assert.equal(downloads, 2)
     assert.deepEqual(faults, [])
     console.log('Workbench session, HTML and app recording smoke passed.')
   } finally {
@@ -3134,6 +3184,19 @@ async function checkWorkbenchRecording(browser, origin) {
 const vite = await createServer({
   root: fileURLToPath(new URL('../', import.meta.url)),
   server: { host: '127.0.0.1', port: 0, open: false, watch: null, hmr: false },
+  plugins: [
+    {
+      name: 'workbench-download-fixture',
+      configureServer(server) {
+        server.middlewares.use('/r/local/api/files/download', (req, res, next) => {
+          if (new URL(req.url, 'http://localhost').searchParams.get('path') !== recordingReportPath) return next()
+          res.setHeader('Content-Type', 'application/octet-stream')
+          res.setHeader('Content-Disposition', 'attachment; filename="recording-demo.html"')
+          res.end(recordingReport)
+        })
+      },
+    },
+  ],
 })
 
 let browser

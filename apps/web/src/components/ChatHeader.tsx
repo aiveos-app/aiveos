@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'
 import DisplaySettings from './DisplaySettings'
-import SessionInfo, { SessionInfoDetails } from './SessionInfo'
+import SessionInfoDetails from './SessionInfo'
 import Sheet from './Sheet'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
@@ -63,6 +63,7 @@ export default function ChatHeader({
   const [settings, setSettings] = useState(false)
   const title = session?.title || '会话'
   const compact = embedded && !touchLayout
+  const menuItem = compact ? 'min-h-8' : 'min-h-11'
   const merged = embedded && toolbarHost !== undefined
   const failedTurn = status === 'idle' && turnStatus === 'failed'
   const { label: statusText, tone: statusTone } = readOnly
@@ -108,9 +109,7 @@ export default function ChatHeader({
           {statusText}
         </span>
       )}
-      {embedded ? (
-        <DisplaySettings compact={compact} />
-      ) : (
+      {!embedded && (
         <span role="status" className={'flex items-center gap-1 text-[13px] ' + statusTone}>
           {statusText === '已完成' ? (
             <Check aria-hidden className="size-4" />
@@ -125,52 +124,48 @@ export default function ChatHeader({
           {statusText}
         </span>
       )}
-      {compact ? (
-        <>
-          {recordingAction}
-          <SessionInfo {...sessionInfo} />
-          {hasDiff && (
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onShowDiff}
-              className="size-6 shrink-0 rounded-md text-muted-foreground [&_svg]:size-3.5"
-              aria-label="查看改动"
-            >
-              <GitFork aria-hidden="true" strokeWidth={1.8} />
-            </Button>
-          )}
-        </>
-      ) : (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="tap shrink-0 rounded-xl text-muted-foreground"
-              aria-label="更多会话操作"
-            >
-              <Ellipsis aria-hidden="true" className="size-5" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" collisionPadding={8}>
-            {!embedded && (
-              <DropdownMenuItem className="min-h-11" onSelect={() => setSettings(true)}>
-                <SlidersHorizontal aria-hidden />
-                显示设置
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={() => setShowSessionInfo(true)} className="min-h-11">
-              <Info aria-hidden="true" /> 会话运行信息
-            </DropdownMenuItem>
-            {hasDiff && (
-              <DropdownMenuItem onSelect={onShowDiff} className="min-h-11">
-                <GitFork aria-hidden="true" /> 查看改动
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+      {compact && hasDiff && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onShowDiff}
+          className="size-6 shrink-0 rounded-md text-muted-foreground [&_svg]:size-3.5"
+          aria-label="查看改动"
+        >
+          <GitFork aria-hidden="true" strokeWidth={1.8} />
+        </Button>
       )}
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={
+              compact
+                ? 'size-6 shrink-0 rounded-md text-muted-foreground [&_svg]:size-4'
+                : 'tap shrink-0 rounded-xl text-muted-foreground [&_svg]:size-5'
+            }
+            aria-label="更多会话操作"
+            title="更多会话操作"
+          >
+            <Ellipsis aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" collisionPadding={8} className="data-[state=closed]:animate-none!">
+          <DropdownMenuItem className={menuItem} onSelect={() => setSettings(true)}>
+            <SlidersHorizontal aria-hidden="true" /> 显示设置
+          </DropdownMenuItem>
+          <DropdownMenuItem className={menuItem} onSelect={() => setShowSessionInfo(true)}>
+            <Info aria-hidden="true" /> 会话运行信息
+          </DropdownMenuItem>
+          {!compact && hasDiff && (
+            <DropdownMenuItem className={menuItem} onSelect={onShowDiff}>
+              <GitFork aria-hidden="true" /> 查看改动
+            </DropdownMenuItem>
+          )}
+          {recordingAction}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 

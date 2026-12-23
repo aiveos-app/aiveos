@@ -22,7 +22,7 @@ import {
 import { Dialog } from 'radix-ui'
 import type { PreviewPortInfo } from '@aiveos/protocol'
 import PreviewFeedback from './PreviewFeedback'
-import { RecordingButton } from './WorkbenchRecording'
+import { RecordingMenuItem } from './WorkbenchRecording'
 import { serviceKey, usePreviewServices } from '../lib/previewServices'
 import {
   DropdownMenu,
@@ -397,17 +397,17 @@ export function PreviewPane({ target: initial, mobile, threadId, cwd, onClose, o
   const service = page && list.find((s) => s.port === page.port)
   const itemClass = 'min-h-11 md:min-h-9'
   const tools = (
-    <DropdownMenu>
-      <DropdownMenuTrigger className={tool} aria-label="预览选项">
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger className={tool} aria-label="预览选项" title="预览选项">
         <Ellipsis className="size-5" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-48">
+      <DropdownMenuContent align="end" className="min-w-48 data-[state=closed]:animate-none!">
+        <DropdownMenuItem className={itemClass} onSelect={toggle}>
+          <Globe aria-hidden="true" />
+          切换开发服务
+        </DropdownMenuItem>
         {mobile && (
           <>
-            <DropdownMenuItem className={itemClass} onSelect={toggle}>
-              <Globe />
-              切换开发服务
-            </DropdownMenuItem>
             <DropdownMenuItem className={itemClass} disabled={!index || busy || !page} onSelect={() => jump(index - 1)}>
               <ArrowLeft />
               后退
@@ -420,17 +420,33 @@ export function PreviewPane({ target: initial, mobile, threadId, cwd, onClose, o
               <ArrowRight />
               前进
             </DropdownMenuItem>
-            {page && (
-              <DropdownMenuItem asChild className={itemClass}>
-                <a href={page.mount + current} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink />
-                  在新标签页打开
-                </a>
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
           </>
         )}
+        {page && (
+          <DropdownMenuItem asChild className={itemClass}>
+            <a href={page.mount + current} target="_blank" rel="noopener noreferrer">
+              <ExternalLink aria-hidden="true" /> 在新标签页打开
+            </a>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem className={itemClass} onSelect={() => setFull(!full)}>
+          {full ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+          {full ? '退出全屏' : '全屏预览'}
+        </DropdownMenuItem>
+        {(cwd || threadId) && (
+          <DropdownMenuItem className={itemClass} disabled={busy} onSelect={() => setFeedback(true)}>
+            <MessageSquarePlus aria-hidden="true" /> 反馈给 Agent
+          </DropdownMenuItem>
+        )}
+        {!mobile && page && !busy && !error && (
+          <RecordingMenuItem
+            className={itemClass}
+            label="录制预览"
+            name={service?.name || `端口 ${page.port} 预览`}
+            getTarget={() => frame.current}
+          />
+        )}
+        <DropdownMenuSeparator />
         {([0, 390, 768, 'compare'] as const).map((value) =>
           value === 'compare' && mobile ? null : (
             <DropdownMenuItem key={value} className={itemClass} onSelect={() => setSize(value)}>
@@ -525,9 +541,6 @@ export function PreviewPane({ target: initial, mobile, threadId, cwd, onClose, o
             </button>
           ) : (
             <>
-              <button type="button" title="切换开发服务" className={tool} onClick={toggle}>
-                <Globe className="size-4" />
-              </button>
               <button
                 type="button"
                 className={tool}
@@ -568,38 +581,6 @@ export function PreviewPane({ target: initial, mobile, threadId, cwd, onClose, o
             onClick={() => void open(last.current, true)}
           >
             <RefreshCw className="size-4" />
-          </button>
-          {(cwd || threadId) && (
-            <button
-              type="button"
-              className={tool}
-              title="反馈给 Agent"
-              disabled={busy}
-              onClick={() => setFeedback(true)}
-            >
-              <MessageSquarePlus className="size-4" />
-            </button>
-          )}
-          {!mobile && page && !busy && !error && (
-            <RecordingButton
-              label="录制预览"
-              name={service?.name || `端口 ${page.port} 预览`}
-              getTarget={() => frame.current}
-            />
-          )}
-          {page && !mobile && (
-            <a
-              title="在新标签页打开"
-              href={page.mount + current}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={tool}
-            >
-              <ExternalLink className="size-4" />
-            </a>
-          )}
-          <button type="button" className={tool} title={full ? '退出全屏' : '全屏预览'} onClick={() => setFull(!full)}>
-            {full ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
           </button>
           {tools}
         </>

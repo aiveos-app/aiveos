@@ -1,6 +1,7 @@
 import MobileSettingsLayout, { MobileSettingsSection } from '../components/MobileSettingsLayout'
 import RunnerConnectionStatus from '../components/RunnerConnectionStatus'
 import RunnerUpdateSheet from '../components/RunnerUpdateSheet'
+import UpdateReleaseLink from '../components/UpdateReleaseLink'
 import AgentProfilesSection from '../components/AgentProfilesSection'
 import AgentNetworkProxySection from '../components/AgentNetworkProxySection'
 import CodexGlobalSection from '../components/CodexGlobalSection'
@@ -31,6 +32,7 @@ import type {
   ProviderStatus,
   RunnerInfo,
   UpdateChannel,
+  UpdateReleaseInfo,
   UpdateSelection,
   UpdateStatus,
 } from '@aiveos/protocol'
@@ -969,7 +971,11 @@ function SystemUpdateSection({
     load,
     start,
   } = useSystemStore({ reloadRunner: !unified && !canUpdateRunners })
-  const [confirming, setConfirming] = useState<{ which: 'current' | 'hub'; selection: UpdateSelection } | null>(null)
+  const [confirming, setConfirming] = useState<{
+    which: 'current' | 'hub'
+    selection: UpdateSelection
+    release: UpdateReleaseInfo
+  } | null>(null)
   const [batch, setBatch] = useState<{ channel?: UpdateChannel }>()
   const submitting = confirming?.which === 'hub' ? hubSubmitting : currentSubmitting
   const showHubUpdate = (inRunner || !showCurrent) && workbenchRuntime().hubUpdates !== false
@@ -1036,9 +1042,9 @@ function SystemUpdateSection({
             onRetry={() => void load({ force: true })}
             onCheck={() => void load({ force: true })}
             onChannel={(channel) => void load({ force: true, channel })}
-            onUpgrade={(selection) => {
+            onUpgrade={(selection, release) => {
               if (canUpdateRunners) setBatch({ channel: selection.channel })
-              else setConfirming({ which: 'current', selection })
+              else setConfirming({ which: 'current', selection, release })
             }}
           />
         )}
@@ -1052,7 +1058,7 @@ function SystemUpdateSection({
             onRetry={() => void load({ hub: true, force: true })}
             onCheck={() => void load({ hub: true, force: true })}
             onChannel={(channel) => void load({ hub: true, force: true, channel })}
-            onUpgrade={(selection) => setConfirming({ which: 'hub', selection })}
+            onUpgrade={(selection, release) => setConfirming({ which: 'hub', selection, release })}
           />
         )}
       </Section>
@@ -1079,6 +1085,7 @@ function SystemUpdateSection({
               将安装{channelLabel(confirming.selection.channel)} {confirming.selection.commit.slice(0, 12)}。
               服务会重启，正在执行的任务会中断；失败会自动回到原版本。
             </p>
+            <UpdateReleaseLink release={confirming.release} />
             <Button
               type="button"
               disabled={submitting}
@@ -1121,7 +1128,7 @@ function UpdateRow({
   onRetry: () => void
   onCheck: () => void
   onChannel: (channel: UpdateChannel) => void
-  onUpgrade: (selection: UpdateSelection) => void
+  onUpgrade: (selection: UpdateSelection, release: UpdateReleaseInfo) => void
 }) {
   const retry = error && (
     <Button
@@ -1152,8 +1159,9 @@ function UpdateRow({
   const checking = (loading || status.checking) && !running
   const failed = job?.status === 'failed' || job?.status === 'rolled_back'
   const currentVersion = `${status.current.serverVersion} / ${status.current.webVersion ?? '—'}${status.current.commit ? ` · ${status.current.commit.slice(0, 12)}` : ''}`
-  const latest = status.latest ? releaseLabel(status.latest) : null
-  const selection = releaseSelection(status.latest)
+  const release = status.latest
+  const latest = release ? releaseLabel(release) : null
+  const selection = releaseSelection(release)
   const errors = new Set<string>()
   if (status.feedError && !status.checking && status.feedError !== 'update_not_configured') {
     errors.add(errorLabel(status.feedError))
@@ -1205,7 +1213,7 @@ function UpdateRow({
                 aria-label={submitting ? '正在提交升级' : checking ? '正在检查更新' : '升级中'}
                 className="size-4 shrink-0 animate-spin text-muted-foreground"
               />
-            ) : status.updateAvailable && selection ? (
+            ) : status.updateAvailable && selection && release ? (
               <Hint content={`升级到 ${latest}`}>
                 <Button
                   type="button"
@@ -1213,7 +1221,7 @@ function UpdateRow({
                   variant="ghost"
                   className="tap size-11 text-primary"
                   disabled={loading}
-                  onClick={() => onUpgrade(selection)}
+                  onClick={() => onUpgrade(selection, release)}
                   aria-label="升级"
                 >
                   <ArrowUpCircle className="size-4" />
@@ -1285,6 +1293,9 @@ function UpdateRow({
             </div>
           )}
       </InfoRow>
+      {(status.updateAvailable || preparationPending(status)) && (
+        <UpdateReleaseLink release={release} className="mx-4 mb-2 min-h-7" />
+      )}
     </div>
   )
 }

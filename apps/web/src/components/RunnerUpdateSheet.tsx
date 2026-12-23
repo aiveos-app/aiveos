@@ -13,6 +13,7 @@ import {
   runnerUpdateStore,
 } from '../lib/system'
 import Sheet from './Sheet'
+import UpdateReleaseLink from './UpdateReleaseLink'
 import { Button } from './ui/button'
 
 interface RunnerUpdate {
@@ -310,7 +311,10 @@ export default function RunnerUpdateSheet({
               <li key={runner.id} className="break-words py-2.5">
                 <span className="block font-medium">{runner.name}</span>
                 {status?.latest && (
-                  <span className="block text-xs text-muted-foreground">{releaseLabel(status.latest)}</span>
+                  <>
+                    <span className="block text-xs text-muted-foreground">{releaseLabel(status.latest)}</span>
+                    <UpdateReleaseLink release={status.latest} className="mt-1" />
+                  </>
                 )}
               </li>
             ))}
@@ -353,7 +357,8 @@ export default function RunnerUpdateSheet({
             <ul className="overflow-hidden divide-y divide-border/70 rounded-lg border border-border bg-background/35">
               {rows.map((row) => {
                 const { runner, status, error } = row
-                const latest = status?.latest
+                const latest =
+                  !row.submitting && (status?.updateAvailable || preparationPending(status)) ? status?.latest : null
                 const failed =
                   error ||
                   status?.job?.status === 'failed' ||
@@ -365,7 +370,7 @@ export default function RunnerUpdateSheet({
                     ? 'text-warning'
                     : 'text-muted-foreground'
                 return (
-                  <li key={runner.id} className="flex items-center">
+                  <li key={runner.id} className="flex flex-wrap items-center">
                     <label className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 px-3 py-2">
                       <input
                         type="checkbox"
@@ -382,10 +387,10 @@ export default function RunnerUpdateSheet({
                         <span className="block truncate text-sm font-medium" title={runner.name}>
                           {runner.name}
                         </span>
-                        {latest && status.updateAvailable && !row.submitting && (
+                        {latest && (
                           <span className="block break-words text-[11px] text-muted-foreground tabular-nums">
                             {channelLabel(latest.channel)} · {latest.serverVersion} / {latest.webVersion}
-                            {status.latestFromCache && ' · 缓存'}
+                            {status?.latestFromCache && ' · 缓存'}
                           </span>
                         )}
                       </span>
@@ -414,6 +419,7 @@ export default function RunnerUpdateSheet({
                         <RefreshCw aria-hidden="true" className="size-3.5" />
                       </Button>
                     )}
+                    <UpdateReleaseLink release={latest} className="min-h-7 basis-full pb-2 pl-9" />
                   </li>
                 )
               })}

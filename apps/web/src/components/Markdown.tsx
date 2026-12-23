@@ -160,10 +160,12 @@ const Markdown = memo(
              as `href=""` and the reference was unreachable even before the
              browser resolved it. `/D:/…` slipped past that test only by
              accident of the leading slash. Our own classification decides: a
-             file reference keeps its text (it is never navigated to), and
-             everything else goes through the default transform, so
-             `javascript:` is still stripped. */
-            urlTransform={(url) => (parseFileRef(url, cwd) ? url : defaultUrlTransform(url))}
+             file reference keeps its text for the custom renderer, and
+             everything else goes through the default transform. */
+            urlTransform={(url, key) => {
+              if (/^sandbox:/i.test(url) && (key !== 'href' || !onOpenFile)) return undefined
+              return parseFileRef(url, cwd) ? url : defaultUrlTransform(url)
+            }}
             components={{
               ...codeComponents,
               img: MarkdownImage,

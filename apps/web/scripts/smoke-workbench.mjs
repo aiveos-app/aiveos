@@ -484,17 +484,18 @@ async function checkSplitPanes(browser, origin) {
 
 async function checkTabScrolling(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, serviceWorkers: 'block' })
-  const sessions = Array.from({ length: 8 }, (_, index) => ({
+  const allSessions = Array.from({ length: 40 }, (_, index) => ({
     ...summary(runners[0]),
-    id: `00000000-0000-4000-8000-00000000001${index}`,
+    id: `00000000-0000-4000-8000-${String(10 + index).padStart(12, '0')}`,
     title: `用于检查桌面工作台标签栏滚动位置的会话 ${index + 1}`,
   }))
+  const sessions = [...allSessions.slice(0, 7), allSessions.at(-1)]
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname } = new URL(route.request().url())
-      if (pathname === '/r/local/api/sessions') return route.fulfill({ json: { data: sessions } })
+      if (pathname === '/r/local/api/sessions') return route.fulfill({ json: { data: allSessions } })
       const [, id, action] = /^\/r\/local\/api\/sessions\/([^/]+)(\/open)?$/.exec(pathname) ?? []
-      const session = sessions.find((entry) => entry.id === id)
+      const session = allSessions.find((entry) => entry.id === id)
       if (!session) return routeHttp(route)
       return route.fulfill({ json: action ? session : { session, turns: [] } })
     })
@@ -546,8 +547,49 @@ async function checkTabScrolling(browser, origin) {
     await selectedTab(last).waitFor()
     const right = await position()
     assert.ok(right.offset > left.offset && Math.abs(right.rightGap) <= 1, 'Reveals a hidden tab along the right edge')
+
+    await page.setViewportSize({ width: 1280, height: 460 })
+    const sessionList = sidebar.getByRole('region', { name: '会话列表', exact: true })
+    const locatedSession = sidebar.getByTitle(last.title, { exact: true })
+    await sessionList.evaluate((element) => (element.scrollTop = 0))
+    const beforeReveal = await bar.boundingBox()
+    const beforeRevealOffset = (await position()).offset
+    const locateSession = async () => {
+      await selectedTab(last).click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '在左侧定位会话', exact: true }).click()
+    }
+    await locateSession()
+    await page.waitForFunction(() => document.querySelector('[aria-label="会话列表"]')?.scrollTop > 0)
+    assert.equal((await bar.boundingBox()).y, beforeReveal.y, 'Locating a session keeps the tab bar in view')
+    assert.equal((await position()).offset, beforeRevealOffset, 'Locating a session preserves horizontal tab scroll')
+    const listBounds = await sessionList.boundingBox()
+    const rowBounds = await locatedSession.boundingBox()
+    assert.ok(rowBounds.y >= listBounds.y && rowBounds.y + rowBounds.height <= listBounds.y + listBounds.height)
+
+    const firstHighlight = await locatedSession.evaluateHandle((row) =>
+      row.getAnimations().find((animation) => animation.id === 'workbench-session-reveal'),
+    )
+    await firstHighlight.evaluate((animation) => animation.pause())
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await locateSession()
+    await page.waitForFunction(
+      (animation) =>
+        animation.playState === 'idle' &&
+        animation.effect.target.getAnimations().some(({ id }) => id === 'workbench-session-reveal'),
+      firstHighlight,
+    )
+    await firstHighlight.dispose()
+    assert.equal(
+      await locatedSession.evaluate((row) => {
+        const animation = row.getAnimations().find(({ id }) => id === 'workbench-session-reveal')
+        const frames = animation?.effect.getKeyframes()
+        return Boolean(frames?.length && frames[0].backgroundColor === frames.at(-1).backgroundColor)
+      }),
+      true,
+      'Repeated location highlights the row with a steady color in reduced-motion mode',
+    )
     assert.deepEqual(faults, [])
-    console.log('Workbench tab scroll preservation and active tab reveal smoke passed.')
+    console.log('Workbench tab scrolling and sidebar session reveal smoke passed.')
   } finally {
     await context.close()
   }
@@ -1407,15 +1449,19 @@ async function checkRunnerUpdates(browser, origin, width) {
   const slowHubSubmission = new Promise((resolve) => {
     resumeHubSubmission = resolve
   })
-  const release = (channel) => ({
-    serverVersion: '0.2.0',
-    webVersion: '0.3.0',
-    channel,
-    tag: channel === 'latest' ? 'latest' : 'v0.2.0',
-    commit: (channel === 'latest' ? 'a' : 'b').repeat(40),
-  })
+  const github = 'https://github.com/aiveos-app/aiveos'
+  const release = (channel, webVersion = '0.3.0') => {
+    const tag = channel === 'latest' ? 'latest' : `v0.2.0-${webVersion}`
+    const commit = (channel === 'latest' ? 'a' : 'b').repeat(40)
+    const detailsUrl = channel === 'latest' ? `${github}/commit/${commit}` : `${github}/releases/tag/${tag}`
+    return { serverVersion: '0.2.0', webVersion, channel, tag, commit, detailsUrl }
+  }
+  const hubRelease = release('stable')
+  const buildRelease = release('stable', '0.3.1')
+  const developmentRelease = release('latest')
   const fixture = { requests: [], buildHealth: 200 }
   try {
+    await context.route(`${github}/**`, (route) => route.fulfill({ body: 'Release fixture' }))
     await context.route(/\/(?:r\/[^/]+\/)?api\//, async (route) => {
       const { pathname } = new URL(route.request().url())
       if (pathname === '/api/runners') return route.fulfill({ json: { default: 'local', data: fleet } })
@@ -1433,7 +1479,7 @@ async function checkRunnerUpdates(browser, origin, width) {
             supported: true,
             current: { serverVersion: '0.1.0', channel },
             channel,
-            latest: release(channel),
+            latest: hubRelease,
             preparation: hubPrepared ? 'ready' : 'preparing',
             updateAvailable: hubPrepared && !hubJob,
             job: hubJob ?? null,
@@ -1444,7 +1490,7 @@ async function checkRunnerUpdates(browser, origin, width) {
       const runner = fleet.find((runner) => runner.id === id)
       if (runner && endpoint === '/api/system/update') {
         const channel = id === 'idle' ? 'latest' : 'stable'
-        const latest = release(channel)
+        const latest = id === 'build' ? buildRelease : release(channel)
         if (route.request().method() === 'POST') {
           const body = route.request().postDataJSON()
           submissionCount++
@@ -1471,7 +1517,7 @@ async function checkRunnerUpdates(browser, origin, width) {
           current: { serverVersion: '0.1.0', channel },
           channel,
           activeTasks: runner.activeTasks,
-          latest,
+          latest: id === 'legacy' ? { ...latest, detailsUrl: undefined } : latest,
           ...(id === 'idle' && !job ? { latestFromCache: true, feedError: 'feed_timeout' } : {}),
           ...(id === 'build' && !job ? { preparation: runnerPrepared ? 'ready' : 'preparing' } : {}),
           updateAvailable:
@@ -1532,6 +1578,12 @@ async function checkRunnerUpdates(browser, origin, width) {
       await page.waitForURL(`${origin}/r/build/settings?section=updates`)
     }
     await section.getByText('更新包已就绪', { exact: true }).nth(1).waitFor()
+    assert.deepEqual(
+      await section
+        .getByRole('link', { name: '查看更新说明', exact: true })
+        .evaluateAll((links) => links.map((a) => a.href)),
+      [buildRelease.detailsUrl, hubRelease.detailsUrl],
+    )
     assert.equal(await page.getByRole('dialog').count(), 0)
     assert.equal(submissionCount + hubSubmissionCount, 0)
 
@@ -1572,6 +1624,8 @@ async function checkRunnerUpdates(browser, origin, width) {
     if (width < 600) await page.clock.fastForward(5_500)
     await updates.getByRole('button', { name: '更新所选 (2)', exact: true }).waitFor()
     await updates.getByText('最新开发版 · 0.2.0 / 0.3.0 · 缓存', { exact: true }).waitFor()
+    const developmentLink = updates.getByRole('link', { name: '查看构建提交', exact: true })
+    assert.equal(await developmentLink.getAttribute('href'), developmentRelease.detailsUrl)
     assert.equal(await runnerBox('构建机').isChecked(), true)
     assert.equal(await runnerBox('空闲执行机').isChecked(), true)
     assert.equal(await runnerBox('繁忙执行机').isChecked(), false)
@@ -1587,6 +1641,15 @@ async function checkRunnerUpdates(browser, origin, width) {
       const confirm = page.getByRole('dialog', { name: '确认更新所选 Runner', exact: true })
       await confirm.getByText(/重启.*打断正在执行的任务/).waitFor()
       await confirm.getByText('即将更新 3 台 Runner', { exact: true }).waitFor()
+      const buildTarget = confirm.getByRole('listitem').filter({ hasText: '构建机' })
+      assert.equal(
+        await buildTarget.getByRole('link', { name: '查看更新说明' }).getAttribute('href'),
+        buildRelease.detailsUrl,
+      )
+      assert.equal(
+        await confirm.getByRole('link', { name: '查看构建提交' }).getAttribute('href'),
+        developmentRelease.detailsUrl,
+      )
       resumeLegacy()
       assert.equal(attempts.size, 0)
       await confirm.getByRole('button', { name: '确认更新', exact: true }).click()
@@ -1605,6 +1668,7 @@ async function checkRunnerUpdates(browser, origin, width) {
       resumeLegacy()
       await slowRow.getByRole('button', { name: '重试 旧版执行机', exact: true }).click()
       await slowRow.getByText('任务状态未知', { exact: true }).waitFor()
+      assert.equal(await slowRow.getByRole('link').count(), 0)
       await all.click()
       const confirm = page.getByRole('dialog', { name: '确认全部更新', exact: true })
       await confirm.getByText(/重启.*打断正在执行的任务/).waitFor()
@@ -1623,6 +1687,13 @@ async function checkRunnerUpdates(browser, origin, width) {
     await updates.getByRole('button', { name: '关闭', exact: true }).click()
     await section.getByRole('button', { name: '升级', exact: true }).click()
     const hubUpdate = page.getByRole('dialog', { name: '升级 Hub', exact: true })
+    const [releaseTab] = await Promise.all([
+      context.waitForEvent('page'),
+      hubUpdate.getByRole('link', { name: '查看更新说明', exact: true }).click(),
+    ])
+    await releaseTab.waitForURL(hubRelease.detailsUrl)
+    await releaseTab.close()
+    assert.equal(hubSubmissionCount, 0)
     await hubUpdate.getByRole('button', { name: '确认升级', exact: true }).click()
     await hubUpdate.getByText('正在提交升级…', { exact: true }).waitFor()
     await hubUpdate.getByRole('button', { name: '关闭', exact: true }).first().click()

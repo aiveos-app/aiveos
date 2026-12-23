@@ -1,20 +1,101 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Download, FileVideo, LoaderCircle } from 'lucide-react'
 import { useRunnerApi } from '../lib/api'
+import { downloadBlob } from '../lib/download'
 import { isVideoFile } from '../lib/fileImage'
 import ImageFilePreview from './ImageFilePreview'
 
-export function FileDownloadLink({ path, className }: { path: string; className: string }) {
-  const { fileDownloadUrl } = useRunnerApi()
+const DOWNLOAD_LABEL = '下载文件'
+const DOWNLOAD_FAILED = '下载失败，请重试。'
+const DOWNLOAD_ERRORS: Record<number, string> = {
+  403: '无法访问执行机上的这个文件。',
+  404: '执行机上找不到该文件。',
+}
+
+export function FileDownloadLink({
+  path,
+  className,
+  children = <Download aria-hidden="true" className="size-4" />,
+}: {
+  path: string
+  className: string
+  children?: ReactNode
+}) {
+  const { href, native } = useRunnerApi().fileDownloadTarget(path)
+  if (native) {
+    return (
+      <a href={href} download aria-label={DOWNLOAD_LABEL} title={DOWNLOAD_LABEL} className={className}>
+        {children}
+      </a>
+    )
+  }
+  const filename = path.split(/[\\/]/).at(-1) || path
   return (
-    <a href={fileDownloadUrl(path)} download aria-label="下载文件" title="下载文件" className={className}>
-      <Download aria-hidden="true" className="size-4" />
-    </a>
+    <MediaDownloadButton key={href} href={href} filename={filename} className={className}>
+      {children}
+    </MediaDownloadButton>
+  )
+}
+
+function MediaDownloadButton({
+  href,
+  filename,
+  className,
+  children,
+}: {
+  href: string
+  filename: string
+  className: string
+  children: ReactNode
+}) {
+  const [downloading, setDownloading] = useState(false)
+  const [error, setError] = useState('')
+
+  async function download() {
+    setDownloading(true)
+    setError('')
+    try {
+      // A native download link can bypass the service worker that serves runner media.
+      const response = await fetch(href)
+      if (!response.ok || !response.headers.get('content-disposition')?.startsWith('attachment')) {
+        setError(DOWNLOAD_ERRORS[response.status] ?? DOWNLOAD_FAILED)
+        return
+      }
+      downloadBlob(filename, await response.blob())
+    } catch {
+      setError(DOWNLOAD_FAILED)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <span className="relative inline-flex shrink-0">
+      <button
+        type="button"
+        aria-label={DOWNLOAD_LABEL}
+        title={downloading ? '正在下载…' : DOWNLOAD_LABEL}
+        aria-busy={downloading || undefined}
+        disabled={downloading}
+        className={className}
+        onClick={() => void download()}
+      >
+        {downloading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : children}
+      </button>
+      {error && (
+        <span
+          role="alert"
+          className="absolute top-full right-0 z-10 mt-1 w-max max-w-48 rounded-md border border-border bg-popover px-2 py-1 text-xs text-destructive shadow"
+        >
+          {error}
+        </span>
+      )}
+    </span>
   )
 }
 
 function VideoFilePreview({ path, visible, refresh }: { path: string; visible: boolean; refresh?: boolean }) {
-  const { fileDownloadUrl, fileVideoUrl } = useRunnerApi()
+  const { fileVideoUrl } = useRunnerApi()
   const ref = useRef<HTMLVideoElement>(null)
   const [revision, setRevision] = useState(() => (refresh ? Date.now() : undefined))
   const [ready, setReady] = useState(false)
@@ -43,9 +124,9 @@ function VideoFilePreview({ path, visible, refresh }: { path: string; visible: b
             >
               重试
             </button>
-            <a href={fileDownloadUrl(path)} download className="rounded-lg border px-3 py-2 text-foreground">
+            <FileDownloadLink path={path} className="rounded-lg border px-3 py-2 text-foreground">
               下载文件
-            </a>
+            </FileDownloadLink>
           </div>
         </div>
       ) : (

@@ -195,6 +195,8 @@ export interface UpdateReleaseInfo {
   channel: UpdateChannel
   tag: string
   createdAt: string | null
+  /** The tagged release page or the source commit of a rolling development build. */
+  detailsUrl?: string
   artifact: {
     file: string
     sha256: string

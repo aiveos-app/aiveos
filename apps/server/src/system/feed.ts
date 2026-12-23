@@ -12,6 +12,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+$/
 const COMMIT_RE = /^[a-f0-9]{12,40}$/
 const SHA_RE = /^[a-f0-9]{64}$/
 const FILE_RE = /^[A-Za-z0-9._-]+$/
+const REPOSITORY_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const ERROR_TTL_MS = 15_000
 
 export class FeedError extends Error {
@@ -198,6 +199,7 @@ function parseRelease(raw: unknown, channel: UpdateChannel): FeedRelease {
   const manifest = raw as {
     format?: unknown
     channel?: unknown
+    repository?: unknown
     tag?: unknown
     dirty?: unknown
     serverVersion?: unknown
@@ -241,6 +243,14 @@ function parseRelease(raw: unknown, channel: UpdateChannel): FeedRelease {
   ) {
     throw new FeedError('feed_invalid', 'invalid application artifact')
   }
+  const { repository } = manifest
+  const detailsPath = channel === 'latest' ? `commit/${manifest.commit}` : `releases/tag/${manifest.tag}`
+  const detailsUrl =
+    typeof repository === 'string' &&
+    REPOSITORY_RE.test(repository) &&
+    !repository.split('/').some((segment) => segment === '.' || segment === '..')
+      ? `https://github.com/${repository}/${detailsPath}`
+      : undefined
   return {
     preparationSupported: manifest.preparationSupported === true,
     info: {
@@ -250,6 +260,7 @@ function parseRelease(raw: unknown, channel: UpdateChannel): FeedRelease {
       webVersion: manifest.webVersion,
       commit: manifest.commit,
       createdAt: typeof manifest.generatedAt === 'string' ? manifest.generatedAt : null,
+      ...(detailsUrl && { detailsUrl }),
       artifact: { file: artifact.file, sha256: artifact.sha256, bytes: artifact.bytes },
     },
   }

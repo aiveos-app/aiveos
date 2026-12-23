@@ -8,6 +8,7 @@
 import type { AgentItem, SessionSummary, TranscriptTurn } from '@aiveos/protocol'
 import type { Stream } from './store'
 import { agentLabel, conversationTargetLabel } from './conversation'
+import { downloadBlob } from './download'
 
 const STATUS: Record<string, string> = {
   running: '进行中',
@@ -244,13 +245,5 @@ export function markdownFilename(title: string, suffix?: string): string {
 }
 
 export function downloadMarkdown(filename: string, text: string): void {
-  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1_000)
+  downloadBlob(filename, new Blob([text], { type: 'text/markdown;charset=utf-8' }))
 }

@@ -88,6 +88,15 @@ export function parseFileRef(href: string, cwd: string | null | undefined): File
   if (value.startsWith('//')) return null
   if (value.startsWith('<') && value.endsWith('>')) value = value.slice(1, -1).trim()
 
+  // Split artifact URL fragments before decoding so an escaped '#' stays in the filename.
+  const artifact = /^sandbox:(\/[^?#]*)/i.exec(value)
+  if (artifact) {
+    const absolute = decodePercent(artifact[1]).replace(/\\/g, '/')
+    if (absolute.startsWith('//') || absolute.includes('\0')) return null
+    const path = normalizeFilePath(absolute.replace(/^\/(?=[a-zA-Z]:\/)/, ''))
+    return path === '/' || /^[a-zA-Z]:\/$/.test(path) ? null : { path, line: null }
+  }
+
   value = decodePercent(value)
   if (HOST_LIKE.test(value)) return null
 

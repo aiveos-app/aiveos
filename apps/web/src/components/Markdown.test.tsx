@@ -78,6 +78,19 @@ describe('markdown links', () => {
     expect(html).toContain('href="rules/testing.md"')
   })
 
+  it('opens a sandbox artifact in the app even when the label says download', () => {
+    const html = render('[下载报告](sandbox:/mnt/data/report%20%231.html)')
+    expect(html).toContain('href="sandbox:/mnt/data/report%20%231.html"')
+    expect(html).not.toContain('download=')
+    expect(html).not.toContain('target="_blank"')
+  })
+
+  it('leaves a sandbox artifact inert without a preview handler', () => {
+    const html = renderToStaticMarkup(<Markdown text="[下载报告](sandbox:/mnt/data/report.html)" />)
+    expect(html).toContain('下载报告')
+    expect(html).not.toContain('href=')
+  })
+
   it('still opens a real link in a new tab, and still drops a javascript: one', () => {
     expect(render('[官网](https://example.com/x)')).toContain('target="_blank"')
     const script = render('[点我](javascript:alert(1))')

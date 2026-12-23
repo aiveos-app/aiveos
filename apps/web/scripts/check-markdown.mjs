@@ -1,15 +1,22 @@
 /** Real browser regression checks for Markdown streaming and Mermaid effects. */
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
+
+const reportName = 'evaluation report #1.html'
+const reportPath = '/mnt/data/' + reportName
+const report = '<!doctype html><title>Evaluation report</title><h1>Evaluation report</h1>'
+let downloadRequests = 0
 
 const entry = `
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import Markdown from '/src/components/Markdown.tsx';
+import FileViewer from '/src/components/FileViewer.tsx';
+import {RunnerScopeContext} from '/src/lib/runnerScope.ts';
 import '/src/styles.css';
 import mermaid from 'mermaid';
 window.renderCalls = [];
@@ -19,7 +26,16 @@ mermaid.render = (id, code, ...rest) => {
   return original(id, code, ...rest);
 };
 const root = createRoot(document.getElementById('root'));
-window.renderMarkdown = text => flushSync(() => root.render(React.createElement(Markdown, {text})));
+function Fixture({text}) {
+  const [file, setFile] = React.useState(null);
+  return React.createElement(React.Fragment, null,
+    React.createElement(Markdown, {text, onOpenFile: setFile}),
+    file && React.createElement(FileViewer, {file, onClose: () => setFile(null)}),
+  );
+}
+window.renderMarkdown = (text, runner) => flushSync(() => root.render(
+  React.createElement(RunnerScopeContext.Provider, {value: runner}, React.createElement(Fixture, {text, key: runner})),
+));
 `
 
 const server = await createServer({
@@ -35,6 +51,26 @@ const server = await createServer({
         if (id === '\0markdown-browser-entry') return entry
       },
       configureServer(vite) {
+        vite.middlewares.use('/r/studio/api/files/content', (req, res) => {
+          if (new URL(req.url, 'http://localhost').searchParams.get('path') !== reportPath) {
+            res.statusCode = 404
+            return res.end()
+          }
+          res.setHeader('Content-Type', 'application/json')
+          res.end(
+            JSON.stringify({ path: reportPath, text: report, truncated: false, bytes: Buffer.byteLength(report) }),
+          )
+        })
+        vite.middlewares.use('/r/studio/api/files/download', (req, res) => {
+          downloadRequests++
+          if (new URL(req.url, 'http://localhost').searchParams.get('path') !== reportPath) {
+            res.statusCode = 404
+            return res.end()
+          }
+          res.setHeader('Content-Type', 'application/octet-stream')
+          res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(reportName)}`)
+          res.end(report)
+        })
         vite.middlewares.use('/__markdown-check', async (_req, res) => {
           res.setHeader('Content-Type', 'text/html')
           res.end(
@@ -66,7 +102,8 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__markdown-check`)
   await page.waitForFunction(() => typeof window.renderMarkdown === 'function')
 
-  const render = (text) => page.evaluate((value) => window.renderMarkdown(value), text)
+  const render = (text, runner = '') =>
+    page.evaluate(({ text, runner }) => window.renderMarkdown(text, runner), { text, runner })
   const diagram = '```mermaid\ngraph TD\n  A --> B\n```'
   const svg = page.locator('#root svg[id^="vm-mermaid-"]')
   await render(diagram)
@@ -130,8 +167,33 @@ try {
   await page.getByRole('button', { name: /^(已复制|复制)$/ }).click()
   await page.getByRole('button', { name: '复制失败，请重试', exact: true }).waitFor()
 
+  let downloads = 0
+  page.on('download', () => downloads++)
+  await render(`[下载评测报告（HTML）](sandbox:/mnt/data/${encodeURIComponent(reportName)})`, 'studio')
+  await page.getByRole('link', { name: '下载评测报告（HTML）', exact: true }).click()
+  const viewer = page.getByRole('dialog', { name: reportName })
+  const frame = viewer.locator('iframe')
+  await frame.contentFrame().getByRole('heading', { name: 'Evaluation report' }).waitFor()
+  assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-forms')
+  assert.equal(downloadRequests, 0, 'opening a preview must not request an attachment')
+  assert.equal(downloads, 0, 'opening a preview must not start a download')
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    viewer.getByRole('link', { name: '下载文件', exact: true }).click(),
+  ])
+  assert.equal(download.suggestedFilename(), reportName)
+  assert.equal(readFileSync(await download.path(), 'utf8'), report)
+  assert.equal(downloadRequests, 1)
+  await viewer.getByRole('button', { name: '关闭', exact: true }).click()
+
+  await render('[下载已移除报告](sandbox:/mnt/data/missing.html)', 'studio')
+  await page.getByRole('link', { name: '下载已移除报告', exact: true }).click()
+  await page.getByRole('dialog').getByRole('alert').getByText('文件或目录不存在，可能已被移动或删除。').waitFor()
+  assert.equal(downloadRequests, 1, 'a missing preview must not fall back to a download')
+
   assert.deepEqual(errors, [], 'no uncaught browser errors')
-  console.log('PASS: Mermaid streaming, source mode, code updates, error recovery, YAML headers and clipboard fallback')
+  console.log('PASS: Mermaid streaming, YAML headers, clipboard fallback and sandbox artifact preview and download')
 } finally {
   await browser?.close()
   await server.close()

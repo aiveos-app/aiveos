@@ -90,3 +90,21 @@ describe('file references in agent markdown', () => {
     expect(parseFileRef('D:/', CWD)).toBeNull()
   })
 })
+
+describe('sandbox artifact paths', () => {
+  it('decodes the filename from an absolute runner path', () => {
+    expect(parseFileRef('sandbox:/mnt/data/report%20%231.html#page', undefined)).toEqual({
+      path: '/mnt/data/report #1.html',
+      line: null,
+    })
+    expect(parseFileRef('sandbox:/D:/reports/report.html', CWD)?.path).toBe('D:/reports/report.html')
+  })
+
+  it.each([
+    'sandbox:report.html',
+    'sandbox://host/report.html',
+    'sandbox:/%2fhost/report.html',
+    'sandbox:/',
+    'sandbox:/mnt/data/%00.html',
+  ])('rejects %s', (href) => expect(parseFileRef(href, CWD)).toBeNull())
+})

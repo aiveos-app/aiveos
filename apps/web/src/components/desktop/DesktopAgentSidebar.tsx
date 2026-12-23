@@ -166,9 +166,32 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
     .filter(Boolean)
     .join(' ? ')
   const searchInput = useRef<HTMLInputElement>(null)
+  const sessionList = useRef<HTMLElement>(null)
+  const revealAnimation = useRef<Animation>(null)
   const { revealTarget } = props
   const [pendingReveal, setPendingReveal] = useState<SessionTarget>()
-  const finishReveal = useCallback(() => setPendingReveal(undefined), [])
+  const finishReveal = useCallback((row?: HTMLButtonElement) => {
+    const list = sessionList.current
+    if (list?.clientHeight && row?.clientHeight) {
+      // Scroll the session list directly so the workbench tabs stay in place.
+      const bounds = row.getBoundingClientRect()
+      const top = bounds.top - list.getBoundingClientRect().top - list.clientTop
+      list.scrollTop += top - (list.clientHeight - bounds.height) / 2
+
+      const highlight = {
+        backgroundColor: 'color-mix(in srgb, var(--workbench-focus) 24%, transparent)',
+        boxShadow: 'inset 0 0 0 2px var(--workbench-focus)',
+      }
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      revealAnimation.current = row.animate(
+        reducedMotion
+          ? [highlight, highlight]
+          : [highlight, { ...highlight, offset: 0.35 }, { backgroundColor: 'transparent', boxShadow: 'none' }],
+        { id: 'workbench-session-reveal', duration: 1800, easing: 'ease-out' },
+      )
+    }
+    setPendingReveal(undefined)
+  }, [])
 
   useEffect(() => {
     if (!revealTarget) return
@@ -180,6 +203,7 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
     setShowArchived(false)
     setRunnerCollapsed((current) => ({ ...current, [revealTarget.runnerId]: false }))
     setPendingReveal(revealTarget)
+    return () => revealAnimation.current?.cancel()
   }, [revealTarget])
 
   useEffect(() => {
@@ -388,7 +412,12 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
         </div>
       )}
 
-      <section className="scroll-y min-h-0 flex-1 space-y-2 px-2 py-1" aria-label="会话列表" aria-busy={fetching}>
+      <section
+        ref={sessionList}
+        className="scroll-y min-h-0 flex-1 space-y-2 px-2 py-1"
+        aria-label="会话列表"
+        aria-busy={fetching}
+      >
         {providerError && (
           <div role="alert" className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
             {providerError}
@@ -642,7 +671,7 @@ function DesktopRunnerSessions({
 }: Pick<SidebarProps, 'menuContainer' | 'activeThreadId' | 'visibleThreadIds' | 'onSelectSession'> & {
   online: boolean
   reveal?: SessionTarget
-  onRevealed: () => void
+  onRevealed: (row?: HTMLButtonElement) => void
   setShowArchived: (archived: boolean) => void
   onFetching: (id: string, fetching: boolean) => void
   onCreateSession: (id: string, cwd: string) => void
@@ -776,8 +805,7 @@ function DesktopRunnerSessions({
         setGroupExpansion((current) => ({ ...current, [revealGroup.key]: true }))
         return
       }
-      revealRow.current.scrollIntoView({ block: 'center', inline: 'nearest' })
-      onRevealed()
+      onRevealed(revealRow.current)
       return
     }
     if (!online || !visible || visible.search) {

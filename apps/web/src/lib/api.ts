@@ -171,6 +171,12 @@ const qs = (params: Record<string, string | number | boolean | undefined>) => {
 function createRunnerApi(scope: string) {
   const request = <T>(path: string, init?: RequestInit, options?: RequestOptions) =>
     requestForRunner<T>(scope, path, init, options)
+  function fileDownloadTarget(path: string) {
+    const endpoint = `/api/files/download${qs({ path })}`
+    const href = mediaUrl(scope, endpoint)
+    return { href, native: href === runnerPath(endpoint, scope) }
+  }
+
   const sessionRequest = async <T>(id: string, suffix = '', init?: RequestInit) => {
     if (!id || id === '.' || id === '..') throw new ApiError('session not found', 404)
     return request<T>(`/api/sessions/${encodeURIComponent(id)}${suffix}`, init)
@@ -204,7 +210,8 @@ function createRunnerApi(scope: string) {
   return {
     // Relative URLs let media and download requests carry the session cookie.
     imageUrl: (token: string) => mediaUrl(scope, `/api/images/${encodeURIComponent(token)}`),
-    fileDownloadUrl: (path: string) => mediaUrl(scope, `/api/files/download${qs({ path })}`),
+    fileDownloadUrl: (path: string) => fileDownloadTarget(path).href,
+    fileDownloadTarget,
     fileVideoUrl: (path: string, revision?: number) => mediaUrl(scope, `/api/files/video${qs({ path, v: revision })}`),
     hubMode: () => request<{ mode: 'hub' }>('/api/hub'),
     runners: (signal?: AbortSignal) => request<{ default: string; data: RunnerInfo[] }>('/api/runners', { signal }),

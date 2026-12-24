@@ -726,8 +726,28 @@ export interface PushTokenRequest {
   token: string
   deviceId?: string
 }
+export type AuthSessionVia = 'pin' | 'pairing' | 'qr'
+
+export interface AuthSessionInfo {
+  id: string
+  /** Friendly device label derived from client header or User-Agent. */
+  label: string
+  via: AuthSessionVia
+  ip?: string
+  createdAt: number
+  lastSeenAt: number
+  expiresAt: number
+  current: boolean
+}
+
+export interface AuthSessionsResponse {
+  data: AuthSessionInfo[]
+}
+
 export interface MeResponse {
   authenticated: boolean
+  sessionId?: string
+  sessionVia?: AuthSessionVia
 }
 
 // -------------------------------------------------------- ws: client -> server

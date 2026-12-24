@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import type {
+  AuthSessionsResponse,
   LoginResponse,
   MediaTicketResponse,
   MeResponse,
@@ -12,6 +13,14 @@ import type { Config } from '../config.js'
 import { bumpSessionVersion, verifyPin } from '../config.js'
 import { cookieOptions, COOKIE_NAME, signMediaTicket, signSession, verifySession } from '../auth/jwt.js'
 import { extractSessionToken } from '../auth/requestAuth.js'
+import {
+  clearAllSessions,
+  describeClientDevice,
+  hasSession,
+  listSessions,
+  recordSession,
+  revokeSession,
+} from '../auth/sessions.js'
 import { RateLimiter } from '../auth/rateLimit.js'
 import { requireAuth } from './guards.js'
 
@@ -34,7 +43,7 @@ function sha256(value: string): Buffer {
 export function registerAuthRoutes(
   app: FastifyInstance,
   config: Config,
-  onLogout?: (session: string | undefined, all: boolean) => void,
+  onLogout?: (session: string | undefined, all: boolean, revokedSid?: string) => void,
 ): void {
   // A PIN chosen via AIVEOS_PIN can be short, so it is only safe behind a throttle.
   const limiter = new RateLimiter({ max: 5, windowMs: 60_000, blockMs: 5 * 60_000 })
@@ -73,7 +82,8 @@ export function registerAuthRoutes(
   app.post<{ Body: { pin?: string; tokenMode?: boolean } }>('/api/auth/login', async (req, reply) => {
     const wantsToken = req.headers['x-aiveos-auth'] === 'bearer' || req.body?.tokenMode === true
     if (config.authDisabled) {
-      const { token, expiresAt } = signSession(config)
+      const { token, expiresAt, sid, via } = signSession(config, { via: 'pin' })
+      recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
       reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
       return (wantsToken ? { ok: true, expiresAt, token } : { ok: true, expiresAt }) satisfies LoginResponse
     }
@@ -99,13 +109,17 @@ export function registerAuthRoutes(
     // Deliberately does NOT bump the session generation: several devices may
     // stay signed in at once. Only a PIN change or "log out all devices"
     // revokes existing tokens.
-    const { token, expiresAt } = signSession(config)
+    const { token, expiresAt, sid, via } = signSession(config, { via: 'pin' })
+    recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
     reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
     return (wantsToken ? { ok: true, expiresAt, token } : { ok: true, expiresAt }) satisfies LoginResponse
   })
 
   app.post('/api/auth/logout', async (req, reply) => {
-    onLogout?.(extractSessionToken(req), false)
+    const rawToken = extractSessionToken(req)
+    const claims = verifySession(config, rawToken)
+    if (claims?.sid) revokeSession(config, claims.sid)
+    onLogout?.(rawToken, false, claims?.sid)
     reply.clearCookie(COOKIE_NAME, { path: '/' })
     return { ok: true }
   })
@@ -114,6 +128,7 @@ export function registerAuthRoutes(
   // unauthenticated request cannot log the owner out at will.
   app.post('/api/auth/logout-all', { preHandler: requireAuth(config) }, async (_req, reply) => {
     bumpSessionVersion(config)
+    clearAllSessions(config)
     pairingCodes.clear()
     qrLogins.clear()
     onLogout?.(undefined, true)
@@ -127,7 +142,15 @@ export function registerAuthRoutes(
   })
 
   // Issues a single-use, 60-second pairing code for QR code mobile sign-in.
-  app.post('/api/auth/pairing-code', { preHandler: requireAuth(config) }, async (_req, reply) => {
+  // Restricted QR-logged-in sessions (e.g. TV / car head-unit) are blocked to prevent transitive cloning.
+  app.post('/api/auth/pairing-code', { preHandler: requireAuth(config) }, async (req, reply) => {
+    const claims = verifySession(config, extractSessionToken(req))
+    if (!config.authDisabled && claims?.via === 'qr') {
+      return reply.code(403).send({
+        error: 'qr_session_cannot_pair',
+        message: '扫码登录的设备不支持生成手机免密配对码',
+      })
+    }
     sweepPairingCodes()
     while (pairingCodes.size >= MAX_PAIRING_CODES) {
       const oldest = pairingCodes.keys().next().value
@@ -162,7 +185,8 @@ export function registerAuthRoutes(
     }
 
     pairingLimiter.reset(key)
-    const { token, expiresAt } = signSession(config)
+    const { token, expiresAt, sid, via } = signSession(config, { via: 'pairing' })
+    recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
     reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
     return { ok: true, expiresAt, token } satisfies LoginResponse
   })
@@ -194,6 +218,13 @@ export function registerAuthRoutes(
     { preHandler: requireAuth(config) },
     async (req, reply) => {
       reply.header('Cache-Control', 'no-store')
+      const claims = verifySession(config, extractSessionToken(req))
+      if (!config.authDisabled && claims?.via === 'qr') {
+        return reply.code(403).send({
+          error: 'qr_session_cannot_approve',
+          message: '扫码登录的设备不支持授权其他设备登录',
+        })
+      }
       const id = typeof req.body?.id === 'string' ? req.body.id.trim() : ''
       if (!id) return reply.code(400).send({ error: 'id is required' })
       const entry = qrLogins.get(id)
@@ -238,13 +269,55 @@ export function registerAuthRoutes(
     if (entry.version !== config.sessionVersion) {
       return { status: 'expired' } satisfies QrLoginPollResponse
     }
-    const { token, expiresAt } = signSession(config)
+    const { token, expiresAt, sid, via } = signSession(config, { via: 'qr' })
+    recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
     reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
     return { status: 'approved', expiresAt } satisfies QrLoginPollResponse
   })
 
-  app.get('/api/auth/me', { preHandler: requireAuth(config) }, async () => {
-    return { authenticated: true } satisfies MeResponse
+  // Lists all active signed-in devices for individual revocation.
+  app.get('/api/auth/sessions', { preHandler: requireAuth(config) }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const claims = verifySession(config, extractSessionToken(req))
+    return { data: listSessions(config, claims?.sid) } satisfies AuthSessionsResponse
+  })
+
+  // Revokes a single signed-in device by its session ID.
+  app.delete<{ Params: { id: string } }>(
+    '/api/auth/sessions/:id',
+    { preHandler: requireAuth(config) },
+    async (req, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const targetId = req.params.id?.trim() ?? ''
+      if (!targetId) return reply.code(400).send({ error: 'session id is required' })
+      const rawToken = extractSessionToken(req)
+      const claims = verifySession(config, rawToken)
+      const isSelf = Boolean(claims?.sid && claims.sid === targetId)
+      if (!config.authDisabled && claims?.via === 'qr' && !isSelf) {
+        return reply.code(403).send({
+          error: 'qr_session_cannot_revoke_others',
+          message: '扫码登录的设备仅支持下线自身，无法下线其他设备',
+        })
+      }
+      if (!isSelf && !hasSession(config, targetId)) {
+        return reply.code(404).send({ error: 'session_not_found' })
+      }
+      revokeSession(config, targetId)
+      onLogout?.(isSelf ? rawToken : undefined, false, targetId)
+      if (isSelf) {
+        reply.clearCookie(COOKIE_NAME, { path: '/' })
+      }
+      return { ok: true as const, self: isSelf }
+    },
+  )
+
+  app.get('/api/auth/me', { preHandler: requireAuth(config) }, async (req) => {
+    const claims = verifySession(config, extractSessionToken(req))
+    return {
+      authenticated: true,
+      ...(claims?.sid ? { sessionId: claims.sid } : {}),
+      sessionVia: claims?.via ?? 'pin',
+    } satisfies MeResponse
   })
 
   // Unauthenticated: lets the login screen know whether a PIN is even needed.

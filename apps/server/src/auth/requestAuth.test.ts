@@ -4,7 +4,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { Config } from '../config.js'
+import { hashPin, type Config } from '../config.js'
 import { registerAuthRoutes } from '../routes/auth.js'
 import { registerDeviceRoutes } from '../routes/devices.js'
 import { requireAuth } from '../routes/guards.js'
@@ -241,6 +241,121 @@ describe('mobile bearer auth, media tickets, CORS, and push tokens', () => {
     // Second poll after claim must expire.
     const poll3 = await app.inject({ method: 'POST', url: '/api/auth/qr-login/poll', payload: { id, secret } })
     expect(poll3.json().status).toBe('expired')
+    await app.close()
+  })
+
+  it('blocks QR-authenticated sessions from pairing or approving other devices and supports single-device revocation', async () => {
+    const config = makeConfig({ pinHash: hashPin('1234') })
+    const app = Fastify()
+    await app.register(cookie)
+    registerAuthRoutes(app, config)
+
+    // 1. Primary phone/PIN login
+    const phoneLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'x-aiveos-auth': 'bearer', 'x-aiveos-client': 'AiveOS Mobile (Android)' },
+      payload: { pin: '1234' },
+    })
+    expect(phoneLogin.statusCode).toBe(200)
+    const phoneToken = (phoneLogin.json() as { token: string }).token
+
+    // 2. TV completes reverse QR login approved by the phone
+    const start = await app.inject({ method: 'POST', url: '/api/auth/qr-login' })
+    const { id, secret } = start.json() as { id: string; secret: string }
+    const approved = await app.inject({
+      method: 'POST',
+      url: '/api/auth/qr-login/approve',
+      headers: { authorization: `Bearer ${phoneToken}` },
+      payload: { id },
+    })
+    expect(approved.statusCode).toBe(200)
+    const poll = await app.inject({
+      method: 'POST',
+      url: '/api/auth/qr-login/poll',
+      headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 11; Android TV) AppleWebKit/537.36 Chrome/120.0.0.0' },
+      payload: { id, secret },
+    })
+    expect(poll.statusCode).toBe(200)
+    const tvCookie = poll.cookies.find((c) => c.name === 'aiveos_session')
+    expect(tvCookie).toBeDefined()
+    const tvCookieHeader = `aiveos_session=${tvCookie?.value ?? ''}`
+
+    // 3. TV reports sessionVia = 'qr' and is blocked from reverse-pairing or approving others
+    const tvMe = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: tvCookieHeader } })
+    expect(tvMe.statusCode).toBe(200)
+    expect(tvMe.json()).toMatchObject({ authenticated: true, sessionVia: 'qr' })
+    const tvSid = (tvMe.json() as { sessionId: string }).sessionId
+
+    const tvPair = await app.inject({
+      method: 'POST',
+      url: '/api/auth/pairing-code',
+      headers: { cookie: tvCookieHeader },
+    })
+    expect(tvPair.statusCode).toBe(403)
+    expect(tvPair.json().error).toBe('qr_session_cannot_pair')
+
+    const start2 = await app.inject({ method: 'POST', url: '/api/auth/qr-login' })
+    const { id: id2 } = start2.json() as { id: string }
+    const tvApprove = await app.inject({
+      method: 'POST',
+      url: '/api/auth/qr-login/approve',
+      headers: { cookie: tvCookieHeader },
+      payload: { id: id2 },
+    })
+    expect(tvApprove.statusCode).toBe(403)
+    expect(tvApprove.json().error).toBe('qr_session_cannot_approve')
+
+    // 4. Phone lists devices, sees both Phone (current) and TV (qr)
+    const sessionsRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/sessions',
+      headers: { authorization: `Bearer ${phoneToken}` },
+    })
+    expect(sessionsRes.statusCode).toBe(200)
+    const sessions = (
+      sessionsRes.json() as { data: Array<{ id: string; label: string; via: string; current: boolean }> }
+    ).data
+    expect(sessions).toHaveLength(2)
+    const phoneSession = sessions.find((s) => s.current)
+    const tvSession = sessions.find((s) => s.id === tvSid)
+    expect(phoneSession?.label).toBe('AiveOS 灵舵 · Android')
+    expect(tvSession?.via).toBe('qr')
+    expect(tvSession?.label).toContain('智能电视')
+
+    // 5. TV cannot kick the phone off (403)
+    const tvKickPhone = await app.inject({
+      method: 'DELETE',
+      url: `/api/auth/sessions/${encodeURIComponent(phoneSession?.id ?? '')}`,
+      headers: { cookie: tvCookieHeader },
+    })
+    expect(tvKickPhone.statusCode).toBe(403)
+
+    // 6. Phone kicks the TV off -> TV is immediately 401 while phone stays 200
+    const kickTv = await app.inject({
+      method: 'DELETE',
+      url: `/api/auth/sessions/${encodeURIComponent(tvSid)}`,
+      headers: { authorization: `Bearer ${phoneToken}` },
+    })
+    expect(kickTv.statusCode).toBe(200)
+    expect(kickTv.json()).toEqual({ ok: true, self: false })
+
+    const tvAfterKick = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: tvCookieHeader } })
+    expect(tvAfterKick.statusCode).toBe(401)
+
+    const phoneAfterKick = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${phoneToken}` },
+    })
+    expect(phoneAfterKick.statusCode).toBe(200)
+
+    const remaining = await app.inject({
+      method: 'GET',
+      url: '/api/auth/sessions',
+      headers: { authorization: `Bearer ${phoneToken}` },
+    })
+    expect(remaining.json().data).toHaveLength(1)
     await app.close()
   })
 })

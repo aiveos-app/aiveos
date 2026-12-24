@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { Config } from '../config.js'
 import { COOKIE_NAME, verifyMediaTicket, verifySession } from './jwt.js'
+import { touchSession } from './sessions.js'
 
 export const WS_BEARER_PROTOCOL_PREFIX = 'aiveos.bearer.'
 
@@ -57,7 +58,11 @@ export function extractMediaTicket(req: FastifyRequest): string | undefined {
 
 export function isAuthenticatedRequest(config: Config, req: FastifyRequest): boolean {
   if (config.authDisabled) return true
-  if (verifySession(config, extractSessionToken(req))) return true
+  const claims = verifySession(config, extractSessionToken(req))
+  if (claims) {
+    touchSession(config, claims.sid, req.ip)
+    return true
+  }
   if (isMediaReadRequest(req) && verifyMediaTicket(config, extractMediaTicket(req))) return true
   return false
 }
@@ -84,7 +89,7 @@ export function registerNativeCors(app: FastifyInstance): void {
     reply.header('Vary', 'Origin')
     reply.header('Access-Control-Allow-Origin', origin)
     reply.header('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS')
-    reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-AiveOS-Auth')
+    reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-AiveOS-Auth, X-AiveOS-Client')
     reply.header('Access-Control-Max-Age', '86400')
     if (req.method === 'OPTIONS') {
       return reply.code(204).send()

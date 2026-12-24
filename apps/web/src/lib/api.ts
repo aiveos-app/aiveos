@@ -9,6 +9,7 @@ import type {
   AgentProfilesResponse,
   AgentRuntimeId,
   AgentRuntimeStatus,
+  AuthSessionsResponse,
   CreateSessionOptions,
   AgentGlobalCatalog,
   CodexGlobalDocument,
@@ -39,6 +40,7 @@ import type {
   HealthResponse,
   LoginResponse,
   MediaTicketResponse,
+  MeResponse,
   AccountQuota,
   ModelInfo,
   PairingCodeResponse,
@@ -264,7 +266,14 @@ function createRunnerApi(scope: string) {
         { method: 'DELETE', body: JSON.stringify({ token }) },
         { hub: true },
       ),
-    me: () => request<{ authenticated: boolean }>('/api/auth/me'),
+    authSessions: () => request<AuthSessionsResponse>('/api/auth/sessions', undefined, { hub: true }),
+    revokeAuthSession: (id: string) =>
+      request<{ ok: true; self?: boolean }>(
+        `/api/auth/sessions/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        { hub: true },
+      ),
+    me: () => request<MeResponse>('/api/auth/me', undefined, { hub: true }),
 
     // ---- features ----
     features: () =>

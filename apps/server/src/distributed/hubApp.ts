@@ -126,6 +126,7 @@ export async function createHub(
   if (localEntry && localSettings) localEntry.spec = { ...localEntry.spec, ...localSettings }
   type Peer = { runner: string; tunnel: RunnerTunnel; session: string | undefined; lease: boolean; expires: number }
   const workbenchPeers = new Map<string, Peer>()
+  const clientSockets = new Set<{ socket: import('ws').WebSocket; session: string | undefined }>()
   function closeWorkbenchPeers(match: (peer: Peer) => boolean) {
     for (const [id, peer] of workbenchPeers) {
       if (!match(peer)) continue
@@ -133,9 +134,23 @@ export async function createHub(
       peer.tunnel.closeWorkbenchPeer(id)
     }
   }
+  function closeClientSockets(match: (client: { session: string | undefined }) => boolean) {
+    for (const client of clientSockets) {
+      if (!match(client)) continue
+      clientSockets.delete(client)
+      try {
+        client.socket.close(4401, 'unauthorized')
+      } catch {
+        // Socket already closing.
+      }
+    }
+  }
   const peerSessions = setInterval(() => {
     closeWorkbenchPeers((peer) => peer.lease && peer.expires <= Date.now())
-    if (!config.authDisabled) closeWorkbenchPeers((peer) => !verifySession(config, peer.session))
+    if (!config.authDisabled) {
+      closeWorkbenchPeers((peer) => !verifySession(config, peer.session))
+      closeClientSockets((client) => !verifySession(config, client.session))
+    }
   }, 5000).unref()
   app.addHook('onClose', async () => clearInterval(peerSessions))
   const sameOrigin = (origin: string | undefined, protocol: string, host: string | undefined) =>
@@ -149,9 +164,16 @@ export async function createHub(
   })
   registerNativeCors(app)
   const revokePreview = registerPreviewGateway(app, config, (runner) => tunnelFor(runner))
-  registerAuthRoutes(app, config, (session, all) => {
+  registerAuthRoutes(app, config, (session, all, revokedSid) => {
     revokePreview(session, all)
-    closeWorkbenchPeers((peer) => all || peer.session === session)
+    const revokedMatch = (s: string | undefined) => {
+      if (all) return true
+      if (session && s === session) return true
+      if (revokedSid && s) return !verifySession(config, s)
+      return false
+    }
+    closeWorkbenchPeers((peer) => revokedMatch(peer.session))
+    closeClientSockets((client) => revokedMatch(client.session))
   })
   registerDeviceRoutes(app, config)
   registerSystemRoutes(app, config)
@@ -603,6 +625,10 @@ export async function createHub(
   })
   for (const endpoint of ['/r/:runner/ws', '/r/:runner/ws/terminal']) {
     app.get<{ Params: { runner: string } }>(endpoint, { websocket: true, ...auth }, (socket, req) => {
+      const tracked = { socket, session: extractSessionToken(req) }
+      clientSockets.add(tracked)
+      socket.on('close', () => clientSockets.delete(tracked))
+      socket.on('error', () => clientSockets.delete(tracked))
       try {
         const path = req.raw.url!.replace(/^\/r\/[^/]+/, '')
         if (!allowedPath(path, true)) {

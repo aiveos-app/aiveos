@@ -1,5 +1,8 @@
+import crypto from 'node:crypto'
 import jwt from 'jsonwebtoken'
+import type { AuthSessionVia } from '@aiveos/protocol'
 import type { Config } from '../config.js'
+import { isSessionRevoked } from './sessions.js'
 
 export interface SessionClaims {
   sub: 'owner'
@@ -8,6 +11,10 @@ export interface SessionClaims {
    * token issued before it (login, PIN change, "log out all devices").
    */
   ver: number
+  /** Per-device session identifier used for individual device revocation. */
+  sid?: string
+  /** Authentication provenance; `'qr'` sessions are restricted from pairing or approving other devices. */
+  via?: AuthSessionVia
   iat: number
   exp: number
 }
@@ -22,13 +29,18 @@ export interface MediaTicketClaims {
 export const COOKIE_NAME = 'aiveos_session'
 export const MEDIA_TICKET_TTL_MS = 5 * 60 * 1000
 
-export function signSession(config: Config): { token: string; expiresAt: number } {
+export function signSession(
+  config: Config,
+  options: { sid?: string; via?: AuthSessionVia } = {},
+): { token: string; expiresAt: number; sid: string; via: AuthSessionVia } {
+  const sid = options.sid ?? crypto.randomBytes(12).toString('base64url')
+  const via: AuthSessionVia = options.via ?? 'pin'
   const expiresAt = Date.now() + config.sessionTtlMs
-  const token = jwt.sign({ sub: 'owner', ver: config.sessionVersion }, config.secret, {
+  const token = jwt.sign({ sub: 'owner', ver: config.sessionVersion, sid, via }, config.secret, {
     algorithm: 'HS256',
     expiresIn: Math.floor(config.sessionTtlMs / 1000),
   })
-  return { token, expiresAt }
+  return { token, expiresAt, sid, via }
 }
 
 export function verifySession(config: Config, token: string | undefined): SessionClaims | null {
@@ -37,7 +49,9 @@ export function verifySession(config: Config, token: string | undefined): Sessio
     const claims = jwt.verify(token, config.secret, { algorithms: ['HS256'] }) as SessionClaims
     // A token from before the last bump has a stale `ver` and must not be
     // treated as authenticated even though its signature still verifies.
-    return claims.sub === 'owner' && claims.ver === config.sessionVersion ? claims : null
+    if (claims.sub !== 'owner' || claims.ver !== config.sessionVersion) return null
+    if (claims.sid && isSessionRevoked(config, claims.sid)) return null
+    return claims
   } catch {
     return null
   }

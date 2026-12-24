@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
-import { ChevronRight, QrCode, RefreshCw } from 'lucide-react'
+import { ChevronRight, QrCode, RefreshCw, ShieldAlert } from 'lucide-react'
+import type { AuthSessionVia } from '@aiveos/protocol'
 import CopyButton from './CopyButton'
 import { InfoRow } from './InfoRow'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { useRunnerApi } from '../lib/api'
+import { ApiError, useRunnerApi } from '../lib/api'
 import { encodeQr, qrSvgPath } from '../lib/qr'
 
 function normalizeOrigin(value: string): string {
@@ -18,7 +19,7 @@ function normalizeOrigin(value: string): string {
   }
 }
 
-function MobilePairingContent({ defaultName }: { defaultName?: string }) {
+function MobilePairingContent({ defaultName, restricted }: { defaultName?: string; restricted?: boolean }) {
   const api = useRunnerApi()
   const urlId = useId()
   const nameId = useId()
@@ -28,9 +29,13 @@ function MobilePairingContent({ defaultName }: { defaultName?: string }) {
   const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null)
   const [issuing, setIssuing] = useState(false)
   const [issueError, setIssueError] = useState<string | null>(null)
+  const [serverRestricted, setServerRestricted] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 
+  const isRestricted = Boolean(restricted || serverRestricted)
+
   const issueCode = useCallback(async () => {
+    if (isRestricted) return
     setIssuing(true)
     setIssueError(null)
     try {
@@ -39,15 +44,20 @@ function MobilePairingContent({ defaultName }: { defaultName?: string }) {
       setNow(Date.now())
     } catch (err) {
       setPairing(null)
-      setIssueError(err instanceof Error ? err.message : '无法生成免密授权码')
+      if (err instanceof ApiError && (err.status === 403 || err.code === 'qr_session_cannot_pair')) {
+        setServerRestricted(true)
+      } else {
+        setIssueError(err instanceof Error ? err.message : '无法生成免密授权码')
+      }
     } finally {
       setIssuing(false)
     }
-  }, [api])
+  }, [api, isRestricted])
 
   useEffect(() => {
+    if (isRestricted) return
     void issueCode()
-  }, [issueCode])
+  }, [issueCode, isRestricted])
 
   const remainingSec = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0
 
@@ -86,6 +96,18 @@ function MobilePairingContent({ defaultName }: { defaultName?: string }) {
       return normalizedUrl
     }
   }, [normalizedUrl])
+
+  if (isRestricted) {
+    return (
+      <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-secondary/25 px-3.5 py-3 text-xs leading-5 text-muted-foreground">
+        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+        <p>
+          当前设备通过手机扫码登录，为防止账号权限扩散，不支持生成手机免密配对码。如需配对新手机，请在 PIN
+          登录的电脑端操作。
+        </p>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -197,18 +219,32 @@ function MobilePairingContent({ defaultName }: { defaultName?: string }) {
   )
 }
 
-export default function MobilePairingRow({ defaultName }: { defaultName?: string }) {
+export default function MobilePairingRow({
+  defaultName,
+  sessionVia,
+}: {
+  defaultName?: string
+  sessionVia?: AuthSessionVia
+}) {
+  const restricted = sessionVia === 'qr'
   return (
     <InfoRow
       label="手机客户端配对"
       value={
-        <span className="inline-flex items-center gap-1.5 text-foreground/80">
-          <QrCode className="size-3.5 text-muted-foreground" aria-hidden="true" />
-          扫码连接
-        </span>
+        restricted ? (
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <ShieldAlert className="size-3.5 text-warning" aria-hidden="true" />
+            受限
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 text-foreground/80">
+            <QrCode className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            扫码连接
+          </span>
+        )
       }
     >
-      <MobilePairingContent defaultName={defaultName} />
+      <MobilePairingContent defaultName={defaultName} restricted={restricted} />
     </InfoRow>
   )
 }

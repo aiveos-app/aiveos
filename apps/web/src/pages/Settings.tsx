@@ -28,6 +28,7 @@ import {
 import type {
   AgentRuntimeId,
   AgentRuntimeStatus,
+  AuthSessionVia,
   HealthResponse,
   ProviderStatus,
   RunnerInfo,
@@ -47,6 +48,7 @@ import {
   useSystemStore,
 } from '../lib/system'
 import CopyButton from '../components/CopyButton'
+import DeviceSessionsRow from '../components/DeviceSessionsRow'
 import MobilePairingRow from '../components/MobilePairingRow'
 import RunnerInstallSheet from '../components/RunnerInstallSheet'
 import { Hint } from '../components/ui/tooltip'
@@ -206,6 +208,7 @@ function RunnerSettings({
   const [logoutAllOpen, setLogoutAllOpen] = useState(false)
   const [logoutAllBusy, setLogoutAllBusy] = useState(false)
   const [logoutAllError, setLogoutAllError] = useState<string | null>(null)
+  const [sessionVia, setSessionVia] = useState<AuthSessionVia | undefined>(undefined)
   const [pickingDirectory, setPickingDirectory] = useState(false)
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [healthError, setHealthError] = useState<string>()
@@ -288,6 +291,23 @@ function RunnerSettings({
   useEffect(() => {
     if (showingSystem) return socket.onState(setConn)
   }, [showingSystem, socket])
+
+  const showingAuthSection = showingSystem || section === 'security'
+  useEffect(() => {
+    if (!showingAuthSection) return
+    let cancelled = false
+    api
+      .me()
+      .then((me) => {
+        if (!cancelled && me.sessionVia) setSessionVia(me.sessionVia)
+      })
+      .catch(() => {
+        // Older servers omit sessionVia; fall back to default.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [showingAuthSection, api])
 
   useEffect(() => {
     if (!showingSystem) return
@@ -592,7 +612,7 @@ function RunnerSettings({
           </Detail>
           <Detail label="实时通道">{CONN_TEXT[conn].label}</Detail>
         </InfoRow>
-        {!onSwitchServer && <MobilePairingRow defaultName={selectedRunner?.name} />}
+        {!onSwitchServer && <MobilePairingRow defaultName={selectedRunner?.name} sessionVia={sessionVia} />}
         {onSwitchServer && (
           <button
             type="button"
@@ -643,6 +663,12 @@ function RunnerSettings({
             <SecuritySettings />
           </Suspense>
         )}
+        <DeviceSessionsRow
+          active={section === 'security'}
+          embedded={embedded}
+          sessionVia={sessionVia}
+          onSelfRevoked={onLogout}
+        />
         <InfoRow label="连接保护" value={location.protocol === 'https:' ? 'HTTPS' : 'HTTP'}>
           <p>登录凭据通过 httpOnly Cookie 保存。公网访问应使用 HTTPS 反向代理。</p>
         </InfoRow>

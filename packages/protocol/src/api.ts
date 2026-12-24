@@ -698,6 +698,17 @@ export interface LoginRequest {
 export interface LoginResponse {
   ok: true
   expiresAt: number
+  /** Returned only when the client requests Bearer token auth (`X-AiveOS-Auth: bearer`). */
+  token?: string
+}
+export interface MediaTicketResponse {
+  ticket: string
+  expiresAt: number
+}
+export interface PushTokenRequest {
+  platform: 'android' | 'ios'
+  token: string
+  deviceId?: string
 }
 export interface MeResponse {
   authenticated: boolean

@@ -47,6 +47,7 @@ import {
   useSystemStore,
 } from '../lib/system'
 import CopyButton from '../components/CopyButton'
+import MobilePairingRow from '../components/MobilePairingRow'
 import RunnerInstallSheet from '../components/RunnerInstallSheet'
 import { Hint } from '../components/ui/tooltip'
 import { ApiError, useRunnerApi } from '../lib/api'
@@ -183,7 +184,7 @@ function RunnerSettings({
   const api = useRunnerApi()
   const socket = useRunnerSocket()
   const connectionLabel = useRunnerConnectionLabel()
-  const { SecuritySettings, revokeSessionsMessage } = workbenchRuntime()
+  const { SecuritySettings, revokeSessionsMessage, onSwitchServer, serverLabel } = workbenchRuntime()
   const { pathname, state: navigationState } = useLocation()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -580,13 +581,24 @@ function RunnerSettings({
       <Section section="system" enabled={canUseRunner && showSection('system')}>
         <InfoRow label="连接" value={<span className={CONN_TEXT[conn].tone}>{CONN_TEXT[conn].label}</span>}>
           <Detail label="访问地址">
-            <code>{location.host}</code>
+            <code>{serverLabel ?? location.host}</code>
           </Detail>
           <Detail label="页面协议">
             <code>{location.protocol.replace(':', '').toUpperCase()}</code>
           </Detail>
           <Detail label="实时通道">{CONN_TEXT[conn].label}</Detail>
         </InfoRow>
+        {!onSwitchServer && <MobilePairingRow defaultName={selectedRunner?.name} />}
+        {onSwitchServer && (
+          <button
+            type="button"
+            onClick={onSwitchServer}
+            className={`flex w-full items-center justify-between gap-3 text-left text-primary transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px]' : 'min-h-14 px-4 text-sm'}`}
+          >
+            切换服务器
+            <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground/60" />
+          </button>
+        )}
         <InfoRow label="版本信息" value={WEB_BUILD.version}>
           <Detail label="前端版本">{WEB_BUILD.version}</Detail>
           <Detail label="前端构建">

@@ -1,5 +1,7 @@
+import { workbenchRuntime } from './runtime'
+
 /**
- * Voice input via the Web Speech API.
+ * Voice input via the Web Speech API (or a host-provided native speech engine).
  *
  * Availability is genuinely uneven: Chrome on Android works well, iOS Safari
  * has partial support, and Firefox has none. Everything here degrades to
@@ -38,7 +40,7 @@ function getCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
-export const speechSupported = (): boolean => getCtor() !== null
+export const speechSupported = (): boolean => workbenchRuntime().speech?.supported() ?? getCtor() !== null
 
 export interface Dictation {
   stop(): void
@@ -53,6 +55,11 @@ export function startDictation(
   onError: (message: string) => void,
   lang = 'zh-CN',
 ): Dictation {
+  const nativeSpeech = workbenchRuntime().speech
+  if (nativeSpeech) {
+    return nativeSpeech.start(onText, onError, lang)
+  }
+
   const Ctor = getCtor()
   if (!Ctor) {
     onError('当前浏览器不支持语音输入')

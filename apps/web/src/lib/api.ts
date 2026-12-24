@@ -38,12 +38,14 @@ import type {
   GlobalSettingsAgent,
   HealthResponse,
   LoginResponse,
+  MediaTicketResponse,
   AccountQuota,
   ModelInfo,
   PreviewPortsResponse,
   Project,
   ProjectName,
   ProviderStatus,
+  PushTokenRequest,
   RenameRunnerRequest,
   SetRunnerWorkbenchRequest,
   RunnerTokenResponse,
@@ -127,8 +129,8 @@ async function performRequest<T>(
   }
   const transport = workbenchRuntime().transport
   const res =
-    transport && scope && !hubLevel
-      ? await transport.request(scope, path, init, options.management)
+    transport && (transport.handlesAllRequests || (scope && !hubLevel))
+      ? await transport.request(hubLevel ? '' : scope, path, init, options.management)
       : await requestRunnerHttp(hubLevel ? '' : scope, path, init)
 
   if (res.status === 401) {
@@ -236,6 +238,15 @@ function createRunnerApi(scope: string) {
       request<LoginResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ pin }) }),
     logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
     logoutAll: () => request<{ ok: true }>('/api/auth/logout-all', { method: 'POST' }),
+    mediaTicket: () => request<MediaTicketResponse>('/api/auth/media-ticket', { method: 'POST' }, { hub: true }),
+    registerPushToken: (body: PushTokenRequest) =>
+      request<{ ok: true }>('/api/devices/push-token', { method: 'POST', body: JSON.stringify(body) }, { hub: true }),
+    unregisterPushToken: (token: string) =>
+      request<{ ok: true }>(
+        '/api/devices/push-token',
+        { method: 'DELETE', body: JSON.stringify({ token }) },
+        { hub: true },
+      ),
     me: () => request<{ authenticated: boolean }>('/api/auth/me'),
 
     // ---- features ----

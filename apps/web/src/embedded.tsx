@@ -1,13 +1,23 @@
 import { SessionColorError } from './components/SessionColors'
 import { StrictMode, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Router, UNSAFE_createBrowserHistory as createBrowserHistory } from 'react-router-dom'
+import {
+  Router,
+  UNSAFE_createBrowserHistory as createBrowserHistory,
+  UNSAFE_createHashHistory as createHashHistory,
+} from 'react-router-dom'
 import App from './App'
 import { scopeFromPath } from './lib/runner'
 import { RunnerScopeContext, SwitchRunnerContext } from './lib/runnerScope'
-import { configureWorkbench, type WorkbenchRuntime } from './lib/runtime'
+import { configureWorkbench, workbenchRuntime, type WorkbenchRuntime } from './lib/runtime'
 
-export type { RunnerSocket, WorkbenchRunnerSnapshot, WorkbenchRuntime } from './lib/runtime'
+export type {
+  DownloadHostTarget,
+  RunnerSocket,
+  SpeechHostProvider,
+  WorkbenchRunnerSnapshot,
+  WorkbenchRuntime,
+} from './lib/runtime'
 export {
   bindWorkbenchPeer,
   getWorkbenchPeerStats,
@@ -17,6 +27,7 @@ export {
   type WorkbenchPeer,
 } from './lib/workbenchPeer'
 export { api, ApiError, requestHub } from './lib/api'
+export { wakeRunnerSockets } from './lib/ws'
 export { runnerInstallScript } from './lib/runnerInstall'
 export { default as RunnerInstallSheet } from './components/RunnerInstallSheet'
 export { SheetPresentation } from './components/Sheet'
@@ -28,8 +39,10 @@ export { useDocumentTitle } from './lib/title'
 export { useIsDesktop } from './lib/viewport'
 
 // Update the route prefix and the Runner context in the same render, including Back/Forward.
-function WorkbenchRouter() {
-  const [history] = useState(() => createBrowserHistory({ v5Compat: true }))
+function WorkbenchRouter({ historyMode = 'browser' }: { historyMode?: 'browser' | 'hash' }) {
+  const [history] = useState(() =>
+    historyMode === 'hash' ? createHashHistory({ v5Compat: true }) : createBrowserHistory({ v5Compat: true }),
+  )
   const [route, setRoute] = useState(() => ({ action: history.action, location: history.location }))
   useLayoutEffect(() => history.listen(setRoute), [history])
   const scope = scopeFromPath(route.location.pathname)
@@ -52,9 +65,15 @@ function WorkbenchRouter() {
 
 export function mountWorkbench(root: HTMLElement, runtime: WorkbenchRuntime = {}) {
   configureWorkbench(runtime)
-  createRoot(root).render(
+  const reactRoot = createRoot(root)
+  reactRoot.render(
     <StrictMode>
-      <WorkbenchRouter />
+      <WorkbenchRouter historyMode={workbenchRuntime().historyMode} />
     </StrictMode>,
   )
+  return {
+    unmount() {
+      reactRoot.unmount()
+    },
+  }
 }

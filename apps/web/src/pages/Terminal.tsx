@@ -11,7 +11,7 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useWorkspaceStore } from '../lib/workspace'
-import { openRunnerSocket, type RunnerSocket } from '../lib/runtime'
+import { openRunnerSocket, workbenchRuntime, type RunnerSocket } from '../lib/runtime'
 import { useRunnerId } from '../lib/runnerScope'
 import { terminalSessionKey } from '../lib/terminalSession'
 
@@ -582,7 +582,10 @@ export default function TerminalPage({
               <button
                 type="button"
                 key={key.label}
-                onClick={() => sendInput(key.seq)}
+                onClick={() => {
+                  workbenchRuntime().onHaptic?.('light')
+                  sendInput(key.seq)
+                }}
                 onPointerDown={(event) => event.preventDefault()}
                 disabled={!acceptingInput}
                 className="min-h-11 rounded-lg bg-secondary px-1 py-2 font-mono text-[12px] text-foreground/90 active:bg-raised disabled:opacity-50"
@@ -597,7 +600,10 @@ export default function TerminalPage({
                 <button
                   type="button"
                   key={key.label}
-                  onClick={() => sendInput(key.seq)}
+                  onClick={() => {
+                    workbenchRuntime().onHaptic?.('light')
+                    sendInput(key.seq)
+                  }}
                   onPointerDown={(event) => event.preventDefault()}
                   disabled={!acceptingInput}
                   className="min-h-11 rounded-lg bg-secondary px-1 font-mono text-[12px] text-foreground/90 active:bg-raised disabled:opacity-50"

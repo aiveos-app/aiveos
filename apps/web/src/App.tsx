@@ -120,7 +120,7 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
         {(terminalVisited || pathname === '/terminal') && (
           <div hidden={pathname !== '/terminal'} inert={pathname !== '/terminal'} className="h-full">
             <Suspense fallback={<PageFallback />}>
-              <Terminal visible={pathname === '/terminal'} />
+              <Terminal visible={pathname === '/terminal'} autoFocus={!workbenchRuntime().onSwitchServer} />
             </Suspense>
           </div>
         )}
@@ -143,7 +143,14 @@ type AuthState = 'checking' | 'authed' | 'anonymous' | 'offline'
 export default function App() {
   const runnerId = useRunnerId()
   const socket = useRunnerSocket()
-  const { Login = PinLogin, Setup, preferUnifiedWorkbench, verifySession, offlineMessage } = workbenchRuntime()
+  const {
+    Login = PinLogin,
+    Setup,
+    preferUnifiedWorkbench,
+    verifySession,
+    offlineMessage,
+    onSwitchServer,
+  } = workbenchRuntime()
   const [auth, setAuth] = useState<AuthState>('checking')
   const [workbenchRunners, setWorkbenchRunners] = useState<Awaited<ReturnType<typeof readRunnerSnapshot>>>()
   const runnerSnapshot = useRunnerSnapshot()
@@ -373,13 +380,24 @@ export default function App() {
         </Button>
         {/* The escape hatch for the one case the flag cannot cover: a server
             that reports a PIN but will not accept the session it is holding. */}
-        <button
-          type="button"
-          onClick={logout}
-          className="tap rounded-lg px-4 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          去登录页
-        </button>
+        <div className="flex items-center gap-4">
+          {onSwitchServer && (
+            <button
+              type="button"
+              onClick={onSwitchServer}
+              className="tap rounded-lg px-4 text-sm text-primary hover:opacity-85 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              切换服务器
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={logout}
+            className="tap rounded-lg px-4 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            去登录页
+          </button>
+        </div>
       </main>
     )
   }

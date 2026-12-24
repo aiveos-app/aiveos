@@ -29,7 +29,8 @@ import type { WebSocket } from 'ws'
 import type { IPty } from 'node-pty'
 import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
-import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
+import { verifySession } from '../auth/jwt.js'
+import { extractSessionToken } from '../auth/requestAuth.js'
 import type { Config } from '../config.js'
 import { resolveDirectory, workspaceAccessRoots } from '../files/workspace.js'
 import { terminalEnvironment } from './terminalEnv.js'
@@ -336,7 +337,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
     { websocket: true },
     async (socket, req) => {
       if (!config.authDisabled) {
-        const token = (req.cookies as Record<string, string> | undefined)?.[COOKIE_NAME]
+        const token = extractSessionToken(req)
         if (!verifySession(config, token)) {
           socket.close(4401, 'unauthorized')
           return

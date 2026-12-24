@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+@source ".";
 
 /* Tailwind v4 keys `dark:` off prefers-color-scheme by default. This app is
  * dark unconditionally (index.html hardcodes class="dark"), and every shadcn

@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import { useSyncExternalStore } from 'react'
-import type { RunnerInfo, UpdateChannel } from '@aiveos/protocol'
+import type { AgentEvent, RunnerInfo, UpdateChannel } from '@aiveos/protocol'
 import { runnerPath } from './runner'
 import type { RunnerInstallPlatform } from './runnerInstall'
 
@@ -19,6 +19,21 @@ export interface WorkbenchRunnerSnapshot {
   data: RunnerInfo[]
 }
 
+export interface SpeechHostProvider {
+  supported(): boolean
+  start(
+    onText: (text: string, isFinal: boolean) => void,
+    onError: (message: string) => void,
+    lang?: string,
+  ): { stop(): void }
+}
+
+export interface DownloadHostTarget {
+  url?: string
+  blob?: Blob
+  filename: string
+}
+
 export interface WorkbenchRuntime {
   Login?: ComponentType<{ onSuccess: () => void }>
   Setup?: ComponentType<{
@@ -29,6 +44,13 @@ export interface WorkbenchRuntime {
   SecuritySettings?: ComponentType
   verifySession?: () => Promise<string>
   onSessionChange?: (namespace: string) => void
+  historyMode?: 'browser' | 'hash'
+  serverLabel?: string
+  onSwitchServer?: () => void
+  onGlobalEvent?: (scope: string, event: AgentEvent) => void
+  onHaptic?: (kind: 'light' | 'medium' | 'success' | 'warning') => void
+  speech?: SpeechHostProvider
+  download?: (target: DownloadHostTarget) => Promise<void> | void
   preferUnifiedWorkbench?: boolean
   hubUpdates?: boolean
   memoryCenter?: boolean
@@ -45,6 +67,7 @@ export interface WorkbenchRuntime {
     }): string
   }
   transport?: {
+    handlesAllRequests?: boolean
     request(scope: string, path: string, init: RequestInit, management?: boolean): Promise<Response>
     hasLeasedPeer?(scope: string): boolean
     syncRunners?(runners: RunnerInfo[] | undefined): void

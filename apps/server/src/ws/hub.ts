@@ -8,7 +8,8 @@
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '@aiveos/protocol'
-import { verifySession, COOKIE_NAME } from '../auth/jwt.js'
+import { verifySession } from '../auth/jwt.js'
+import { extractSessionToken } from '../auth/requestAuth.js'
 import type { Config } from '../config.js'
 import type { SessionColors } from '../providers/sessionColors.js'
 import type { SessionFavorites } from '../providers/sessionFavorites.js'
@@ -181,7 +182,7 @@ export function registerHub(
 
   app.get('/ws', { websocket: true }, (socket, req) => {
     if (!config.authDisabled) {
-      const token = (req.cookies as Record<string, string> | undefined)?.[COOKIE_NAME]
+      const token = extractSessionToken(req)
       if (!verifySession(config, token)) {
         socket.close(4401, 'unauthorized')
         return

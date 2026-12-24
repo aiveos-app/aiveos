@@ -15,7 +15,7 @@ import { runnerReady } from './runnerReads'
 import { receiveColors, receiveColor, useColors } from './sessionColors'
 import { receiveFavorite, receiveFavorites, useSessionFavorites } from './sessionFavorites'
 import type { SessionColor, SessionFavorite, SessionFavoriteInput } from '@aiveos/protocol'
-import { openRunnerSocket, runnerWorkbenchSignal, type RunnerSocket } from './runtime'
+import { openRunnerSocket, runnerWorkbenchSignal, workbenchRuntime, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
 import { notifySessionRenamed } from './sessionLists'
@@ -164,6 +164,7 @@ class AgentSocket {
         case 'event':
           if (msg.event.kind === 'thread.title' && msg.event.title !== null)
             notifySessionRenamed(this.scope, msg.event.threadId, msg.event.title)
+          workbenchRuntime().onGlobalEvent?.(this.scope, msg.event)
           for (const listener of this.#eventListeners) listener(msg.event)
           break
         case 'pong':
@@ -483,7 +484,7 @@ export function measureRunnerLatency(scope: string, onSample: (latency: number) 
 
 export const socket = getRunnerSocket(runnerId)
 
-function wakeRunnerSockets() {
+export function wakeRunnerSockets() {
   for (const socket of sockets.values()) socket.wake()
 }
 

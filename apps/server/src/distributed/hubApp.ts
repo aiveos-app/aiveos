@@ -9,8 +9,10 @@ import type { Config } from '../config.js'
 import { build } from '../buildInfo.js'
 import type { CreateRunnerRequest, RenameRunnerRequest, SetRunnerWorkbenchRequest } from '@aiveos/protocol'
 import { FILE_UPLOAD_CHUNK_BYTES, FILE_UPLOAD_ID } from '@aiveos/protocol/file-upload'
-import { COOKIE_NAME, verifySession } from '../auth/jwt.js'
+import { verifySession } from '../auth/jwt.js'
+import { extractSessionToken, isNativeOrigin, registerNativeCors, stripTicketQuery } from '../auth/requestAuth.js'
 import { registerAuthRoutes } from '../routes/auth.js'
+import { registerDeviceRoutes } from '../routes/devices.js'
 import { registerSystemRoutes } from '../routes/system.js'
 import { requireAuth } from '../routes/guards.js'
 import { memoryClient, registerMemoryRoutes, registerRunnerMemory } from '../routes/memory.js'
@@ -138,17 +140,20 @@ export async function createHub(
   app.addHook('onClose', async () => clearInterval(peerSessions))
   const sameOrigin = (origin: string | undefined, protocol: string, host: string | undefined) =>
     !origin ||
+    isNativeOrigin(origin) ||
     (publicOrigins.length ? publicOrigins.includes(origin.toLowerCase()) : origin === `${protocol}://${host}`)
   app.addHook('onRequest', async (req, reply) => {
     if (req.headers.origin === 'null' && /^\/(?:api|ws)\/preview-app\/[a-f0-9]{48}\//.test(req.url)) return
     if (!sameOrigin(req.headers.origin, req.protocol, req.headers.host))
       return reply.code(403).send({ error: 'origin_not_allowed' })
   })
+  registerNativeCors(app)
   const revokePreview = registerPreviewGateway(app, config, (runner) => tunnelFor(runner))
   registerAuthRoutes(app, config, (session, all) => {
     revokePreview(session, all)
     closeWorkbenchPeers((peer) => all || peer.session === session)
   })
+  registerDeviceRoutes(app, config)
   registerSystemRoutes(app, config)
   const startupMemory = memoryClient(app)
   const memorySettings = new MemorySettings(config.stateDir, startupMemory, !process.env.AIVEOS_MEMORY_BIN?.trim())
@@ -173,8 +178,9 @@ export async function createHub(
   })
   app.get('/api/runners', auth, (req, reply) => {
     const retained = new Map<string, string[]>()
+    const session = extractSessionToken(req)
     for (const [id, peer] of workbenchPeers) {
-      if (!peer.lease || peer.session !== req.cookies[COOKIE_NAME] || peer.expires <= Date.now()) continue
+      if (!peer.lease || peer.session !== session || peer.expires <= Date.now()) continue
       const ids = retained.get(peer.runner) ?? []
       ids.push(id)
       retained.set(peer.runner, ids)
@@ -456,7 +462,7 @@ export async function createHub(
       if (!validWorkbenchOffer(sdp)) return reply.code(400).send({ error: 'workbench_bad_offer' })
       const id = crypto.randomUUID()
       const lease = tunnel.supportsLease && req.body?.lease === 1
-      const peer = { runner, tunnel, session: req.cookies[COOKIE_NAME], lease, expires: Date.now() + 300_000 }
+      const peer = { runner, tunnel, session: extractSessionToken(req), lease, expires: Date.now() + 300_000 }
       workbenchPeers.set(id, peer)
       const cancel = () => {
         if (workbenchPeers.delete(id)) tunnel.closeWorkbenchPeer(id)
@@ -488,7 +494,7 @@ export async function createHub(
     async (req, reply) => {
       const { runner, id } = req.params
       const peer = workbenchPeers.get(id)
-      if (peer && peer.runner === runner && req.cookies[COOKIE_NAME] === peer.session) {
+      if (peer && peer.runner === runner && extractSessionToken(req) === peer.session) {
         workbenchPeers.delete(id)
         peer.tunnel.closeWorkbenchPeer(id)
       }
@@ -559,7 +565,9 @@ export async function createHub(
     url: '/r/:runner/api/*',
     ...auth,
     handler: async (req, reply) => {
-      let path = `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`
+      let path = stripTicketQuery(
+        `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`,
+      )
       if (path.startsWith('/api/memory-source/') || !allowedPath(path))
         return reply.code(404).send({ error: 'path_not_allowed' })
       // Pass the Hub-scoped mount prefix to preview routes so HTML base/src/href and redirects stay scoped to this runner.

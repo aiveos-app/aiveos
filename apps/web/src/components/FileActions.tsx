@@ -7,6 +7,7 @@ import { copyText } from '../lib/clipboard'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 import { filePathKey } from '../lib/fileLink'
 import { useRunnerId } from '../lib/runnerScope'
+import { workbenchRuntime } from '../lib/runtime'
 import { useWorkbenchStoreApi } from '../lib/workbench'
 import { createPortal } from 'react-dom'
 
@@ -179,7 +180,16 @@ export default function FileActions({
             )}
             {!isDirectory && (
               <Menu.Item asChild className={itemClass}>
-                <a href={api.fileDownloadUrl(entry.path)} download>
+                <a
+                  href={api.fileDownloadUrl(entry.path)}
+                  download
+                  onClick={(event) => {
+                    const hostDownload = workbenchRuntime().download
+                    if (!hostDownload) return
+                    event.preventDefault()
+                    void hostDownload({ url: api.fileDownloadUrl(entry.path), filename: entry.name })
+                  }}
+                >
                   <Download className="size-3.5" />
                   下载
                 </a>

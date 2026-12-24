@@ -14,7 +14,9 @@ import { ClaudeProvider } from './claude/ClaudeProvider.js'
 import { OpencodeProvider } from './opencode/OpencodeProvider.js'
 import { AntigravityProvider } from './antigravity/AntigravityProvider.js'
 import { findCli, nativeApiKeyConnection } from './antigravity/connection.js'
+import { registerNativeCors } from './auth/requestAuth.js'
 import { registerAuthRoutes } from './routes/auth.js'
+import { registerDeviceRoutes } from './routes/devices.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { SessionColors } from './providers/sessionColors.js'
 import { SessionFavorites } from './providers/sessionFavorites.js'
@@ -107,6 +109,9 @@ await app.register(websocket)
 // A distributed runner's loopback API accepts only its bridge's private token.
 // Browser cookies and public runner credentials never enter this local service.
 const serviceToken = process.env.AIVEOS_RUNNER_SERVICE_TOKEN
+if (!serviceToken) {
+  registerNativeCors(app)
+}
 if (serviceToken) {
   app.addHook('onRequest', async (req, reply) => {
     // Only a local release manager can call the minimal readiness probe. This
@@ -260,6 +265,7 @@ app.addHook('onClose', async () => {
 registerHealthRoutes(app, config)
 const revokePreview = serviceToken ? undefined : registerPreviewGateway(app, config)
 registerAuthRoutes(app, config, revokePreview)
+if (!serviceToken) registerDeviceRoutes(app, config)
 registerAgentRoutes(app, config, {
   codex: () => codex.restartAppServer().finally(() => clearProviderModels(codex)),
   opencode: () => opencode.restartServer().finally(() => clearProviderModels(opencode)),

@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify'
-import type { LoginResponse, MeResponse } from '@aiveos/protocol'
+import type { LoginResponse, MediaTicketResponse, MeResponse } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { bumpSessionVersion, verifyPin } from '../config.js'
-import { cookieOptions, COOKIE_NAME, signSession, verifySession } from '../auth/jwt.js'
+import { cookieOptions, COOKIE_NAME, signMediaTicket, signSession, verifySession } from '../auth/jwt.js'
+import { extractSessionToken } from '../auth/requestAuth.js'
 import { RateLimiter } from '../auth/rateLimit.js'
 import { requireAuth } from './guards.js'
 
@@ -17,11 +18,12 @@ export function registerAuthRoutes(
   sweep.unref?.()
   app.addHook('onClose', async () => clearInterval(sweep))
 
-  app.post<{ Body: { pin?: string } }>('/api/auth/login', async (req, reply) => {
+  app.post<{ Body: { pin?: string; tokenMode?: boolean } }>('/api/auth/login', async (req, reply) => {
+    const wantsToken = req.headers['x-aiveos-auth'] === 'bearer' || req.body?.tokenMode === true
     if (config.authDisabled) {
       const { token, expiresAt } = signSession(config)
       reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
-      return { ok: true, expiresAt } satisfies LoginResponse
+      return (wantsToken ? { ok: true, expiresAt, token } : { ok: true, expiresAt }) satisfies LoginResponse
     }
 
     const key = req.ip
@@ -47,11 +49,11 @@ export function registerAuthRoutes(
     // revokes existing tokens.
     const { token, expiresAt } = signSession(config)
     reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
-    return { ok: true, expiresAt } satisfies LoginResponse
+    return (wantsToken ? { ok: true, expiresAt, token } : { ok: true, expiresAt }) satisfies LoginResponse
   })
 
   app.post('/api/auth/logout', async (req, reply) => {
-    onLogout?.(req.cookies[COOKIE_NAME], false)
+    onLogout?.(extractSessionToken(req), false)
     reply.clearCookie(COOKIE_NAME, { path: '/' })
     return { ok: true }
   })
@@ -63,6 +65,11 @@ export function registerAuthRoutes(
     onLogout?.(undefined, true)
     reply.clearCookie(COOKIE_NAME, { path: '/' })
     return { ok: true }
+  })
+
+  app.post('/api/auth/media-ticket', { preHandler: requireAuth(config) }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    return signMediaTicket(config) satisfies MediaTicketResponse
   })
 
   app.get('/api/auth/me', { preHandler: requireAuth(config) }, async () => {

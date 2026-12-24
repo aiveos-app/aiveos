@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { LoaderCircle, RotateCcw, WifiOff } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
@@ -10,8 +10,8 @@ import BottomNav from './components/BottomNav'
 import { useUpdateBadge } from './components/UpdateBadge'
 import { Button } from './components/ui/button'
 import { useWorkspaceStore } from './lib/workspace'
-import { useRunnerId } from './lib/runnerScope'
-import { pathAfterScope, runnerSwitchUrl } from './lib/runner'
+import { SwitchRunnerContext, useRunnerId } from './lib/runnerScope'
+import { currentRouteLocation, pathAfterScope, runnerSwitchUrl } from './lib/runner'
 import { routeTitle, useDocumentTitle } from './lib/title'
 import { useIsDesktop } from './lib/viewport'
 import { clearSessionLists, updateSessionListsStatus } from './lib/sessionLists'
@@ -142,6 +142,7 @@ type AuthState = 'checking' | 'authed' | 'anonymous' | 'offline'
 
 export default function App() {
   const runnerId = useRunnerId()
+  const switchRunner = useContext(SwitchRunnerContext)
   const socket = useRunnerSocket()
   const {
     Login = PinLogin,
@@ -155,8 +156,16 @@ export default function App() {
   const [workbenchRunners, setWorkbenchRunners] = useState<Awaited<ReturnType<typeof readRunnerSnapshot>>>()
   const runnerSnapshot = useRunnerSnapshot()
   const hasRunnerSnapshot = Boolean(runnerSnapshot)
-  const entryPath = useRef(window.location.pathname.replace(/\/+$/, '') || '/')
-  const entrySearch = useRef(window.location.search)
+  const initialRoute = currentRouteLocation()
+  const entryPath = useRef(initialRoute.pathname.replace(/\/+$/, '') || '/')
+  const entrySearch = useRef(initialRoute.search)
+  const navigateTopLevel = useCallback(
+    (targetUrl: string) => {
+      if (switchRunner) switchRunner(targetUrl)
+      else window.location.replace(targetUrl)
+    },
+    [switchRunner],
+  )
   const logout = useCallback(() => {
     setWorkbenchNamespace('')
     setWorkbenchRunners(undefined)
@@ -229,7 +238,7 @@ export default function App() {
           if (cancelled) return
           const validScope = !runnerId || runners.data.some((runner) => runner.id === runnerId)
           if (preferUnifiedWorkbench && !validScope) {
-            window.location.replace('/workbench')
+            navigateTopLevel('/workbench')
             return
           }
           if (
@@ -240,8 +249,8 @@ export default function App() {
           } else if (!runners.data.some((runner) => runner.id === runnerId)) {
             const fallback = preferredRunner(runners)
             if (fallback) {
-              window.location.replace(
-                runnerId || window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/settings'
+              navigateTopLevel(
+                runnerId || currentRouteLocation().pathname.replace(/\/+$/, '').toLowerCase() === '/settings'
                   ? runnerSwitchUrl(fallback.id)
                   : `/r/${encodeURIComponent(fallback.id)}/`,
               )
@@ -323,7 +332,7 @@ export default function App() {
     const settingsSection = routePath === '/settings' && params.get('section')
     const settingsSearch = settingsSection ? `?${new URLSearchParams({ section: settingsSection })}` : ''
     const page = !runnerId && followsRunner ? pathAfterScope(location.pathname, settingsSearch) : '/'
-    window.location.replace(`/r/${encodeURIComponent(scope)}${thread ? `/chat/${encodeURIComponent(thread)}` : page}`)
+    navigateTopLevel(`/r/${encodeURIComponent(scope)}${thread ? `/chat/${encodeURIComponent(thread)}` : page}`)
   }, [
     auth,
     fallbackRunner,
@@ -331,6 +340,7 @@ export default function App() {
     workbenchRunners,
     location.pathname,
     location.search,
+    navigateTopLevel,
     routePath,
     runnerSnapshot,
     scopeEnabled,

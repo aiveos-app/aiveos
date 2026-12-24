@@ -4,6 +4,20 @@ export function scopeFromPath(pathname: string): string {
 }
 
 /**
+ * Current router path/search/hash, honoring hash routing (`#/...`) when running
+ * inside a packaged native shell (Capacitor / Electron) where `location.pathname`
+ * stays at `/`.
+ */
+export function currentRouteLocation(): { pathname: string; search: string; hash: string } {
+  if (typeof location === 'undefined') return { pathname: '/', search: '', hash: '' }
+  if (location.hash.startsWith('#/')) {
+    const parsed = new URL(location.hash.slice(1), 'http://localhost')
+    return { pathname: parsed.pathname, search: parsed.search, hash: parsed.hash }
+  }
+  return { pathname: location.pathname, search: location.search, hash: location.hash }
+}
+
+/**
  * Everything after `/r/<scope>` — the path a runner switch must keep.
  *
  * Deliberately takes the pathname rather than reading `location` here: the
@@ -20,12 +34,12 @@ export function pathAfterScope(pathname: string, search = '', hash = ''): string
 
 /** Full URL for the same page on another runner. Read at call time, not import. */
 export function runnerSwitchUrl(id: string): string {
-  const suffix =
-    typeof location === 'undefined' ? '/' : pathAfterScope(location.pathname, location.search, location.hash)
+  const current = currentRouteLocation()
+  const suffix = pathAfterScope(current.pathname, current.search, current.hash)
   return `/r/${encodeURIComponent(id)}${suffix}`
 }
 
-export const runnerId = typeof location === 'undefined' ? '' : scopeFromPath(location.pathname)
+export const runnerId = typeof location === 'undefined' ? '' : scopeFromPath(currentRouteLocation().pathname)
 export const runnerBase = runnerId ? `/r/${runnerId}` : ''
 export const runnerPath = (path: string, scope = runnerId) => (scope ? `/r/${encodeURIComponent(scope)}${path}` : path)
 export const runnerStorageKey = (key: string, scope = runnerId) => (scope ? `${key}.${scope}` : key)

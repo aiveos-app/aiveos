@@ -12,7 +12,7 @@ import DesktopSettingsLayout, {
   useDesktopSettings,
   type SettingsSectionId,
 } from '../components/desktop/DesktopSettingsLayout'
-import { Suspense, useCallback, useEffect, useId, useState } from 'react'
+import { Suspense, useCallback, useContext, useEffect, useId, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpCircle,
@@ -55,7 +55,7 @@ import { useRunnerConnectionLabel, workbenchNamespace, workbenchRuntime } from '
 import { InfoRow } from '../components/InfoRow'
 import { agentStatus } from '../lib/agentStatus'
 import { pathAfterScope, scopeFromPath, runnerSwitchUrl } from '../lib/runner'
-import { useRunnerId } from '../lib/runnerScope'
+import { SwitchRunnerContext, useRunnerId } from '../lib/runnerScope'
 import {
   preferredRunner,
   readRunnerSnapshot,
@@ -182,6 +182,7 @@ function RunnerSettings({
   setRunnerInstall: (install: RunnerInstall | undefined) => void
 }) {
   const api = useRunnerApi()
+  const switchRunner = useContext(SwitchRunnerContext)
   const socket = useRunnerSocket()
   const connectionLabel = useRunnerConnectionLabel()
   const { SecuritySettings, revokeSessionsMessage, onSwitchServer, serverLabel } = workbenchRuntime()
@@ -365,8 +366,11 @@ function RunnerSettings({
       }
       const result = await reloadRunners().catch(() => undefined)
       const fallback = result && preferredRunner(result)
-      if (!target && runner.id === scopeFromPath(window.location.pathname) && fallback)
-        window.location.assign(runnerSwitchUrl(fallback.id))
+      if (!target && runner.id === runnerId && fallback) {
+        const nextUrl = runnerSwitchUrl(fallback.id)
+        if (switchRunner) switchRunner(nextUrl)
+        else window.location.assign(nextUrl)
+      }
     } catch (error) {
       setRunnerSheetError(runnerAdminError(error))
     } finally {

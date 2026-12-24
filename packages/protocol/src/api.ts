@@ -712,6 +712,15 @@ export interface PairingCodeResponse {
 export interface PairingExchangeRequest {
   code: string
 }
+export interface QrLoginChallengeResponse {
+  id: string
+  secret: string
+  expiresAt: number
+}
+export interface QrLoginPollResponse {
+  status: 'pending' | 'approved' | 'expired'
+  expiresAt?: number
+}
 export interface PushTokenRequest {
   platform: 'android' | 'ios'
   token: string

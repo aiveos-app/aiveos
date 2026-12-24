@@ -200,4 +200,47 @@ describe('mobile bearer auth, media tickets, CORS, and push tokens', () => {
     expect(replay.statusCode).toBe(401)
     await app.close()
   })
+
+  it('completes reverse QR login (TV/car browser polls, authenticated phone approves, browser claims cookie once)', async () => {
+    const config = makeConfig()
+    const app = Fastify()
+    await app.register(cookie)
+    registerAuthRoutes(app, config)
+    const { token } = signSession(config)
+
+    const start = await app.inject({ method: 'POST', url: '/api/auth/qr-login' })
+    expect(start.statusCode).toBe(200)
+    const { id, secret } = start.json() as { id: string; secret: string }
+
+    const poll1 = await app.inject({ method: 'POST', url: '/api/auth/qr-login/poll', payload: { id, secret } })
+    expect(poll1.json().status).toBe('pending')
+
+    const badSecret = await app.inject({
+      method: 'POST',
+      url: '/api/auth/qr-login/poll',
+      payload: { id, secret: 'wrong' },
+    })
+    expect(badSecret.statusCode).toBe(401)
+
+    const unauthApprove = await app.inject({ method: 'POST', url: '/api/auth/qr-login/approve', payload: { id } })
+    expect(unauthApprove.statusCode).toBe(401)
+
+    const approved = await app.inject({
+      method: 'POST',
+      url: '/api/auth/qr-login/approve',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { id },
+    })
+    expect(approved.statusCode).toBe(200)
+
+    const poll2 = await app.inject({ method: 'POST', url: '/api/auth/qr-login/poll', payload: { id, secret } })
+    expect(poll2.statusCode).toBe(200)
+    expect(poll2.json().status).toBe('approved')
+    expect(poll2.cookies.some((c) => c.name === 'aiveos_session')).toBe(true)
+
+    // Second poll after claim must expire.
+    const poll3 = await app.inject({ method: 'POST', url: '/api/auth/qr-login/poll', payload: { id, secret } })
+    expect(poll3.json().status).toBe('expired')
+    await app.close()
+  })
 })

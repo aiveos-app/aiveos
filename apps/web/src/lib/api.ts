@@ -47,6 +47,8 @@ import type {
   ProjectName,
   ProviderStatus,
   PushTokenRequest,
+  QrLoginChallengeResponse,
+  QrLoginPollResponse,
   RenameRunnerRequest,
   SetRunnerWorkbenchRequest,
   RunnerTokenResponse,
@@ -241,6 +243,19 @@ function createRunnerApi(scope: string) {
     logoutAll: () => request<{ ok: true }>('/api/auth/logout-all', { method: 'POST' }),
     mediaTicket: () => request<MediaTicketResponse>('/api/auth/media-ticket', { method: 'POST' }, { hub: true }),
     createPairingCode: () => request<PairingCodeResponse>('/api/auth/pairing-code', { method: 'POST' }, { hub: true }),
+    createQrLogin: () => request<QrLoginChallengeResponse>('/api/auth/qr-login', { method: 'POST' }, { hub: true }),
+    pollQrLogin: (id: string, secret: string) =>
+      request<QrLoginPollResponse>(
+        '/api/auth/qr-login/poll',
+        { method: 'POST', body: JSON.stringify({ id, secret }) },
+        { hub: true },
+      ),
+    approveQrLogin: (id: string) =>
+      request<{ ok: true }>(
+        '/api/auth/qr-login/approve',
+        { method: 'POST', body: JSON.stringify({ id }) },
+        { hub: true },
+      ),
     registerPushToken: (body: PushTokenRequest) =>
       request<{ ok: true }>('/api/devices/push-token', { method: 'POST', body: JSON.stringify(body) }, { hub: true }),
     unregisterPushToken: (token: string) =>

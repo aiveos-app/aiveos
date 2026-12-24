@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
-import { QrCode, RefreshCw } from 'lucide-react'
+import { ChevronRight, QrCode, RefreshCw } from 'lucide-react'
 import CopyButton from './CopyButton'
 import { InfoRow } from './InfoRow'
 import { Button } from './ui/button'
@@ -78,95 +78,121 @@ function MobilePairingContent({ defaultName }: { defaultName?: string }) {
   }, [pairingUri])
 
   const isLoopback = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(normalizedUrl)
+  const displayHost = useMemo(() => {
+    if (!normalizedUrl) return ''
+    try {
+      return new URL(normalizedUrl).host
+    } catch {
+      return normalizedUrl
+    }
+  }, [normalizedUrl])
 
   return (
-    <div className="space-y-3">
-      <p className="text-xs leading-5 text-muted-foreground">
-        打开手机上的「AiveOS 灵舵」App，点击「扫码添加服务器」扫描下方二维码。授权链接 60
-        秒内有效且仅可使用一次，手机扫码后自动换取登录令牌，免输 PIN。
-      </p>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-secondary/40 px-3 py-2 text-xs">
-        {issuing ? (
-          <span className="text-muted-foreground">正在生成 60s 一次性免密授权码…</span>
-        ) : activeCode ? (
-          <span className="text-success tabular-nums">免密授权有效 · 剩余 {remainingSec}s（单次有效）</span>
-        ) : issueError ? (
-          <span className="text-warning">未启用免密授权（{issueError}），仍可扫码添加地址</span>
+    <div className="space-y-4">
+      <div className="flex flex-col items-center rounded-2xl border border-border/70 bg-secondary/25 px-4 py-5 text-center">
+        {qr ? (
+          <div className="relative inline-flex rounded-xl bg-zinc-100 p-2 shadow-sm ring-1 ring-white/10">
+            <svg
+              role="img"
+              aria-label="AiveOS 手机客户端配对二维码"
+              viewBox={`-2 -2 ${qr.size + 4} ${qr.size + 4}`}
+              className="size-44 shrink-0"
+              shapeRendering="crispEdges"
+            >
+              <rect x={-2} y={-2} width={qr.size + 4} height={qr.size + 4} fill="#f4f4f5" />
+              <path d={qr.path} fill="#09090b" />
+            </svg>
+          </div>
         ) : (
-          <span className="text-warning">免密授权码已过期，请点击刷新</span>
+          <div className="flex size-44 items-center justify-center rounded-xl border border-dashed border-border text-xs text-destructive">
+            服务器地址无效
+          </div>
         )}
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={issuing}
-          onClick={() => void issueCode()}
-          className="h-7 gap-1 px-2 text-xs"
-        >
-          <RefreshCw className={`size-3.5 ${issuing ? 'animate-spin' : ''}`} aria-hidden="true" />
-          刷新授权码
-        </Button>
-      </div>
 
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="space-y-1 text-xs">
-          <label htmlFor={urlId} className="block text-muted-foreground">
-            服务器地址（手机可访问的局域网或公网地址）
-          </label>
-          <Input
-            id={urlId}
-            value={serverUrl}
-            onChange={(event) => setServerUrl(event.target.value)}
-            placeholder="http://192.168.1.10:3000"
-            className="h-9 font-mono text-xs"
-          />
+        <div className="mt-3.5 space-y-1">
+          <div className="text-xs font-medium text-foreground/90">打开手机端「AiveOS 灵舵」扫码免密连接</div>
+          {displayHost && <div className="font-mono text-[11px] text-muted-foreground">{displayHost}</div>}
         </div>
-        <div className="space-y-1 text-xs">
-          <label htmlFor={nameId} className="block text-muted-foreground">
-            显示名称
-          </label>
-          <Input
-            id={nameId}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="例如：办公室电脑"
-            className="h-9 text-xs"
+
+        <div className="mt-3 flex items-center gap-2 rounded-full border border-border/70 bg-background/60 py-1 pr-1.5 pl-3 text-[11px]">
+          <span
+            aria-hidden="true"
+            className={`size-1.5 rounded-full ${issuing ? 'bg-muted-foreground' : activeCode ? 'bg-success' : 'bg-warning'}`}
           />
+          {issuing ? (
+            <span className="text-muted-foreground">正在签发授权码…</span>
+          ) : activeCode ? (
+            <span className="text-foreground/85 tabular-nums">60s 一次性免密 · 剩余 {remainingSec}s</span>
+          ) : issueError ? (
+            <span className="text-warning">仅地址模式</span>
+          ) : (
+            <span className="text-warning">授权码已过期</span>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={issuing}
+            onClick={() => void issueCode()}
+            aria-label="刷新授权码"
+            className="h-6 gap-1 rounded-full px-2 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            <RefreshCw className={`size-3 ${issuing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            刷新
+          </Button>
         </div>
       </div>
 
       {isLoopback && (
-        <p className="text-xs text-warning">
-          当前地址是本机回环（localhost），手机无法直接访问，请替换为电脑局域网 IP（如
-          http://192.168.x.x:3000）或公网域名。
+        <p className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          当前地址为本机 localhost，手机无法访问；请在下方改为局域网 IP（如 http://192.168.x.x:3000）或公网域名。
         </p>
       )}
 
-      {qr ? (
-        <div className="flex flex-col items-center gap-2 rounded-xl border border-border bg-white p-4">
-          <svg
-            role="img"
-            aria-label="AiveOS 手机客户端配对二维码"
-            viewBox={`-4 -4 ${qr.size + 8} ${qr.size + 8}`}
-            className="size-48 max-w-full"
-            shapeRendering="crispEdges"
-          >
-            <rect x={-4} y={-4} width={qr.size + 8} height={qr.size + 8} fill="#ffffff" />
-            <path d={qr.path} fill="#09090b" />
-          </svg>
-          <span className="break-all text-center font-mono text-[11px] text-zinc-600">{normalizedUrl}</span>
-        </div>
-      ) : (
-        <p className="text-xs text-destructive">请输入有效的 http:// 或 https:// 服务器地址以生成二维码。</p>
-      )}
+      {issueError && <p className="text-xs text-muted-foreground">提示：{issueError}（扫码后仍可输入 PIN 登录）。</p>}
 
       {pairingUri && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-secondary/40 px-3 py-2">
-          <code className="min-w-0 truncate text-[11px] text-foreground/85">{pairingUri}</code>
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-secondary/25 px-3 py-2">
+          <code className="min-w-0 truncate text-[11px] text-muted-foreground">{pairingUri}</code>
           <CopyButton getText={() => pairingUri} label="复制配对链接" />
         </div>
       )}
+
+      <details open={isLoopback || !qr} className="group border-t border-border/50 pt-3">
+        <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+          <span>自定义服务器地址与名称</span>
+          <ChevronRight
+            aria-hidden="true"
+            className="size-3.5 text-muted-foreground/60 transition-transform group-open:rotate-90"
+          />
+        </summary>
+        <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+          <div className="space-y-1 text-xs">
+            <label htmlFor={urlId} className="block text-[11px] text-muted-foreground">
+              服务器地址
+            </label>
+            <Input
+              id={urlId}
+              value={serverUrl}
+              onChange={(event) => setServerUrl(event.target.value)}
+              placeholder="http://192.168.1.10:3000"
+              className="h-9 font-mono text-xs"
+            />
+          </div>
+          <div className="space-y-1 text-xs">
+            <label htmlFor={nameId} className="block text-[11px] text-muted-foreground">
+              显示名称
+            </label>
+            <Input
+              id={nameId}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="例如：办公室电脑"
+              className="h-9 text-xs"
+            />
+          </div>
+        </div>
+      </details>
     </div>
   )
 }
@@ -176,9 +202,9 @@ export default function MobilePairingRow({ defaultName }: { defaultName?: string
     <InfoRow
       label="手机客户端配对"
       value={
-        <span className="inline-flex items-center gap-1.5 text-primary">
-          <QrCode className="size-3.5" aria-hidden="true" />
-          扫码免密连接
+        <span className="inline-flex items-center gap-1.5 text-foreground/80">
+          <QrCode className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          扫码连接
         </span>
       }
     >

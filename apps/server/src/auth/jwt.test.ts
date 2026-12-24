@@ -28,15 +28,11 @@ function config(sessionVersion: number): Config {
 }
 
 describe('session generation', () => {
-  it('accepts a token from the current generation', () => {
+  it('accepts a token until the session generation advances', () => {
     const cfg = config(3)
     const { token } = signSession(cfg)
     expect(verifySession(cfg, token)?.ver).toBe(3)
-  })
 
-  it('rejects the same token once the generation advances', () => {
-    const cfg = config(3)
-    const { token } = signSession(cfg)
     cfg.sessionVersion = 4
     expect(verifySession(cfg, token)).toBeNull()
   })

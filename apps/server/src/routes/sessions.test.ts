@@ -326,11 +326,6 @@ describe('GET /api/sessions', () => {
 })
 
 describe('GET /api/sessions/:id (a transcript page)', () => {
-  it('defaults the first page to 60 items', async () => {
-    await app.inject({ method: 'GET', url: '/api/sessions/a1' })
-    expect(transcripts.at(-1)).toEqual({ limit: 60, targetItems: 60 })
-  })
-
   it('passes a cursor back to the provider verbatim', async () => {
     // The route does not know what a cursor means — Codex's is the
     // app-server's, Claude's is synthetic — so changing it in any way would

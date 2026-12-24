@@ -15,7 +15,7 @@ describe('runner routing', () => {
   })
 
   it('scopes APIs, image URLs and persistent preferences to the current runner', async () => {
-    vi.stubGlobal('location', { pathname: '/r/runner-b/chat/same-id' })
+    vi.stubGlobal('location', { pathname: '/r/runner-b/chat/same-id', search: '', hash: '' })
     vi.resetModules()
     const scope = await import('./runner')
     const { api, imageUrl } = await import('./api')
@@ -109,7 +109,7 @@ describe('runner routing', () => {
   })
 
   it('preserves original paths and storage keys in standalone mode', async () => {
-    vi.stubGlobal('location', { pathname: '/files' })
+    vi.stubGlobal('location', { pathname: '/files', search: '', hash: '' })
     vi.resetModules()
     const scope = await import('./runner')
     expect(scope.runnerBase).toBe('')

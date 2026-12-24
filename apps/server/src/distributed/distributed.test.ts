@@ -637,8 +637,18 @@ describe('distributed Hub and two reverse runners', () => {
       }
     })
     try {
+      const login = await signalingHub.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { pin: 'test-login' },
+      })
+      expect(login.statusCode).toBe(200)
+      const sessionCookie = login.cookies.find((entry) => entry.name === COOKIE_NAME)
+      expect(sessionCookie).toBeDefined()
+      const sessionHeaders = { cookie: `${COOKIE_NAME}=${sessionCookie?.value ?? ''}` }
+
       await until(async () => modern.readyState === WebSocket.OPEN && legacy.readyState === WebSocket.OPEN)
-      const runners = await signalingHub.inject({ url: '/api/runners', headers: { cookie } })
+      const runners = await signalingHub.inject({ url: '/api/runners', headers: sessionHeaders })
       expect(runners.json().data).toMatchObject([{ id: 'r0', workbenchP2p: true }, { id: 'r1' }])
       expect(runners.json().data[1]).not.toHaveProperty('workbenchP2p')
       const offer = (runner: string, headers: Record<string, string>) =>
@@ -649,16 +659,16 @@ describe('distributed Hub and two reverse runners', () => {
           payload: { sdp: 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n' },
         })
       expect((await offer('r0', {})).statusCode).toBe(401)
-      expect((await offer('r0', { cookie, origin: 'https://foreign.example' })).statusCode).toBe(403)
-      expect((await offer('r1', { cookie })).statusCode).toBe(404)
-      const answer = await offer('r0', { cookie })
+      expect((await offer('r0', { ...sessionHeaders, origin: 'https://foreign.example' })).statusCode).toBe(403)
+      expect((await offer('r1', sessionHeaders)).statusCode).toBe(404)
+      const answer = await offer('r0', sessionHeaders)
       expect(answer.statusCode).toBe(201)
       const { id, sdp } = answer.json()
       expect(sdp).toBe('answer')
-      await signalingHub.inject({ method: 'DELETE', url: `/r/r1${WORKBENCH_PEER_PATH}/${id}`, headers: { cookie } })
+      await signalingHub.inject({ method: 'DELETE', url: `/r/r1${WORKBENCH_PEER_PATH}/${id}`, headers: sessionHeaders })
       expect(closed).toEqual([])
       expect(
-        (await signalingHub.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie } })).statusCode,
+        (await signalingHub.inject({ method: 'POST', url: '/api/auth/logout', headers: sessionHeaders })).statusCode,
       ).toBe(200)
       await until(async () => closed.includes(id))
     } finally {

@@ -61,7 +61,7 @@ async function login(app: Awaited<ReturnType<typeof makeApp>>) {
 }
 
 describe('multi-device sessions', () => {
-  it('keeps every device signed in after another login', async () => {
+  it('keeps both devices signed in until logout-all revokes their sessions', async () => {
     const app = await makeApp()
     try {
       const first = await login(app)
@@ -70,16 +70,7 @@ describe('multi-device sessions', () => {
       expect(second.status).toBe(200)
       expect(verifySession(config, first.token)?.sub).toBe('owner')
       expect(verifySession(config, second.token)?.sub).toBe('owner')
-    } finally {
-      await app.close()
-    }
-  })
 
-  it('revokes every device, including the caller, on logout-all', async () => {
-    const app = await makeApp()
-    try {
-      const first = await login(app)
-      const second = await login(app)
       const logout = await app.inject({
         method: 'POST',
         url: '/api/auth/logout-all',

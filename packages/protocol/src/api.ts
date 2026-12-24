@@ -705,6 +705,13 @@ export interface MediaTicketResponse {
   ticket: string
   expiresAt: number
 }
+export interface PairingCodeResponse {
+  code: string
+  expiresAt: number
+}
+export interface PairingExchangeRequest {
+  code: string
+}
 export interface PushTokenRequest {
   platform: 'android' | 'ios'
   token: string

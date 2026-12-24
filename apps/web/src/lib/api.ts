@@ -41,6 +41,7 @@ import type {
   MediaTicketResponse,
   AccountQuota,
   ModelInfo,
+  PairingCodeResponse,
   PreviewPortsResponse,
   Project,
   ProjectName,
@@ -239,6 +240,7 @@ function createRunnerApi(scope: string) {
     logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
     logoutAll: () => request<{ ok: true }>('/api/auth/logout-all', { method: 'POST' }),
     mediaTicket: () => request<MediaTicketResponse>('/api/auth/media-ticket', { method: 'POST' }, { hub: true }),
+    createPairingCode: () => request<PairingCodeResponse>('/api/auth/pairing-code', { method: 'POST' }, { hub: true }),
     registerPushToken: (body: PushTokenRequest) =>
       request<{ ok: true }>('/api/devices/push-token', { method: 'POST', body: JSON.stringify(body) }, { hub: true }),
     unregisterPushToken: (token: string) =>

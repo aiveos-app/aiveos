@@ -154,4 +154,50 @@ describe('mobile bearer auth, media tickets, CORS, and push tokens', () => {
     expect(stripTicketQuery('/api/files/image?path=a.png&ticket=xyz')).toBe('/api/files/image?path=a.png')
     await app.close()
   })
+
+  it('issues 60s single-use pairing codes that exchange once for a valid JWT and reject replay', async () => {
+    const config = makeConfig()
+    const app = Fastify()
+    await app.register(cookie)
+    registerAuthRoutes(app, config)
+    const { token } = signSession(config)
+
+    const unauth = await app.inject({ method: 'POST', url: '/api/auth/pairing-code' })
+    expect(unauth.statusCode).toBe(401)
+
+    const issued = await app.inject({
+      method: 'POST',
+      url: '/api/auth/pairing-code',
+      headers: { authorization: `Bearer ${token}` },
+    })
+    expect(issued.statusCode).toBe(200)
+    const { code, expiresAt } = issued.json() as { code: string; expiresAt: number }
+    expect(code.length).toBeGreaterThanOrEqual(24)
+    expect(expiresAt).toBeGreaterThan(Date.now() + 50_000)
+
+    const exchanged = await app.inject({
+      method: 'POST',
+      url: '/api/auth/pairing-exchange',
+      payload: { code },
+    })
+    expect(exchanged.statusCode).toBe(200)
+    const mobileToken = exchanged.json().token as string
+    expect(typeof mobileToken).toBe('string')
+
+    const me = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${mobileToken}` },
+    })
+    expect(me.statusCode).toBe(200)
+
+    // Replaying the same code must fail.
+    const replay = await app.inject({
+      method: 'POST',
+      url: '/api/auth/pairing-exchange',
+      payload: { code },
+    })
+    expect(replay.statusCode).toBe(401)
+    await app.close()
+  })
 })

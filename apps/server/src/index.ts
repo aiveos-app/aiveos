@@ -191,9 +191,14 @@ const antigravity = new AntigravityProvider({
   workspaceRoots: config.workspaceRoots,
   workspaceMountedAccess: config.workspaceMountedAccess,
   stateDir: config.stateDir,
+  maxOpenSessions: 24,
   onTurnTiming: (timing) => {
     if (timing.totalMs >= 1_000) app.log.info(timing, 'Antigravity turn startup')
     else app.log.debug(timing, 'Antigravity turn startup')
+  },
+  onTurnFirstEvent: (timing) => {
+    if (timing.firstEventMs >= 1_000) app.log.info(timing, 'Antigravity turn first event')
+    else app.log.debug(timing, 'Antigravity turn first event')
   },
 })
 registry.register(antigravity)

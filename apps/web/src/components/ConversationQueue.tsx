@@ -17,15 +17,19 @@ const labels: Record<ConversationOperationSummary['status'], string> = {
 
 export default function ConversationQueue({
   operations,
+  hiddenIds,
   busy,
   onAction,
 }: {
   operations: ConversationOperationSummary[]
+  hiddenIds?: ReadonlySet<string>
   busy: boolean
   onAction: (operationId: string, action: QueueAction) => void
 }) {
   const visible = operations.filter(
-    ({ status }) => status === 'queued' || status === 'dispatching' || status === 'failed' || status === 'uncertain',
+    ({ id, status }) =>
+      !hiddenIds?.has(id) &&
+      (status === 'queued' || status === 'dispatching' || status === 'failed' || status === 'uncertain'),
   )
   if (!visible.length) return null
   return (
@@ -36,7 +40,9 @@ export default function ConversationQueue({
           <div className="min-w-0 flex-1">
             <div role="status" className="flex items-center gap-2">
               <span className="truncate">{conversationTargetLabel(operation.target)}</span>
-              <span className="shrink-0 text-muted-foreground">{labels[operation.status]}</span>
+              <span className="shrink-0 text-muted-foreground">
+                {operation.status === 'dispatching' && operation.submitted ? '等待回复' : labels[operation.status]}
+              </span>
             </div>
             {operation.preview && (
               <p className="truncate text-muted-foreground" title={operation.preview}>

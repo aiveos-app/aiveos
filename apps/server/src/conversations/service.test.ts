@@ -753,4 +753,31 @@ describe('ConversationService', () => {
       rmdirSync(directory)
     }
   })
+
+  it('publishes submitted=true when a deferred-acceptance provider submits the prompt before first chunk', async () => {
+    const store = new ConversationStore()
+    const agy = new FakeProvider('antigravity')
+    const codex = new FakeProvider('codex')
+    let acceptDispatch: ((turnId: string) => void) | undefined
+    agy.startTurn = async (sessionId, _input, options) => {
+      agy.starts.push({ sessionId, turnId: 'agy-deferred-1', options })
+      acceptDispatch = options?.onDispatchAccepted
+      return { turnId: 'agy-deferred-1', nativeAccepted: false }
+    }
+    const { service, events, close } = openService(store, agy, codex)
+    try {
+      const { id } = service.register(agy, await agy.createSession({ cwd: '/worktree' }))
+      await service.enqueue(send(id, 'op-deferred', 'antigravity', 'gemini-a', 'Long context prompt'))
+      await runQueue()
+      const ops = events
+        .filter((event) => event.kind === 'conversation.operation')
+        .map((event) => ({ status: event.operation.status, submitted: event.operation.submitted }))
+      expect(ops).toContainEqual({ status: 'dispatching', submitted: undefined })
+      expect(ops).toContainEqual({ status: 'dispatching', submitted: true })
+      acceptDispatch?.('agy-deferred-1')
+      expect(store.getOperation(id, 'op-deferred')?.status).toBe('accepted')
+    } finally {
+      await close()
+    }
+  })
 })

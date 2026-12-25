@@ -368,6 +368,7 @@ export class ConversationService {
       queuePosition: operation.queuePosition ?? operation.seq,
       target: { provider, model, effort, useDefaultModel },
       status: operation.status,
+      ...(operation.nativeTurnId ? { submitted: true } : {}),
       ...(preview ? { preview } : {}),
       ...(operation.turnId ? { turnId: operation.turnId } : {}),
       ...(operation.turnId && operation.target.effectivePermissions
@@ -629,7 +630,10 @@ export class ConversationService {
     const existing = this.store.findBinding(conversation.id, provider.id, scope)
     if (existing) {
       try {
-        const resumed = await provider.resumeSession(existing.nativeSessionId)
+        const resumed = await provider.resumeSession(existing.nativeSessionId, {
+          model: model ?? undefined,
+          approvalPolicy: permissions.approvalPolicy,
+        })
         if (resumed && (model !== null || resumed.model == null)) {
           if (ACTIVE.has(resumed.status) || provider.hasPendingTurnWork?.(existing.nativeSessionId)) {
             throw new SessionInUseError(existing.nativeSessionId)
@@ -745,7 +749,7 @@ export class ConversationService {
       })
       if (result.nativeAccepted !== false) this.#accept(id, operation.id, binding, result.turnId)
       else if (this.store.getOperation(id, operation.id)?.status === 'dispatching') {
-        this.store.updateOperation(id, operation.id, { nativeTurnId: result.turnId })
+        this.#update(operation, { nativeTurnId: result.turnId })
         this.#schedule(id, 1200)
       }
     } catch (error) {

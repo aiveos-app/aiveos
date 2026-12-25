@@ -81,6 +81,9 @@ type PromptOutcome = {
 interface ActiveTurn {
   submitted: number
   pending: number
+  startedAt: number
+  submittedAt?: number
+  firstEventRecorded?: boolean
   latestOutcome?: PromptOutcome
   cancelling: boolean
   cancelled: boolean
@@ -93,6 +96,7 @@ interface OpenSession {
   nativeId: string
   summary: SessionSummary
   history: AgyTranscript
+  historyLoaded: boolean
   options: SessionConfigOption[]
   mode?: SessionModeState | null
   legacyModels?: LegacyModels | null
@@ -101,15 +105,23 @@ interface OpenSession {
   activeTurn?: ActiveTurn
   modelLookupFailed?: boolean
   touched: number
+  finishedAt?: number
   stale?: boolean
   revision?: string
   historyRevision?: string
+}
+type LoadOptions = {
+  checkHistory?: boolean
+  replay?: boolean
+  unattended?: boolean
+  model?: string
 }
 interface ProviderOptions {
   bin: string | (() => string | undefined)
   workspaceRoots: string[]
   workspaceMountedAccess?: boolean
   stateDir?: string
+  maxOpenSessions?: number
   profile?: AgentConnection
   nativeConnection?: typeof nativeApiKeyConnection
   proxyEnv?: () => NodeJS.ProcessEnv | undefined
@@ -123,6 +135,13 @@ interface ProviderOptions {
     totalMs: number
     reusedSession: boolean
     switchedProcess: boolean
+  }) => void
+  onTurnFirstEvent?: (timing: {
+    threadId: string
+    turnId: string
+    firstEventMs: number
+    totalSinceStartMs: number
+    eventType: string
   }) => void
 }
 
@@ -324,7 +343,10 @@ export class AntigravityProvider implements AgentProvider {
         const turn = session?.history.turn
         if (!session?.history.live || session.client.connection !== connection || !turn)
           return { outcome: { outcome: 'cancelled' } }
-        if (session.activeTurn) this.#confirmDispatch(session, session.activeTurn)
+        if (session.activeTurn) {
+          this.#recordFirstEvent(session, session.activeTurn, 'request_permission')
+          this.#confirmDispatch(session, session.activeTurn)
+        }
         return this.#approvals.request(id, turn.id, params, signal, () => this.interrupt(id, turn.id))
       })
     const cwd = this.opts.workspaceRoots[0]
@@ -707,9 +729,11 @@ export class AntigravityProvider implements AgentProvider {
       this.#revisions.set(id, info.updatedAt)
       const open = this.#opened.get(id)
       if (open && open.revision !== info.updatedAt) {
-        // The native list also reports revisions written by our own prompts.
-        // Only a newer external revision requires replacing the idle snapshot.
-        if (!open.starting && !open.history.live && time > summary.updatedAt) open.stale = true
+        // The native list also reports revisions written by our own prompts
+        // (including delayed post-turn title/WAL flushes). Only a newer
+        // external revision outside that settle window requires reloading.
+        const ownPostTurnFlush = Boolean(open.finishedAt && time - open.finishedAt <= 5_000)
+        if (!open.starting && !open.history.live && time > summary.updatedAt && !ownPostTurnFlush) open.stale = true
         else if (!open.stale) open.revision = info.updatedAt
       }
     }
@@ -782,7 +806,7 @@ export class AntigravityProvider implements AgentProvider {
     return this.#known.get(id) ?? null
   }
 
-  #open(summary: SessionSummary, client: AcpClient) {
+  #open(summary: SessionSummary, client: AcpClient, historyLoaded = false) {
     const session: OpenSession = {
       client,
       nativeId: summary.id.slice(4),
@@ -790,6 +814,7 @@ export class AntigravityProvider implements AgentProvider {
       options: [],
       commands: [],
       starting: false,
+      historyLoaded,
       revision: this.#revisions.get(summary.id),
       historyRevision: this.#historyRevision(summary.id.slice(4)),
       touched: Date.now(),
@@ -951,7 +976,7 @@ export class AntigravityProvider implements AgentProvider {
     try {
       const result = await client.connection.agent.request('session/new', { cwd, mcpServers: [] }, deadline(30_000))
       const summary = this.#remember({ sessionId: result.sessionId, cwd }, client, true)
-      session = this.#open(summary, client)
+      session = this.#open(summary, client, true)
       this.#controls(session, result)
       await this.#configure(session, { model })
       await this.#configurePermission(session, policy)
@@ -1016,10 +1041,12 @@ export class AntigravityProvider implements AgentProvider {
       { sessionId: session.nativeId, cwd, mcpServers: [] },
       deadline(120_000),
     )
+    if (method === 'session/load') session.historyLoaded = true
     this.#controls(session, result)
   }
 
-  async #load(id: string, checkHistory = true): Promise<OpenSession> {
+  async #load(id: string, opts: LoadOptions = {}): Promise<OpenSession> {
+    const { checkHistory = true, replay = true, unattended, model } = opts
     if (this.#recovering) await this.#recovering
     const owner = this.#opened.get(id)
     if (
@@ -1030,7 +1057,10 @@ export class AntigravityProvider implements AgentProvider {
     const closing = this.#closing.get(id)
     if (closing) await closing
     const loading = this.#loading.get(id)
-    if (loading) return loading
+    if (loading) {
+      const loaded = await loading
+      if (!replay || loaded.historyLoaded || loaded.starting || loaded.history.live) return loaded
+    }
     const existing = this.#opened.get(id)
     if (
       checkHistory &&
@@ -1045,32 +1075,43 @@ export class AntigravityProvider implements AgentProvider {
     if (
       existing &&
       !existing.client.connection.signal.aborted &&
-      (!existing.stale || existing.starting || existing.history.live)
+      (!existing.stale || existing.starting || existing.history.live) &&
+      (!replay || existing.historyLoaded || existing.starting || existing.history.live)
     ) {
       existing.touched = Date.now()
       return existing
     }
-    const pending = this.#restore(id, existing).finally(() => this.#loading.delete(id))
+    const pending = this.#restore(id, existing, { replay, unattended, model }).finally(() => this.#loading.delete(id))
     this.#loading.set(id, pending)
     return pending
   }
 
-  async #restore(id: string, existing?: OpenSession) {
+  async #restore(id: string, existing?: OpenSession, opts: Omit<LoadOptions, 'checkHistory'> = {}) {
     const summary = await this.getSession(id)
     if (!summary) throw new SessionNotFoundError(id)
     const models = supplierModels(this.opts.profile?.())
-    const saved = this.#prefs.get(id)?.model
-    const model = saved && models.includes(saved) ? saved : models[0]
+    const prefs = this.#prefs.get(id)
+    const saved = prefs?.model
+    const requestedModel = opts.model && models.includes(opts.model) ? opts.model : undefined
+    const model = requestedModel ?? (saved && models.includes(saved) ? saved : models[0])
+    const unattended = opts.unattended ?? (prefs?.approvalPolicy ?? summary.approvalPolicy) === 'never'
+    const replay = opts.replay !== false
     // Hand off ownership before starting a new client. Closing a native AGY
     // session can cancel its execution, so never overlap the two attachments.
     if (existing) await this.#detach(existing)
     // A CLI process can keep a stale session snapshot even after close/load.
-    const client = await this.#client(model, false, true)
+    // Use an isolated front when replacing an existing/stale attachment or
+    // replaying history, while cold resume-only attaches reuse the shared
+    // `--process-per-session` front to avoid paying a cold CLI spawn.
+    const isolated = Boolean(existing || replay)
+    const client = await this.#client(model, unattended, isolated)
     let session: OpenSession | undefined
+    let attached = false
     try {
-      session = this.#open(summary, client)
-      await this.#attach(session, true)
-      session.history.finish('completed')
+      session = this.#open(summary, client, false)
+      await this.#attach(session, replay)
+      attached = true
+      if (session.historyLoaded) session.history.finish('completed')
       if (model) {
         await this.#configure(session, { model })
         this.#prefs.set(id, { model })
@@ -1086,12 +1127,18 @@ export class AntigravityProvider implements AgentProvider {
       return session
     } catch (err) {
       if (session) {
-        // This front was allocated solely for the failed attachment. If close
-        // itself fails, terminate it before allowing another restore attempt.
-        try {
-          await this.#discard(session)
-        } catch {
-          await closeCli(client.connection)
+        if (attached) {
+          // This front was allocated solely for the failed attachment. If close
+          // itself fails, terminate it before allowing another restore attempt.
+          try {
+            await this.#discard(session)
+          } catch {
+            if (isolated) await closeCli(client.connection)
+            else if (this.#opened.get(id) === session) this.#opened.delete(id)
+          }
+        } else {
+          if (this.#opened.get(id) === session) this.#opened.delete(id)
+          await this.#release(client)
         }
       } else await this.#release(client)
       if (err instanceof RequestError && err.code === -32002) {
@@ -1104,7 +1151,8 @@ export class AntigravityProvider implements AgentProvider {
   }
 
   #prune(current: OpenSession) {
-    const excess = this.#opened.size - this.#closing.size - 6
+    const limit = Math.max(1, this.opts.maxOpenSessions ?? 6)
+    const excess = this.#opened.size - this.#closing.size - limit
     if (excess <= 0) return
     const idle = [...this.#opened.values()].filter(
       (s) =>
@@ -1121,13 +1169,14 @@ export class AntigravityProvider implements AgentProvider {
 
   async getTranscript(id: string, opts: PageOptions = {}): Promise<Transcript | null> {
     if (!(await this.getSession(id))) return null
-    const session = await this.#load(id, !opts.cursor)
+    const session = await this.#load(id, { checkHistory: !opts.cursor, replay: true })
     return { session: session.summary, ...session.history.page(opts) }
   }
 
-  async resumeSession(id: string) {
+  async resumeSession(id: string, opts?: { model?: string; approvalPolicy?: ApprovalPolicy }) {
     if (!(await this.getSession(id))) return null
-    const session = await this.#load(id)
+    const unattended = opts?.approvalPolicy === 'never' ? true : opts?.approvalPolicy !== undefined ? false : undefined
+    const session = await this.#load(id, { checkHistory: false, replay: false, unattended, model: opts?.model })
     this.#emit({ kind: 'commands.updated', threadId: id, commands: session.commands })
     return session.summary
   }
@@ -1153,7 +1202,9 @@ export class AntigravityProvider implements AgentProvider {
         // A transient metadata error must not prevent reading a cached chat.
       }
     }
-    return this.resumeSession(id)
+    const session = await this.#load(id, { checkHistory: true, replay: true })
+    this.#emit({ kind: 'commands.updated', threadId: id, commands: session.commands })
+    return session.summary
   }
 
   async renameSession(id: string, name: string) {
@@ -1205,6 +1256,7 @@ export class AntigravityProvider implements AgentProvider {
         update.sessionUpdate === 'agent_thought_chunk' ||
         update.sessionUpdate === 'tool_call')
     ) {
+      this.#recordFirstEvent(session, session.activeTurn, update.sessionUpdate)
       this.#confirmDispatch(session, session.activeTurn)
     }
     switch (update.sessionUpdate) {
@@ -1213,6 +1265,8 @@ export class AntigravityProvider implements AgentProvider {
           session.summary.title = update.title
           if (session.history.live) this.#emit({ kind: 'thread.title', threadId: id, title: update.title })
         }
+        if (!session.history.live && !session.starting)
+          session.historyRevision = this.#historyRevision(session.nativeId)
         break
       case 'config_option_update':
         this.#controls(session, update)
@@ -1242,13 +1296,30 @@ export class AntigravityProvider implements AgentProvider {
     this.#emit({ kind: 'session.status', threadId: id, status })
   }
 
+  #recordFirstEvent(session: OpenSession, turn: ActiveTurn, eventType: string) {
+    if (turn.firstEventRecorded || turn.submittedAt === undefined) return
+    const current = session.history.turn
+    if (!current) return
+    turn.firstEventRecorded = true
+    const now = performance.now()
+    this.opts.onTurnFirstEvent?.({
+      threadId: session.summary.id,
+      turnId: current.id,
+      firstEventMs: Math.round(now - turn.submittedAt),
+      totalSinceStartMs: Math.round(now - turn.startedAt),
+      eventType,
+    })
+  }
+
   #finish(session: OpenSession, status: TurnStatus, error?: string) {
     session.activeTurn = undefined
     session.history.finish(status, error)
     session.history.live = false
+    const now = Date.now()
+    session.finishedAt = now
     session.historyRevision = this.#historyRevision(session.nativeId)
     this.#approvals.clear(session.summary.id)
-    session.summary.updatedAt = session.touched = Date.now()
+    session.summary.updatedAt = session.touched = now
     this.#status(session.summary.id)
   }
 
@@ -1287,6 +1358,7 @@ export class AntigravityProvider implements AgentProvider {
     }
     const sequence = ++turn.submitted
     turn.pending++
+    if (turn.submittedAt === undefined) turn.submittedAt = performance.now()
     // AGY steers via a concurrent session/prompt. An earlier request may
     // return end_turn or cancelled while the latest prompt is still running.
     // Keep the logical turn alive until every submitted prompt has settled.
@@ -1294,7 +1366,10 @@ export class AntigravityProvider implements AgentProvider {
       .request('session/prompt', { sessionId: session.nativeId, prompt: content })
       .then(
         ({ stopReason }) => {
-          if (session.activeTurn === turn) this.#confirmDispatch(session, turn)
+          if (session.activeTurn === turn) {
+            this.#recordFirstEvent(session, turn, `prompt_${stopReason}`)
+            this.#confirmDispatch(session, turn)
+          }
           this.#settlePrompt(session, turn, sequence, {
             status: stopReason === 'cancelled' ? 'interrupted' : 'completed',
           })
@@ -1394,8 +1469,9 @@ export class AntigravityProvider implements AgentProvider {
     await this.#closeNative(session)
     let next: AcpClient | undefined
     let attached = false
+    const isolatedSwitch = Boolean(session.modelLookupFailed)
     try {
-      next = await this.#client(model, unattended, true)
+      next = await this.#client(model, unattended, isolatedSwitch)
       if (this.#opened.get(session.summary.id) !== session) throw new Error('Antigravity CLI 已断开连接。')
       session.client = next
       session.options = []
@@ -1418,7 +1494,7 @@ export class AntigravityProvider implements AgentProvider {
           try {
             await this.#discard(session)
           } catch {
-            await closeCli(next.connection)
+            if (isolatedSwitch) await closeCli(next.connection)
           }
         } else {
           // The previous worker was closed, but launching its replacement failed.
@@ -1453,14 +1529,26 @@ export class AntigravityProvider implements AgentProvider {
 
   async findDispatchedTurn(id: string, dispatchId: string): Promise<{ turnId: string } | null> {
     if (!(await this.getSession(id))) return null
-    const session = await this.#load(id)
+    const existing = this.#opened.get(id)
+    const session =
+      existing &&
+      !existing.client.connection.signal.aborted &&
+      (existing.starting || existing.history.live || existing.history.dispatchedTurn(dispatchId))
+        ? existing
+        : await this.#load(id, { checkHistory: true, replay: true })
     const turn = session.history.dispatchedTurn(dispatchId)
     return turn ? { turnId: turn.id } : null
   }
 
   async getDispatchedTranscriptTurn(id: string, dispatchId: string, nativeTurnId: string, input?: AgentInput[]) {
     if (!(await this.getSession(id))) return null
-    const session = await this.#load(id)
+    const existing = this.#opened.get(id)
+    const session =
+      existing &&
+      !existing.client.connection.signal.aborted &&
+      (existing.starting || existing.history.live || existing.history.dispatchedTurn(dispatchId))
+        ? existing
+        : await this.#load(id, { checkHistory: true, replay: true })
     const turn = session.history.dispatchedTurn(dispatchId)
     if (turn?.id !== nativeTurnId) return null
     const firstUser = turn.items.find((item) => item.kind === 'message' && item.role === 'user')
@@ -1479,10 +1567,15 @@ export class AntigravityProvider implements AgentProvider {
     let submitted = false
     try {
       if (this.#stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
-      permissionFor(opts)
+      const policy = permissionFor(opts)
       const startedAt = performance.now()
       const previousSession = this.#opened.get(id)
-      const session = await this.#load(id)
+      const session = await this.#load(id, {
+        checkHistory: false,
+        replay: false,
+        unattended: policy === 'never',
+        model: opts.model,
+      })
       if (session.starting || session.history.live) throw clientError('此 Antigravity 会话正在运行。', 409)
       if (this.#recovering || this.#closing.has(id) || this.#loading.has(id) || this.#opened.get(id) !== session)
         throw clientError('此 Antigravity 会话正在重新连接，请重试。', 409)
@@ -1495,7 +1588,9 @@ export class AntigravityProvider implements AgentProvider {
       const capabilities = session.client.info.agentCapabilities?.promptCapabilities
       const prompt = promptBlocks(input, Boolean(capabilities?.image))
       const lessonContext =
-        capabilities?.embeddedContext && session.history.turns.length === 0 ? opts.lessonContext : undefined
+        capabilities?.embeddedContext && session.historyLoaded && session.history.turns.length === 0
+          ? opts.lessonContext
+          : undefined
       const { connection } = session.client
       if (this.#opened.get(id) !== session || connection.signal.aborted) throw new Error('Antigravity CLI 已断开连接。')
       if (this.#stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
@@ -1506,6 +1601,7 @@ export class AntigravityProvider implements AgentProvider {
       const turn: ActiveTurn = {
         submitted: 0,
         pending: 0,
+        startedAt,
         cancelling: false,
         cancelled: false,
         dispatchId: opts.dispatchId,

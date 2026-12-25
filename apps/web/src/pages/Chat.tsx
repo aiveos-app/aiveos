@@ -256,10 +256,12 @@ function ChatView({
   const [forkError, setForkError] = useState<string | null>(null)
   const [canForkFromTurn, setCanForkFromTurn] = useState(false)
   const [forkTurnId, setForkTurnId] = useState<string>()
+  const optimisticInputs = useRef(new Map<string, { text: string; images: string[]; at: number }>())
   const forkRequest = useRef<symbol | null>(null)
   useLayoutEffect(
     () => () => {
       forkRequest.current = null
+      optimisticInputs.current.clear()
     },
     [threadId],
   )
@@ -353,6 +355,15 @@ function ChatView({
     (turnStatus === 'inProgress' || status === 'working' || status === 'waitingApproval' || status === 'waitingInput')
   const pendingOperation = operations.find(
     ({ status }) => status === 'queued' || status === 'dispatching' || status === 'uncertain' || status === 'failed',
+  )
+  const inlineDispatchOperation =
+    !readOnly && !running
+      ? (operations.find(({ status }) => status === 'dispatching') ??
+        (operations[0]?.status === 'queued' ? operations[0] : undefined))
+      : undefined
+  const inlineDispatchHiddenIds = useMemo(
+    () => (inlineDispatchOperation ? new Set([inlineDispatchOperation.id]) : undefined),
+    [inlineDispatchOperation],
   )
   const runningTarget = turnId ? turnTargets[turnId] : undefined
   const runningOperation = operations.find(
@@ -573,6 +584,9 @@ function ChatView({
       if (event.kind === 'conversation.operation') {
         conversationEventVersion.current++
         const { operation } = event
+        if (operation.status === 'accepted' || operation.status === 'completed' || operation.status === 'cancelled') {
+          optimisticInputs.current.delete(operation.id)
+        }
         setOperations((current) => updateConversationOperations(current, operation))
         if (operation.status === 'accepted' && operation.effectivePermissions) {
           const permissions = operation.effectivePermissions
@@ -920,6 +934,12 @@ function ChatView({
     }
   }, [chatStore, visible])
 
+  useEffect(() => {
+    if (!inlineDispatchOperation || !pinnedToBottom.current) return
+    const el = scrollRef.current
+    if (el?.clientHeight) el.scrollTop = el.scrollHeight
+  }, [inlineDispatchOperation])
+
   // -------------------------------------------------------------- actions
 
   const showSendFailure = useCallback(
@@ -1002,6 +1022,16 @@ function ChatView({
               sandbox: opts?.sandbox,
             }
             sendingId = command.clientMessageId
+            optimisticInputs.current.set(command.clientMessageId, {
+              text: command.input
+                .filter((part): part is Extract<AgentInput, { type: 'text' }> => part.type === 'text')
+                .map((part) => part.text)
+                .join('\n'),
+              images: command.input
+                .filter((part): part is Extract<AgentInput, { type: 'image' }> => part.type === 'image')
+                .map((part) => part.url),
+              at: Date.now(),
+            })
             rememberConversationSend(draftId, command, canConfirmSends)
             await socket.sendConversationTurn(command)
             forgetConversationSend(draftId, command.clientMessageId)
@@ -1420,7 +1450,7 @@ function ChatView({
           className={`scroll-y h-full ${embedded ? 'workbench-chat-scroll isolate bg-background px-4 py-5 lg:px-6' : 'mobile-transcript px-4 py-5'}`}
         >
           <div className={embedded ? 'w-full min-w-0' : undefined}>
-            {items.length === 0 && !loading && !embedded && !readOnly ? (
+            {items.length === 0 && !inlineDispatchOperation && !loading && !embedded && !readOnly ? (
               <div className="mx-auto flex max-w-sm flex-col items-center gap-2 px-4 pt-[18dvh] text-center">
                 <MessagesSquare aria-hidden className="mb-2 size-8 text-muted-foreground" strokeWidth={1.5} />
                 <h2 className="text-lg font-semibold">想先处理什么任务？</h2>
@@ -1430,6 +1460,7 @@ function ChatView({
               </div>
             ) : (
               items.length === 0 &&
+              !inlineDispatchOperation &&
               !loading && (
                 <div className={`text-center text-sm text-muted-foreground ${embedded ? 'px-3 pt-14' : 'mt-16'}`}>
                   {readOnly
@@ -1470,6 +1501,44 @@ function ChatView({
               forking={forking}
               desktop={compact}
             />
+            {inlineDispatchOperation &&
+              (() => {
+                const draft = optimisticInputs.current.get(inlineDispatchOperation.id)
+                const text = draft?.text || inlineDispatchOperation.preview || ''
+                const images = draft?.images ?? []
+                return (
+                  <div className={compact ? 'space-y-2.5 pb-3' : 'space-y-3 pb-4'}>
+                    {(text || images.length > 0) && (
+                      <div className="my-1 flex min-w-0 flex-col items-end">
+                        <div
+                          className={`max-w-[85%] wrap-break-word rounded-2xl rounded-tr-xs border border-white/10 bg-[#22242d] px-4 py-2.5 leading-relaxed whitespace-pre-wrap text-foreground shadow-sm ${compact ? 'text-sm' : 'text-[15px]'}`}
+                        >
+                          {images.length > 0 && (
+                            <div className={text ? 'mb-2 flex flex-col gap-2' : 'flex flex-col gap-2'}>
+                              {images.map((src, index) => (
+                                <img
+                                  key={`${inlineDispatchOperation.id}-img-${index}`}
+                                  src={src}
+                                  alt=""
+                                  className="max-h-[50dvh] w-auto max-w-full rounded-lg border border-white/10 object-contain"
+                                />
+                              ))}
+                            </div>
+                          )}
+                          {text}
+                        </div>
+                      </div>
+                    )}
+                    <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-warning animate-pulse" />
+                      <span>
+                        {conversationTargetLabel(inlineDispatchOperation.target)} ·{' '}
+                        {inlineDispatchOperation.submitted ? '正在思考…' : '正在连接…'}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })()}
             {visible && !running && !readOnly && threadId && session?.cwd && turnStatus === 'completed' && (
               <TurnReview
                 key={reviewItems[0]?.id ?? turnId}
@@ -1566,6 +1635,7 @@ function ChatView({
       {!readOnly && (
         <ConversationQueue
           operations={operations}
+          hiddenIds={inlineDispatchHiddenIds}
           busy={queueBusy}
           onAction={(id, action) => void queueAction(id, action)}
         />

@@ -298,41 +298,44 @@ describe('supplier catalogues larger than the ACP limit', () => {
       switchedProcess: true,
     })
     await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
-    expect(launchKeys).toHaveLength(4)
+    // Reuses the already-open shared client for group 3 (models[99]) instead of spawning a 4th process.
+    expect(launchKeys).toHaveLength(3)
     expect(closed).toEqual([a.id.slice(4)])
     expect(prompts.at(-1)).toEqual({ sessionId: a.id.slice(4), model: models[99] })
     expect((await provider.getTranscript(a.id))?.turns).toHaveLength(2)
     await provider.stop()
     expect((await provider.resumeSession(a.id))?.model).toBe(models[99])
     expect((await provider.getTranscript(a.id))?.turns).toHaveLength(2)
-    expect(launchKeys).toHaveLength(5)
+    expect(launchKeys).toHaveLength(4)
   })
 
   it('recovers the previous selection after a failed switch and isolates simultaneous turns on different workers', async () => {
     const a = await provider.createSession({ cwd, model: models[31] })
-    const original = connection
+    const group0 = connection
     const b = await provider.createSession({ cwd, model: models[32] })
+    const group1 = connection
     failNextLoad = true
     await expect(provider.startTurn(a.id, [{ type: 'text', text: 'failed' }], { model: models[32] })).rejects.toThrow(
       'load failed',
     )
     expect(prompts).toEqual([])
     await provider.startTurn(a.id, [{ type: 'text', text: 'hold' }])
-    const runningA = connection
+    // `a` reuses the existing group-0 shared worker rather than spawning an extra process.
+    expect(group0.signal.aborted).toBe(false)
     const { turnId } = await provider.startTurn(b.id, [{ type: 'text', text: 'hold' }])
     await vi.waitFor(() => {
       expect(prompts).toHaveLength(2)
       expect(prompts).toContainEqual({ sessionId: a.id.slice(4), model: models[31] })
       expect(prompts).toContainEqual({ sessionId: b.id.slice(4), model: models[32] })
     })
-    runningA.close()
+    group0.close()
     await vi.waitFor(() =>
       expect(events).toContainEqual(
         expect.objectContaining({ kind: 'turn.completed', threadId: a.id, status: 'failed' }),
       ),
     )
     expect((await provider.getSession(b.id))?.status).toBe('working')
-    expect(original.signal.aborted).toBe(false)
+    expect(group1.signal.aborted).toBe(false)
     await provider.interrupt(b.id, turnId)
     await vi.waitFor(() =>
       expect(events).toContainEqual(
@@ -725,7 +728,7 @@ describe('Antigravity ACP session lifecycle', () => {
         })
     }
     await Promise.all([provider.resumeSession('agy:interrupted'), provider.getTranscript('agy:interrupted')])
-    expect(launchWorkerMode).toEqual([false, true, true])
+    expect(launchWorkerMode).toEqual([false, true])
     expect(sequence.slice(0, 4)).toEqual(['recover', 'cancel', 'close', 'worker'])
     expect(new AgyTurnJournal(path.join(cwd, 'antigravity-active-turns.json')).pending()).toEqual([])
     expect(sequence).not.toContain('prompt')
@@ -836,8 +839,8 @@ describe('Antigravity ACP session lifecycle', () => {
       ['default', false],
     ])
     expect((await provider.getSession(session.id))?.approvalPolicy).toBe('on-request')
-    // Model discovery adds an attended process before any permission changes.
-    expect(launchUnattended).toEqual([false, false, true, false, true, false])
+    // Model discovery adds an attended process; resuming a 'never' session launches unattended directly.
+    expect(launchUnattended).toEqual([false, false, true, true, false])
   })
 
   it('applies supplier defaults, accepts the old model/effort pair, and restores the selected full ID', async () => {
@@ -917,14 +920,9 @@ describe('Antigravity ACP session lifecycle', () => {
     apiKey = ''
     baseUrl = ''
     await expect(provider.probe()).resolves.toMatchObject({ available: true, authenticated: false })
-    expect(launchKeys).toEqual(['first-key', 'next-key', 'next-key', undefined])
-    expect(launchUrls).toEqual([
-      'https://gemini.example.test',
-      'https://other.example.test',
-      'https://other.example.test',
-      undefined,
-    ])
-    expect(methods).toEqual(['gemini-api-key', 'gemini-api-key', 'gemini-api-key'])
+    expect(launchKeys).toEqual(['first-key', 'next-key', undefined])
+    expect(launchUrls).toEqual(['https://gemini.example.test', 'https://other.example.test', undefined])
+    expect(methods).toEqual(['gemini-api-key', 'gemini-api-key'])
   })
 
   it('distinguishes an agent requiring login from an unusable CLI', async () => {
@@ -1581,5 +1579,122 @@ describe('Antigravity ACP session lifecycle', () => {
     const deleted = connection
     await provider.deleteSession('agy:6')
     await vi.waitFor(() => expect(deleted.signal.aborted).toBe(true))
+  })
+
+  it('uses session/resume without full history replay on resumeSession and startTurn, and upgrades on getTranscript', async () => {
+    const onTurnFirstEvent = vi.fn()
+    const load = vi.fn(async ({ params, client }) => {
+      await client.notify('session/update', {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'earlier question' } },
+      })
+      await client.notify('session/update', {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'earlier answer' } },
+      })
+      return { configOptions }
+    })
+    const resume = vi.fn(() => ({ configOptions }))
+    const prompt = vi.fn(async ({ params, client }) => {
+      await client.notify('session/update', {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fast reply' } },
+      })
+      return { stopReason: 'end_turn' as const }
+    })
+    agent = mockAgent(false, true, true)
+      .onRequest('session/list', () => ({ sessions: [{ sessionId: 'long-ctx', cwd }] }))
+      .onRequest('session/load', load)
+      .onRequest('session/resume', resume)
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/prompt', prompt)
+    provider = new AntigravityProvider({
+      bin: 'agy',
+      workspaceRoots: [cwd],
+      stateDir: cwd,
+      historyRevision: (id) => nativeHistoryRevision(id, cwd),
+      onTurnTiming,
+      onTurnFirstEvent,
+      connect: async (client, _cwd, _bin, _key, _url, _gateway, unattended) => {
+        launchUnattended.push(Boolean(unattended))
+        connection = client.connect(nextAgent())
+        return connection
+      },
+    })
+
+    // Cold resume + startTurn on a long-context session uses session/resume (zero session/load replay)
+    // and launches directly in unattended mode when requested.
+    await provider.resumeSession('agy:long-ctx', { approvalPolicy: 'never' })
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(load).not.toHaveBeenCalled()
+    expect(launchUnattended).toEqual([false, true])
+
+    const { turnId } = await provider.startTurn('agy:long-ctx', [{ type: 'text', text: 'follow up' }], {
+      approvalPolicy: 'never',
+      sandbox: 'danger-full-access',
+      lessonContext: 'Should not be injected on a resumed non-empty session',
+    })
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    expect(load).not.toHaveBeenCalled()
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(launchUnattended).toEqual([false, true])
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        params: { sessionId: 'long-ctx', prompt: [{ type: 'text', text: 'follow up' }] },
+      }),
+    )
+    expect(onTurnTiming).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        threadId: 'agy:long-ctx',
+        turnId,
+        reusedSession: true,
+        switchedProcess: false,
+      }),
+    )
+    expect(onTurnFirstEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        threadId: 'agy:long-ctx',
+        turnId,
+        eventType: 'agent_message_chunk',
+        firstEventMs: expect.any(Number),
+        totalSinceStartMs: expect.any(Number),
+      }),
+    )
+
+    // Subsequent explicit getTranscript upgrades the resumed session via session/load.
+    const transcript = await provider.getTranscript('agy:long-ctx')
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(transcript?.turns[0]?.items[0]).toMatchObject({ text: 'earlier question' })
+  })
+
+  it('does not reload a warm session on startTurn after post-turn WAL or title writes', async () => {
+    const dir = path.join(cwd, '.gemini', 'antigravity-cli', 'conversations')
+    mkdirSync(dir, { recursive: true })
+    const database = path.join(dir, 'warm.db')
+    writeFileSync(database, 'v1')
+    const load = vi.fn(() => ({ configOptions }))
+    const resume = vi.fn(() => ({ configOptions }))
+    agent = mockAgent(false, true)
+      .onRequest('session/new', () => ({ sessionId: 'warm', configOptions }))
+      .onRequest('session/load', load)
+      .onRequest('session/resume', resume)
+      .onRequest('session/close', () => ({}))
+      .onRequest('session/prompt', () => ({ stopReason: 'end_turn' }))
+    const session = await provider.createSession({ cwd })
+    await provider.startTurn(session.id, [{ type: 'text', text: 'turn 1' }])
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    // Simulate AGY async WAL checkpoint after end_turn.
+    writeFileSync(`${database}-wal`, 'async-checkpoint-after-end-turn')
+    await provider.startTurn(session.id, [{ type: 'text', text: 'turn 2' }])
+    await vi.waitFor(() => expect(provider.hasActiveTurn).toBe(false))
+    expect(load).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+    expect(onTurnTiming).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        threadId: session.id,
+        reusedSession: true,
+        switchedProcess: false,
+      }),
+    )
   })
 })

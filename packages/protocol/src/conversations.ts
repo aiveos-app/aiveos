@@ -27,6 +27,7 @@ export interface ConversationOperationSummary {
   queuePosition?: number
   target: ConversationTarget
   status: ConversationOperationStatus
+  submitted?: boolean
   effectivePermissions?: { approvalPolicy?: ApprovalPolicy; sandbox?: SandboxMode }
   preview?: string
   turnId?: string

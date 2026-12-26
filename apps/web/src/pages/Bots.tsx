@@ -7,7 +7,7 @@ import { runnerPath } from '../lib/runner'
 import { SwitchRunnerContext, useRunnerId } from '../lib/runnerScope'
 import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import { workbenchRuntime } from '../lib/runtime'
-import { useWorkbenchApprovals, useWorkbenchSessions } from '../lib/workbenchRunners'
+import { useWorkbenchApprovals, useWorkbenchRunnerConnections, useWorkbenchSessions } from '../lib/workbenchRunners'
 
 export default function Bots({ visible = true }: { visible?: boolean }) {
   const navigate = useNavigate()
@@ -25,12 +25,12 @@ export default function Bots({ visible = true }: { visible?: boolean }) {
 
   const sessionScopes = useMemo(() => {
     if (!unified) return [defaultRunnerId]
-    if (isHosted) return defaultRunnerId ? [defaultRunnerId] : []
     const online = enabledRunners.filter((runner) => runner.online).map((runner) => runner.id)
     if (online.length) return online
     return defaultRunnerId ? [defaultRunnerId] : []
-  }, [defaultRunnerId, enabledRunners, isHosted, unified])
+  }, [defaultRunnerId, enabledRunners, unified])
 
+  useWorkbenchRunnerConnections(visible && isHosted && sessionScopes.length > 1 ? sessionScopes : [])
   const { sessions } = useWorkbenchSessions(sessionScopes, visible, unified)
   const approvals = useWorkbenchApprovals(sessionScopes)
 

@@ -73,6 +73,7 @@ const SESSION_DOT: Record<string, string> = {
 const QUICK_RECENT_DAYS = [1, 3, 7] as const
 const EXTRA_RECENT_DAYS = [15, 30] as const
 const DAY_MS = 86_400_000
+const ALL_RUNNERS_FILTER = '__all__'
 const CONTEXT_MENU_ITEM_CLASS =
   'flex min-h-7 cursor-default items-center gap-2 rounded-md px-2.5 py-1 text-xs outline-none data-[highlighted]:bg-secondary data-[disabled]:pointer-events-none data-[disabled]:opacity-40'
 
@@ -165,10 +166,10 @@ export default function DesktopBotsSidebar({
   const [formDesc, setFormDesc] = useState('')
   const [formIcon, setFormIcon] = useState(DEFAULT_BOT_ICON)
   const [formProvider, setFormProvider] = useState('')
-  const [formTargetRunner, setFormTargetRunner] = useState<string>(defaultRunnerId)
+  const [formRunnerFilter, setFormRunnerFilter] = useState<string>(defaultRunnerId)
   const [formTier, setFormTier] = useState<PermissionTier>('read')
   const [formAllowCreate, setFormAllowCreate] = useState(false)
-  const [formSessions, setFormSessions] = useState<Set<string>>(new Set())
+  const [formSessionsByRunner, setFormSessionsByRunner] = useState<Record<string, Set<string>>>({})
   const [activeRecentDays, setActiveRecentDays] = useState<number | null>(null)
   const [sessionFilter, setSessionFilter] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -386,15 +387,13 @@ export default function DesktopBotsSidebar({
     }
   }
 
-  const syncRunnerGrantFields = (bot: BotSummary | null, runnerId: string) => {
-    const existing = bot?.targets.find((t) => t.targetRunnerId === runnerId)
-    setFormTargetRunner(runnerId)
-    setFormSessions(new Set(existing?.scope.sessions ?? []))
-    setFormTier(tierFromActions(existing?.actions))
-    setFormAllowCreate(Boolean(existing?.actions.includes('create')))
-    setActiveRecentDays(null)
-    setSessionFilter('')
-  }
+  const runnerOptions = useMemo(
+    () =>
+      runners.length ? runners : [{ id: defaultRunnerId, name: runnerName(defaultRunnerId) || '本机', online: true }],
+    [defaultRunnerId, runnerName, runners],
+  )
+
+  const sessionRunnerId = useCallback((s: WorkbenchSession) => s.runnerId ?? defaultRunnerId, [defaultRunnerId])
 
   const openCreateDialog = () => {
     setDialogMode('create')
@@ -403,7 +402,12 @@ export default function DesktopBotsSidebar({
     setFormDesc('')
     setFormIcon(randomBotIcon())
     setFormProvider(providers[0]?.id ?? '')
-    syncRunnerGrantFields(null, defaultRunnerId)
+    setFormRunnerFilter(runnerOptions.length > 1 ? ALL_RUNNERS_FILTER : defaultRunnerId)
+    setFormSessionsByRunner({})
+    setFormTier('read')
+    setFormAllowCreate(false)
+    setActiveRecentDays(null)
+    setSessionFilter('')
     setAdvancedOpen(false)
     setConfirmDelete(false)
     setRevealedToken(null)
@@ -417,8 +421,18 @@ export default function DesktopBotsSidebar({
     setFormDesc(bot.description ?? '')
     setFormIcon(bot.icon || DEFAULT_BOT_ICON)
     setFormProvider(botChats[bot.id]?.[0]?.provider ?? providers[0]?.id ?? '')
-    const initialRunner = bot.targets[0]?.targetRunnerId || defaultRunnerId
-    syncRunnerGrantFields(bot, initialRunner)
+    const initialMap: Record<string, Set<string>> = {}
+    for (const target of bot.targets) {
+      initialMap[target.targetRunnerId] = new Set(target.scope.sessions)
+    }
+    setFormSessionsByRunner(initialMap)
+    setFormRunnerFilter(
+      runnerOptions.length > 1 ? ALL_RUNNERS_FILTER : bot.targets[0]?.targetRunnerId || defaultRunnerId,
+    )
+    setFormTier(tierFromActions(bot.targets.flatMap((t) => t.actions)))
+    setFormAllowCreate(bot.targets.some((t) => t.actions.includes('create')))
+    setActiveRecentDays(null)
+    setSessionFilter('')
     setAdvancedOpen(Boolean(opts?.openDelete))
     setConfirmDelete(Boolean(opts?.openDelete))
     setRevealedToken(null)
@@ -435,23 +449,53 @@ export default function DesktopBotsSidebar({
   const runnerTargetSessions = useMemo(
     () =>
       sessions
-        .filter((s) => !s.archived && (s.runnerId ?? defaultRunnerId) === formTargetRunner)
+        .filter(
+          (s) => !s.archived && (formRunnerFilter === ALL_RUNNERS_FILTER || sessionRunnerId(s) === formRunnerFilter),
+        )
         .sort((a, b) => b.updatedAt - a.updatedAt),
-    [defaultRunnerId, formTargetRunner, sessions],
+    [formRunnerFilter, sessionRunnerId, sessions],
   )
 
   const targetSessions = useMemo(() => {
     const q = sessionFilter.trim().toLowerCase()
     if (!q) return runnerTargetSessions
-    return runnerTargetSessions.filter(
-      (s) => (s.title || '').toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q),
-    )
-  }, [runnerTargetSessions, sessionFilter])
+    return runnerTargetSessions.filter((s) => {
+      const rName = (runnerName(sessionRunnerId(s)) || sessionRunnerId(s)).toLowerCase()
+      return (s.title || '').toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q) || rName.includes(q)
+    })
+  }, [runnerName, runnerTargetSessions, sessionFilter, sessionRunnerId])
+
+  const totalSelectedSessions = useMemo(
+    () => Object.values(formSessionsByRunner).reduce((sum, set) => sum + set.size, 0),
+    [formSessionsByRunner],
+  )
+  const selectedRunnerCount = useMemo(
+    () => Object.values(formSessionsByRunner).filter((set) => set.size > 0).length,
+    [formSessionsByRunner],
+  )
+
+  const applySessionsToCurrentScope = (matchedSessions: WorkbenchSession[]) => {
+    setFormSessionsByRunner((prev) => {
+      if (formRunnerFilter === ALL_RUNNERS_FILTER) {
+        const next: Record<string, Set<string>> = {}
+        for (const s of matchedSessions) {
+          const rId = sessionRunnerId(s)
+          if (!next[rId]) next[rId] = new Set()
+          next[rId].add(s.id)
+        }
+        return next
+      }
+      return {
+        ...prev,
+        [formRunnerFilter]: new Set(matchedSessions.map((s) => s.id)),
+      }
+    })
+  }
 
   const selectRecentSessions = (days: number) => {
     const cutoff = Date.now() - days * DAY_MS
-    const matched = runnerTargetSessions.filter((s) => s.updatedAt >= cutoff).map((s) => s.id)
-    setFormSessions(new Set(matched))
+    const matched = runnerTargetSessions.filter((s) => s.updatedAt >= cutoff)
+    applySessionsToCurrentScope(matched)
     setActiveRecentDays(days)
   }
 
@@ -461,58 +505,75 @@ export default function DesktopBotsSidebar({
   }
 
   const bindOrRevokeGrant = async (bot: BotSummary): Promise<BotSummary> => {
-    const existing = bot.targets.find((t) => t.targetRunnerId === formTargetRunner)
-    const sessionIds = [...formSessions]
     const actions = buildSelectedActions()
+    const targetRunnerIds = new Set<string>([
+      ...Object.keys(formSessionsByRunner),
+      ...bot.targets.map((t) => t.targetRunnerId),
+    ])
+    if (formAllowCreate && targetRunnerIds.size === 0) {
+      targetRunnerIds.add(formRunnerFilter === ALL_RUNNERS_FILTER ? defaultRunnerId : formRunnerFilter)
+    }
 
-    if (!sessionIds.length && !formAllowCreate) {
-      if (!existing) return bot
-      if (isHosted && formTargetRunner !== botApiScope) {
-        await getRunnerApi(formTargetRunner)
-          .revokeBotGrant(existing.grantId)
-          .catch(() => {})
+    let latestBot = bot
+    for (const rId of targetRunnerIds) {
+      if (!rId) continue
+      const existing = latestBot.targets.find((t) => t.targetRunnerId === rId)
+      const sessionIds = [...(formSessionsByRunner[rId] ?? [])]
+      const keepForCreate = formAllowCreate && (Boolean(existing) || rId === defaultRunnerId)
+
+      if (!sessionIds.length && !keepForCreate) {
+        if (!existing) continue
+        if (isHosted && rId !== botApiScope) {
+          await getRunnerApi(rId)
+            .revokeBotGrant(existing.grantId)
+            .catch(() => {})
+        }
+        const res = await getRunnerApi(botApiScope).removeBotTarget(latestBot.id, existing.grantId, useHub)
+        latestBot = res.bot
+        continue
       }
-      const res = await getRunnerApi(botApiScope).removeBotTarget(bot.id, existing.grantId, useHub)
-      return res.bot
-    }
 
-    if (isHosted && formTargetRunner !== botApiScope) {
-      const issued = await getRunnerApi(formTargetRunner).issueBotGrant({
-        ...(existing ? { grantId: existing.grantId } : {}),
-        botId: bot.id,
-        botName: formName.trim() || bot.name,
-        botRunnerId: botApiScope,
-        targetRunnerId: formTargetRunner,
-        scope: { sessions: sessionIds },
-        actions,
-      })
+      if (isHosted && rId !== botApiScope) {
+        const issued = await getRunnerApi(rId).issueBotGrant({
+          ...(existing ? { grantId: existing.grantId } : {}),
+          botId: latestBot.id,
+          botName: formName.trim() || latestBot.name,
+          botRunnerId: botApiScope,
+          targetRunnerId: rId,
+          scope: { sessions: sessionIds },
+          actions,
+        })
+        const res = await getRunnerApi(botApiScope).bindBotTarget(
+          latestBot.id,
+          {
+            grantId: issued.grant.grantId,
+            targetRunnerId: rId,
+            targetRunnerName: runnerName(rId),
+            grantToken: issued.token,
+            scope: issued.grant.scope,
+            actions: issued.grant.actions,
+          },
+          false,
+        )
+        latestBot = res.bot
+        continue
+      }
+
       const res = await getRunnerApi(botApiScope).bindBotTarget(
-        bot.id,
+        latestBot.id,
         {
-          grantId: issued.grant.grantId,
-          targetRunnerId: formTargetRunner,
-          targetRunnerName: runnerName(formTargetRunner),
-          grantToken: issued.token,
-          scope: issued.grant.scope,
-          actions: issued.grant.actions,
+          ...(existing ? { grantId: existing.grantId } : {}),
+          targetRunnerId: rId,
+          targetRunnerName: runnerName(rId),
+          scope: { sessions: sessionIds },
+          actions,
         },
-        false,
+        useHub,
       )
-      return res.bot
+      latestBot = res.bot
     }
 
-    const res = await getRunnerApi(botApiScope).bindBotTarget(
-      bot.id,
-      {
-        ...(existing ? { grantId: existing.grantId } : {}),
-        targetRunnerId: formTargetRunner,
-        targetRunnerName: runnerName(formTargetRunner),
-        scope: { sessions: sessionIds },
-        actions,
-      },
-      useHub,
-    )
-    return res.bot
+    return latestBot
   }
 
   const handleSaveDialog = async () => {
@@ -670,10 +731,6 @@ export default function DesktopBotsSidebar({
     setCopiedKey(key)
     setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1500)
   }
-
-  const runnerOptions = runners.length
-    ? runners
-    : [{ id: defaultRunnerId, name: runnerName(defaultRunnerId) || '本机', online: true }]
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
@@ -1023,13 +1080,14 @@ export default function DesktopBotsSidebar({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-muted-foreground">
-                    授权会话（已选 {formSessions.size}）
+                    授权会话（已选 {totalSelectedSessions}
+                    {selectedRunnerCount > 1 ? ` · 跨 ${selectedRunnerCount} 台机器` : ''}）
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        setFormSessions(new Set(targetSessions.map((s) => s.id)))
+                        applySessionsToCurrentScope(targetSessions)
                         setActiveRecentDays(null)
                       }}
                       className="text-[11px] font-medium text-primary hover:underline"
@@ -1039,7 +1097,7 @@ export default function DesktopBotsSidebar({
                     <button
                       type="button"
                       onClick={() => {
-                        setFormSessions(new Set())
+                        applySessionsToCurrentScope([])
                         setActiveRecentDays(null)
                       }}
                       className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
@@ -1105,18 +1163,34 @@ export default function DesktopBotsSidebar({
 
                 {runnerOptions.length > 1 && (
                   <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormRunnerFilter(ALL_RUNNERS_FILTER)
+                        setActiveRecentDays(null)
+                      }}
+                      className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                        formRunnerFilter === ALL_RUNNERS_FILTER
+                          ? 'border-primary bg-primary/10 font-medium text-foreground'
+                          : 'border-border text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      全部机器{totalSelectedSessions ? ` (${totalSelectedSessions})` : ''}
+                    </button>
                     {runnerOptions.map((runner) => {
-                      const active = formTargetRunner === runner.id
-                      const count = editingBot?.targets.find((t) => t.targetRunnerId === runner.id)?.scope.sessions
-                        .length
+                      const active = formRunnerFilter === runner.id
+                      const count = formSessionsByRunner[runner.id]?.size ?? 0
                       return (
                         <button
                           key={runner.id}
                           type="button"
-                          onClick={() => syncRunnerGrantFields(editingBot, runner.id)}
+                          onClick={() => {
+                            setFormRunnerFilter(runner.id)
+                            setActiveRecentDays(null)
+                          }}
                           className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${
                             active
-                              ? 'border-primary bg-primary/10 text-foreground'
+                              ? 'border-primary bg-primary/10 font-medium text-foreground'
                               : 'border-border text-muted-foreground hover:text-foreground'
                           }`}
                         >
@@ -1131,7 +1205,7 @@ export default function DesktopBotsSidebar({
 
                 <input
                   type="text"
-                  placeholder="搜索会话标题或项目目录…"
+                  placeholder={runnerOptions.length > 1 ? '搜索会话标题、项目目录或执行机…' : '搜索会话标题或项目目录…'}
                   value={sessionFilter}
                   onChange={(e) => setSessionFilter(e.target.value)}
                   className="w-full rounded-md border border-border bg-secondary/30 px-2.5 py-1.5 text-xs outline-none focus:border-primary"
@@ -1139,13 +1213,16 @@ export default function DesktopBotsSidebar({
 
                 <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-lg border border-border/80 bg-secondary/15 p-1.5">
                   {targetSessions.length === 0 ? (
-                    <div className="py-5 text-center text-[11px] text-muted-foreground">该执行机暂无可选会话</div>
+                    <div className="py-5 text-center text-[11px] text-muted-foreground">
+                      {formRunnerFilter === ALL_RUNNERS_FILTER ? '暂无可选会话' : '该执行机暂无可选会话'}
+                    </div>
                   ) : (
                     targetSessions.map((session) => {
-                      const checked = formSessions.has(session.id)
+                      const rId = sessionRunnerId(session)
+                      const checked = Boolean(formSessionsByRunner[rId]?.has(session.id))
                       return (
                         <label
-                          key={session.id}
+                          key={`${rId}:${session.id}`}
                           className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors ${
                             checked ? 'bg-primary/10' : 'hover:bg-secondary/50'
                           }`}
@@ -1155,11 +1232,11 @@ export default function DesktopBotsSidebar({
                             checked={checked}
                             onChange={() => {
                               setActiveRecentDays(null)
-                              setFormSessions((prev) => {
-                                const next = new Set(prev)
-                                if (next.has(session.id)) next.delete(session.id)
-                                else next.add(session.id)
-                                return next
+                              setFormSessionsByRunner((prev) => {
+                                const nextSet = new Set(prev[rId] ?? [])
+                                if (nextSet.has(session.id)) nextSet.delete(session.id)
+                                else nextSet.add(session.id)
+                                return { ...prev, [rId]: nextSet }
                               })
                             }}
                           />
@@ -1169,6 +1246,11 @@ export default function DesktopBotsSidebar({
                           <span className="min-w-0 flex-1 truncate text-xs text-foreground">
                             {session.title || '未命名会话'}
                           </span>
+                          {runnerOptions.length > 1 && formRunnerFilter === ALL_RUNNERS_FILTER && (
+                            <span className="max-w-[76px] shrink-0 truncate rounded bg-secondary/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              {runnerName(rId) || rId}
+                            </span>
+                          )}
                           <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] text-muted-foreground">
                             {folderTail(session.cwd)}
                           </span>

@@ -126,7 +126,18 @@ jobs:
             fi
           else
             base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download"
-            cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+            : > "$RUNNER_TEMP/release-notes.md"
+            if tag_ref=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '[.object.type, .object.sha] | @tsv' 2>/dev/null); then
+              IFS=$'\t' read -r ref_type tag_sha <<< "$tag_ref"
+              if [[ "$ref_type" == "tag" && -n "$tag_sha" ]]; then
+                tag_message=$(gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq '.message' 2>/dev/null || true)
+                tag_message="${tag_message%%-----BEGIN PGP SIGNATURE-----*}"
+                if [[ -n "${tag_message//[[:space:]]/}" ]]; then
+                  printf '%s\n\n---\n\n' "$tag_message" > "$RUNNER_TEMP/release-notes.md"
+                fi
+              fi
+            fi
+            cat >> "$RUNNER_TEMP/release-notes.md" <<EOF
           ## Install or upgrade
 
           ### Hub

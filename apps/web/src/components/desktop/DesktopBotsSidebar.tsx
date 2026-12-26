@@ -158,6 +158,8 @@ export default function DesktopBotsSidebar({
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const revealAnimation = useRef<Animation | null>(null)
   const lastRevealedSeq = useRef<number>(0)
+  const onSyncBotTabRef = useRef(onSyncBotTab)
+  onSyncBotTabRef.current = onSyncBotTab
 
   // Unified Create / Edit dialog state
   const [dialogMode, setDialogMode] = useState<'closed' | 'create' | 'edit'>('closed')
@@ -189,6 +191,7 @@ export default function DesktopBotsSidebar({
     if (!hostRunnerId && defaultRunnerId) setHostRunnerId(defaultRunnerId)
   }, [defaultRunnerId, hostRunnerId])
 
+  const hasRunners = runners.length > 0
   const loadBotChats = useCallback(
     async (list: BotSummary[]) => {
       if (!list.length) {
@@ -207,20 +210,21 @@ export default function DesktopBotsSidebar({
       )
       const map = Object.fromEntries(entries)
       setBotChats(map)
-      if (onSyncBotTab) {
+      const syncTab = onSyncBotTabRef.current
+      if (syncTab) {
         for (const bot of list) {
           for (const chat of map[bot.id] ?? []) {
-            onSyncBotTab({
+            syncTab({
               sessionId: chat.sessionId,
               title: bot.name,
               icon: bot.icon,
-              runnerId: runners.length ? chat.runnerId : undefined,
+              runnerId: hasRunners ? chat.runnerId : undefined,
             })
           }
         }
       }
     },
-    [botApiScope, onSyncBotTab, runners.length, useHub],
+    [botApiScope, hasRunners, useHub],
   )
 
   const refresh = useCallback(async () => {
@@ -275,8 +279,9 @@ export default function DesktopBotsSidebar({
         : [highlight, { ...highlight, offset: 0.35 }, { backgroundColor: 'transparent', boxShadow: 'none' }],
       { id: 'workbench-bot-reveal', duration: 1800, easing: 'ease-out' },
     )
-    return () => revealAnimation.current?.cancel()
   }, [botChats, bots, revealTarget])
+
+  useEffect(() => () => revealAnimation.current?.cancel(), [])
 
   const editingBot = useMemo(
     () => (editingBotId ? (bots.find((b) => b.id === editingBotId) ?? null) : null),

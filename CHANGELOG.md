@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.149` / `web 0.1.261`。
+当前 workspace 版本：`server 0.1.149` / `web 0.1.262`。
+
+- 修复 Bots 侧边栏因父组件重渲染导致 `onSyncBotTab` 引用变化而每 5 秒重复触发刷新与闪烁的问题。
 
 - 放大并统一桌面端新建/配置 Bot 弹窗尺寸、配色与字号（`680px` 宽、`bg-popover`/`border-input`、标题 `text-base`、表单与列表 `text-sm`），与新建会话弹窗风格一致。
 

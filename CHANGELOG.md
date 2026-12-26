@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.146` / `web 0.1.253`。
+当前 workspace 版本：`server 0.1.147` / `web 0.1.254`。
+
+- 精简桌面 Bots 侧边栏交互：改为「一个 Bot 对应唯一对话」的极简列表，使用独立雷达图标区分于普通会话，点击 Bot 直接进入对话，权限与会话授权收进居中配置弹窗并提供「仅看状态 / 只读总结 / 可代发消息」三档预设；Bot 会话强制只读沙箱并禁用本地写文件/Shell 工具以强制经 MCP 派发授权会话，公共提示词提取至同目录 `BOT_INSTRUCTIONS.md` 由 `AGENTS.md`、`CLAUDE.md` 与 `opencode.json` 精简引用。
 
 - 修复 Antigravity 的用户提问未被捕获的问题。工作台会显示选择与填写表单，并将每个答案回传给 CLI，继续当前回合。
 

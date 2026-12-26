@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   PanelTop,
   PanelsTopLeft,
+  Radar,
   Rows2,
   X,
 } from 'lucide-react'
@@ -166,7 +167,11 @@ export function PaneContentMenu({
                       title={tab.title}
                     >
                       {tab.kind === 'chat' ? (
-                        <ProviderIcon provider={tab.provider} className="size-3.5" />
+                        tab.isBot || /[\\/]bot-workspaces[\\/]/.test(tab.cwd ?? '') ? (
+                          <Radar className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                        ) : (
+                          <ProviderIcon provider={tab.provider} className="size-3.5" />
+                        )
                       ) : (
                         <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
                       )}

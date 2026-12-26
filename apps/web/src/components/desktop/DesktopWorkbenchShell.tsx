@@ -92,7 +92,7 @@ const SIDEBAR_LABELS = {
   files: '资源管理器',
   favorites: '收藏',
   git: '源代码管理',
-  bots: 'Bots 与待办',
+  bots: 'Bots',
 }
 // Keep recently visited panes warm without retaining every transcript and file DOM.
 const MAX_MOUNTED_CHATS = 5
@@ -1064,7 +1064,7 @@ function WorkbenchShell({
             </ChromeButton>
             <div className="relative">
               <ChromeButton
-                label="Bots 与待办"
+                label="Bots"
                 active={sidebarOpen && sidebarTab === 'bots'}
                 onClick={() => setSidebarTab('bots')}
               >
@@ -1190,6 +1190,7 @@ function WorkbenchShell({
                   <DesktopBotsSidebar
                     runners={enabledRunners ?? []}
                     defaultRunnerId={primaryRunner}
+                    activeThreadId={activeTab?.kind === 'chat' ? activeTab.threadId : null}
                     sessions={sessions}
                     approvals={approvals}
                     runnerName={runnerName}
@@ -1212,6 +1213,7 @@ function WorkbenchShell({
                         title: chat.title,
                         provider: chat.provider,
                         cwd: chat.cwd,
+                        isBot: true,
                         runnerId: runnerSnapshot ? chat.runnerId : undefined,
                       })
                     }
@@ -1534,7 +1536,12 @@ function WorkbenchShell({
             {connection === 'open' && <RunnerConnectionDetails key={focusRunnerId} scope={focusRunnerId} />}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/90" title="焦点分屏引擎">
-            {activeTab?.kind === 'chat' && <ProviderIcon provider={activeTab.provider} className="size-3.5" />}
+            {activeTab?.kind === 'chat' &&
+              (activeTab.isBot || /[\\/]bot-workspaces[\\/]/.test(activeTab.cwd ?? '') ? (
+                <Radar className="size-3.5 text-primary" strokeWidth={1.75} />
+              ) : (
+                <ProviderIcon provider={activeTab.provider} className="size-3.5" />
+              ))}
             {focusEngine}
           </span>
           {focusSessionStatus && (

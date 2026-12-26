@@ -978,14 +978,14 @@ export class CodexProvider extends EventEmitter {
   }
 
   async createSession(opts: CreateSessionOptions): Promise<SessionSummary> {
-    const sandbox = opts.sandbox ?? 'workspace-write'
+    const mcp = opts.mcpServer
+    const sandbox = mcp ? 'read-only' : (opts.sandbox ?? 'workspace-write')
     // Narrowed, not merely defaulted: since the protocol's `ApprovalPolicy` also
     // carries Claude's `'auto'`, this is the point where a value the app-server
     // has no meaning for would otherwise be forwarded verbatim — and the
     // `permissionPairFrom` below would record nothing, leaving the payload and
     // the store disagreeing about what the thread is on.
     const approvalPolicy = isApprovalPolicy(opts.approvalPolicy) ? opts.approvalPolicy : 'on-request'
-    const mcp = opts.mcpServer
     const mcpConfig = mcp
       ? {
           mcp_servers: {
@@ -1405,8 +1405,10 @@ export class CodexProvider extends EventEmitter {
     // is the value that makes this reachable — it is Claude's, and the composer
     // only offers it there — so for Codex it is a silent no-op rather than an
     // undefined behaviour on the thread.
+    const isBotSession = Boolean(this.#resolveSessionMcp?.(threadId))
+    const effectiveSandbox = isBotSession ? 'read-only' : opts?.sandbox
     if (isApprovalPolicy(opts?.approvalPolicy)) payload.approvalPolicy = opts.approvalPolicy
-    if (opts?.sandbox) payload.sandboxPolicy = sandboxPolicyFor(opts.sandbox)
+    if (effectiveSandbox) payload.sandboxPolicy = sandboxPolicyFor(effectiveSandbox)
     // Record what this turn hands the app-server — the MERGED pair, not `opts`.
     // Only the fields actually sent are applied by the server, so a sandbox-only
     // turn leaves the thread's approval policy as it was; storing `opts` would
@@ -1417,7 +1419,7 @@ export class CodexProvider extends EventEmitter {
     // we tried to send, which is the card already on screen and what the next
     // message re-asserts anyway.
     const pair = mergePermission(this.#remembered(threadId), {
-      sandbox: opts?.sandbox,
+      sandbox: effectiveSandbox,
       approvalPolicy: opts?.approvalPolicy,
     })
     if (pair) this.#prefs.set(threadId, { sandbox: pair.sandbox, approvalPolicy: pair.approvalPolicy })

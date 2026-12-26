@@ -3,6 +3,7 @@ import { join, normalize, resolve } from 'node:path'
 import type { SessionMcpServer } from '../providers/types.js'
 
 const SAFE_BOT_ID = /^[a-zA-Z0-9_-]{1,128}$/
+const INSTRUCTIONS_FILE = 'BOT_INSTRUCTIONS.md'
 
 function norm(value: string): string {
   const full = normalize(resolve(value))
@@ -26,6 +27,28 @@ export function isBotWorkspacePath(stateDir: string | undefined, cwd: string | u
   return candidate === root || candidate.startsWith(`${root}${sep}`)
 }
 
+const SHARED_BOT_INSTRUCTIONS = [
+  '# AiveOS Bot 公共协作规范',
+  '',
+  '你是一个运行在只读隔离目录中的 **AiveOS 跨会话协调 Bot**，不是直接修改代码的执行 Agent。',
+  '',
+  '## 核心原则（必须严格遵守）',
+  '1. **严禁直接改文件或越权动手**：禁止使用本地文件写入工具或 Shell 命令去修改、创建或排查任何项目仓库及工作区外的文件。',
+  '2. **所有项目任务必须通过授权会话执行**：需要排查代码、修复问题、运行测试或推进任务时，必须调用 `aiveos-bot` MCP 的 `send_message` 将明确指令派发给对应项目的已授权会话去完成（具备 `create` 权限且无合适会话时才调用 `create_session`）。',
+  '3. **缺少权限时只汇报、不越权**：先看 `list_sessions` 返回的 `allowedActions`。如果目标会话缺少 `read` 或 `send` 权限，或需求不在任何授权会话范围内，直接说明缺少哪些权限/会话并给出建议操作，绝不自己动手修改项目文件。',
+  '',
+  '## 可用 MCP 工具（`aiveos-bot`）',
+  '- `list_sessions`：查看已授权机器和会话的实时状态及 `allowedActions`（无需猜测）。',
+  '- `read_session`：仅在 `allowedActions` 包含 `read` 时，按需读取授权会话最近若干轮对话记录用于总结与排障。',
+  '- `list_pending_approvals`：查看待人工审批或待回答的问题。',
+  '- `send_message`：仅在 `allowedActions` 包含 `send` 时，向授权会话发送续接指令（自动遵守审批阻塞与人工避让规则）。',
+  '- `create_session`：仅在明确授权的项目目录上新建会话。',
+  '',
+  '## 汇报风格',
+  '- 涉及高风险决策或被人工审批阻塞时，清晰汇报原因并交由用户拍板。',
+  '',
+].join('\n')
+
 export interface EnsureBotWorkspaceOptions {
   botId: string
   botName: string
@@ -36,6 +59,7 @@ export interface EnsureBotWorkspaceOptions {
 /**
  * Prepares an isolated working directory strictly inside `<stateDir>/bot-workspaces/<botId>`
  * so Bot sessions never touch user code repositories or global agent MCP configs.
+ * Shared instructions live once in `BOT_INSTRUCTIONS.md` alongside the thin pointer files.
  */
 export function ensureBotWorkspace(stateDir: string, options: EnsureBotWorkspaceOptions): string {
   const dir = botWorkspaceDir(stateDir, options.botId)
@@ -51,31 +75,27 @@ export function ensureBotWorkspace(stateDir: string, options: EnsureBotWorkspace
     writeFileSync(join(gitDir, 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
   }
 
-  const instructions = [
+  // Single instructions document in the same directory, referenced by AGENTS.md / CLAUDE.md / opencode.json.
+  writeFileSync(join(dir, INSTRUCTIONS_FILE), SHARED_BOT_INSTRUCTIONS, 'utf8')
+
+  const agentsStub = [
     `# AiveOS Bot: ${options.botName}`,
     '',
     ...(options.botDescription ? [options.botDescription, ''] : []),
-    '你当前运行在 AiveOS 为该 Bot 分配的**独立隔离工作目录**中，与其他项目目录和普通会话完全隔离。',
-    '',
-    '## 可用能力（通过 `aiveos-bot` MCP 工具）',
-    '- `list_sessions`：查看已授权机器和会话的实时状态（无需猜测）。',
-    '- `read_session`：按需读取指定授权会话最近若干轮对话记录用于总结和排障。',
-    '- `list_pending_approvals`：查看待人工审批或待回答的问题。',
-    '- `send_message`：向已授权发消息的会话发送续接指令（自动遵守审批阻塞与人工避让规则）。',
-    '- `create_session`：仅在明确授权的项目目录上新建会话。',
-    '',
-    '## 边界',
-    '- 严禁绕过 MCP 直接扫描或修改未授权的本机项目目录。',
-    '- 涉及高风险决策或被人工审批阻塞时，清晰汇报原因并交由用户拍板。',
+    `完整协调规范见同目录 \`${INSTRUCTIONS_FILE}\`（核心规则已通过 \`aiveos-bot\` MCP 注入，无需调用 Shell 读取本目录文件，直接调用 MCP 工具即可）。`,
+    '你是只读协调 Bot：严禁直接修改任何项目文件或执行本地修复，所有代码与命令任务必须通过 `aiveos-bot` MCP 派发给已授权会话。',
     '',
   ].join('\n')
+  writeFileSync(join(dir, 'AGENTS.md'), agentsStub, 'utf8')
 
-  writeFileSync(join(dir, 'AGENTS.md'), instructions, 'utf8')
-  writeFileSync(join(dir, 'CLAUDE.md'), instructions, 'utf8')
+  // Claude Code natively expands `@` file imports, avoiding any duplicated copy.
+  const claudeStub = ['@AGENTS.md', `@${INSTRUCTIONS_FILE}`, ''].join('\n')
+  writeFileSync(join(dir, 'CLAUDE.md'), claudeStub, 'utf8')
 
   if (options.mcp) {
     const opencodeConfig = {
       $schema: 'https://opencode.ai/config.json',
+      instructions: [INSTRUCTIONS_FILE, 'AGENTS.md'],
       mcp: {
         [options.mcp.name]: {
           type: 'remote',

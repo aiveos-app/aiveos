@@ -1,6 +1,17 @@
 import { SessionMark, SessionPalette } from '../SessionColors'
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileCode2,
+  FileImage,
+  FileVideo,
+  GitBranch,
+  Globe,
+  Radar,
+  Settings,
+  X,
+} from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { WorkbenchTab } from '../../lib/workbench'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
@@ -25,7 +36,11 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
   const cls = 'size-3.5 shrink-0 text-muted-foreground'
   switch (tab.kind) {
     case 'chat':
-      return <ProviderIcon provider={tab.provider} className="size-4" />
+      return tab.isBot || /[\\/]bot-workspaces[\\/]/.test(tab.cwd ?? '') ? (
+        <Radar className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+      ) : (
+        <ProviderIcon provider={tab.provider} className="size-4" />
+      )
     case 'file':
       return isVideoFile(tab.path) ? (
         <FileVideo className={cls} strokeWidth={1.5} />

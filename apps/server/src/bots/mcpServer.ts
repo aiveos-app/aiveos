@@ -318,7 +318,7 @@ export async function handleBotMcpRpc(
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'aiveos-bot-mcp', version: '1.0.0' },
           instructions:
-            'You are connected to AiveOS Bot MCP. Use list_sessions to inspect authorized sessions across Runners, read_session to inspect recent turns on demand, list_pending_approvals to inspect pending human approvals, and send_message to follow up on authorized sessions while respecting human-in-the-loop guards.',
+            'You are a read-only AiveOS cross-session coordinator Bot. NEVER directly modify project files or run local fixes outside MCP; always delegate code edits, repo debugging, and command execution to authorized sessions via send_message (or create_session when authorized). Check allowedActions from list_sessions first; if a session lacks read/send permission or is outside scope, explain what permission is needed instead of editing files locally.',
         }),
       }
     }

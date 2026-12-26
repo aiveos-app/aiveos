@@ -1367,6 +1367,9 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
                 ...(sessionMcp.headers ? { headers: sessionMcp.headers } : {}),
               },
             },
+            // Isolated Bot sessions are read-only coordinators: block local file edits
+            // and shell execution so tasks are delegated to authorized sessions via MCP.
+            disallowedTools: ['Bash', 'Edit', 'Write', 'NotebookEdit'],
           }
         : {}),
       // Keep auto-compaction explicitly on. The CLI's default is not reliable

@@ -227,13 +227,13 @@ export async function createIsolatedBotSession(
   const created = await provider.createSession({
     cwd,
     model: input.model,
-    sandbox: 'workspace-write',
+    sandbox: 'read-only',
     approvalPolicy: 'on-request',
     mcpServer: input.mcp,
   })
   registry.bind(provider.id, created.id)
   const registered = conversations?.register(provider, created) ?? created
-  const title = `${input.botName} · 对话`
+  const title = input.botName
   if (conversations?.get(registered.id)) {
     conversations.updateMetadata(registered.id, { title })
   } else {

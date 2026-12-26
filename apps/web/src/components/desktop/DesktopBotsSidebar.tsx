@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Dialog as DialogPrimitive } from 'radix-ui'
 import {
   AlertTriangle,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   KeyRound,
-  MessageSquarePlus,
+  Loader2,
   Plus,
+  Radar,
   RefreshCw,
-  ShieldCheck,
+  RotateCcw,
+  Settings2,
   Trash2,
-  WifiOff,
+  X,
 } from 'lucide-react'
 import type {
   BotAction,
   BotAttentionItem,
-  BotPeerSessionItem,
   BotSessionRecord,
   BotSummary,
   ProviderStatus,
@@ -28,40 +29,78 @@ import { workbenchRuntime } from '../../lib/runtime'
 import type { WorkbenchApproval, WorkbenchSession } from '../../lib/workbenchRunners'
 import ProviderIcon from '../ProviderIcon'
 
-const ACTION_LABELS: { id: BotAction; label: string; tip: string }[] = [
-  { id: 'observe', label: '看状态', tip: '查看授权会话的运行状态、待审批和异常' },
-  { id: 'read', label: '读对话', tip: '读取授权会话的对话记录与执行输出，用于总结和排障' },
-  { id: 'send', label: '发消息', tip: '向授权会话发送续接指令（遵守人工避让与审批阻塞）' },
-  { id: 'create', label: '建会话', tip: '在明确授权的项目目录下新建会话' },
+type PermissionTier = 'observe' | 'read' | 'send'
+
+const PERMISSION_TIERS: { id: PermissionTier; label: string; desc: string; actions: BotAction[] }[] = [
+  {
+    id: 'observe',
+    label: '仅看状态',
+    desc: '只盯运行中、待审批和异常，不读聊天内容',
+    actions: ['observe'],
+  },
+  {
+    id: 'read',
+    label: '只读总结',
+    desc: '读状态和对话记录用于总结排障，绝不改会话',
+    actions: ['observe', 'read'],
+  },
+  {
+    id: 'send',
+    label: '可代发消息',
+    desc: '在只读基础上，可向授权会话发送续接指令',
+    actions: ['observe', 'read', 'send'],
+  },
 ]
 
-const ACTION_LABEL_MAP: Record<BotAction, string> = {
-  observe: '看状态',
-  read: '读对话',
-  send: '发消息',
-  create: '建会话',
+const KIND_BADGE: Record<BotAttentionItem['kind'], { label: string; cls: string }> = {
+  approval: { label: '待审批', cls: 'bg-warning/15 text-warning border-warning/35' },
+  waiting_input: { label: '待回答', cls: 'bg-warning/15 text-warning border-warning/35' },
+  error: { label: '异常', cls: 'bg-destructive/15 text-destructive border-destructive/35' },
+  offline: { label: '离线', cls: 'bg-muted text-muted-foreground border-border' },
+  completed: { label: '待验收', cls: 'bg-success/15 text-success border-success/35' },
 }
 
-const KIND_STYLE: Record<BotAttentionItem['kind'], { label: string; badge: string }> = {
-  approval: { label: '待审批', badge: 'bg-warning/15 text-warning border-warning/35' },
-  waiting_input: { label: '待回答', badge: 'bg-warning/15 text-warning border-warning/35' },
-  error: { label: '异常', badge: 'bg-destructive/15 text-destructive border-destructive/35' },
-  offline: { label: '离线', badge: 'bg-muted text-muted-foreground border-border' },
-  completed: { label: '待验收', badge: 'bg-success/15 text-success border-success/35' },
+const SESSION_DOT: Record<string, string> = {
+  working: 'bg-success',
+  waitingApproval: 'bg-warning',
+  waitingInput: 'bg-warning',
+  error: 'bg-destructive',
+  idle: 'bg-muted-foreground/45',
 }
 
-const PEER_STATUS_LABEL: Record<string, { label: string; dot: string }> = {
-  working: { label: '运行中', dot: 'bg-success' },
-  waitingApproval: { label: '待审批', dot: 'bg-warning' },
-  waitingInput: { label: '待回答', dot: 'bg-warning' },
-  error: { label: '异常', dot: 'bg-destructive' },
-  unconfirmed: { label: '未确认', dot: 'bg-muted-foreground' },
-  idle: { label: '空闲', dot: 'bg-muted-foreground/50' },
+function tierFromActions(actions: BotAction[] | undefined): PermissionTier {
+  if (!actions?.length) return 'read'
+  if (actions.includes('send')) return 'send'
+  if (actions.includes('read')) return 'read'
+  return 'observe'
+}
+
+function tierLabel(actions: BotAction[]): string {
+  if (actions.includes('send')) return '可代发'
+  if (actions.includes('read')) return '只读总结'
+  return '仅看状态'
+}
+
+function folderTail(cwd: string): string {
+  return cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd
+}
+
+function summarizeBot(bot: BotSummary, runnerName: (id?: string) => string | undefined): string {
+  if (!bot.enabled) return '已停用'
+  if (!bot.targets.length) return '未授权会话 · 点右侧配置'
+  const totalSessions = bot.targets.reduce((sum, t) => sum + t.scope.sessions.length, 0)
+  const runnerPart =
+    bot.targets.length === 1
+      ? bot.targets[0].targetRunnerName || runnerName(bot.targets[0].targetRunnerId) || bot.targets[0].targetRunnerId
+      : `${bot.targets.length} 台机器`
+  const mergedActions = [...new Set(bot.targets.flatMap((t) => t.actions))]
+  return `${runnerPart} · ${totalSessions} 会话 · ${tierLabel(mergedActions)}`
 }
 
 export default function DesktopBotsSidebar({
   runners,
   defaultRunnerId,
+  activeThreadId,
   sessions,
   approvals,
   runnerName,
@@ -70,6 +109,7 @@ export default function DesktopBotsSidebar({
 }: {
   runners: RunnerInfo[]
   defaultRunnerId: string
+  activeThreadId?: string | null
   sessions: WorkbenchSession[]
   approvals: WorkbenchApproval[]
   runnerName: (id?: string) => string | undefined
@@ -80,102 +120,100 @@ export default function DesktopBotsSidebar({
   const hasHubRunners = runners.length > 0 && !isHosted
   const onlineRunners = useMemo(() => runners.filter((r) => r.online), [runners])
 
-  const [section, setSection] = useState<'attention' | 'bots'>('bots')
   const [hostRunnerId, setHostRunnerId] = useState<string>(defaultRunnerId)
   const [bots, setBots] = useState<BotSummary[]>([])
   const [botChats, setBotChats] = useState<Record<string, BotSessionRecord[]>>({})
-  const [mirroredSessions, setMirroredSessions] = useState<Record<string, BotPeerSessionItem[]>>({})
-  const [expandedBotId, setExpandedBotId] = useState<string | null>(null)
   const [botAttention, setBotAttention] = useState<BotAttentionItem[]>([])
   const [providers, setProviders] = useState<ProviderStatus[]>([])
-  const [selectedProvider, setSelectedProvider] = useState<string>('')
-  const [startingChatBotId, setStartingChatBotId] = useState<string | null>(null)
+  const [attentionOpen, setAttentionOpen] = useState(false)
+  const [openingBotId, setOpeningBotId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const [creating, setCreating] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [newDesc, setNewDesc] = useState('')
-  const [revealedToken, setRevealedToken] = useState<{
-    botId: string
-    botName: string
-    token: string
-    url: string
-  } | null>(null)
-  const [copied, setCopied] = useState(false)
-
+  // Unified Create / Edit dialog state
+  const [dialogMode, setDialogMode] = useState<'closed' | 'create' | 'edit'>('closed')
   const [editingBotId, setEditingBotId] = useState<string | null>(null)
-  const [targetRunnerId, setTargetRunnerId] = useState<string>(defaultRunnerId)
-  const [selectedSessions, setSelectedSessions] = useState<Set<string>>(new Set())
-  const [selectedActions, setSelectedActions] = useState<Set<BotAction>>(new Set(['observe', 'read', 'send']))
+  const [formName, setFormName] = useState('')
+  const [formDesc, setFormDesc] = useState('')
+  const [formProvider, setFormProvider] = useState('')
+  const [formTargetRunner, setFormTargetRunner] = useState<string>(defaultRunnerId)
+  const [formTier, setFormTier] = useState<PermissionTier>('read')
+  const [formAllowCreate, setFormAllowCreate] = useState(false)
+  const [formSessions, setFormSessions] = useState<Set<string>>(new Set())
   const [sessionFilter, setSessionFilter] = useState('')
-  const [savingGrant, setSavingGrant] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [revealedToken, setRevealedToken] = useState<{ token: string; url: string } | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  const useHub = hasHubRunners
+  const botApiScope = isHosted ? hostRunnerId || defaultRunnerId : defaultRunnerId
+  const chatHostRunnerId = useHub
+    ? onlineRunners.find((r) => r.id === defaultRunnerId)?.id || onlineRunners[0]?.id || defaultRunnerId
+    : botApiScope
 
   useEffect(() => {
     if (!hostRunnerId && defaultRunnerId) setHostRunnerId(defaultRunnerId)
-    if (!targetRunnerId && defaultRunnerId) setTargetRunnerId(defaultRunnerId)
-  }, [defaultRunnerId, hostRunnerId, targetRunnerId])
+  }, [defaultRunnerId, hostRunnerId])
 
-  const botApiScope = isHosted ? hostRunnerId || defaultRunnerId : ''
-  const useHub = hasHubRunners
-  const chatHostRunnerId = isHosted ? hostRunnerId || defaultRunnerId : defaultRunnerId
-
-  useEffect(() => {
-    const scope = chatHostRunnerId || ''
-    void getRunnerApi(scope)
-      .providers()
-      .then((res) => {
-        const available = res.data.filter((p) => p.available)
-        setProviders(available)
-        setSelectedProvider((prev) => prev || res.default || available[0]?.id || '')
-      })
-      .catch(() => {})
-  }, [chatHostRunnerId])
+  const loadBotChats = useCallback(
+    async (list: BotSummary[]) => {
+      if (!list.length) {
+        setBotChats({})
+        return
+      }
+      const entries = await Promise.all(
+        list.map(async (bot) => {
+          try {
+            const res = await getRunnerApi(botApiScope).botChats(bot.id, useHub)
+            return [bot.id, res.data] as const
+          } catch {
+            return [bot.id, [] as BotSessionRecord[]] as const
+          }
+        }),
+      )
+      setBotChats(Object.fromEntries(entries))
+    },
+    [botApiScope, useHub],
+  )
 
   const refresh = useCallback(async () => {
-    if (isHosted && !botApiScope) return
     setLoading(true)
     setError(null)
     try {
-      const client = getRunnerApi(botApiScope)
-      const [listRes, attentionRes] = await Promise.all([
-        client.bots(useHub),
-        client.botAttention(useHub).catch(() => ({ data: [] as BotAttentionItem[] })),
+      const api = getRunnerApi(botApiScope)
+      const [botsRes, attentionRes, providersRes] = await Promise.all([
+        api.bots(useHub),
+        api.botAttention(useHub).catch(() => ({ data: [] as BotAttentionItem[], updatedAt: Date.now() })),
+        getRunnerApi(chatHostRunnerId)
+          .providers()
+          .catch(() => ({ data: [] as ProviderStatus[], default: null })),
       ])
-      setBots(listRes.data)
+      setBots(botsRes.data)
       setBotAttention(attentionRes.data)
-
-      const chatEntries = await Promise.all(
-        listRes.data.map(async (bot) => {
-          const res = await client.botChats(bot.id, useHub).catch(() => ({ data: [] as BotSessionRecord[] }))
-          return [bot.id, res.data] as const
-        }),
-      )
-      setBotChats(Object.fromEntries(chatEntries))
+      const available = providersRes.data.filter((p) => p.available)
+      setProviders(available)
+      await loadBotChats(botsRes.data)
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载 Bots 失败')
     } finally {
       setLoading(false)
     }
-  }, [botApiScope, isHosted, useHub])
+  }, [botApiScope, chatHostRunnerId, loadBotChats, useHub])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
 
-  const loadMirroredSessions = useCallback(
-    async (botId: string) => {
-      try {
-        const res = await getRunnerApi(botApiScope).botSessions(botId, { refresh: true }, useHub)
-        setMirroredSessions((prev) => ({ ...prev, [botId]: res.data }))
-      } catch {
-        /* non-fatal */
-      }
-    },
-    [botApiScope, useHub],
+  const editingBot = useMemo(
+    () => (editingBotId ? (bots.find((b) => b.id === editingBotId) ?? null) : null),
+    [bots, editingBotId],
   )
 
-  const mergedAttention = useMemo(() => {
+  // Merge live workbench approvals/errors with Bot 0-token mirror attention items
+  const attentionItems = useMemo(() => {
     const map = new Map<string, BotAttentionItem>()
     for (const item of botAttention) map.set(item.id, item)
 
@@ -230,751 +268,804 @@ export default function DesktopBotsSidebar({
     return `${window.location.origin}${pathValue}`
   }
 
-  const handleCreateBot = async () => {
-    if (!newName.trim()) return
-    setError(null)
-    try {
-      const res = await getRunnerApi(botApiScope).createBot(
-        { name: newName.trim(), ...(newDesc.trim() ? { description: newDesc.trim() } : {}) },
-        useHub,
-      )
-      setBots((prev) => [res.bot, ...prev])
-      setNewName('')
-      setNewDesc('')
-      setCreating(false)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '创建 Bot 失败')
-    }
-  }
-
-  const handleStartBotChat = async (bot: BotSummary) => {
-    if (!bot.enabled) {
-      setError('请先启用该 Bot 再发起对话')
+  /**
+   * 1 Bot = 1 Session: clicking a Bot opens its existing session directly,
+   * or lazily creates its dedicated session once and opens it.
+   */
+  const openOrCreateBotSession = async (bot: BotSummary, preferredProvider?: string) => {
+    const existing = botChats[bot.id]?.[0]
+    if (existing) {
+      onOpenBotChat({
+        sessionId: existing.sessionId,
+        title: bot.name,
+        provider: existing.provider,
+        cwd: existing.cwd,
+        runnerId: runners.length ? existing.runnerId : undefined,
+      })
       return
     }
-    setStartingChatBotId(bot.id)
+    if (!bot.enabled) {
+      openEditDialog(bot)
+      return
+    }
+    setOpeningBotId(bot.id)
     setError(null)
     try {
       const res = await getRunnerApi(botApiScope).startBotChat(
         bot.id,
         {
           runnerId: chatHostRunnerId || undefined,
-          provider: selectedProvider || undefined,
+          provider: preferredProvider || providers[0]?.id || undefined,
         },
         useHub,
       )
-      setBotChats((prev) => ({
-        ...prev,
-        [bot.id]: [res.botSession, ...(prev[bot.id] ?? []).filter((c) => c.sessionId !== res.botSession.sessionId)],
-      }))
+      setBotChats((prev) => ({ ...prev, [bot.id]: [res.botSession] }))
       onOpenBotChat({
         sessionId: res.session.id,
-        title: res.session.title,
+        title: bot.name,
         provider: res.session.provider,
         cwd: res.session.cwd,
         runnerId: runners.length ? res.runnerId : undefined,
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : '发起 Bot 对话失败')
+      setError(err instanceof Error ? err.message : '打开 Bot 对话失败')
     } finally {
-      setStartingChatBotId(null)
+      setOpeningBotId(null)
     }
   }
 
-  const handleDeleteBotChat = async (botId: string, sessionId: string) => {
-    setError(null)
-    try {
-      await getRunnerApi(botApiScope).deleteBotChat(botId, sessionId, useHub)
-      setBotChats((prev) => ({
-        ...prev,
-        [botId]: (prev[botId] ?? []).filter((c) => c.sessionId !== sessionId),
-      }))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '删除 Bot 对话失败')
-    }
-  }
-
-  const handleToggleBot = async (bot: BotSummary) => {
-    setError(null)
-    try {
-      const { bot: updated } = await getRunnerApi(botApiScope).updateBot(bot.id, { enabled: !bot.enabled }, useHub)
-      setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '更新 Bot 状态失败')
-    }
-  }
-
-  const handleRotateToken = async (bot: BotSummary) => {
-    setError(null)
-    try {
-      const res = await getRunnerApi(botApiScope).rotateBotToken(bot.id, useHub)
-      setBots((prev) => prev.map((b) => (b.id === res.bot.id ? res.bot : b)))
-      setRevealedToken({
-        botId: res.bot.id,
-        botName: res.bot.name,
-        token: res.mcpToken,
-        url: buildMcpUrl(res.mcpPath),
-      })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '轮换令牌失败')
-    }
-  }
-
-  const handleDeleteBot = async (bot: BotSummary) => {
-    setError(null)
-    try {
-      if (isHosted) {
-        await Promise.allSettled(
-          bot.targets.map((target) => getRunnerApi(target.targetRunnerId).revokeBotGrant(target.grantId)),
-        )
-      }
-      await getRunnerApi(botApiScope).deleteBot(bot.id, useHub)
-      setBots((prev) => prev.filter((b) => b.id !== bot.id))
-      if (editingBotId === bot.id) setEditingBotId(null)
-      if (revealedToken?.botId === bot.id) setRevealedToken(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '删除 Bot 失败')
-    }
-  }
-
-  const openGrantEditor = (bot: BotSummary, preferredTarget?: string) => {
-    const targetId = preferredTarget || bot.targets[0]?.targetRunnerId || defaultRunnerId
-    setEditingBotId(bot.id)
-    setTargetRunnerId(targetId)
-    const existing = bot.targets.find((t) => t.targetRunnerId === targetId)
-    setSelectedSessions(new Set(existing?.scope.sessions ?? []))
-    setSelectedActions(new Set(existing?.actions ?? ['observe', 'read', 'send']))
+  const syncRunnerGrantFields = (bot: BotSummary | null, runnerId: string) => {
+    const existing = bot?.targets.find((t) => t.targetRunnerId === runnerId)
+    setFormTargetRunner(runnerId)
+    setFormSessions(new Set(existing?.scope.sessions ?? []))
+    setFormTier(tierFromActions(existing?.actions))
+    setFormAllowCreate(Boolean(existing?.actions.includes('create')))
     setSessionFilter('')
+  }
+
+  const openCreateDialog = () => {
+    setDialogMode('create')
+    setEditingBotId(null)
+    setFormName('')
+    setFormDesc('')
+    setFormProvider(providers[0]?.id ?? '')
+    syncRunnerGrantFields(null, defaultRunnerId)
+    setAdvancedOpen(false)
+    setConfirmDelete(false)
+    setRevealedToken(null)
+    setError(null)
+  }
+
+  const openEditDialog = (bot: BotSummary) => {
+    setDialogMode('edit')
+    setEditingBotId(bot.id)
+    setFormName(bot.name)
+    setFormDesc(bot.description ?? '')
+    setFormProvider(botChats[bot.id]?.[0]?.provider ?? providers[0]?.id ?? '')
+    const initialRunner = bot.targets[0]?.targetRunnerId || defaultRunnerId
+    syncRunnerGrantFields(bot, initialRunner)
+    setAdvancedOpen(false)
+    setConfirmDelete(false)
+    setRevealedToken(null)
+    setError(null)
+  }
+
+  const closeDialog = () => {
+    setDialogMode('closed')
+    setEditingBotId(null)
+    setConfirmDelete(false)
+    setRevealedToken(null)
   }
 
   const targetSessions = useMemo(() => {
     const q = sessionFilter.trim().toLowerCase()
     return sessions
-      .filter((s) => !s.archived && (s.runnerId ?? defaultRunnerId) === targetRunnerId)
+      .filter((s) => !s.archived && (s.runnerId ?? defaultRunnerId) === formTargetRunner)
       .filter((s) => !q || (s.title || '').toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q))
       .sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [defaultRunnerId, sessionFilter, sessions, targetRunnerId])
+  }, [defaultRunnerId, formTargetRunner, sessionFilter, sessions])
 
-  const handleSaveGrant = async (bot: BotSummary) => {
-    const actions = [...selectedActions]
-    const sessionIds = [...selectedSessions]
-    if (!targetRunnerId || !actions.length) {
-      setError('请至少选择一项权限')
-      return
-    }
-    setSavingGrant(true)
-    setError(null)
-    try {
-      const existing = bot.targets.find((t) => t.targetRunnerId === targetRunnerId)
-      if (isHosted && targetRunnerId !== botApiScope) {
-        const issued = await getRunnerApi(targetRunnerId).issueBotGrant({
-          ...(existing ? { grantId: existing.grantId } : {}),
-          botId: bot.id,
-          botName: bot.name,
-          botRunnerId: botApiScope,
-          targetRunnerId,
-          scope: { sessions: sessionIds },
-          actions,
-        })
-        const { bot: updated } = await getRunnerApi(botApiScope).bindBotTarget(
-          bot.id,
-          {
-            grantId: issued.grant.grantId,
-            targetRunnerId,
-            targetRunnerName: runnerName(targetRunnerId),
-            grantToken: issued.token,
-            scope: issued.grant.scope,
-            actions: issued.grant.actions,
-          },
-          false,
-        )
-        setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
-      } else {
-        const { bot: updated } = await getRunnerApi(botApiScope).bindBotTarget(
-          bot.id,
-          {
-            ...(existing ? { grantId: existing.grantId } : {}),
-            targetRunnerId,
-            targetRunnerName: runnerName(targetRunnerId),
-            scope: { sessions: sessionIds },
-            actions,
-          },
-          useHub,
-        )
-        setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
-      }
-      setEditingBotId(null)
-      void refresh()
-      if (expandedBotId === bot.id) void loadMirroredSessions(bot.id)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '保存授权失败')
-    } finally {
-      setSavingGrant(false)
-    }
+  const buildSelectedActions = (): BotAction[] => {
+    const base = PERMISSION_TIERS.find((t) => t.id === formTier)?.actions ?? ['observe', 'read']
+    return formAllowCreate ? [...base, 'create'] : [...base]
   }
 
-  const handleRevokeTarget = async (bot: BotSummary, grantId: string, targetId: string) => {
-    setError(null)
-    try {
-      if (isHosted && targetId !== botApiScope) {
-        await getRunnerApi(targetId)
-          .revokeBotGrant(grantId)
+  const bindOrRevokeGrant = async (bot: BotSummary): Promise<BotSummary> => {
+    const existing = bot.targets.find((t) => t.targetRunnerId === formTargetRunner)
+    const sessionIds = [...formSessions]
+    const actions = buildSelectedActions()
+
+    if (!sessionIds.length && !formAllowCreate) {
+      if (!existing) return bot
+      if (isHosted && formTargetRunner !== botApiScope) {
+        await getRunnerApi(formTargetRunner)
+          .revokeBotGrant(existing.grantId)
           .catch(() => {})
       }
-      const { bot: updated } = await getRunnerApi(botApiScope).removeBotTarget(bot.id, grantId, useHub)
-      setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
-      void refresh()
+      const res = await getRunnerApi(botApiScope).removeBotTarget(bot.id, existing.grantId, useHub)
+      return res.bot
+    }
+
+    if (isHosted && formTargetRunner !== botApiScope) {
+      const issued = await getRunnerApi(formTargetRunner).issueBotGrant({
+        ...(existing ? { grantId: existing.grantId } : {}),
+        botId: bot.id,
+        botName: formName.trim() || bot.name,
+        botRunnerId: botApiScope,
+        targetRunnerId: formTargetRunner,
+        scope: { sessions: sessionIds },
+        actions,
+      })
+      const res = await getRunnerApi(botApiScope).bindBotTarget(
+        bot.id,
+        {
+          grantId: issued.grant.grantId,
+          targetRunnerId: formTargetRunner,
+          targetRunnerName: runnerName(formTargetRunner),
+          grantToken: issued.token,
+          scope: issued.grant.scope,
+          actions: issued.grant.actions,
+        },
+        false,
+      )
+      return res.bot
+    }
+
+    const res = await getRunnerApi(botApiScope).bindBotTarget(
+      bot.id,
+      {
+        ...(existing ? { grantId: existing.grantId } : {}),
+        targetRunnerId: formTargetRunner,
+        targetRunnerName: runnerName(formTargetRunner),
+        scope: { sessions: sessionIds },
+        actions,
+      },
+      useHub,
+    )
+    return res.bot
+  }
+
+  const handleSaveDialog = async () => {
+    const trimmedName = formName.trim()
+    if (!trimmedName) {
+      setError('请填写 Bot 名称')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      if (dialogMode === 'create') {
+        const created = await getRunnerApi(botApiScope).createBot(
+          { name: trimmedName, ...(formDesc.trim() ? { description: formDesc.trim() } : {}) },
+          useHub,
+        )
+        const updatedBot = await bindOrRevokeGrant(created.bot)
+        setBots((prev) => [updatedBot, ...prev])
+        closeDialog()
+        await openOrCreateBotSession(updatedBot, formProvider || undefined)
+        return
+      }
+
+      if (editingBot) {
+        let updatedBot = editingBot
+        if (trimmedName !== editingBot.name || formDesc.trim() !== (editingBot.description ?? '')) {
+          const res = await getRunnerApi(botApiScope).updateBot(
+            editingBot.id,
+            { name: trimmedName, description: formDesc.trim() },
+            useHub,
+          )
+          updatedBot = res.bot
+        }
+        updatedBot = await bindOrRevokeGrant(updatedBot)
+        setBots((prev) => prev.map((b) => (b.id === updatedBot.id ? updatedBot : b)))
+        closeDialog()
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '撤销授权失败')
+      setError(err instanceof Error ? err.message : '保存失败')
+    } finally {
+      setSaving(false)
     }
   }
 
-  const copyMcpConfig = async () => {
-    if (!revealedToken) return
-    const snippet = JSON.stringify(
-      {
-        mcpServers: {
-          [`aiveos-${revealedToken.botName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'bot'}`]: {
-            type: 'http',
-            url: revealedToken.url,
-            headers: {
-              Authorization: `Bearer ${revealedToken.token}`,
-            },
-          },
+  const handleResetBotConversation = async () => {
+    if (!editingBot) return
+    setResetting(true)
+    setError(null)
+    try {
+      const existingChats = botChats[editingBot.id] ?? []
+      await Promise.allSettled(
+        existingChats.map((chat) => getRunnerApi(botApiScope).deleteBotChat(editingBot.id, chat.sessionId, useHub)),
+      )
+      setBotChats((prev) => ({ ...prev, [editingBot.id]: [] }))
+      const res = await getRunnerApi(botApiScope).startBotChat(
+        editingBot.id,
+        {
+          runnerId: chatHostRunnerId || undefined,
+          provider: formProvider || providers[0]?.id || undefined,
         },
-      },
-      null,
-      2,
-    )
-    await navigator.clipboard?.writeText(snippet).catch(() => {})
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+        useHub,
+      )
+      setBotChats((prev) => ({ ...prev, [editingBot.id]: [res.botSession] }))
+      closeDialog()
+      onOpenBotChat({
+        sessionId: res.session.id,
+        title: editingBot.name,
+        provider: res.session.provider,
+        cwd: res.session.cwd,
+        runnerId: runners.length ? res.runnerId : undefined,
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重置对话失败')
+    } finally {
+      setResetting(false)
+    }
   }
 
+  const handleToggleEnabled = async () => {
+    if (!editingBot) return
+    setError(null)
+    try {
+      const { bot: updated } = await getRunnerApi(botApiScope).updateBot(
+        editingBot.id,
+        { enabled: !editingBot.enabled },
+        useHub,
+      )
+      setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '更新状态失败')
+    }
+  }
+
+  const handleRotateToken = async () => {
+    if (!editingBot) return
+    setError(null)
+    try {
+      const res = await getRunnerApi(botApiScope).rotateBotToken(editingBot.id, useHub)
+      setBots((prev) => prev.map((b) => (b.id === res.bot.id ? res.bot : b)))
+      setRevealedToken({ token: res.mcpToken, url: buildMcpUrl(res.mcpPath) })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '生成密钥失败')
+    }
+  }
+
+  const handleDeleteBot = async () => {
+    if (!editingBot) return
+    setError(null)
+    try {
+      if (isHosted) {
+        await Promise.allSettled(
+          editingBot.targets.map((target) => getRunnerApi(target.targetRunnerId).revokeBotGrant(target.grantId)),
+        )
+      }
+      await getRunnerApi(botApiScope).deleteBot(editingBot.id, useHub)
+      setBots((prev) => prev.filter((b) => b.id !== editingBot.id))
+      closeDialog()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除失败')
+    }
+  }
+
+  const copyText = async (key: string, value: string) => {
+    await navigator.clipboard.writeText(value).catch(() => {})
+    setCopiedKey(key)
+    setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1500)
+  }
+
+  const runnerOptions = runners.length
+    ? runners
+    : [{ id: defaultRunnerId, name: runnerName(defaultRunnerId) || '本机', online: true }]
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border px-2.5 py-2">
-        <button
-          type="button"
-          onClick={() => setSection('attention')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-            section === 'attention' ? 'bg-primary/12 text-primary' : 'text-muted-foreground hover:bg-secondary'
-          }`}
-        >
-          待我处理
-          {mergedAttention.length > 0 && (
-            <span className="rounded-full bg-warning/20 px-1.5 text-[10px] text-warning">{mergedAttention.length}</span>
+    <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
+      {/* Compact top toolbar */}
+      <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {isHosted && runners.length > 1 ? (
+            <select
+              aria-label="Bot 宿主机"
+              value={hostRunnerId}
+              onChange={(e) => setHostRunnerId(e.target.value)}
+              className="max-w-[130px] truncate rounded border border-border bg-secondary/40 px-1.5 py-0.5 text-[11px] text-foreground"
+            >
+              {runners.map((runner) => (
+                <option key={runner.id} value={runner.id}>
+                  {runner.name}
+                  {runner.online ? '' : ' (离线)'}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">
+              {bots.length ? `${bots.length} 个助理` : '跨会话助理'}
+            </span>
           )}
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection('bots')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-            section === 'bots' ? 'bg-primary/12 text-primary' : 'text-muted-foreground hover:bg-secondary'
-          }`}
-        >
-          Bots ({bots.length})
-        </button>
-        <button
-          type="button"
-          title="刷新"
-          onClick={() => void refresh()}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
-        >
-          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
-        </button>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title="刷新"
+            onClick={() => void refresh()}
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={openCreateDialog}
+            className="flex items-center gap-1 rounded-md bg-secondary/70 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary"
+          >
+            <Plus className="size-3.5" />
+            新建
+          </button>
+        </div>
       </div>
 
-      {isHosted && runners.length > 0 && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-1.5 text-[11px]">
-          <span className="shrink-0 text-muted-foreground">Bot 宿主</span>
-          <select
-            aria-label="Bot 宿主执行机"
-            value={hostRunnerId}
-            onChange={(e) => setHostRunnerId(e.target.value)}
-            className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+      {error && dialogMode === 'closed' && (
+        <div className="mx-2.5 mt-2 flex items-start justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+          <span className="min-w-0 break-words">{error}</span>
+          <button type="button" onClick={() => setError(null)} className="shrink-0 opacity-70 hover:opacity-100">
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
+      {/* Pending attention banner: only rendered when something actually needs the user */}
+      {attentionItems.length > 0 && (
+        <div className="border-b border-border/70 px-2.5 py-2">
+          <button
+            type="button"
+            onClick={() => setAttentionOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-left text-[11px] font-medium text-warning transition-colors hover:bg-warning/15"
           >
-            {runners.map((runner) => (
-              <option key={runner.id} value={runner.id}>
-                {runner.name}
-                {runner.online ? '' : ' (离线)'}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {error && (
-        <div className="mx-2.5 mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
-          {error}
-        </div>
-      )}
-
-      <div className="scroll-y min-h-0 flex-1 space-y-2.5 p-2.5">
-        {section === 'attention' ? (
-          mergedAttention.length === 0 ? (
-            <div className="rounded-lg border border-border/60 bg-background/40 px-3 py-4 text-center text-xs text-muted-foreground">
-              当前没有待审批、异常或待验收的会话。
-            </div>
-          ) : (
-            <ul className="space-y-2">
-              {mergedAttention.map((item) => {
-                const style = KIND_STYLE[item.kind]
-                const clickable = Boolean(item.sessionId)
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              {attentionItems.length} 项待处理
+            </span>
+            {attentionOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          </button>
+          {attentionOpen && (
+            <div className="mt-1.5 max-h-48 space-y-1 overflow-y-auto">
+              {attentionItems.map((item) => {
+                const badge = KIND_BADGE[item.kind]
                 return (
-                  <li key={item.id} className="rounded-lg border border-border/70 bg-card/60">
-                    <button
-                      type="button"
-                      disabled={!clickable}
-                      onClick={() => item.sessionId && onSelectSessionId(item.sessionId, item.runnerId)}
-                      className="block w-full rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-secondary/70 disabled:cursor-default disabled:hover:bg-transparent"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span className={`rounded border px-1 py-0.5 text-[10px] font-medium ${style.badge}`}>
-                          {style.label}
-                        </span>
-                        {item.provider ? (
-                          <ProviderIcon provider={item.provider} />
-                        ) : item.kind === 'offline' ? (
-                          <WifiOff className="size-3 text-muted-foreground" />
-                        ) : (
-                          <AlertTriangle className="size-3 text-warning" />
-                        )}
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                          {item.title}
-                        </span>
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.sessionId) onSelectSessionId(item.sessionId, item.runnerId)
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11px] font-medium text-foreground">{item.title}</div>
+                      <div className="truncate text-[10px] text-muted-foreground">
+                        {item.runnerName || item.runnerId} · {item.reason}
                       </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{item.reason}</p>
-                      <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
-                        <span className="truncate">{item.runnerName || item.runnerId}</span>
-                        {item.botName && <span className="truncate">via {item.botName}</span>}
-                      </div>
-                    </button>
-                  </li>
+                    </div>
+                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                  </button>
                 )
               })}
-            </ul>
-          )
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Ultra-clean Bot contact list (1 Bot = 1 Session) */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        {bots.length === 0 && !loading ? (
+          <div className="flex flex-col items-center gap-2.5 px-3 py-10 text-center">
+            <div className="flex size-9 items-center justify-center rounded-full bg-primary/15 text-primary">
+              <Radar className="size-4" strokeWidth={1.75} />
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-foreground">还没有 Bot</div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                建一个跨会话助理，点击即可直接对话、汇总进度或代发续接指令。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openCreateDialog}
+              className="mt-1 flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              <Plus className="size-3.5" />
+              创建 Bot
+            </button>
+          </div>
         ) : (
-          <>
-            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-              <span className="flex items-center gap-1 truncate">
-                <ShieldCheck className="size-3.5 text-primary" />
-                会话级隔离 · 普通会话零权限
-              </span>
-              <button
-                type="button"
-                onClick={() => setCreating((v) => !v)}
-                className="flex shrink-0 items-center gap-1 rounded-md bg-primary/12 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20"
-              >
-                <Plus className="size-3" />
-                新建 Bot
-              </button>
+          <div className="space-y-0.5">
+            {bots.map((bot) => {
+              const primaryChat = botChats[bot.id]?.[0]
+              const isActive = Boolean(primaryChat && activeThreadId && primaryChat.sessionId === activeThreadId)
+              const isOpening = openingBotId === bot.id
+              return (
+                <div
+                  key={bot.id}
+                  className={`group flex items-center gap-1 rounded-lg transition-colors ${
+                    isActive ? 'bg-secondary text-foreground' : 'hover:bg-secondary/50'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={isOpening}
+                    onClick={() => void openOrCreateBotSession(bot)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left disabled:opacity-60"
+                  >
+                    <div className="relative flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary ring-1 ring-primary/25">
+                      {isOpening ? (
+                        <Loader2 className="size-3.5 animate-spin text-primary" />
+                      ) : (
+                        <Radar className="size-4" strokeWidth={1.75} />
+                      )}
+                      <span
+                        className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${
+                          bot.enabled ? 'bg-success' : 'bg-muted-foreground/50'
+                        }`}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-medium text-foreground">{bot.name}</div>
+                      <div className="truncate text-[10px] text-muted-foreground">{summarizeBot(bot, runnerName)}</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    title="配置 Bot 与权限"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openEditDialog(bot)
+                    }}
+                    className={`mr-1.5 shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-secondary hover:text-foreground ${
+                      isActive ? 'opacity-100' : 'opacity-60 group-hover:opacity-100'
+                    }`}
+                  >
+                    <Settings2 className="size-3.5" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Centered Create / Edit Modal */}
+      <DialogPrimitive.Root open={dialogMode !== 'closed'} onOpenChange={(open) => !open && closeDialog()}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px]" />
+          <DialogPrimitive.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(92vw,520px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+              <div>
+                <DialogPrimitive.Title className="text-sm font-semibold">
+                  {dialogMode === 'create' ? '新建 Bot' : `配置 · ${editingBot?.name ?? ''}`}
+                </DialogPrimitive.Title>
+                <DialogPrimitive.Description className="mt-0.5 text-[11px] text-muted-foreground">
+                  每个 Bot 拥有独立对话与独立工作目录，仅可访问下方授权的会话。
+                </DialogPrimitive.Description>
+              </div>
+              <DialogPrimitive.Close className="rounded-md p-1 text-muted-foreground hover:bg-secondary hover:text-foreground">
+                <X className="size-4" />
+              </DialogPrimitive.Close>
             </div>
 
-            {providers.length > 1 && (
-              <div className="flex items-center gap-2 text-[11px]">
-                <span className="shrink-0 text-muted-foreground">对话引擎</span>
-                <select
-                  aria-label="Bot 对话引擎"
-                  value={selectedProvider}
-                  onChange={(e) => setSelectedProvider(e.target.value)}
-                  className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
-                >
-                  {providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.displayName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {creating && (
-              <div className="space-y-2 rounded-lg border border-border bg-card/80 p-2.5">
-                <input
-                  type="text"
-                  placeholder="Bot 名称（如：总助理）"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="用途说明（可选）"
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
-                />
-                <div className="flex justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setCreating(false)}
-                    className="rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateBot()}
-                    disabled={!newName.trim()}
-                    className="rounded bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground disabled:opacity-45"
-                  >
-                    创建
-                  </button>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              {error && (
+                <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  {error}
                 </div>
-              </div>
-            )}
+              )}
 
-            {revealedToken && (
-              <div className="space-y-1.5 rounded-lg border border-primary/40 bg-primary/8 p-2.5 text-[11px]">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-foreground">外部 MCP 令牌（仅展示一次）</span>
-                  <button
-                    type="button"
-                    onClick={() => void copyMcpConfig()}
-                    className="flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary hover:bg-primary/25"
-                  >
-                    {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-                    {copied ? '已复制' : '复制 JSON'}
-                  </button>
-                </div>
-                <p className="truncate font-mono text-[10px] text-muted-foreground">{revealedToken.url}</p>
-                <p className="break-all rounded bg-background/80 px-1.5 py-1 font-mono text-[10px] text-foreground">
-                  {revealedToken.token}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setRevealedToken(null)}
-                  className="text-[10px] text-muted-foreground underline"
-                >
-                  收起
-                </button>
+              {/* Name & optional description */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">名称</span>
+                  <input
+                    type="text"
+                    placeholder="例如：总助理"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className="w-full rounded-md border border-border bg-secondary/30 px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">角色说明（可选）</span>
+                  <input
+                    type="text"
+                    placeholder="例如：盯构建进度与异常"
+                    value={formDesc}
+                    onChange={(e) => setFormDesc(e.target.value)}
+                    className="w-full rounded-md border border-border bg-secondary/30 px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                  />
+                </label>
               </div>
-            )}
 
-            {bots.length === 0 ? (
-              <div className="rounded-lg border border-border/60 bg-background/40 px-3 py-4 text-center text-xs text-muted-foreground">
-                暂无 Bot。创建后勾选授权会话，点击「开始对话」即可在隔离工作区直接指挥它跨机总结与发消息。
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {bots.map((bot) => {
-                  const chats = botChats[bot.id] ?? []
-                  const expanded = expandedBotId === bot.id
-                  const watched = mirroredSessions[bot.id] ?? []
-                  return (
-                    <div key={bot.id} className="space-y-2 rounded-lg border border-border/70 bg-card/60 p-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              title={bot.enabled ? '已启用' : '已停用'}
-                              className={`size-2 shrink-0 rounded-full ${bot.enabled ? 'bg-success' : 'bg-muted-foreground/50'}`}
-                            />
-                            <Bot className="size-3.5 shrink-0 text-primary" />
-                            <span className="truncate text-xs font-medium text-foreground">{bot.name}</span>
-                          </div>
-                          {bot.description && (
-                            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{bot.description}</p>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleBot(bot)}
-                            title={bot.enabled ? '点击停用' : '点击启用'}
-                            className={`rounded px-1.5 py-0.5 text-[10px] ${
-                              bot.enabled
-                                ? 'bg-secondary text-muted-foreground hover:text-foreground'
-                                : 'bg-success/15 text-success hover:bg-success/25'
-                            }`}
-                          >
-                            {bot.enabled ? '停用' : '启用'}
-                          </button>
-                          <button
-                            type="button"
-                            title="生成外部 MCP 令牌（高级）"
-                            onClick={() => void handleRotateToken(bot)}
-                            className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                          >
-                            <KeyRound className="size-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title="删除 Bot"
-                            onClick={() => void handleDeleteBot(bot)}
-                            className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                          >
-                            <Trash2 className="size-3" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Primary Action: Launch isolated Bot Chat */}
+              {dialogMode === 'create' && providers.length > 1 && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[11px] font-medium text-muted-foreground">默认对话引擎</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {providers.map((p) => (
                       <button
+                        key={p.id}
                         type="button"
-                        disabled={!bot.enabled || startingChatBotId === bot.id}
-                        onClick={() => void handleStartBotChat(bot)}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-95 disabled:opacity-45"
+                        onClick={() => setFormProvider(p.id)}
+                        className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                          formProvider === p.id
+                            ? 'border-primary bg-primary/10 text-foreground'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        }`}
                       >
-                        <MessageSquarePlus className="size-3.5" />
-                        {startingChatBotId === bot.id ? '正在启动隔离会话…' : '新建隔离对话'}
+                        <ProviderIcon provider={p.id} className="size-3.5" />
+                        {p.displayName}
                       </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-                      {/* Dedicated isolated chats belonging ONLY to this Bot */}
-                      {chats.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[10px] font-medium text-muted-foreground">
-                            专属对话（与普通会话隔离）
-                          </div>
-                          {chats.map((chat) => (
-                            <div
-                              key={chat.sessionId}
-                              className="flex items-center gap-1 rounded border border-border/60 bg-background/60 px-2 py-1 text-[11px]"
-                            >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenBotChat({
-                                    sessionId: chat.sessionId,
-                                    title: chat.title,
-                                    provider: chat.provider,
-                                    cwd: chat.cwd,
-                                    runnerId: runners.length ? chat.runnerId : undefined,
-                                  })
-                                }
-                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-primary"
-                              >
-                                <ProviderIcon provider={chat.provider} />
-                                <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-                              </button>
-                              <button
-                                type="button"
-                                title="删除该 Bot 对话"
-                                onClick={() => void handleDeleteBotChat(bot.id, chat.sessionId)}
-                                className="rounded p-0.5 text-muted-foreground hover:text-destructive"
-                              >
-                                <Trash2 className="size-3" />
-                              </button>
-                            </div>
-                          ))}
+              {/* 3-tier Permission Selector */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-muted-foreground">权限档位</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {PERMISSION_TIERS.map((tier) => {
+                    const active = formTier === tier.id
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        onClick={() => setFormTier(tier.id)}
+                        className={`rounded-lg border p-2.5 text-left transition-colors ${
+                          active
+                            ? 'border-primary bg-primary/10'
+                            : 'border-border bg-secondary/20 hover:bg-secondary/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-xs font-medium text-foreground">
+                          {tier.label}
+                          {active && <Check className="size-3.5 text-primary" />}
                         </div>
-                      )}
+                        <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{tier.desc}</p>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
 
-                      {/* Authorized target Runners & sessions */}
-                      <div className="space-y-1">
-                        {bot.targets.map((target) => (
-                          <div
-                            key={target.grantId}
-                            className="flex items-center justify-between gap-1 rounded border border-border/60 bg-background/50 px-2 py-1 text-[10px]"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-medium text-foreground">
-                                {target.targetRunnerName || runnerName(target.targetRunnerId) || target.targetRunnerId}
-                              </span>
-                              <span className="ml-1.5 text-muted-foreground">
-                                {target.scope.sessions.length} 会话 ·{' '}
-                                {target.actions.map((action) => ACTION_LABEL_MAP[action] ?? action).join('/')}
-                              </span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => openGrantEditor(bot, target.targetRunnerId)}
-                                className="text-primary hover:underline"
-                              >
-                                编辑
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleRevokeTarget(bot, target.grantId, target.targetRunnerId)}
-                                className="text-destructive hover:underline"
-                              >
-                                撤销
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+              {/* Session Scope Picker */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    授权会话（已选 {formSessions.size}）
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setFormSessions(new Set(targetSessions.map((s) => s.id)))}
+                      className="text-primary hover:underline"
+                    >
+                      全选
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormSessions(new Set())}
+                      className="text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      清空
+                    </button>
+                  </div>
+                </div>
 
-                        {bot.targets.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (expanded) setExpandedBotId(null)
-                              else {
-                                setExpandedBotId(bot.id)
-                                void loadMirroredSessions(bot.id)
-                              }
-                            }}
-                            className="flex w-full items-center gap-1 px-1 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
-                          >
-                            {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-                            查看已授权会话实时状态
-                          </button>
-                        )}
+                {runnerOptions.length > 1 && (
+                  <div className="flex flex-wrap gap-1">
+                    {runnerOptions.map((runner) => {
+                      const active = formTargetRunner === runner.id
+                      const count = editingBot?.targets.find((t) => t.targetRunnerId === runner.id)?.scope.sessions
+                        .length
+                      return (
+                        <button
+                          key={runner.id}
+                          type="button"
+                          onClick={() => syncRunnerGrantFields(editingBot, runner.id)}
+                          className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                            active
+                              ? 'border-primary bg-primary/10 text-foreground'
+                              : 'border-border text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {runner.name}
+                          {count ? ` (${count})` : ''}
+                          {runner.online ? '' : ' · 离线'}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
 
-                        {expanded && (
-                          <div className="space-y-1 rounded border border-border/50 bg-background/40 p-1.5">
-                            {watched.length === 0 ? (
-                              <p className="text-[10px] text-muted-foreground">暂无在线已授权会话。</p>
-                            ) : (
-                              watched.map((item) => {
-                                const st = PEER_STATUS_LABEL[item.status] ?? PEER_STATUS_LABEL.idle
-                                return (
-                                  <button
-                                    type="button"
-                                    key={`${item.runnerId}:${item.sessionId}`}
-                                    onClick={() => onSelectSessionId(item.sessionId, item.runnerId)}
-                                    className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[10px] hover:bg-secondary/70"
-                                  >
-                                    <span className={`size-1.5 shrink-0 rounded-full ${st.dot}`} />
-                                    <span className="min-w-0 flex-1 truncate text-foreground">{item.title}</span>
-                                    <span className="shrink-0 text-muted-foreground">{st.label}</span>
-                                  </button>
-                                )
+                <input
+                  type="text"
+                  placeholder="搜索会话标题或项目目录…"
+                  value={sessionFilter}
+                  onChange={(e) => setSessionFilter(e.target.value)}
+                  className="w-full rounded-md border border-border bg-secondary/30 px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                />
+
+                <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-lg border border-border/80 bg-secondary/15 p-1.5">
+                  {targetSessions.length === 0 ? (
+                    <div className="py-5 text-center text-[11px] text-muted-foreground">该执行机暂无可选会话</div>
+                  ) : (
+                    targetSessions.map((session) => {
+                      const checked = formSessions.has(session.id)
+                      return (
+                        <label
+                          key={session.id}
+                          className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors ${
+                            checked ? 'bg-primary/10' : 'hover:bg-secondary/50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setFormSessions((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(session.id)) next.delete(session.id)
+                                else next.add(session.id)
+                                return next
                               })
-                            )}
-                          </div>
-                        )}
+                            }
+                          />
+                          <span
+                            className={`size-1.5 shrink-0 rounded-full ${SESSION_DOT[session.status] ?? SESSION_DOT.idle}`}
+                          />
+                          <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                            {session.title || '未命名会话'}
+                          </span>
+                          <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] text-muted-foreground">
+                            {folderTail(session.cwd)}
+                          </span>
+                        </label>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
 
+              {/* Collapsed Advanced Section (Edit mode only) */}
+              {dialogMode === 'edit' && editingBot && (
+                <div className="border-t border-border/70 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setAdvancedOpen((v) => !v)}
+                    className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    {advancedOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                    高级设置
+                  </button>
+
+                  {advancedOpen && (
+                    <div className="mt-3 space-y-3 rounded-lg border border-border/70 bg-secondary/20 p-3">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={formAllowCreate}
+                          onChange={(e) => setFormAllowCreate(e.target.checked)}
+                        />
+                        允许在授权项目目录新建会话
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => openGrantEditor(bot)}
-                          className="w-full rounded border border-dashed border-border py-1 text-[11px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                          disabled={resetting}
+                          onClick={() => void handleResetBotConversation()}
+                          className="flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-foreground hover:bg-secondary disabled:opacity-50"
                         >
-                          + 授权执行机与会话
+                          <RotateCcw className={`size-3 ${resetting ? 'animate-spin' : ''}`} />
+                          {resetting ? '重置中…' : '重置对话'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleEnabled()}
+                          className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-foreground hover:bg-secondary"
+                        >
+                          {editingBot.enabled ? '停用此 Bot' : '重新启用'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRotateToken()}
+                          className="flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                        >
+                          <KeyRound className="size-3" />
+                          生成外部 MCP 密钥
                         </button>
                       </div>
 
-                      {editingBotId === bot.id && (
-                        <div className="space-y-2 rounded-md border border-primary/30 bg-background/80 p-2 text-[11px]">
-                          <div className="flex items-center gap-1.5">
-                            <span className="shrink-0 text-muted-foreground">目标机器</span>
-                            <select
-                              value={targetRunnerId}
-                              onChange={(e) => {
-                                const nextRunner = e.target.value
-                                setTargetRunnerId(nextRunner)
-                                const existing = bot.targets.find((t) => t.targetRunnerId === nextRunner)
-                                setSelectedSessions(new Set(existing?.scope.sessions ?? []))
-                                setSelectedActions(new Set(existing?.actions ?? ['observe', 'read', 'send']))
-                              }}
-                              className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                      {revealedToken && (
+                        <div className="space-y-1.5 rounded-md border border-primary/35 bg-primary/5 p-2.5 text-[11px]">
+                          <div className="text-muted-foreground">仅供外部 MCP 客户端接入，关闭后不再显示明文：</div>
+                          <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                            <span className="truncate">{revealedToken.url}</span>
+                            <button
+                              type="button"
+                              onClick={() => void copyText('url', revealedToken.url)}
+                              className="shrink-0 text-primary hover:underline"
                             >
-                              {(runners.length ? runners : [{ id: defaultRunnerId, name: '本机', online: true }]).map(
-                                (runner) => (
-                                  <option key={runner.id} value={runner.id}>
-                                    {runner.name}
-                                    {runner.online ? '' : ' (离线)'}
-                                  </option>
-                                ),
-                              )}
-                            </select>
+                              {copiedKey === 'url' ? '已复制' : '复制地址'}
+                            </button>
                           </div>
-
-                          <div className="flex flex-wrap gap-1.5">
-                            {ACTION_LABELS.map((item) => {
-                              const checked = selectedActions.has(item.id)
-                              return (
-                                <label
-                                  key={item.id}
-                                  title={item.tip}
-                                  className="flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px]"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() =>
-                                      setSelectedActions((prev) => {
-                                        const next = new Set(prev)
-                                        if (next.has(item.id)) next.delete(item.id)
-                                        else next.add(item.id)
-                                        return next
-                                      })
-                                    }
-                                  />
-                                  {item.label}
-                                </label>
-                              )
-                            })}
+                          <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                            <span className="truncate">{revealedToken.token}</span>
+                            <button
+                              type="button"
+                              onClick={() => void copyText('tok', revealedToken.token)}
+                              className="flex shrink-0 items-center gap-0.5 text-primary hover:underline"
+                            >
+                              {copiedKey === 'tok' ? <Check className="size-3" /> : <Copy className="size-3" />}
+                              {copiedKey === 'tok' ? '已复制' : '复制密钥'}
+                            </button>
                           </div>
+                        </div>
+                      )}
 
-                          <input
-                            type="text"
-                            placeholder="筛选该机器会话…"
-                            value={sessionFilter}
-                            onChange={(e) => setSessionFilter(e.target.value)}
-                            className="w-full rounded border border-border bg-background px-2 py-1 text-[11px]"
-                          />
-
-                          <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
-                            {targetSessions.length === 0 ? (
-                              <p className="py-1 text-[10px] text-muted-foreground">
-                                {onlineRunners.length === 0 && runners.length > 0 ? '目标执行机离线' : '暂无可选会话'}
-                              </p>
-                            ) : (
-                              targetSessions.map((session) => {
-                                const checked = selectedSessions.has(session.id)
-                                return (
-                                  <label
-                                    key={session.id}
-                                    className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-secondary/60"
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={() =>
-                                        setSelectedSessions((prev) => {
-                                          const next = new Set(prev)
-                                          if (next.has(session.id)) next.delete(session.id)
-                                          else next.add(session.id)
-                                          return next
-                                        })
-                                      }
-                                    />
-                                    <ProviderIcon provider={session.provider} />
-                                    <span className="min-w-0 flex-1 truncate text-[11px]">
-                                      {session.title || '未命名会话'}
-                                    </span>
-                                  </label>
-                                )
-                              })
-                            )}
-                          </div>
-
-                          <div className="flex items-center justify-between pt-1">
-                            <span className="text-[10px] text-muted-foreground">
-                              已选 {selectedSessions.size} 个会话
-                            </span>
-                            <div className="flex gap-1.5">
+                      <div className="border-t border-border/60 pt-2.5">
+                        {!confirmDelete ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(true)}
+                            className="flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                          >
+                            <Trash2 className="size-3" />
+                            删除此 Bot
+                          </button>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-destructive">删除后将吊销所有授权并移除对话</span>
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setEditingBotId(null)}
+                                onClick={() => setConfirmDelete(false)}
                                 className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-secondary"
                               >
                                 取消
                               </button>
                               <button
                                 type="button"
-                                disabled={savingGrant}
-                                onClick={() => void handleSaveGrant(bot)}
-                                className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground disabled:opacity-45"
+                                onClick={() => void handleDeleteBot()}
+                                className="rounded bg-destructive px-2 py-0.5 text-[11px] text-destructive-foreground"
                               >
-                                {savingGrant ? '保存中…' : '保存授权'}
+                                确认删除
                               </button>
                             </div>
                           </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
-                  )
-                })}
-              </div>
-            )}
-          </>
-        )}
-      </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+              <button
+                type="button"
+                onClick={closeDialog}
+                className="rounded-md px-3 py-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={saving || !formName.trim()}
+                onClick={() => void handleSaveDialog()}
+                className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {saving ? '保存中…' : dialogMode === 'create' ? '创建并对话' : '保存'}
+              </button>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
     </div>
   )
 }

@@ -16,6 +16,7 @@ export type WorkbenchTab = { runnerId?: string } & (
       provider?: ProviderId
       status?: SessionStatus
       cwd?: string
+      isBot?: boolean
       viewState?: 'loading' | 'ready' | 'readOnly' | 'error'
     }
   | {
@@ -364,6 +365,7 @@ export interface WorkbenchState extends PersistedWorkbench {
       provider?: ProviderId
       status?: SessionStatus
       cwd?: string
+      isBot?: boolean
       runnerId?: string
     },
     opts?: OpenTabOptions,
@@ -388,6 +390,7 @@ export interface WorkbenchState extends PersistedWorkbench {
       provider?: ProviderId
       status?: SessionStatus
       cwd?: string
+      isBot?: boolean
       viewState?: 'loading' | 'ready' | 'readOnly' | 'error'
     },
     runnerId?: string,
@@ -682,12 +685,17 @@ function initializeWorkbench(
     terminalMaximized: false,
     commandPaletteOpen: false,
 
-    openChatTab: ({ threadId, title, provider, status, cwd, runnerId: requested }, opts) =>
+    openChatTab: ({ threadId, title, provider, status, cwd, isBot, runnerId: requested }, opts) =>
       commit((state) => {
         const scope = scopeFor(requested)
         const id = chatTabId(threadId, scope)
         const existing = state.tabs.find((t) => t.id === id)
         const resolvedTitle = title || (existing?.kind === 'chat' ? existing.title : '对话')
+        const resolvedCwd = cwd ?? (existing?.kind === 'chat' ? existing.cwd : undefined)
+        const resolvedIsBot =
+          isBot ??
+          (existing?.kind === 'chat' ? existing.isBot : undefined) ??
+          /[\\/]bot-workspaces[\\/]/.test(resolvedCwd ?? '')
         return openOrFocusTab(
           state,
           {
@@ -698,7 +706,8 @@ function initializeWorkbench(
             title: resolvedTitle,
             provider: provider ?? (existing?.kind === 'chat' ? existing.provider : undefined),
             status: status ?? (existing?.kind === 'chat' ? existing.status : undefined),
-            cwd: cwd ?? (existing?.kind === 'chat' ? existing.cwd : undefined),
+            cwd: resolvedCwd,
+            ...(resolvedIsBot ? { isBot: true } : {}),
             viewState: existing?.kind === 'chat' ? existing.viewState : undefined,
           },
           opts,

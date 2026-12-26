@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -556,16 +556,21 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
     const chat = chatRes.json<CreateBotChatResponse>()
 
     // 1. Workspace is isolated under <stateDir>/bot-workspaces/<botId> with its own git boundary
+    //    and references BOT_INSTRUCTIONS.md in the same directory instead of duplicating rules.
     expect(isBotWorkspacePath(tempStateDir, chat.session.cwd)).toBe(true)
     expect(existsSync(join(chat.session.cwd, '.git', 'HEAD'))).toBe(true)
     expect(existsSync(join(chat.session.cwd, '.git', 'objects'))).toBe(true)
     expect(existsSync(join(chat.session.cwd, '.git', 'refs', 'heads'))).toBe(true)
+    expect(existsSync(join(chat.session.cwd, 'BOT_INSTRUCTIONS.md'))).toBe(true)
     expect(existsSync(join(chat.session.cwd, 'AGENTS.md'))).toBe(true)
     expect(existsSync(join(chat.session.cwd, 'CLAUDE.md'))).toBe(true)
     expect(existsSync(join(chat.session.cwd, 'opencode.json'))).toBe(true)
+    expect(readFileSync(join(chat.session.cwd, 'AGENTS.md'), 'utf8')).toContain('BOT_INSTRUCTIONS.md')
+    expect(readFileSync(join(chat.session.cwd, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n@BOT_INSTRUCTIONS.md\n')
 
-    // 2. Per-session MCP was injected into provider.createSession; ordinary sessions have NO MCP
+    // 2. Per-session MCP & read-only sandbox injected into provider.createSession; ordinary sessions have NO MCP
     const lastCreate = provider._createdOpts.at(-1)
+    expect(lastCreate?.sandbox).toBe('read-only')
     expect(lastCreate?.mcpServer?.name).toBe('aiveos-bot')
     expect(lastCreate?.mcpServer?.url).toBe('http://127.0.0.1:5900/api/bot-mcp')
     const sessionBearer = lastCreate?.mcpServer?.headers?.Authorization?.replace(/^Bearer /, '') ?? ''

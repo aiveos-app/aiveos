@@ -353,6 +353,17 @@ export class AntigravityProvider implements AgentProvider {
         }
         return this.#approvals.request(id, turn.id, params, signal, () => this.interrupt(id, turn.id))
       })
+      .onRequest('elicitation/create', ({ params, signal }) => {
+        if (!('sessionId' in params) || typeof params.sessionId !== 'string') return { action: 'decline' }
+        const id = publicId(params.sessionId)
+        const session = this.#opened.get(id)
+        const turn = session?.history.turn
+        if (!session?.activeTurn || !session.history.live || session.client.connection !== connection || !turn)
+          return { action: 'cancel' }
+        this.#recordFirstEvent(session, session.activeTurn, 'elicitation')
+        this.#confirmDispatch(session, session.activeTurn)
+        return this.#approvals.requestInput(id, turn.id, params, signal, () => this.interrupt(id, turn.id))
+      })
     const cwd = this.opts.workspaceRoots[0]
     if (!cwd) throw new Error('Antigravity 需要至少一个工作区。')
     const useGateway = models.length > 0
@@ -374,7 +385,10 @@ export class AntigravityProvider implements AgentProvider {
         'initialize',
         {
           protocolVersion: PROTOCOL_VERSION,
-          clientCapabilities: useGateway ? { auth: { _meta: { gateway: true } } } : {},
+          clientCapabilities: {
+            elicitation: { form: {} },
+            ...(useGateway ? { auth: { _meta: { gateway: true } } } : {}),
+          },
           clientInfo: { name: 'AiveOS', version: '1' },
         },
         deadline(),
@@ -1316,13 +1330,9 @@ export class AntigravityProvider implements AgentProvider {
   #status(id: string) {
     const session = this.#opened.get(id)
     if (!session) return
-    const status: SessionStatus = this.#approvals.has(id)
-      ? 'waitingApproval'
-      : session.history.live
-        ? 'working'
-        : 'idle'
+    const status: SessionStatus = this.#approvals.pendingStatus(id) ?? (session.history.live ? 'working' : 'idle')
     session.summary.status = status
-    session.summary.needsAttention = status === 'waitingApproval'
+    session.summary.needsAttention = status === 'waitingApproval' || status === 'waitingInput'
     this.#emit({ kind: 'session.status', threadId: id, status })
   }
 
@@ -1682,6 +1692,8 @@ export class AntigravityProvider implements AgentProvider {
   async steer(id: string, turnId: string, input: AgentInput[]) {
     const { session, info, turn } = this.#running(id, turnId)
     if (turn.cancelling || this.#stopping) throw clientError('Antigravity 回合正在停止，请稍后重试。', 409)
+    if (this.#approvals.pendingStatus(id) === 'waitingInput')
+      throw clientError('Antigravity 正在等待回答，请先在提问卡片中提交答复。', 409)
     const prompt = promptBlocks(input, Boolean(info.agentCapabilities?.promptCapabilities?.image))
     this.#submitPrompt(session, turn, prompt)
   }
@@ -1699,7 +1711,7 @@ export class AntigravityProvider implements AgentProvider {
     if (session.activeTurn === turn) this.#approvals.clear(id)
   }
 
-  async answerApproval(id: string, decision: ApprovalDecision) {
-    await this.#approvals.answer(id, decision)
+  async answerApproval(id: string, decision: ApprovalDecision, answers?: string[][]) {
+    await this.#approvals.answer(id, decision, answers)
   }
 }

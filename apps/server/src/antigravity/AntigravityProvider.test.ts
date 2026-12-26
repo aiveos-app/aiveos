@@ -8,6 +8,7 @@ import {
   RequestError,
   type ClientConnection,
   type ContentBlock,
+  type CreateElicitationRequest,
   type SessionConfigOption,
   type PromptResponse,
   type SessionUpdate,
@@ -22,7 +23,7 @@ import { registerSessionRoutes } from '../routes/sessions.js'
 import { nativeApiKeyConnection, nativeHistoryRevision, type connectCli } from './connection.js'
 import { acpModelId } from './modelGateway.js'
 import { AgyTurnJournal } from './turnJournal.js'
-import { ProviderDispatchRejectedError } from '../providers/types.js'
+import { ProviderDispatchRejectedError, UnknownApprovalError } from '../providers/types.js'
 
 let cwd: string
 let agent: AgentApp
@@ -52,6 +53,55 @@ const configOptions = [
     ],
   },
 ] satisfies SessionConfigOption[]
+const questionRequest = {
+  sessionId: 'question',
+  toolCallId: 'ask',
+  mode: 'form',
+  message: 'The agent has 3 questions.',
+  requestedSchema: {
+    type: 'object',
+    properties: {
+      q1: {
+        type: 'string',
+        title: 'Which item?',
+        oneOf: [
+          { const: '1', title: '(Recommended) First option' },
+          { const: '2', title: 'Second option' },
+        ],
+      },
+      q1_other: { type: 'string', title: 'Other' },
+      q2: {
+        type: 'array',
+        title: 'Which colors?',
+        items: {
+          anyOf: [
+            { const: '1', title: 'Green' },
+            { const: '2', title: 'Yellow' },
+          ],
+        },
+      },
+      q2_other: { type: 'string', title: 'Other' },
+      q3: {
+        type: 'string',
+        title: 'Which name?',
+        oneOf: [
+          { const: '1', title: 'Red' },
+          { const: '2', title: 'Blue' },
+        ],
+      },
+      q3_other: { type: 'string', title: 'Other' },
+    },
+  },
+} satisfies CreateElicitationRequest
+
+function waitForQuestion() {
+  return vi.waitFor(() => {
+    const event = events.find((candidate) => candidate.kind === 'approval.requested')
+    if (event?.approval.type !== 'userInput') throw new Error('Missing Antigravity question')
+    return event.approval
+  })
+}
+
 function mockAgent(canDelete = false, canResume = false, embeddedContext = false) {
   return new AgentApp().onRequest('initialize', () => ({
     protocolVersion: PROTOCOL_VERSION,
@@ -1112,6 +1162,82 @@ describe('Antigravity ACP session lifecycle', () => {
     expect(items[1]).toMatchObject({ role: 'assistant', text: 'works!' })
     expect(events.filter((e) => e.kind === 'delta')).toHaveLength(2)
     expect((await provider.getSession(session.id))?.status).toBe('idle')
+  })
+
+  it('keeps an AGY elicitation in the active turn and delivers separate answers for every question', async () => {
+    const receiveAnswer = vi.fn()
+    agent.onRequest('session/new', () => ({ sessionId: questionRequest.sessionId }))
+    agent.onRequest('session/prompt', async ({ client }) => {
+      receiveAnswer(await client.request('elicitation/create', questionRequest))
+      await client.notify('session/update', {
+        sessionId: questionRequest.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Continuing.' } },
+      })
+      return { stopReason: 'end_turn' }
+    })
+
+    const { id } = await provider.createSession({ cwd })
+    const { turnId } = await provider.startTurn(id, [{ type: 'text', text: 'Ask me to choose.' }])
+    const approval = await waitForQuestion()
+    expect(approval).toMatchObject({
+      threadId: id,
+      turnId,
+      itemId: `${turnId}:tool:ask`,
+      availableDecisions: ['accept', 'decline', 'cancel'],
+      questions: [
+        { question: 'Which item?', options: [{ label: '(Recommended) First option' }, { label: 'Second option' }] },
+        { question: 'Which colors?', multiSelect: true, options: [{ label: 'Green' }, { label: 'Yellow' }] },
+        { question: 'Which name?', options: [{ label: 'Red' }, { label: 'Blue' }] },
+      ],
+    })
+    await expect(provider.steer(id, turnId, [{ type: 'image', url: 'data:image/png;base64,AQID' }])).rejects.toMatchObject(
+      { statusCode: 409, message: expect.stringContaining('提问卡片') },
+    )
+    await expect(provider.answerApproval(approval.requestId, 'accept', [['Second option']])).rejects.toThrow()
+    expect(receiveAnswer).not.toHaveBeenCalled()
+    expect(await provider.getSession(id)).toMatchObject({ status: 'waitingInput', needsAttention: true })
+
+    await provider.answerApproval(approval.requestId, 'accept', [['Second option'], ['Green', 'Yellow'], ['Custom']])
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'turn.completed', turnId })))
+    expect(receiveAnswer).toHaveBeenCalledExactlyOnceWith({
+      action: 'accept',
+      content: { q1: '2', q2: ['1', '2'], q3_other: 'Custom' },
+    })
+    expect(events).toContainEqual({ kind: 'approval.resolved', threadId: id, requestId: approval.requestId })
+    expect((await provider.getTranscript(id))?.turns).toMatchObject([
+      { id: turnId, status: 'completed', items: [{ role: 'user' }, { role: 'assistant', text: 'Continuing.' }] },
+    ])
+    expect(await provider.getSession(id)).toMatchObject({ status: 'idle', needsAttention: false })
+  })
+
+  it.each([
+    ['decline', 'completed'],
+    ['cancel', 'interrupted'],
+    ['disconnect', 'failed'],
+  ] as const)('clears an AGY question on %s', async (action, status) => {
+    const receiveAnswer = vi.fn()
+    const cancel = vi.fn()
+    agent.onRequest('session/new', () => ({ sessionId: questionRequest.sessionId }))
+    agent.onNotification('session/cancel', cancel)
+    agent.onRequest('session/prompt', async ({ client }) => {
+      const answer = await client.request('elicitation/create', questionRequest)
+      receiveAnswer(answer)
+      return { stopReason: cancel.mock.calls.length ? 'cancelled' : 'end_turn' }
+    })
+
+    const { id } = await provider.createSession({ cwd })
+    const { turnId } = await provider.startTurn(id, [{ type: 'text', text: 'Ask me to choose.' }])
+    const { requestId } = await waitForQuestion()
+    if (action === 'disconnect') connection.close()
+    else await provider.answerApproval(requestId, action)
+
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'turn.completed', turnId, status })),
+    )
+    expect(events).toContainEqual({ kind: 'approval.resolved', threadId: id, requestId })
+    if (action !== 'disconnect') expect(receiveAnswer).toHaveBeenCalledExactlyOnceWith({ action })
+    expect(cancel).toHaveBeenCalledTimes(action === 'cancel' ? 1 : 0)
+    await expect(provider.answerApproval(requestId, 'accept')).rejects.toBeInstanceOf(UnknownApprovalError)
   })
 
   it('steers and cancels the same turn and releases a pending prompt when ACP exits', async () => {

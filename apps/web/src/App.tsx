@@ -39,6 +39,7 @@ import { clearSessionFavorites } from './lib/sessionFavorites'
 const PinLogin = lazy(() => import('./pages/Login'))
 const MobilePreviewHost = lazy(() => import('./components/PortPreviewSheet'))
 const Chat = lazy(() => import('./pages/Chat'))
+const Bots = memo(lazy(() => import('./pages/Bots')))
 const Files = memo(lazy(() => import('./pages/Files')))
 const Terminal = memo(lazy(() => import('./pages/Terminal')))
 const Settings = lazy(() => import('./pages/Settings'))
@@ -53,6 +54,23 @@ function PageFallback({ full = false }: { full?: boolean }) {
 }
 
 const MAX_MOBILE_CHATS = 2
+const MOBILE_HOME_TAB_KEY = 'aiveos.mobileHomeTab'
+
+function readMobileHomeTab(): '/' | '/bots' {
+  try {
+    return globalThis.localStorage?.getItem(MOBILE_HOME_TAB_KEY) === '/bots' ? '/bots' : '/'
+  } catch {
+    return '/'
+  }
+}
+
+function saveMobileHomeTab(path: '/' | '/bots'): void {
+  try {
+    globalThis.localStorage?.setItem(MOBILE_HOME_TAB_KEY, path)
+  } catch {
+    // Locked-down WebViews may reject storage writes.
+  }
+}
 
 function MobileSessions({ visible }: { visible: boolean }) {
   // Keep monitoring running updates without re-rendering open chats on every poll.
@@ -71,15 +89,22 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
     navigateRef.current = navigate
   }, [navigate])
   const [recentChats, setRecentChats] = useState<string[]>([])
+  const [botsVisited, setBotsVisited] = useState(pathname === '/bots')
   const [terminalVisited, setTerminalVisited] = useState(pathname === '/terminal')
   const [filesVisited, setFilesVisited] = useState(pathname === '/files')
   const [lastSettingsSection, setLastSettingsSection] = useState(settingsSection)
+  const lastListPathRef = useRef<'/' | '/bots'>(pathname === '/bots' ? '/bots' : '/')
+  const [restoreBotsHome, setRestoreBotsHome] = useState(() => pathname === '/' && readMobileHomeTab() === '/bots')
   const chatIds = [...new Set([...(threadId ? [threadId] : []), ...recentChats])].slice(0, MAX_MOBILE_CHATS)
-  const exitChat = useCallback(() => navigateRef.current('/'), [])
+  const exitChat = useCallback(() => navigateRef.current(lastListPathRef.current), [])
   const selectChat = useCallback(
     (session: SessionSummary) => navigateRef.current(`/chat/${encodeURIComponent(session.id)}`, { replace: true }),
     [],
   )
+
+  useEffect(() => {
+    if (restoreBotsHome && pathname !== '/') setRestoreBotsHome(false)
+  }, [pathname, restoreBotsHome])
 
   useEffect(() => {
     if (threadId)
@@ -90,6 +115,12 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
       )
   }, [threadId])
   useEffect(() => {
+    if (pathname === '/bots') {
+      setBotsVisited(true)
+      lastListPathRef.current = '/bots'
+    } else if (pathname === '/') {
+      lastListPathRef.current = '/'
+    }
     if (pathname === '/terminal') setTerminalVisited(true)
     if (pathname === '/files') setFilesVisited(true)
   }, [pathname])
@@ -97,12 +128,21 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
     if (pathname === '/settings') setLastSettingsSection(settingsSection)
   }, [pathname, settingsSection])
 
-  if (!threadId && !['/', '/files', '/terminal', '/settings'].includes(pathname)) return <Navigate to="/" replace />
+  if (restoreBotsHome && pathname === '/') return <Navigate to="/bots" replace />
+  if (!threadId && !['/', '/bots', '/files', '/terminal', '/settings'].includes(pathname))
+    return <Navigate to="/" replace />
 
   return (
     <div className="app-height flex flex-col overflow-hidden">
       <main className="relative min-h-0 flex-1">
         {settingsSection !== 'updates' && <MobileSessions visible={pathname === '/'} />}
+        {(botsVisited || pathname === '/bots') && (
+          <div hidden={pathname !== '/bots'} inert={pathname !== '/bots'} className="h-full">
+            <Suspense fallback={<PageFallback />}>
+              <Bots visible={pathname === '/bots'} />
+            </Suspense>
+          </div>
+        )}
         {chatIds.map((id) => (
           <div key={id} hidden={id !== threadId} inert={id !== threadId} className="h-full">
             <Suspense fallback={<PageFallback />}>
@@ -133,7 +173,12 @@ function MobilePages({ onLogout }: { onLogout: () => void }) {
       <Suspense fallback={null}>
         <MobilePreviewHost />
       </Suspense>
-      {!threadId && <BottomNav settingsSection={pathname === '/settings' ? null : lastSettingsSection} />}
+      {!threadId && (
+        <BottomNav
+          settingsSection={pathname === '/settings' ? null : lastSettingsSection}
+          onSelectPrimaryTab={saveMobileHomeTab}
+        />
+      )}
     </div>
   )
 }
@@ -328,7 +373,8 @@ export default function App() {
     const scope = (requestedRunner || fallbackRunner).id
     const thread = requestedRunner && params.get('thread')
     const followsRunner =
-      ['/files', '/terminal', '/settings'].includes(routePath) || (requestedRunner && routePath.startsWith('/chat/'))
+      ['/bots', '/files', '/terminal', '/settings'].includes(routePath) ||
+      (requestedRunner && routePath.startsWith('/chat/'))
     const settingsSection = routePath === '/settings' && params.get('section')
     const settingsSearch = settingsSection ? `?${new URLSearchParams({ section: settingsSection })}` : ''
     const page = !runnerId && followsRunner ? pathAfterScope(location.pathname, settingsSearch) : '/'

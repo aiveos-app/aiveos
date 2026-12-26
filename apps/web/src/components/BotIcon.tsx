@@ -684,7 +684,7 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
       </div>
 
       {/* Compact quick bar */}
-      <div className="grid grid-cols-10 gap-1">
+      <div className="grid grid-cols-5 gap-1 sm:grid-cols-10">
         {QUICK_PICKS.map((item) => {
           const selected = current === item
           return (
@@ -758,9 +758,9 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
             </div>
           )}
 
-          <div className="grid max-h-44 grid-cols-9 gap-1 overflow-y-auto pr-0.5">
+          <div className="grid max-h-44 grid-cols-7 gap-1 overflow-y-auto pr-0.5 sm:grid-cols-9">
             {activeItems.length === 0 ? (
-              <div className="col-span-9 py-4 text-center text-[11px] text-muted-foreground">
+              <div className="col-span-full py-4 text-center text-[11px] text-muted-foreground">
                 未找到匹配图标，可直接在右侧输入任意 Emoji
               </div>
             ) : (

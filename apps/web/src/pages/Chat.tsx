@@ -162,7 +162,13 @@ function ChatView({
       rename !== renameAtStart && rename?.threadId === summary.id ? { ...summary, title: rename.title } : summary,
     )
   }, [])
-  useDocumentTitle(visible && !embedded ? session?.title || '对话' : null)
+  const isBotSession = /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')
+  const pageTitle = session?.title
+    ? isBotSession
+      ? session.title.replace(/\s*·\s*对话$/, '') || session.title
+      : session.title
+    : '对话'
+  useDocumentTitle(visible && !embedded ? pageTitle : null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [showDiff, setShowDiff] = useState(false)
@@ -1453,9 +1459,13 @@ function ChatView({
             {items.length === 0 && !inlineDispatchOperation && !loading && !embedded && !readOnly ? (
               <div className="mx-auto flex max-w-sm flex-col items-center gap-2 px-4 pt-[18dvh] text-center">
                 <MessagesSquare aria-hidden className="mb-2 size-8 text-muted-foreground" strokeWidth={1.5} />
-                <h2 className="text-lg font-semibold">想先处理什么任务？</h2>
-                <p className="max-w-full text-sm leading-6 break-all text-muted-foreground">
-                  {session?.cwd || '在下方输入任务，开始会话'}
+                <h2 className="text-lg font-semibold">{isBotSession ? '开始与该 Bot 对话' : '想先处理什么任务？'}</h2>
+                <p
+                  className={`max-w-full text-sm leading-6 text-muted-foreground ${isBotSession ? 'break-words' : 'break-all'}`}
+                >
+                  {isBotSession
+                    ? '你可以让它汇总已授权会话的进展、排查待审批或异常，或向授权会话派发续接指令。'
+                    : session?.cwd || '在下方输入任务，开始会话'}
                 </p>
               </div>
             ) : (
@@ -1465,7 +1475,7 @@ function ChatView({
                 <div className={`text-center text-sm text-muted-foreground ${embedded ? 'px-3 pt-14' : 'mt-16'}`}>
                   {readOnly
                     ? '还没有可查看的历史消息。'
-                    : /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')
+                    : isBotSession
                       ? '开始与该 Bot 对话。你可以让它汇总已授权会话的进展、排查待审批或异常，或向授权会话派发续接指令。'
                       : `还没有消息。在下面输入任务，代理会在 ${session?.cwd ?? '工作目录'} 中执行。`}
                 </div>

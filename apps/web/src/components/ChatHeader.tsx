@@ -61,7 +61,9 @@ export default function ChatHeader({
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
   const [showSessionInfo, setShowSessionInfo] = useState(false)
   const [settings, setSettings] = useState(false)
-  const title = session?.title || '会话'
+  const isBot = /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')
+  const rawTitle = session?.title || '会话'
+  const title = isBot ? rawTitle.replace(/\s*·\s*对话$/, '') || rawTitle : rawTitle
   const compact = embedded && !touchLayout
   const menuItem = compact ? 'min-h-8' : 'min-h-11'
   const merged = embedded && toolbarHost !== undefined
@@ -94,9 +96,9 @@ export default function ChatHeader({
         {statusText}
       </span>
       {session?.cwd && (
-        <span className="flex min-w-0 flex-1 items-center gap-1 font-mono" title={session.cwd}>
+        <span className="flex min-w-0 flex-1 items-center gap-1 font-mono" title={isBot ? 'Bot' : session.cwd}>
           <Folder aria-hidden="true" className="size-3 shrink-0" strokeWidth={1.7} />
-          <span className="truncate">{shortPath(session.cwd, 2, '')}</span>
+          <span className="truncate">{isBot ? 'Bot' : shortPath(session.cwd, 2, '')}</span>
         </span>
       )}
     </div>
@@ -226,8 +228,8 @@ export default function ChatHeader({
                 {embedded ? (
                   statusLine
                 ) : (
-                  <div title={session?.cwd} className="truncate text-[13px] text-muted-foreground">
-                    {[runnerName, session?.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || session?.cwd]
+                  <div title={isBot ? 'Bot' : session?.cwd} className="truncate text-[13px] text-muted-foreground">
+                    {[runnerName, isBot ? 'Bot' : session?.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || session?.cwd]
                       .filter(Boolean)
                       .join(' · ')}
                   </div>

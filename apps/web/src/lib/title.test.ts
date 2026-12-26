@@ -4,6 +4,7 @@ import { routeTitle } from './title'
 describe('routeTitle', () => {
   it('names each route', () => {
     expect(routeTitle('/')).toBe('会话')
+    expect(routeTitle('/bots')).toBe('Bots')
     expect(routeTitle('/settings')).toBe('设置')
     expect(routeTitle('/files')).toBe('文件')
     expect(routeTitle('/terminal')).toBe('终端')

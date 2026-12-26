@@ -14,18 +14,18 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from 'zustand'
 import {
   ArrowRight,
-  Bot,
+  BrainCircuit,
   Files as FilesIcon,
   FolderOpen,
   Focus,
   GitBranch,
   Globe,
   Link2,
+  MessagesSquare,
   Unlink2,
   PanelLeft,
   PanelRight,
   Plus,
-  Radar,
   Search,
   Settings as SettingsIcon,
   Star,
@@ -1011,11 +1011,26 @@ function WorkbenchShell({
           >
             <div className="relative">
               <ChromeButton
+                label="Bots"
+                active={sidebarOpen && sidebarTab === 'bots'}
+                onClick={() => setSidebarTab('bots')}
+              >
+                <BrainCircuit className="size-[18px]" strokeWidth={1.65} />
+              </ChromeButton>
+              {pendingApprovals > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-warning"
+                />
+              )}
+            </div>
+            <div className="relative">
+              <ChromeButton
                 label="会话"
                 active={sidebarOpen && sidebarTab === 'agents'}
                 onClick={() => setSidebarTab('agents')}
               >
-                <Bot className="size-[18px]" strokeWidth={1.65} />
+                <MessagesSquare className="size-[18px]" strokeWidth={1.65} />
               </ChromeButton>
               {pendingApprovals > 0 && (
                 <span
@@ -1087,21 +1102,6 @@ function WorkbenchShell({
             >
               <Star className="size-[18px]" strokeWidth={1.65} />
             </ChromeButton>
-            <div className="relative">
-              <ChromeButton
-                label="Bots"
-                active={sidebarOpen && sidebarTab === 'bots'}
-                onClick={() => setSidebarTab('bots')}
-              >
-                <Radar className="size-[18px]" strokeWidth={1.65} />
-              </ChromeButton>
-              {pendingApprovals > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-warning"
-                />
-              )}
-            </div>
             <div className="mt-auto">
               <ChromeButton
                 label="设置"
@@ -1213,13 +1213,18 @@ function WorkbenchShell({
               <div className="min-h-0 flex-1 overflow-hidden">
                 <Suspense fallback={<PaneFallback />}>
                   <DesktopBotsSidebar
-                    runners={enabledRunners ?? []}
+                    runners={
+                      enabledRunners ?? snapshot?.data.filter((runner) => runner.workbenchEnabled !== false) ?? []
+                    }
                     defaultRunnerId={primaryRunner}
                     activeThreadId={activeTab?.kind === 'chat' ? activeTab.threadId : null}
                     revealTarget={botRevealTarget}
                     sessions={sessions}
                     approvals={approvals}
-                    runnerName={runnerName}
+                    runnerName={(id) =>
+                      (runnerSnapshot ?? snapshot)?.data.find((runner) => runner.id === (id ?? primaryRunner))?.name ??
+                      id
+                    }
                     onSyncBotTab={(chat) =>
                       updateChatTabMeta(
                         chat.sessionId,

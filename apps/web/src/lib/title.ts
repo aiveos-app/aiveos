@@ -18,6 +18,7 @@ export function useDocumentTitle(title: string | null | undefined): void {
 /** Fallback title for a route, with any `/r/<id>` prefix already stripped. */
 export function routeTitle(pathname: string): string | null {
   if (pathname === '/') return '会话'
+  if (pathname === '/bots') return 'Bots'
   if (pathname === '/settings') return '设置'
   if (pathname === '/files') return '文件'
   if (pathname === '/terminal') return '终端'

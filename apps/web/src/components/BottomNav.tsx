@@ -1,15 +1,22 @@
 import { NavLink } from 'react-router-dom'
-import { FolderOpen, MessagesSquare, Settings, Terminal } from 'lucide-react'
+import { BrainCircuit, FolderOpen, MessagesSquare, Settings, Terminal } from 'lucide-react'
 import ConnectionBanner from './ConnectionBanner'
 
 const TABS = [
+  { to: '/bots', label: 'Bots', icon: BrainCircuit },
   { to: '/', label: '会话', icon: MessagesSquare },
   { to: '/files', label: '文件', icon: FolderOpen },
   { to: '/terminal', label: '终端', icon: Terminal },
   { to: '/settings', label: '设置', icon: Settings },
-]
+] as const
 
-export default function BottomNav({ settingsSection }: { settingsSection: string | null }) {
+export default function BottomNav({
+  settingsSection,
+  onSelectPrimaryTab,
+}: {
+  settingsSection: string | null
+  onSelectPrimaryTab?: (path: '/' | '/bots') => void
+}) {
   const settingsSearch = settingsSection ? `?${new URLSearchParams({ section: settingsSection })}` : ''
   return (
     <nav aria-label="主导航" className="safe-bottom shrink-0 border-t border-border bg-background/95 backdrop-blur-xl">
@@ -20,6 +27,9 @@ export default function BottomNav({ settingsSection }: { settingsSection: string
             key={to}
             to={to === '/settings' ? { pathname: to, search: settingsSearch } : to}
             end={to === '/'}
+            onClick={() => {
+              if (to === '/' || to === '/bots') onSelectPrimaryTab?.(to)
+            }}
             className={({ isActive }) =>
               `tap relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
                 isActive ? 'font-semibold text-primary' : 'text-muted-foreground active:text-foreground/90'
@@ -29,7 +39,7 @@ export default function BottomNav({ settingsSection }: { settingsSection: string
             {({ isActive }) => (
               <>
                 <span
-                  className={`flex h-7 w-12 items-center justify-center rounded-xl ${isActive ? 'bg-secondary' : ''}`}
+                  className={`flex h-7 w-11 items-center justify-center rounded-xl ${isActive ? 'bg-secondary' : ''}`}
                 >
                   <Icon aria-hidden="true" className="size-5" strokeWidth={isActive ? 2 : 1.75} />
                 </span>

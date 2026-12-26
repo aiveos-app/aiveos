@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenu, Dialog as DialogPrimitive, DropdownMenu } from 'radix-ui'
 import {
   AlertTriangle,
+  BrainCircuit,
   Check,
   ChevronDown,
   ChevronRight,
@@ -9,7 +10,6 @@ import {
   KeyRound,
   Loader2,
   Plus,
-  Radar,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -105,6 +105,8 @@ function summarizeBot(bot: BotSummary, runnerName: (id?: string) => string | und
 }
 
 export default function DesktopBotsSidebar({
+  mobile = false,
+  visible = true,
   runners,
   defaultRunnerId,
   activeThreadId,
@@ -116,6 +118,8 @@ export default function DesktopBotsSidebar({
   onOpenBotChat,
   onSyncBotTab,
 }: {
+  mobile?: boolean
+  visible?: boolean
   runners: RunnerInfo[]
   defaultRunnerId: string
   activeThreadId?: string | null
@@ -242,8 +246,8 @@ export default function DesktopBotsSidebar({
   }, [botApiScope, chatHostRunnerId, loadBotChats, useHub])
 
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    if (visible) void refresh()
+  }, [refresh, visible])
 
   // Reveal & flash a Bot row when triggered from a Bot tab's "在左侧定位 Bot"
   useEffect(() => {
@@ -552,6 +556,13 @@ export default function DesktopBotsSidebar({
         }
         updatedBot = await bindOrRevokeGrant(updatedBot)
         setBots((prev) => prev.map((b) => (b.id === updatedBot.id ? updatedBot : b)))
+        if (trimmedName !== editingBot.name) {
+          await Promise.allSettled(
+            (botChats[updatedBot.id] ?? []).map((chat) =>
+              getRunnerApi(chat.runnerId || botApiScope).renameSession(chat.sessionId, updatedBot.name),
+            ),
+          )
+        }
         if (onSyncBotTab) {
           for (const chat of botChats[updatedBot.id] ?? []) {
             onSyncBotTab({
@@ -666,7 +677,9 @@ export default function DesktopBotsSidebar({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       {/* Compact top toolbar */}
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
+      <div
+        className={`flex items-center justify-between gap-2 border-b border-border/70 ${mobile ? 'px-4 py-2.5' : 'px-3 py-2'}`}
+      >
         <div className="flex min-w-0 items-center gap-1.5">
           {isHosted && runners.length > 1 ? (
             <select
@@ -766,7 +779,7 @@ export default function DesktopBotsSidebar({
         {bots.length === 0 && !loading ? (
           <div className="flex flex-col items-center gap-2.5 px-3 py-10 text-center">
             <div className="flex size-9 items-center justify-center rounded-full bg-primary/15 text-primary">
-              <Radar className="size-4" strokeWidth={1.75} />
+              <BrainCircuit className="size-4" strokeWidth={1.75} />
             </div>
             <div className="space-y-1">
               <div className="text-xs font-medium text-foreground">还没有 Bot</div>
@@ -805,15 +818,19 @@ export default function DesktopBotsSidebar({
                         type="button"
                         disabled={isOpening}
                         onClick={() => void openOrCreateBotSession(bot)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left disabled:opacity-60"
+                        className={`flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:opacity-60 ${
+                          mobile ? 'px-3 py-3' : 'px-2.5 py-2'
+                        }`}
                       >
                         <div
-                          className={`relative flex size-7 shrink-0 items-center justify-center rounded-md ring-1 ${botBadgeClass(bot.icon)}`}
+                          className={`relative flex shrink-0 items-center justify-center rounded-md ring-1 ${
+                            mobile ? 'size-9' : 'size-7'
+                          } ${botBadgeClass(bot.icon)}`}
                         >
                           {isOpening ? (
-                            <Loader2 className="size-3.5 animate-spin text-primary" />
+                            <Loader2 className={`${mobile ? 'size-4' : 'size-3.5'} animate-spin text-primary`} />
                           ) : (
-                            <BotIcon icon={bot.icon} className="size-4" />
+                            <BotIcon icon={bot.icon} className={mobile ? 'size-5' : 'size-4'} />
                           )}
                           <span
                             className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${
@@ -822,8 +839,10 @@ export default function DesktopBotsSidebar({
                           />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-foreground">{bot.name}</div>
-                          <div className="truncate text-[10px] text-muted-foreground">
+                          <div className={`truncate font-medium text-foreground ${mobile ? 'text-sm' : 'text-xs'}`}>
+                            {bot.name}
+                          </div>
+                          <div className={`truncate text-muted-foreground ${mobile ? 'text-xs' : 'text-[10px]'}`}>
                             {summarizeBot(bot, runnerName)}
                           </div>
                         </div>
@@ -835,11 +854,13 @@ export default function DesktopBotsSidebar({
                           e.stopPropagation()
                           openEditDialog(bot)
                         }}
-                        className={`mr-1.5 shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-secondary hover:text-foreground ${
-                          isActive ? 'opacity-100' : 'opacity-60 group-hover:opacity-100'
+                        className={`mr-1.5 shrink-0 rounded-md text-muted-foreground transition-opacity hover:bg-secondary hover:text-foreground ${
+                          mobile
+                            ? 'p-2.5 opacity-90'
+                            : `p-1.5 ${isActive ? 'opacity-100' : 'opacity-60 group-hover:opacity-100'}`
                         }`}
                       >
-                        <Settings2 className="size-3.5" />
+                        <Settings2 className={mobile ? 'size-4' : 'size-3.5'} />
                       </button>
                     </div>
                   </ContextMenu.Trigger>
@@ -910,7 +931,7 @@ export default function DesktopBotsSidebar({
               </DialogPrimitive.Close>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
               {error && (
                 <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                   {error}
@@ -970,7 +991,7 @@ export default function DesktopBotsSidebar({
               {/* 3-tier Permission Selector */}
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium text-muted-foreground">权限档位</div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {PERMISSION_TIERS.map((tier) => {
                     const active = formTier === tier.id
                     return (

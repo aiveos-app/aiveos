@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react'
+import { ContextMenu } from 'radix-ui'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from 'zustand'
 import {
@@ -67,6 +68,7 @@ import {
 import { matchesFilePath, type FileRef } from '../../lib/fileLink'
 import type { SettingsRunnerTarget } from '../../pages/Settings'
 import WorkbenchTabs from './WorkbenchTabs'
+import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
 import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
 import TerminalDrawer from './TerminalDrawer'
@@ -423,6 +425,7 @@ function WorkbenchShell({
   const removeRunnerSettings = useWorkbenchStore((s) => s.removeRunnerSettings)
   const closeTab = useWorkbenchStore((s) => s.closeTab)
   const closeTabs = useWorkbenchStore((s) => s.closeTabs)
+  const closePane = useWorkbenchStore((s) => s.closePane)
   const setActiveTab = useWorkbenchStore((s) => s.setActiveTab)
   const toggleSplit = useWorkbenchStore((s) => s.toggleSplit)
   const toggleSidebar = useWorkbenchStore((s) => s.toggleSidebar)
@@ -1367,19 +1370,29 @@ function WorkbenchShell({
                       className="workbench-pane flex min-h-0 min-w-0 flex-col overflow-hidden"
                     >
                       {paneIds.length > 1 && (
-                        <div
-                          data-focused={focusedPane === index}
-                          className="workbench-pane-header flex h-[38px] shrink-0 items-center justify-end gap-1 border-b border-border bg-[var(--workbench-toolbar)] px-1.5"
+                        <WorkbenchContextMenu
+                          label="分屏操作"
+                          container={portalContainer}
+                          trigger={
+                            <div
+                              data-focused={focusedPane === index}
+                              className="workbench-pane-header flex h-[38px] shrink-0 items-center justify-end gap-1 border-b border-border bg-[var(--workbench-toolbar)] px-1.5"
+                            >
+                              <span className="mr-auto pl-2 text-xs text-muted-foreground">空白分屏</span>
+                              <PaneContentMenu
+                                index={index}
+                                tabs={tabs}
+                                current={null}
+                                container={portalContainer}
+                                onBrowse={browseForPane}
+                              />
+                            </div>
+                          }
                         >
-                          <span className="mr-auto pl-2 text-xs text-muted-foreground">空白分屏</span>
-                          <PaneContentMenu
-                            index={index}
-                            tabs={tabs}
-                            current={null}
-                            container={portalContainer}
-                            onBrowse={browseForPane}
-                          />
-                        </div>
+                          <ContextMenu.Item className={MENU_ITEM} onSelect={() => closePane(index)}>
+                            收起此分屏
+                          </ContextMenu.Item>
+                        </WorkbenchContextMenu>
                       )}
                       {paneIds.length === 1 && tabs.length > 0 && (
                         <div className="workbench-pane-header flex min-h-10 shrink-0 items-center border-b border-border bg-[var(--workbench-toolbar)]">
@@ -1480,6 +1493,7 @@ function WorkbenchShell({
                                 onRevealSession={revealSession}
                                 onRevealFile={revealFile}
                                 onCloseAll={handleCloseAllTabs}
+                                onClosePane={paneIds.length > 1 ? () => closePane(index) : undefined}
                                 onSplit={canAddPane ? splitTab : undefined}
                                 menuContainer={portalContainer}
                               />

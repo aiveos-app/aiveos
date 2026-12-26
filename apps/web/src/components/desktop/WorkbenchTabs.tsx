@@ -61,6 +61,7 @@ export default function WorkbenchTabs({
   onRevealSession,
   onRevealFile,
   onCloseAll,
+  onClosePane,
   onSplit,
   compact = false,
   contextPath,
@@ -80,6 +81,7 @@ export default function WorkbenchTabs({
   onRevealSession: (threadId: string, runnerId?: string) => void
   onRevealFile?: (path: string, runnerId?: string) => void
   onCloseAll: (id: string) => void
+  onClosePane?: () => void
   onSplit?: (id: string) => void
   compact?: boolean
   contextPath?: string
@@ -218,13 +220,13 @@ export default function WorkbenchTabs({
       <div
         ref={scrollRef}
         onScroll={syncScroll}
-        className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <div
           ref={tabsRef}
           role="tablist"
           aria-label={label}
-          className={`flex h-full items-center gap-1 px-1 ${compact ? 'w-full' : 'w-max'}`}
+          className={`flex h-full shrink-0 items-center gap-1 px-1 ${compact ? 'w-full' : 'w-max'}`}
         >
           {tabs.map((tab, index) => {
             const isActive = tab.id === activeTabId
@@ -392,12 +394,38 @@ export default function WorkbenchTabs({
                         </ContextMenu.Item>
                       </>
                     )}
+                    {onClosePane && (
+                      <>
+                        <ContextMenu.Separator className="my-1 h-px bg-border" />
+                        <ContextMenu.Item className={menuItemClass} onSelect={onClosePane}>
+                          收起此分屏
+                        </ContextMenu.Item>
+                      </>
+                    )}
                   </ContextMenu.Content>
                 </ContextMenu.Portal>
               </ContextMenu.Root>
             )
           })}
         </div>
+        {!compact && onClosePane && (
+          <ContextMenu.Root>
+            <ContextMenu.Trigger asChild>
+              <div className="h-full min-w-0 flex-1" />
+            </ContextMenu.Trigger>
+            <ContextMenu.Portal container={menuContainer}>
+              <ContextMenu.Content
+                aria-label="分屏操作"
+                collisionPadding={8}
+                className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
+              >
+                <ContextMenu.Item className={menuItemClass} onSelect={onClosePane}>
+                  收起此分屏
+                </ContextMenu.Item>
+              </ContextMenu.Content>
+            </ContextMenu.Portal>
+          </ContextMenu.Root>
+        )}
       </div>
       {!compact && edges.overflow && (
         <button

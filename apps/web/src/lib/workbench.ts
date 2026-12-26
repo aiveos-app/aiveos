@@ -17,6 +17,7 @@ export type WorkbenchTab = { runnerId?: string } & (
       status?: SessionStatus
       cwd?: string
       isBot?: boolean
+      botIcon?: string
       viewState?: 'loading' | 'ready' | 'readOnly' | 'error'
     }
   | {
@@ -366,6 +367,7 @@ export interface WorkbenchState extends PersistedWorkbench {
       status?: SessionStatus
       cwd?: string
       isBot?: boolean
+      botIcon?: string
       runnerId?: string
     },
     opts?: OpenTabOptions,
@@ -391,6 +393,7 @@ export interface WorkbenchState extends PersistedWorkbench {
       status?: SessionStatus
       cwd?: string
       isBot?: boolean
+      botIcon?: string
       viewState?: 'loading' | 'ready' | 'readOnly' | 'error'
     },
     runnerId?: string,
@@ -685,7 +688,7 @@ function initializeWorkbench(
     terminalMaximized: false,
     commandPaletteOpen: false,
 
-    openChatTab: ({ threadId, title, provider, status, cwd, isBot, runnerId: requested }, opts) =>
+    openChatTab: ({ threadId, title, provider, status, cwd, isBot, botIcon, runnerId: requested }, opts) =>
       commit((state) => {
         const scope = scopeFor(requested)
         const id = chatTabId(threadId, scope)
@@ -696,6 +699,7 @@ function initializeWorkbench(
           isBot ??
           (existing?.kind === 'chat' ? existing.isBot : undefined) ??
           /[\\/]bot-workspaces[\\/]/.test(resolvedCwd ?? '')
+        const resolvedBotIcon = botIcon ?? (existing?.kind === 'chat' ? existing.botIcon : undefined)
         return openOrFocusTab(
           state,
           {
@@ -708,6 +712,7 @@ function initializeWorkbench(
             status: status ?? (existing?.kind === 'chat' ? existing.status : undefined),
             cwd: resolvedCwd,
             ...(resolvedIsBot ? { isBot: true } : {}),
+            ...(resolvedBotIcon ? { botIcon: resolvedBotIcon } : {}),
             viewState: existing?.kind === 'chat' ? existing.viewState : undefined,
           },
           opts,
@@ -797,12 +802,16 @@ function initializeWorkbench(
           const nextProvider = meta.provider ?? tab.provider
           const nextStatus = meta.status ?? tab.status
           const nextCwd = meta.cwd ?? tab.cwd
+          const nextIsBot = meta.isBot ?? tab.isBot
+          const nextBotIcon = meta.botIcon !== undefined ? meta.botIcon || undefined : tab.botIcon
           const nextViewState = meta.viewState ?? tab.viewState
           if (
             nextTitle === tab.title &&
             nextProvider === tab.provider &&
             nextStatus === tab.status &&
             nextCwd === tab.cwd &&
+            nextIsBot === tab.isBot &&
+            nextBotIcon === tab.botIcon &&
             nextViewState === tab.viewState
           )
             return tab
@@ -813,6 +822,8 @@ function initializeWorkbench(
             provider: nextProvider,
             status: nextStatus,
             cwd: nextCwd,
+            ...(nextIsBot ? { isBot: true } : {}),
+            botIcon: nextBotIcon,
             viewState: nextViewState,
           }
         })

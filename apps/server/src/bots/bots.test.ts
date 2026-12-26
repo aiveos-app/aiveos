@@ -541,10 +541,19 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
     const createdRes = await app.inject({
       method: 'POST',
       url: '/api/bots',
-      payload: { name: '隔离总助理', description: '只看授权会话' },
+      payload: { name: '隔离总助理', description: '只看授权会话', icon: 'rocket' },
     })
     expect(createdRes.statusCode).toBe(201)
     const { bot } = createdRes.json<CreateBotResponse>()
+    expect(bot.icon).toBe('rocket')
+
+    const emojiRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/bots/${bot.id}`,
+      payload: { icon: '🦊' },
+    })
+    expect(emojiRes.statusCode).toBe(200)
+    expect(emojiRes.json<{ bot: { icon?: string } }>().bot.icon).toBe('🦊')
 
     // Launch a dedicated isolated Bot chat
     const chatRes = await app.inject({
@@ -603,5 +612,58 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
     const delRes = await app.inject({ method: 'DELETE', url: `/api/bots/${bot.id}/chats/${chat.session.id}` })
     expect(delRes.statusCode).toBe(200)
     expect((await mcpCall(sessionBearer, 'tools/list')).status).toBe(401)
+  })
+
+  it('inherits existing full-access permissions on send, but blocks privilege elevation without user confirmation', async () => {
+    const grant = grantStore.issueGrant({
+      botId: 'bot_perm',
+      botName: '权限测试 Bot',
+      botRunnerId: 'hub-main',
+      targetRunnerId: 'runner-b',
+      scope: { sessions: ['sess-allowed'] },
+      actions: ['observe', 'read', 'send'],
+    })
+
+    // 1. Target session has default (workspace-write / on-request) -> attempting to elevate is blocked
+    const elevateRes = await app.inject({
+      method: 'POST',
+      url: '/api/bot-peer/send',
+      payload: {
+        grantToken: grant.token,
+        sessionId: 'sess-allowed',
+        text: '请用完全访问运行',
+        idempotencyKey: 'elevate-1',
+        sandbox: 'danger-full-access',
+        approvalPolicy: 'never',
+      },
+    })
+    expect(elevateRes.statusCode).toBe(200)
+    const elevateBody = elevateRes.json<BotPeerSendResponse>()
+    expect(elevateBody.ok).toBe(false)
+    if (!elevateBody.ok) expect(elevateBody.blocked).toBe('elevation_requires_human')
+
+    // 2. When target session ALREADY has full-access (danger-full-access / never), Bot inherits it faithfully
+    const origGetSession = provider.getSession.bind(provider)
+    provider.getSession = async (id: string) => {
+      const s = await origGetSession(id)
+      return s && id === 'sess-allowed' ? { ...s, sandbox: 'danger-full-access', approvalPolicy: 'never' } : s
+    }
+
+    const inheritRes = await app.inject({
+      method: 'POST',
+      url: '/api/bot-peer/send',
+      payload: {
+        grantToken: grant.token,
+        sessionId: 'sess-allowed',
+        text: '继续跑完构建',
+        idempotencyKey: 'inherit-1',
+      },
+    })
+    expect(inheritRes.statusCode).toBe(200)
+    expect(inheritRes.json<BotPeerSendResponse>().ok).toBe(true)
+    expect(provider._sent.at(-1)?.opts).toMatchObject({
+      sandbox: 'danger-full-access',
+      approvalPolicy: 'never',
+    })
   })
 })

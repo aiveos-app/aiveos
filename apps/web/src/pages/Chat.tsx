@@ -1465,7 +1465,9 @@ function ChatView({
                 <div className={`text-center text-sm text-muted-foreground ${embedded ? 'px-3 pt-14' : 'mt-16'}`}>
                   {readOnly
                     ? '还没有可查看的历史消息。'
-                    : `还没有消息。在下面输入任务，代理会在 ${session?.cwd ?? '工作目录'} 中执行。`}
+                    : /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')
+                      ? '开始与该 Bot 对话。你可以让它汇总已授权会话的进展、排查待审批或异常，或向授权会话派发续接指令。'
+                      : `还没有消息。在下面输入任务，代理会在 ${session?.cwd ?? '工作目录'} 中执行。`}
                 </div>
               )
             )}

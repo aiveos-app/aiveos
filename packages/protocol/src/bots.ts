@@ -64,6 +64,7 @@ export interface BotSummary {
   id: string
   name: string
   description?: string
+  icon?: string
   enabled: boolean
   hostMode: BotHostMode
   hostRunnerId?: string
@@ -82,6 +83,7 @@ export interface ListBotsResponse {
 export interface CreateBotRequest {
   name: string
   description?: string
+  icon?: string
   enabled?: boolean
 }
 
@@ -94,6 +96,7 @@ export interface CreateBotResponse {
 export interface UpdateBotRequest {
   name?: string
   description?: string
+  icon?: string
   enabled?: boolean
 }
 
@@ -191,7 +194,7 @@ export type BotPeerSendResponse =
     }
   | {
       ok: false
-      blocked: 'waiting_human' | 'human_active' | 'session_archived' | 'unsupported'
+      blocked: 'waiting_human' | 'human_active' | 'session_archived' | 'elevation_requires_human' | 'unsupported'
       reason: string
       approval?: ApprovalRequest
     }

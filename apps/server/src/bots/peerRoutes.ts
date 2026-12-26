@@ -38,6 +38,19 @@ const MAX_CHARS = 40_000
 const MAX_SEND_TEXT = 32_000
 const VALID_SANDBOXES = new Set<SandboxMode>(['read-only', 'workspace-write', 'danger-full-access'])
 const VALID_POLICIES = new Set<ApprovalPolicy>(['untrusted', 'on-request', 'never', 'auto', 'accept-edits', 'plan'])
+const SANDBOX_RANK: Record<SandboxMode, number> = {
+  'read-only': 0,
+  'workspace-write': 1,
+  'danger-full-access': 2,
+}
+const APPROVAL_RANK: Record<ApprovalPolicy, number> = {
+  plan: 0,
+  untrusted: 1,
+  'on-request': 2,
+  'accept-edits': 3,
+  auto: 4,
+  never: 5,
+}
 
 const PEER_EVENT_KINDS = new Set<AgentEvent['kind']>([
   'session.status',
@@ -519,20 +532,39 @@ export function registerBotPeerRoutes(app: FastifyInstance, config: Config, opti
         return reply.header('cache-control', 'no-store').send(blocked)
       }
 
-      const sandbox =
-        req.body?.sandbox && VALID_SANDBOXES.has(req.body.sandbox)
-          ? req.body.sandbox
-          : summary.sandbox && VALID_SANDBOXES.has(summary.sandbox)
-            ? summary.sandbox
-            : undefined
-      const approvalPolicy =
-        req.body?.approvalPolicy && VALID_POLICIES.has(req.body.approvalPolicy)
-          ? req.body.approvalPolicy
-          : summary.approvalPolicy && VALID_POLICIES.has(summary.approvalPolicy)
-            ? summary.approvalPolicy
-            : undefined
-      // Never elevate to unattended access via bot peer request.
-      const safeApprovalPolicy: ApprovalPolicy | undefined = approvalPolicy === 'never' ? 'on-request' : approvalPolicy
+      const currentSandbox = summary.sandbox && VALID_SANDBOXES.has(summary.sandbox) ? summary.sandbox : undefined
+      const currentApproval =
+        summary.approvalPolicy && VALID_POLICIES.has(summary.approvalPolicy) ? summary.approvalPolicy : undefined
+      const requestedSandbox = req.body?.sandbox && VALID_SANDBOXES.has(req.body.sandbox) ? req.body.sandbox : undefined
+      const requestedApproval =
+        req.body?.approvalPolicy && VALID_POLICIES.has(req.body.approvalPolicy) ? req.body.approvalPolicy : undefined
+
+      // Inherit the target session's existing permissions (including full-access if the user
+      // already enabled it there), but block any explicit privilege elevation without user confirmation.
+      const baselineSandbox: SandboxMode = currentSandbox ?? 'workspace-write'
+      const baselineApproval: ApprovalPolicy = currentApproval ?? 'on-request'
+      const sandboxElevated = Boolean(
+        requestedSandbox && SANDBOX_RANK[requestedSandbox] > SANDBOX_RANK[baselineSandbox],
+      )
+      const approvalElevated = Boolean(
+        requestedApproval && APPROVAL_RANK[requestedApproval] > APPROVAL_RANK[baselineApproval],
+      )
+      if (sandboxElevated || approvalElevated) {
+        const blocked: BotPeerSendResponse = {
+          ok: false,
+          blocked: 'elevation_requires_human',
+          reason: `目标会话当前权限为 ${baselineSandbox}/${baselineApproval}，提权到 ${requestedSandbox ?? baselineSandbox}/${requestedApproval ?? baselineApproval} 需要用户在目标会话中手动确认。`,
+        }
+        grantStore.recordAudit(grant.grantId, grant.botId, 'peer.send_blocked', sessionId, {
+          blocked: 'elevation_requires_human',
+          from: { sandbox: baselineSandbox, approvalPolicy: baselineApproval },
+          requested: { sandbox: requestedSandbox, approvalPolicy: requestedApproval },
+        })
+        return reply.header('cache-control', 'no-store').send(blocked)
+      }
+
+      const sandbox = requestedSandbox ?? currentSandbox
+      const safeApprovalPolicy: ApprovalPolicy | undefined = requestedApproval ?? currentApproval
 
       const targetProviderId =
         typeof req.body?.provider === 'string' && req.body.provider ? req.body.provider : summary.provider
@@ -627,7 +659,8 @@ export function registerBotPeerRoutes(app: FastifyInstance, config: Config, opti
       const provider = registry.get(req.body?.provider ?? '') ?? registry.default
       if (!provider) return sendError(reply, 503, 'provider_unavailable')
 
-      const sandbox = req.body?.sandbox && VALID_SANDBOXES.has(req.body.sandbox) ? req.body.sandbox : undefined
+      const rawSandbox = req.body?.sandbox && VALID_SANDBOXES.has(req.body.sandbox) ? req.body.sandbox : undefined
+      const sandbox: SandboxMode | undefined = rawSandbox === 'danger-full-access' ? 'workspace-write' : rawSandbox
       const rawPolicy =
         req.body?.approvalPolicy && VALID_POLICIES.has(req.body.approvalPolicy) ? req.body.approvalPolicy : 'on-request'
       const safePolicy: ApprovalPolicy = rawPolicy === 'never' ? 'on-request' : rawPolicy

@@ -26,6 +26,7 @@ interface BotRow {
   id: string
   name: string
   description: string | null
+  icon: string | null
   enabled: number
   host_mode: BotHostMode
   host_runner_id: string | null
@@ -74,6 +75,15 @@ function validateDescription(description: unknown): string | undefined {
   return description.trim()
 }
 
+function validateIcon(icon: unknown): string | undefined {
+  if (icon === undefined || icon === null || icon === '') return undefined
+  if (typeof icon !== 'string') throw new BotGrantError('invalid_bot_icon')
+  const trimmed = icon.trim()
+  if (!trimmed) return undefined
+  if (trimmed.length > 32) throw new BotGrantError('invalid_bot_icon')
+  return trimmed
+}
+
 function mapTarget(row: TargetRow): BotTargetBinding {
   return {
     grantId: row.grant_id,
@@ -105,6 +115,7 @@ export class BotStore {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         description TEXT,
+        icon TEXT,
         enabled INTEGER NOT NULL DEFAULT 1,
         host_mode TEXT NOT NULL,
         host_runner_id TEXT,
@@ -145,6 +156,10 @@ export class BotStore {
       );
       CREATE INDEX IF NOT EXISTS idx_bot_chats_bot_id ON bot_chats(bot_id);
     `)
+    const columns = this.#sqlite.prepare('PRAGMA table_info(bots)').all() as unknown as { name: string }[]
+    if (!columns.some((c) => c.name === 'icon')) {
+      this.#sqlite.exec('ALTER TABLE bots ADD COLUMN icon TEXT')
+    }
   }
 
   close(): void {
@@ -161,6 +176,7 @@ export class BotStore {
       id: row.id,
       name: row.name,
       ...(row.description ? { description: row.description } : {}),
+      ...(row.icon ? { icon: row.icon } : {}),
       enabled: row.enabled === 1,
       hostMode: row.host_mode,
       ...(row.host_runner_id ? { hostRunnerId: row.host_runner_id } : {}),
@@ -184,6 +200,7 @@ export class BotStore {
   createBot(input: Partial<CreateBotRequest>): { bot: BotSummary; mcpToken: string } {
     const name = validateBotName(input?.name)
     const description = validateDescription(input?.description)
+    const icon = validateIcon(input?.icon)
     const enabled = input?.enabled !== false
     const id = `bot_${crypto.randomBytes(8).toString('hex')}`
     const mcpToken = `abm_${crypto.randomBytes(32).toString('hex')}`
@@ -191,14 +208,15 @@ export class BotStore {
     this.#sqlite
       .prepare(
         `INSERT INTO bots (
-          id, name, description, enabled, host_mode, host_runner_id,
+          id, name, description, icon, enabled, host_mode, host_runner_id,
           mcp_token_hash, mcp_token_prefix, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         name,
         description ?? null,
+        icon ?? null,
         enabled ? 1 : 0,
         this.hostMode,
         this.hostRunnerId ?? null,
@@ -218,10 +236,11 @@ export class BotStore {
     const name = patch.name !== undefined ? validateBotName(patch.name) : existing.name
     const description =
       patch.description !== undefined ? validateDescription(patch.description) : (existing.description ?? undefined)
+    const icon = patch.icon !== undefined ? validateIcon(patch.icon) : (existing.icon ?? undefined)
     const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled === 1
     this.#sqlite
-      .prepare('UPDATE bots SET name = ?, description = ?, enabled = ?, updated_at = ? WHERE id = ?')
-      .run(name, description ?? null, enabled ? 1 : 0, Date.now(), id)
+      .prepare('UPDATE bots SET name = ?, description = ?, icon = ?, enabled = ?, updated_at = ? WHERE id = ?')
+      .run(name, description ?? null, icon ?? null, enabled ? 1 : 0, Date.now(), id)
     return this.getBot(id)
   }
 

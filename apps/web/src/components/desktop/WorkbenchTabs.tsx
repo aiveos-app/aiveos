@@ -1,21 +1,11 @@
 import { SessionMark, SessionPalette } from '../SessionColors'
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import {
-  ChevronLeft,
-  ChevronRight,
-  FileCode2,
-  FileImage,
-  FileVideo,
-  GitBranch,
-  Globe,
-  Radar,
-  Settings,
-  X,
-} from 'lucide-react'
+import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { WorkbenchTab } from '../../lib/workbench'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
 import { shortPath } from '../../lib/format'
+import { BotIcon, isBotChatTab } from '../BotIcon'
 import ProviderIcon from '../ProviderIcon'
 
 function TabStatusDot({ tab }: { tab: WorkbenchTab }) {
@@ -36,8 +26,8 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
   const cls = 'size-3.5 shrink-0 text-muted-foreground'
   switch (tab.kind) {
     case 'chat':
-      return tab.isBot || /[\\/]bot-workspaces[\\/]/.test(tab.cwd ?? '') ? (
-        <Radar className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+      return isBotChatTab(tab) ? (
+        <BotIcon icon={tab.botIcon} className="size-4" />
       ) : (
         <ProviderIcon provider={tab.provider} className="size-4" />
       )
@@ -203,7 +193,11 @@ export default function WorkbenchTabs({
     'flex cursor-default select-none items-center rounded px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50'
   const pathLabel =
     contextPath &&
-    (contextRunner ? contextPath.split(/[\\/]/).filter(Boolean).at(-1) || contextPath : shortPath(contextPath, 2))
+    (/[\\/]bot-workspaces[\\/]/.test(contextPath)
+      ? 'Bot'
+      : contextRunner
+        ? contextPath.split(/[\\/]/).filter(Boolean).at(-1) || contextPath
+        : shortPath(contextPath, 2))
 
   return (
     <div ref={containerRef} className="workbench-tabs flex h-full min-w-0 flex-1 items-center">
@@ -341,7 +335,7 @@ export default function WorkbenchTabs({
                             onRevealSession(tab.threadId, tab.runnerId)
                           }}
                         >
-                          在左侧定位会话
+                          {isBotChatTab(tab) ? '在左侧定位 Bot' : '在左侧定位会话'}
                         </ContextMenu.Item>
                         <ContextMenu.Separator className="my-1 h-px bg-border" />
                       </>

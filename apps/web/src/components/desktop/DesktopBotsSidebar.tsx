@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Dialog as DialogPrimitive } from 'radix-ui'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ContextMenu, Dialog as DialogPrimitive, DropdownMenu } from 'radix-ui'
 import {
   AlertTriangle,
   Check,
@@ -27,6 +27,7 @@ import type {
 import { getRunnerApi } from '../../lib/api'
 import { workbenchRuntime } from '../../lib/runtime'
 import type { WorkbenchApproval, WorkbenchSession } from '../../lib/workbenchRunners'
+import { BotIcon, BotIconPicker, botBadgeClass, DEFAULT_BOT_ICON, randomBotIcon } from '../BotIcon'
 import ProviderIcon from '../ProviderIcon'
 
 type PermissionTier = 'observe' | 'read' | 'send'
@@ -68,6 +69,12 @@ const SESSION_DOT: Record<string, string> = {
   idle: 'bg-muted-foreground/45',
 }
 
+const QUICK_RECENT_DAYS = [1, 3, 7] as const
+const EXTRA_RECENT_DAYS = [15, 30] as const
+const DAY_MS = 86_400_000
+const CONTEXT_MENU_ITEM_CLASS =
+  'flex min-h-7 cursor-default items-center gap-2 rounded-md px-2.5 py-1 text-xs outline-none data-[highlighted]:bg-secondary data-[disabled]:pointer-events-none data-[disabled]:opacity-40'
+
 function tierFromActions(actions: BotAction[] | undefined): PermissionTier {
   if (!actions?.length) return 'read'
   if (actions.includes('send')) return 'send'
@@ -101,20 +108,31 @@ export default function DesktopBotsSidebar({
   runners,
   defaultRunnerId,
   activeThreadId,
+  revealTarget,
   sessions,
   approvals,
   runnerName,
   onSelectSessionId,
   onOpenBotChat,
+  onSyncBotTab,
 }: {
   runners: RunnerInfo[]
   defaultRunnerId: string
   activeThreadId?: string | null
+  revealTarget?: { threadId: string; seq: number }
   sessions: WorkbenchSession[]
   approvals: WorkbenchApproval[]
   runnerName: (id?: string) => string | undefined
   onSelectSessionId: (id: string, runnerId?: string) => void
-  onOpenBotChat: (chat: { sessionId: string; title: string; provider: string; cwd: string; runnerId?: string }) => void
+  onOpenBotChat: (chat: {
+    sessionId: string
+    title: string
+    provider: string
+    cwd: string
+    icon?: string
+    runnerId?: string
+  }) => void
+  onSyncBotTab?: (chat: { sessionId: string; title: string; icon?: string; runnerId?: string }) => void
 }) {
   const isHosted = workbenchRuntime().transport?.handlesAllRequests === true
   const hasHubRunners = runners.length > 0 && !isHosted
@@ -130,16 +148,23 @@ export default function DesktopBotsSidebar({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const listRef = useRef<HTMLDivElement>(null)
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const revealAnimation = useRef<Animation | null>(null)
+  const lastRevealedSeq = useRef<number>(0)
+
   // Unified Create / Edit dialog state
   const [dialogMode, setDialogMode] = useState<'closed' | 'create' | 'edit'>('closed')
   const [editingBotId, setEditingBotId] = useState<string | null>(null)
   const [formName, setFormName] = useState('')
   const [formDesc, setFormDesc] = useState('')
+  const [formIcon, setFormIcon] = useState(DEFAULT_BOT_ICON)
   const [formProvider, setFormProvider] = useState('')
   const [formTargetRunner, setFormTargetRunner] = useState<string>(defaultRunnerId)
   const [formTier, setFormTier] = useState<PermissionTier>('read')
   const [formAllowCreate, setFormAllowCreate] = useState(false)
   const [formSessions, setFormSessions] = useState<Set<string>>(new Set())
+  const [activeRecentDays, setActiveRecentDays] = useState<number | null>(null)
   const [sessionFilter, setSessionFilter] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -174,9 +199,22 @@ export default function DesktopBotsSidebar({
           }
         }),
       )
-      setBotChats(Object.fromEntries(entries))
+      const map = Object.fromEntries(entries)
+      setBotChats(map)
+      if (onSyncBotTab) {
+        for (const bot of list) {
+          for (const chat of map[bot.id] ?? []) {
+            onSyncBotTab({
+              sessionId: chat.sessionId,
+              title: bot.name,
+              icon: bot.icon,
+              runnerId: runners.length ? chat.runnerId : undefined,
+            })
+          }
+        }
+      }
     },
-    [botApiScope, useHub],
+    [botApiScope, onSyncBotTab, runners.length, useHub],
   )
 
   const refresh = useCallback(async () => {
@@ -206,6 +244,33 @@ export default function DesktopBotsSidebar({
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  // Reveal & flash a Bot row when triggered from a Bot tab's "在左侧定位 Bot"
+  useEffect(() => {
+    if (!revealTarget || revealTarget.seq === lastRevealedSeq.current) return
+    const targetBot = bots.find((bot) => (botChats[bot.id] ?? []).some((c) => c.sessionId === revealTarget.threadId))
+    if (!targetBot) return
+    const row = rowRefs.current.get(targetBot.id)
+    const list = listRef.current
+    if (!row || !list) return
+    lastRevealedSeq.current = revealTarget.seq
+    const bounds = row.getBoundingClientRect()
+    const top = bounds.top - list.getBoundingClientRect().top - list.clientTop
+    list.scrollTop += top - (list.clientHeight - bounds.height) / 2
+    revealAnimation.current?.cancel()
+    const highlight = {
+      backgroundColor: 'color-mix(in srgb, var(--workbench-focus) 24%, transparent)',
+      boxShadow: 'inset 0 0 0 2px var(--workbench-focus)',
+    }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    revealAnimation.current = row.animate(
+      reducedMotion
+        ? [highlight, highlight]
+        : [highlight, { ...highlight, offset: 0.35 }, { backgroundColor: 'transparent', boxShadow: 'none' }],
+      { id: 'workbench-bot-reveal', duration: 1800, easing: 'ease-out' },
+    )
+    return () => revealAnimation.current?.cancel()
+  }, [botChats, bots, revealTarget])
 
   const editingBot = useMemo(
     () => (editingBotId ? (bots.find((b) => b.id === editingBotId) ?? null) : null),
@@ -280,6 +345,7 @@ export default function DesktopBotsSidebar({
         title: bot.name,
         provider: existing.provider,
         cwd: existing.cwd,
+        icon: bot.icon,
         runnerId: runners.length ? existing.runnerId : undefined,
       })
       return
@@ -305,6 +371,7 @@ export default function DesktopBotsSidebar({
         title: bot.name,
         provider: res.session.provider,
         cwd: res.session.cwd,
+        icon: bot.icon,
         runnerId: runners.length ? res.runnerId : undefined,
       })
     } catch (err) {
@@ -320,6 +387,7 @@ export default function DesktopBotsSidebar({
     setFormSessions(new Set(existing?.scope.sessions ?? []))
     setFormTier(tierFromActions(existing?.actions))
     setFormAllowCreate(Boolean(existing?.actions.includes('create')))
+    setActiveRecentDays(null)
     setSessionFilter('')
   }
 
@@ -328,6 +396,7 @@ export default function DesktopBotsSidebar({
     setEditingBotId(null)
     setFormName('')
     setFormDesc('')
+    setFormIcon(randomBotIcon())
     setFormProvider(providers[0]?.id ?? '')
     syncRunnerGrantFields(null, defaultRunnerId)
     setAdvancedOpen(false)
@@ -336,16 +405,17 @@ export default function DesktopBotsSidebar({
     setError(null)
   }
 
-  const openEditDialog = (bot: BotSummary) => {
+  const openEditDialog = (bot: BotSummary, opts?: { openDelete?: boolean }) => {
     setDialogMode('edit')
     setEditingBotId(bot.id)
     setFormName(bot.name)
     setFormDesc(bot.description ?? '')
+    setFormIcon(bot.icon || DEFAULT_BOT_ICON)
     setFormProvider(botChats[bot.id]?.[0]?.provider ?? providers[0]?.id ?? '')
     const initialRunner = bot.targets[0]?.targetRunnerId || defaultRunnerId
     syncRunnerGrantFields(bot, initialRunner)
-    setAdvancedOpen(false)
-    setConfirmDelete(false)
+    setAdvancedOpen(Boolean(opts?.openDelete))
+    setConfirmDelete(Boolean(opts?.openDelete))
     setRevealedToken(null)
     setError(null)
   }
@@ -357,13 +427,28 @@ export default function DesktopBotsSidebar({
     setRevealedToken(null)
   }
 
+  const runnerTargetSessions = useMemo(
+    () =>
+      sessions
+        .filter((s) => !s.archived && (s.runnerId ?? defaultRunnerId) === formTargetRunner)
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [defaultRunnerId, formTargetRunner, sessions],
+  )
+
   const targetSessions = useMemo(() => {
     const q = sessionFilter.trim().toLowerCase()
-    return sessions
-      .filter((s) => !s.archived && (s.runnerId ?? defaultRunnerId) === formTargetRunner)
-      .filter((s) => !q || (s.title || '').toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q))
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [defaultRunnerId, formTargetRunner, sessionFilter, sessions])
+    if (!q) return runnerTargetSessions
+    return runnerTargetSessions.filter(
+      (s) => (s.title || '').toLowerCase().includes(q) || s.cwd.toLowerCase().includes(q),
+    )
+  }, [runnerTargetSessions, sessionFilter])
+
+  const selectRecentSessions = (days: number) => {
+    const cutoff = Date.now() - days * DAY_MS
+    const matched = runnerTargetSessions.filter((s) => s.updatedAt >= cutoff).map((s) => s.id)
+    setFormSessions(new Set(matched))
+    setActiveRecentDays(days)
+  }
 
   const buildSelectedActions = (): BotAction[] => {
     const base = PERMISSION_TIERS.find((t) => t.id === formTier)?.actions ?? ['observe', 'read']
@@ -434,9 +519,14 @@ export default function DesktopBotsSidebar({
     setSaving(true)
     setError(null)
     try {
+      const normalizedIcon = formIcon.trim() || DEFAULT_BOT_ICON
       if (dialogMode === 'create') {
         const created = await getRunnerApi(botApiScope).createBot(
-          { name: trimmedName, ...(formDesc.trim() ? { description: formDesc.trim() } : {}) },
+          {
+            name: trimmedName,
+            icon: normalizedIcon,
+            ...(formDesc.trim() ? { description: formDesc.trim() } : {}),
+          },
           useHub,
         )
         const updatedBot = await bindOrRevokeGrant(created.bot)
@@ -448,16 +538,30 @@ export default function DesktopBotsSidebar({
 
       if (editingBot) {
         let updatedBot = editingBot
-        if (trimmedName !== editingBot.name || formDesc.trim() !== (editingBot.description ?? '')) {
+        if (
+          trimmedName !== editingBot.name ||
+          formDesc.trim() !== (editingBot.description ?? '') ||
+          normalizedIcon !== (editingBot.icon || DEFAULT_BOT_ICON)
+        ) {
           const res = await getRunnerApi(botApiScope).updateBot(
             editingBot.id,
-            { name: trimmedName, description: formDesc.trim() },
+            { name: trimmedName, description: formDesc.trim(), icon: normalizedIcon },
             useHub,
           )
           updatedBot = res.bot
         }
         updatedBot = await bindOrRevokeGrant(updatedBot)
         setBots((prev) => prev.map((b) => (b.id === updatedBot.id ? updatedBot : b)))
+        if (onSyncBotTab) {
+          for (const chat of botChats[updatedBot.id] ?? []) {
+            onSyncBotTab({
+              sessionId: chat.sessionId,
+              title: updatedBot.name,
+              icon: updatedBot.icon,
+              runnerId: runners.length ? chat.runnerId : undefined,
+            })
+          }
+        }
         closeDialog()
       }
     } catch (err) {
@@ -467,31 +571,35 @@ export default function DesktopBotsSidebar({
     }
   }
 
-  const handleResetBotConversation = async () => {
-    if (!editingBot) return
+  const handleResetBotConversation = async (targetBot = editingBot) => {
+    if (!targetBot) return
     setResetting(true)
     setError(null)
     try {
-      const existingChats = botChats[editingBot.id] ?? []
+      const existingChats = botChats[targetBot.id] ?? []
       await Promise.allSettled(
-        existingChats.map((chat) => getRunnerApi(botApiScope).deleteBotChat(editingBot.id, chat.sessionId, useHub)),
+        existingChats.map((chat) => getRunnerApi(botApiScope).deleteBotChat(targetBot.id, chat.sessionId, useHub)),
       )
-      setBotChats((prev) => ({ ...prev, [editingBot.id]: [] }))
+      setBotChats((prev) => ({ ...prev, [targetBot.id]: [] }))
       const res = await getRunnerApi(botApiScope).startBotChat(
-        editingBot.id,
+        targetBot.id,
         {
           runnerId: chatHostRunnerId || undefined,
-          provider: formProvider || providers[0]?.id || undefined,
+          provider:
+            (editingBot?.id === targetBot.id ? formProvider : existingChats[0]?.provider) ||
+            providers[0]?.id ||
+            undefined,
         },
         useHub,
       )
-      setBotChats((prev) => ({ ...prev, [editingBot.id]: [res.botSession] }))
-      closeDialog()
+      setBotChats((prev) => ({ ...prev, [targetBot.id]: [res.botSession] }))
+      if (editingBot?.id === targetBot.id) closeDialog()
       onOpenBotChat({
         sessionId: res.session.id,
-        title: editingBot.name,
+        title: targetBot.name,
         provider: res.session.provider,
         cwd: res.session.cwd,
+        icon: targetBot.icon,
         runnerId: runners.length ? res.runnerId : undefined,
       })
     } catch (err) {
@@ -501,13 +609,13 @@ export default function DesktopBotsSidebar({
     }
   }
 
-  const handleToggleEnabled = async () => {
-    if (!editingBot) return
+  const handleToggleEnabled = async (targetBot = editingBot) => {
+    if (!targetBot) return
     setError(null)
     try {
       const { bot: updated } = await getRunnerApi(botApiScope).updateBot(
-        editingBot.id,
-        { enabled: !editingBot.enabled },
+        targetBot.id,
+        { enabled: !targetBot.enabled },
         useHub,
       )
       setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
@@ -654,7 +762,7 @@ export default function DesktopBotsSidebar({
       )}
 
       {/* Ultra-clean Bot contact list (1 Bot = 1 Session) */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {bots.length === 0 && !loading ? (
           <div className="flex flex-col items-center gap-2.5 px-3 py-10 text-center">
             <div className="flex size-9 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -682,49 +790,101 @@ export default function DesktopBotsSidebar({
               const isActive = Boolean(primaryChat && activeThreadId && primaryChat.sessionId === activeThreadId)
               const isOpening = openingBotId === bot.id
               return (
-                <div
-                  key={bot.id}
-                  className={`group flex items-center gap-1 rounded-lg transition-colors ${
-                    isActive ? 'bg-secondary text-foreground' : 'hover:bg-secondary/50'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    disabled={isOpening}
-                    onClick={() => void openOrCreateBotSession(bot)}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left disabled:opacity-60"
-                  >
-                    <div className="relative flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary ring-1 ring-primary/25">
-                      {isOpening ? (
-                        <Loader2 className="size-3.5 animate-spin text-primary" />
-                      ) : (
-                        <Radar className="size-4" strokeWidth={1.75} />
-                      )}
-                      <span
-                        className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${
-                          bot.enabled ? 'bg-success' : 'bg-muted-foreground/50'
+                <ContextMenu.Root key={bot.id}>
+                  <ContextMenu.Trigger asChild>
+                    <div
+                      ref={(el) => {
+                        if (el) rowRefs.current.set(bot.id, el)
+                        else rowRefs.current.delete(bot.id)
+                      }}
+                      className={`group flex items-center gap-1 rounded-lg transition-colors ${
+                        isActive ? 'bg-secondary text-foreground' : 'hover:bg-secondary/50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={isOpening}
+                        onClick={() => void openOrCreateBotSession(bot)}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left disabled:opacity-60"
+                      >
+                        <div
+                          className={`relative flex size-7 shrink-0 items-center justify-center rounded-md ring-1 ${botBadgeClass(bot.icon)}`}
+                        >
+                          {isOpening ? (
+                            <Loader2 className="size-3.5 animate-spin text-primary" />
+                          ) : (
+                            <BotIcon icon={bot.icon} className="size-4" />
+                          )}
+                          <span
+                            className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${
+                              bot.enabled ? 'bg-success' : 'bg-muted-foreground/50'
+                            }`}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-foreground">{bot.name}</div>
+                          <div className="truncate text-[10px] text-muted-foreground">
+                            {summarizeBot(bot, runnerName)}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        title="配置 Bot 与权限"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openEditDialog(bot)
+                        }}
+                        className={`mr-1.5 shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-secondary hover:text-foreground ${
+                          isActive ? 'opacity-100' : 'opacity-60 group-hover:opacity-100'
                         }`}
-                      />
+                      >
+                        <Settings2 className="size-3.5" />
+                      </button>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-foreground">{bot.name}</div>
-                      <div className="truncate text-[10px] text-muted-foreground">{summarizeBot(bot, runnerName)}</div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    title="配置 Bot 与权限"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      openEditDialog(bot)
-                    }}
-                    className={`mr-1.5 shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity hover:bg-secondary hover:text-foreground ${
-                      isActive ? 'opacity-100' : 'opacity-60 group-hover:opacity-100'
-                    }`}
-                  >
-                    <Settings2 className="size-3.5" />
-                  </button>
-                </div>
+                  </ContextMenu.Trigger>
+                  <ContextMenu.Portal>
+                    <ContextMenu.Content
+                      aria-label={`${bot.name} 操作`}
+                      collisionPadding={8}
+                      className="z-50 min-w-40 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
+                    >
+                      <ContextMenu.Item
+                        className={CONTEXT_MENU_ITEM_CLASS}
+                        onSelect={() => void openOrCreateBotSession(bot)}
+                      >
+                        打开对话
+                      </ContextMenu.Item>
+                      <ContextMenu.Item className={CONTEXT_MENU_ITEM_CLASS} onSelect={() => openEditDialog(bot)}>
+                        <Settings2 className="size-3.5 text-muted-foreground" />
+                        设置与权限
+                      </ContextMenu.Item>
+                      <ContextMenu.Separator className="my-1 h-px bg-border" />
+                      <ContextMenu.Item
+                        className={CONTEXT_MENU_ITEM_CLASS}
+                        disabled={resetting || !bot.enabled}
+                        onSelect={() => void handleResetBotConversation(bot)}
+                      >
+                        <RotateCcw className="size-3.5 text-muted-foreground" />
+                        重置对话
+                      </ContextMenu.Item>
+                      <ContextMenu.Item
+                        className={CONTEXT_MENU_ITEM_CLASS}
+                        onSelect={() => void handleToggleEnabled(bot)}
+                      >
+                        {bot.enabled ? '停用此 Bot' : '启用此 Bot'}
+                      </ContextMenu.Item>
+                      <ContextMenu.Separator className="my-1 h-px bg-border" />
+                      <ContextMenu.Item
+                        className={`${CONTEXT_MENU_ITEM_CLASS} text-destructive`}
+                        onSelect={() => openEditDialog(bot, { openDelete: true })}
+                      >
+                        <Trash2 className="size-3.5" />
+                        删除 Bot
+                      </ContextMenu.Item>
+                    </ContextMenu.Content>
+                  </ContextMenu.Portal>
+                </ContextMenu.Root>
               )
             })}
           </div>
@@ -804,6 +964,9 @@ export default function DesktopBotsSidebar({
                 </div>
               )}
 
+              {/* Custom Bot Icon Picker (quick bar + expandable creature/plant/robot library) */}
+              <BotIconPicker value={formIcon} onChange={setFormIcon} />
+
               {/* 3-tier Permission Selector */}
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium text-muted-foreground">权限档位</div>
@@ -838,22 +1001,82 @@ export default function DesktopBotsSidebar({
                   <span className="text-[11px] font-medium text-muted-foreground">
                     授权会话（已选 {formSessions.size}）
                   </span>
-                  <div className="flex items-center gap-2 text-[11px]">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setFormSessions(new Set(targetSessions.map((s) => s.id)))}
-                      className="text-primary hover:underline"
+                      onClick={() => {
+                        setFormSessions(new Set(targetSessions.map((s) => s.id)))
+                        setActiveRecentDays(null)
+                      }}
+                      className="text-[11px] font-medium text-primary hover:underline"
                     >
                       全选
                     </button>
                     <button
                       type="button"
-                      onClick={() => setFormSessions(new Set())}
-                      className="text-muted-foreground hover:text-foreground hover:underline"
+                      onClick={() => {
+                        setFormSessions(new Set())
+                        setActiveRecentDays(null)
+                      }}
+                      className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
                     >
                       清空
                     </button>
                   </div>
+                </div>
+
+                {/* Quick recent-active session presets */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground">最近活跃</span>
+                  {QUICK_RECENT_DAYS.map((days) => (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => selectRecentSessions(days)}
+                      className={`inline-flex h-6 items-center rounded-md border px-2 text-[11px] leading-none transition-colors ${
+                        activeRecentDays === days
+                          ? 'border-primary bg-primary/15 font-medium text-foreground'
+                          : 'border-border/80 bg-secondary/25 text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                      }`}
+                    >
+                      {days}天
+                    </button>
+                  ))}
+                  <DropdownMenu.Root>
+                    <DropdownMenu.Trigger asChild>
+                      <button
+                        type="button"
+                        className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] leading-none transition-colors ${
+                          activeRecentDays && EXTRA_RECENT_DAYS.includes(activeRecentDays as 15 | 30)
+                            ? 'border-primary bg-primary/15 font-medium text-foreground'
+                            : 'border-border/80 bg-secondary/25 text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                        }`}
+                      >
+                        {activeRecentDays && EXTRA_RECENT_DAYS.includes(activeRecentDays as 15 | 30)
+                          ? `${activeRecentDays}天`
+                          : '更多'}
+                        <ChevronDown className="size-3 opacity-70" />
+                      </button>
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Portal>
+                      <DropdownMenu.Content
+                        align="start"
+                        sideOffset={4}
+                        className="z-[60] min-w-24 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
+                      >
+                        {EXTRA_RECENT_DAYS.map((days) => (
+                          <DropdownMenu.Item
+                            key={days}
+                            onSelect={() => selectRecentSessions(days)}
+                            className="flex h-7 cursor-default items-center justify-between gap-2 rounded-md px-2 text-[11px] outline-none data-[highlighted]:bg-secondary"
+                          >
+                            <span>近 {days} 天</span>
+                            {activeRecentDays === days && <Check className="size-3 text-primary" />}
+                          </DropdownMenu.Item>
+                        ))}
+                      </DropdownMenu.Content>
+                    </DropdownMenu.Portal>
+                  </DropdownMenu.Root>
                 </div>
 
                 {runnerOptions.length > 1 && (
@@ -906,14 +1129,15 @@ export default function DesktopBotsSidebar({
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() =>
+                            onChange={() => {
+                              setActiveRecentDays(null)
                               setFormSessions((prev) => {
                                 const next = new Set(prev)
                                 if (next.has(session.id)) next.delete(session.id)
                                 else next.add(session.id)
                                 return next
                               })
-                            }
+                            }}
                           />
                           <span
                             className={`size-1.5 shrink-0 rounded-full ${SESSION_DOT[session.status] ?? SESSION_DOT.idle}`}

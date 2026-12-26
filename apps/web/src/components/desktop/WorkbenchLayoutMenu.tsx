@@ -9,12 +9,12 @@ import {
   LayoutGrid,
   PanelTop,
   PanelsTopLeft,
-  Radar,
   Rows2,
   X,
 } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useWorkbenchStoreApi, useWorkbenchStore, type PaneCount, type WorkbenchTab } from '../../lib/workbench'
+import { BotIcon, isBotChatTab } from '../BotIcon'
 import ProviderIcon from '../ProviderIcon'
 
 const menuClass =
@@ -167,8 +167,8 @@ export function PaneContentMenu({
                       title={tab.title}
                     >
                       {tab.kind === 'chat' ? (
-                        tab.isBot || /[\\/]bot-workspaces[\\/]/.test(tab.cwd ?? '') ? (
-                          <Radar className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                        isBotChatTab(tab) ? (
+                          <BotIcon icon={tab.botIcon} className="size-3.5" />
                         ) : (
                           <ProviderIcon provider={tab.provider} className="size-3.5" />
                         )

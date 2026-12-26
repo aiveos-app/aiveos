@@ -70,6 +70,7 @@ import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
 import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
 import TerminalDrawer from './TerminalDrawer'
+import { BotIcon, isBotChatTab } from '../BotIcon'
 import ProviderIcon from '../ProviderIcon'
 import InspectorPane from './InspectorPane'
 import CommandPalette from './CommandPalette'
@@ -448,7 +449,17 @@ function WorkbenchShell({
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const [filesVisited, setFilesVisited] = useState(sidebarTab === 'files')
   const [revealTarget, setRevealTarget] = useState<{ runnerId: string; threadId: string }>()
+  const [botRevealTarget, setBotRevealTarget] = useState<{ threadId: string; seq: number }>()
+  const updateChatTabMeta = useWorkbenchStore((s) => s.updateChatTabMeta)
   function revealSession(threadId: string, runnerId = primaryRunner) {
+    const matchedTab = tabs.find(
+      (tab) => tab.kind === 'chat' && tab.threadId === threadId && (tab.runnerId ?? primaryRunner) === runnerId,
+    )
+    if (isBotChatTab(matchedTab)) {
+      setSidebarTab('bots')
+      setBotRevealTarget({ threadId, seq: Date.now() })
+      return
+    }
     setSidebarTab('agents')
     setRevealTarget({ runnerId, threadId })
   }
@@ -1191,9 +1202,17 @@ function WorkbenchShell({
                     runners={enabledRunners ?? []}
                     defaultRunnerId={primaryRunner}
                     activeThreadId={activeTab?.kind === 'chat' ? activeTab.threadId : null}
+                    revealTarget={botRevealTarget}
                     sessions={sessions}
                     approvals={approvals}
                     runnerName={runnerName}
+                    onSyncBotTab={(chat) =>
+                      updateChatTabMeta(
+                        chat.sessionId,
+                        { title: chat.title, botIcon: chat.icon ?? '', isBot: true },
+                        runnerSnapshot ? chat.runnerId : undefined,
+                      )
+                    }
                     onSelectSessionId={(id, rId) => {
                       const matched = sessions.find(
                         (session) =>
@@ -1214,6 +1233,7 @@ function WorkbenchShell({
                         provider: chat.provider,
                         cwd: chat.cwd,
                         isBot: true,
+                        botIcon: chat.icon,
                         runnerId: runnerSnapshot ? chat.runnerId : undefined,
                       })
                     }
@@ -1537,8 +1557,8 @@ function WorkbenchShell({
           </span>
           <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/90" title="焦点分屏引擎">
             {activeTab?.kind === 'chat' &&
-              (activeTab.isBot || /[\\/]bot-workspaces[\\/]/.test(activeTab.cwd ?? '') ? (
-                <Radar className="size-3.5 text-primary" strokeWidth={1.75} />
+              (isBotChatTab(activeTab) ? (
+                <BotIcon icon={activeTab.botIcon} className="size-3.5" />
               ) : (
                 <ProviderIcon provider={activeTab.provider} className="size-3.5" />
               ))}

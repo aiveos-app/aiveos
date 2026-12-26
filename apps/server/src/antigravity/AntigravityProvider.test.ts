@@ -1190,9 +1190,9 @@ describe('Antigravity ACP session lifecycle', () => {
         { question: 'Which name?', options: [{ label: 'Red' }, { label: 'Blue' }] },
       ],
     })
-    await expect(provider.steer(id, turnId, [{ type: 'image', url: 'data:image/png;base64,AQID' }])).rejects.toMatchObject(
-      { statusCode: 409, message: expect.stringContaining('提问卡片') },
-    )
+    await expect(
+      provider.steer(id, turnId, [{ type: 'image', url: 'data:image/png;base64,AQID' }]),
+    ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('提问卡片') })
     await expect(provider.answerApproval(approval.requestId, 'accept', [['Second option']])).rejects.toThrow()
     expect(receiveAnswer).not.toHaveBeenCalled()
     expect(await provider.getSession(id)).toMatchObject({ status: 'waitingInput', needsAttention: true })

@@ -48,6 +48,7 @@ import { Hint } from '../ui/tooltip'
 interface SidebarProps {
   activeFilePath: string | null
   visible?: boolean
+  revealTarget?: { path: string; seq: number }
   canSplit: boolean
   runnerName?: string
   onOpenFile: (path: string, name: string, line?: number) => void
@@ -142,6 +143,7 @@ function WorkspaceFileTree({
   projects,
   activeFilePath,
   visible = true,
+  revealTarget,
   canSplit,
   runnerName,
   onOpenFile,
@@ -169,7 +171,14 @@ function WorkspaceFileTree({
   const newFileButton = useRef<HTMLButtonElement>(null)
   const pending = useRef(new Map<string, object>())
   const rowElements = useRef(new Map<string, HTMLDivElement>())
-  const reveal = useRef<{ path: string | null; completed: boolean }>({ path: null, completed: false })
+  const reveal = useRef<{ path: string | null; nonce: number; completed: boolean }>({
+    path: null,
+    nonce: 0,
+    completed: false,
+  })
+  const revealAnimation = useRef<Animation | null>(null)
+  const lastRevealedSeq = useRef<number>(0)
+  const [pendingReveal, setPendingReveal] = useState<{ path: string; seq: number }>()
 
   const loadDirectory = useCallback(
     async (path: string) => {
@@ -232,10 +241,31 @@ function WorkspaceFileTree({
     }
   }, [expanded, loadDirectory, rootPath, runnerId, visible])
 
-  const activeKey = activeFilePath ? pathKey(activeFilePath) : null
   useEffect(() => {
-    if (reveal.current.path !== activeKey) reveal.current = { path: activeKey, completed: false }
-    if (!visible || !activeKey || reveal.current.completed) return
+    if (!revealTarget || revealTarget.seq === lastRevealedSeq.current) return
+    const rootKey = pathKey(rootPath)
+    const rootPrefix = rootKey.endsWith('/') ? rootKey : `${rootKey}/`
+    const target = pathKey(revealTarget.path)
+    const relative = target.startsWith(rootPrefix) ? target.slice(rootPrefix.length) : ''
+    const hasHiddenSegment = relative.split('/').some((seg) => seg.startsWith('.') && seg.length > 1)
+    if (hasHiddenSegment && !showHiddenRef.current) {
+      showHiddenRef.current = true
+      pending.current.clear()
+      setDirectories({})
+      setShowHidden(true)
+      void loadDirectory(rootPath)
+    }
+    setPendingReveal(revealTarget)
+  }, [loadDirectory, revealTarget, rootPath])
+
+  const activeKey = activeFilePath ? pathKey(activeFilePath) : null
+  const revealKey = pendingReveal ? pathKey(pendingReveal.path) : activeKey
+  const revealNonce = pendingReveal?.seq ?? 0
+  useEffect(() => {
+    if (reveal.current.path !== revealKey || (revealNonce > 0 && reveal.current.nonce !== revealNonce)) {
+      reveal.current = { path: revealKey, nonce: revealNonce, completed: false }
+    }
+    if (!visible || !revealKey || reveal.current.completed) return
 
     // Walk the runner's directory entries so requests use the displayed paths
     // even if the file link uses a different slash style or drive-letter case.
@@ -244,10 +274,10 @@ function WorkspaceFileTree({
     while (true) {
       const entry = directories[parent]?.entries?.find((item) => {
         const key = pathKey(item.path)
-        return key === activeKey || (item.type === 'directory' && activeKey.startsWith(`${key}/`))
+        return key === revealKey || (item.type === 'directory' && revealKey.startsWith(`${key}/`))
       })
       if (!entry) break
-      if (entry.type === 'file') {
+      if (entry.type === 'file' || pathKey(entry.path) === revealKey) {
         reveal.current.completed = true
         break
       }
@@ -263,7 +293,7 @@ function WorkspaceFileTree({
         ancestors.every((path) => previous.has(path)) ? previous : new Set([...previous, ...ancestors]),
       )
     }
-  }, [activeKey, visible, rootPath, directories, loadDirectory])
+  }, [revealKey, revealNonce, visible, rootPath, directories, loadDirectory])
 
   const rows = useMemo(() => rowsInDirectory(directories, expanded, rootPath), [directories, expanded, rootPath])
   const selectedPath = activeKey
@@ -274,8 +304,37 @@ function WorkspaceFileTree({
     : (selectedPath ?? rows[0]?.entry.path)
 
   useEffect(() => {
-    if (visible && selectedPath) rowElements.current.get(selectedPath)?.scrollIntoView({ block: 'nearest' })
-  }, [selectedPath, visible])
+    if (visible && selectedPath && !pendingReveal) {
+      rowElements.current.get(selectedPath)?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [pendingReveal, selectedPath, visible])
+
+  useEffect(() => {
+    if (!visible || !pendingReveal) return
+    const target = pathKey(pendingReveal.path)
+    const matched = rows.find(({ entry }) => pathKey(entry.path) === target)?.entry.path
+    if (!matched) return
+    const row = rowElements.current.get(matched)
+    if (!row) return
+    lastRevealedSeq.current = pendingReveal.seq
+    setFocusedPath(matched)
+    row.scrollIntoView({ block: 'center' })
+    revealAnimation.current?.cancel()
+    const highlight = {
+      backgroundColor: 'color-mix(in srgb, var(--workbench-focus) 24%, transparent)',
+      boxShadow: 'inset 0 0 0 2px var(--workbench-focus)',
+    }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    revealAnimation.current = row.animate(
+      reducedMotion
+        ? [highlight, highlight]
+        : [highlight, { ...highlight, offset: 0.35 }, { backgroundColor: 'transparent', boxShadow: 'none' }],
+      { id: 'workbench-file-reveal', duration: 1800, easing: 'ease-out' },
+    )
+    setPendingReveal(undefined)
+  }, [pendingReveal, rows, visible])
+
+  useEffect(() => () => revealAnimation.current?.cancel(), [])
 
   function setDirectoryOpen(path: string, open: boolean) {
     setExpanded((previous) => {
@@ -287,7 +346,9 @@ function WorkspaceFileTree({
     if (open) void loadDirectory(path)
     else {
       if (creation && matchesFilePath(creation.directory, path, true)) setCreation(null)
-      if (activeKey?.startsWith(`${pathKey(path)}/`)) reveal.current = { path: activeKey, completed: true }
+      if (activeKey?.startsWith(`${pathKey(path)}/`)) {
+        reveal.current = { path: activeKey, nonce: reveal.current.nonce, completed: true }
+      }
     }
   }
 
@@ -828,6 +889,10 @@ export default function DesktopFileSidebar({
   const loadWorkspace = useWorkspaceStore((state) => state.load)
   const [pickingDirectory, setPickingDirectory] = useState(false)
   const [panelMode, setPanelMode] = useState<'files' | 'search'>('files')
+  const revealSeq = props.revealTarget?.seq
+  useEffect(() => {
+    if (revealSeq) setPanelMode('files')
+  }, [revealSeq])
 
   if (workspaceLoaded && rootPath) {
     return (

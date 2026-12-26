@@ -59,6 +59,7 @@ export default function WorkbenchTabs({
   onClose,
   onCloseTabs,
   onRevealSession,
+  onRevealFile,
   onCloseAll,
   onSplit,
   compact = false,
@@ -77,6 +78,7 @@ export default function WorkbenchTabs({
   onClose: (id: string) => void
   onCloseTabs: (ids: string[]) => void
   onRevealSession: (threadId: string, runnerId?: string) => void
+  onRevealFile?: (path: string, runnerId?: string) => void
   onCloseAll: (id: string) => void
   onSplit?: (id: string) => void
   compact?: boolean
@@ -336,6 +338,20 @@ export default function WorkbenchTabs({
                           }}
                         >
                           {isBotChatTab(tab) ? '在左侧定位 Bot' : '在左侧定位会话'}
+                        </ContextMenu.Item>
+                        <ContextMenu.Separator className="my-1 h-px bg-border" />
+                      </>
+                    )}
+                    {(tab.kind === 'file' || (tab.kind === 'diff' && tab.path)) && onRevealFile && (
+                      <>
+                        <ContextMenu.Item
+                          className={menuItemClass}
+                          onSelect={() => {
+                            onSelect(tab.id)
+                            if (tab.path) onRevealFile(tab.path, tab.runnerId)
+                          }}
+                        >
+                          在左侧资源管理器中定位
                         </ContextMenu.Item>
                         <ContextMenu.Separator className="my-1 h-px bg-border" />
                       </>

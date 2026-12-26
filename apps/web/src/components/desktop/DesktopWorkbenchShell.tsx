@@ -64,7 +64,7 @@ import {
   useWorkbenchSessions,
   type WorkbenchSession,
 } from '../../lib/workbenchRunners'
-import type { FileRef } from '../../lib/fileLink'
+import { matchesFilePath, type FileRef } from '../../lib/fileLink'
 import type { SettingsRunnerTarget } from '../../pages/Settings'
 import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
@@ -450,6 +450,7 @@ function WorkbenchShell({
   const [filesVisited, setFilesVisited] = useState(sidebarTab === 'files')
   const [revealTarget, setRevealTarget] = useState<{ runnerId: string; threadId: string }>()
   const [botRevealTarget, setBotRevealTarget] = useState<{ threadId: string; seq: number }>()
+  const [fileRevealTarget, setFileRevealTarget] = useState<{ runnerId: string; path: string; seq: number }>()
   const updateChatTabMeta = useWorkbenchStore((s) => s.updateChatTabMeta)
   function revealSession(threadId: string, runnerId = primaryRunner) {
     const matchedTab = tabs.find(
@@ -462,6 +463,19 @@ function WorkbenchShell({
     }
     setSidebarTab('agents')
     setRevealTarget({ runnerId, threadId })
+  }
+  function revealFile(filePath: string, runnerId = primaryRunner) {
+    const insideCurrentRoot =
+      explorerRunnerId === runnerId &&
+      Boolean(explorerRoot) &&
+      !matchesFilePath(filePath, explorerRoot, false) &&
+      matchesFilePath(filePath, explorerRoot, true)
+    if (!insideCurrentRoot) {
+      setExplorerLocation(false, runnerId, parentPath(filePath))
+    }
+    setFilesVisited(true)
+    setSidebarTab('files')
+    setFileRevealTarget({ runnerId, path: filePath, seq: Date.now() })
   }
   const [recentPaneIds, setRecentPaneIds] = useState<string[]>([])
   const sidebarRef = useRef<HTMLElement>(null)
@@ -1258,6 +1272,7 @@ function WorkbenchShell({
                     waitingForSession={explorerFollowSession && Boolean(explorerAgent) && !explorerRoot}
                     onChangeRoot={(path) => setExplorerLocation(false, explorerRunnerId, path)}
                     visible={sidebarOpen && sidebarTab === 'files'}
+                    revealTarget={fileRevealTarget?.runnerId === explorerRunnerId ? fileRevealTarget : undefined}
                     canSplit={canAddPane}
                     activeFilePath={
                       activeFile && (activeFile.runnerId ?? primaryRunner) === explorerRunnerId ? activeFile.path : null
@@ -1373,6 +1388,7 @@ function WorkbenchShell({
                             onClose={closeTab}
                             onCloseTabs={handleCloseTabs}
                             onRevealSession={revealSession}
+                            onRevealFile={revealFile}
                             onCloseAll={handleCloseAllTabs}
                             onSplit={canAddPane ? splitTab : undefined}
                             menuContainer={portalContainer}
@@ -1457,6 +1473,7 @@ function WorkbenchShell({
                                 onClose={closeTab}
                                 onCloseTabs={handleCloseTabs}
                                 onRevealSession={revealSession}
+                                onRevealFile={revealFile}
                                 onCloseAll={handleCloseAllTabs}
                                 onSplit={canAddPane ? splitTab : undefined}
                                 menuContainer={portalContainer}

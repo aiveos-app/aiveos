@@ -657,26 +657,26 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
   }, [searchResults, tab])
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-muted-foreground">图标（不受切换 Agent 影响）</span>
+        <span className="text-sm text-muted-foreground">图标（不受切换 Agent 影响）</span>
         <div className="flex items-center gap-1.5">
-          <span className={`flex size-6 items-center justify-center rounded-md ring-1 ${botBadgeClass(current)}`}>
-            <BotIcon icon={current} className="size-3.5" />
+          <span className={`flex size-8 items-center justify-center rounded-lg ring-1 ${botBadgeClass(current)}`}>
+            <BotIcon icon={current} className="size-4 text-base" />
           </span>
           <button
             type="button"
             title="随机换一个图标"
             aria-label="随机换一个图标"
             onClick={() => onChange(randomBotIcon(current))}
-            className="flex size-6 items-center justify-center rounded-md border border-border bg-secondary/40 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="flex size-8 items-center justify-center rounded-lg border border-input bg-secondary/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
           >
-            <RefreshCw className="size-3" />
+            <RefreshCw className="size-3.5" />
           </button>
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="rounded-md border border-border bg-secondary/40 px-2 py-0.5 text-[11px] text-foreground transition-colors hover:bg-secondary"
+            className="h-8 rounded-lg border border-input bg-secondary/60 px-3 text-xs text-foreground transition-colors hover:bg-secondary"
           >
             {expanded ? '收起' : '更多图标…'}
           </button>
@@ -684,7 +684,7 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
       </div>
 
       {/* Compact quick bar */}
-      <div className="grid grid-cols-5 gap-1 sm:grid-cols-10">
+      <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
         {QUICK_PICKS.map((item) => {
           const selected = current === item
           return (
@@ -692,11 +692,11 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
               key={item}
               type="button"
               onClick={() => onChange(item)}
-              className={`flex h-7 items-center justify-center rounded-md border transition-colors ${
-                selected ? 'border-primary bg-primary/12' : 'border-border/70 bg-secondary/20 hover:bg-secondary/50'
+              className={`flex h-9 items-center justify-center rounded-lg border transition-colors ${
+                selected ? 'border-primary bg-primary/15' : 'border-input bg-secondary/40 hover:bg-secondary'
               }`}
             >
-              <BotIcon icon={item} className="size-3.5" />
+              <BotIcon icon={item} className="size-4 text-base" />
             </button>
           )
         })}
@@ -704,24 +704,24 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
 
       {/* Expandable rich library drawer */}
       {expanded && (
-        <div className="space-y-2 rounded-lg border border-border bg-secondary/20 p-2.5">
-          <div className="flex items-center gap-1.5">
+        <div className="space-y-2.5 rounded-xl border border-input bg-secondary/35 p-3">
+          <div className="flex items-center gap-2">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
                 placeholder="搜索（如：猫、狐狸、植物、机器人）"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="w-full rounded-md border border-border bg-background py-1 pr-6 pl-6.5 text-[11px] outline-none focus:border-primary"
+                className="h-8 w-full rounded-lg border border-input bg-background pr-7 pl-8 text-xs outline-none focus:border-primary"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
-                  <X className="size-3" />
+                  <X className="size-3.5" />
                 </button>
               )}
             </div>
@@ -735,20 +735,20 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
                   : current
               }
               onChange={(e) => onChange(e.target.value || DEFAULT_BOT_ICON)}
-              className="w-24 rounded-md border border-border bg-background px-2 py-1 text-[11px] outline-none focus:border-primary"
+              className="h-8 w-28 rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-primary"
             />
           </div>
 
           {!trimmedQuery && (
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {PICKER_TABS.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`rounded-md px-2 py-0.5 text-[11px] transition-colors ${
+                  className={`rounded-lg px-2.5 py-1 text-xs transition-colors ${
                     tab === t.id
-                      ? 'bg-primary text-primary-foreground'
+                      ? 'bg-primary font-medium text-primary-foreground'
                       : 'bg-background/70 text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -758,9 +758,9 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
             </div>
           )}
 
-          <div className="grid max-h-44 grid-cols-7 gap-1 overflow-y-auto pr-0.5 sm:grid-cols-9">
+          <div className="grid max-h-48 grid-cols-7 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-9">
             {activeItems.length === 0 ? (
-              <div className="col-span-full py-4 text-center text-[11px] text-muted-foreground">
+              <div className="col-span-full py-5 text-center text-xs text-muted-foreground">
                 未找到匹配图标，可直接在右侧输入任意 Emoji
               </div>
             ) : (
@@ -772,13 +772,13 @@ export function BotIconPicker({ value, onChange }: { value: string; onChange: (n
                     type="button"
                     title={item.label}
                     onClick={() => onChange(item.value)}
-                    className={`flex h-8 items-center justify-center rounded-md border transition-colors ${
+                    className={`flex h-9 items-center justify-center rounded-lg border transition-colors ${
                       selected
                         ? 'border-primary bg-primary/15'
                         : 'border-transparent bg-background/60 hover:border-border hover:bg-background'
                     }`}
                   >
-                    <BotIcon icon={item.value} className="size-4 text-[15px]" />
+                    <BotIcon icon={item.value} className="size-4.5 text-base" />
                   </button>
                 )
               })

@@ -975,69 +975,69 @@ export default function DesktopBotsSidebar({
       {/* Centered Create / Edit Modal */}
       <DialogPrimitive.Root open={dialogMode !== 'closed'} onOpenChange={(open) => !open && closeDialog()}>
         <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px]" />
-          <DialogPrimitive.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(92vw,520px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl">
-            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-              <div>
-                <DialogPrimitive.Title className="text-sm font-semibold">
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px]" />
+          <DialogPrimitive.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[min(88dvh,52rem)] w-[min(94vw,680px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-input bg-popover text-popover-foreground shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <DialogPrimitive.Title className="truncate text-base font-semibold text-foreground">
                   {dialogMode === 'create' ? '新建 Bot' : `配置 · ${editingBot?.name ?? ''}`}
                 </DialogPrimitive.Title>
-                <DialogPrimitive.Description className="mt-0.5 text-[11px] text-muted-foreground">
+                <DialogPrimitive.Description className="mt-0.5 text-xs text-muted-foreground">
                   每个 Bot 拥有独立对话与独立工作目录，仅可访问下方授权的会话。
                 </DialogPrimitive.Description>
               </div>
-              <DialogPrimitive.Close className="rounded-md p-1 text-muted-foreground hover:bg-secondary hover:text-foreground">
+              <DialogPrimitive.Close className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
                 <X className="size-4" />
               </DialogPrimitive.Close>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
               {error && (
-                <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
                   {error}
                 </div>
               )}
 
               {/* Name & optional description */}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">名称</span>
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <label className="space-y-1.5">
+                  <span className="block text-sm text-muted-foreground">名称</span>
                   <input
                     type="text"
                     placeholder="例如：总助理"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    className="w-full rounded-md border border-border bg-secondary/30 px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                    className="h-9 w-full rounded-lg border border-input bg-secondary px-3 text-sm text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">角色说明（可选）</span>
+                <label className="space-y-1.5">
+                  <span className="block text-sm text-muted-foreground">角色说明（可选）</span>
                   <input
                     type="text"
                     placeholder="例如：盯构建进度与异常"
                     value={formDesc}
                     onChange={(e) => setFormDesc(e.target.value)}
-                    className="w-full rounded-md border border-border bg-secondary/30 px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                    className="h-9 w-full rounded-lg border border-input bg-secondary px-3 text-sm text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary"
                   />
                 </label>
               </div>
 
               {dialogMode === 'create' && providers.length > 1 && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-[11px] font-medium text-muted-foreground">默认对话引擎</span>
-                  <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm text-muted-foreground">默认对话引擎</span>
+                  <div className="flex flex-wrap gap-2">
                     {providers.map((p) => (
                       <button
                         key={p.id}
                         type="button"
                         onClick={() => setFormProvider(p.id)}
-                        className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                        className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-sm transition-colors ${
                           formProvider === p.id
-                            ? 'border-primary bg-primary/10 text-foreground'
-                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                            ? 'border-primary bg-primary/12 font-medium text-foreground'
+                            : 'border-input bg-secondary/60 text-muted-foreground hover:bg-secondary hover:text-foreground'
                         }`}
                       >
-                        <ProviderIcon provider={p.id} className="size-3.5" />
+                        <ProviderIcon provider={p.id} className="size-4" />
                         {p.displayName}
                       </button>
                     ))}
@@ -1049,9 +1049,9 @@ export default function DesktopBotsSidebar({
               <BotIconPicker value={formIcon} onChange={setFormIcon} />
 
               {/* 3-tier Permission Selector */}
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-muted-foreground">权限档位</div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="space-y-2">
+                <div className="text-sm text-muted-foreground">权限档位</div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   {PERMISSION_TIERS.map((tier) => {
                     const active = formTier === tier.id
                     return (
@@ -1059,17 +1059,15 @@ export default function DesktopBotsSidebar({
                         key={tier.id}
                         type="button"
                         onClick={() => setFormTier(tier.id)}
-                        className={`rounded-lg border p-2.5 text-left transition-colors ${
-                          active
-                            ? 'border-primary bg-primary/10'
-                            : 'border-border bg-secondary/20 hover:bg-secondary/40'
+                        className={`rounded-xl border p-3.5 text-left transition-colors ${
+                          active ? 'border-primary bg-primary/12' : 'border-input bg-secondary/40 hover:bg-secondary/75'
                         }`}
                       >
-                        <div className="flex items-center justify-between text-xs font-medium text-foreground">
+                        <div className="flex items-center justify-between text-sm font-medium text-foreground">
                           {tier.label}
-                          {active && <Check className="size-3.5 text-primary" />}
+                          {active && <Check className="size-4 text-primary" />}
                         </div>
-                        <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{tier.desc}</p>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{tier.desc}</p>
                       </button>
                     )
                   })}
@@ -1077,20 +1075,20 @@ export default function DesktopBotsSidebar({
               </div>
 
               {/* Session Scope Picker */}
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-muted-foreground">
+                  <span className="text-sm text-muted-foreground">
                     授权会话（已选 {totalSelectedSessions}
                     {selectedRunnerCount > 1 ? ` · 跨 ${selectedRunnerCount} 台机器` : ''}）
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3">
                     <button
                       type="button"
                       onClick={() => {
                         applySessionsToCurrentScope(targetSessions)
                         setActiveRecentDays(null)
                       }}
-                      className="text-[11px] font-medium text-primary hover:underline"
+                      className="text-xs font-medium text-primary hover:underline"
                     >
                       全选
                     </button>
@@ -1100,7 +1098,7 @@ export default function DesktopBotsSidebar({
                         applySessionsToCurrentScope([])
                         setActiveRecentDays(null)
                       }}
-                      className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                      className="text-xs text-muted-foreground hover:text-foreground hover:underline"
                     >
                       清空
                     </button>
@@ -1108,17 +1106,17 @@ export default function DesktopBotsSidebar({
                 </div>
 
                 {/* Quick recent-active session presets */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground">最近活跃</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">最近活跃</span>
                   {QUICK_RECENT_DAYS.map((days) => (
                     <button
                       key={days}
                       type="button"
                       onClick={() => selectRecentSessions(days)}
-                      className={`inline-flex h-6 items-center rounded-md border px-2 text-[11px] leading-none transition-colors ${
+                      className={`inline-flex h-7 items-center rounded-lg border px-2.5 text-xs leading-none transition-colors ${
                         activeRecentDays === days
                           ? 'border-primary bg-primary/15 font-medium text-foreground'
-                          : 'border-border/80 bg-secondary/25 text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                          : 'border-input bg-secondary/50 text-muted-foreground hover:bg-secondary hover:text-foreground'
                       }`}
                     >
                       {days}天
@@ -1128,32 +1126,32 @@ export default function DesktopBotsSidebar({
                     <DropdownMenu.Trigger asChild>
                       <button
                         type="button"
-                        className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] leading-none transition-colors ${
+                        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs leading-none transition-colors ${
                           activeRecentDays && EXTRA_RECENT_DAYS.includes(activeRecentDays as 15 | 30)
                             ? 'border-primary bg-primary/15 font-medium text-foreground'
-                            : 'border-border/80 bg-secondary/25 text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                            : 'border-input bg-secondary/50 text-muted-foreground hover:bg-secondary hover:text-foreground'
                         }`}
                       >
                         {activeRecentDays && EXTRA_RECENT_DAYS.includes(activeRecentDays as 15 | 30)
                           ? `${activeRecentDays}天`
                           : '更多'}
-                        <ChevronDown className="size-3 opacity-70" />
+                        <ChevronDown className="size-3.5 opacity-70" />
                       </button>
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Portal>
                       <DropdownMenu.Content
                         align="start"
                         sideOffset={4}
-                        className="z-[60] min-w-24 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
+                        className="z-[60] min-w-28 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
                       >
                         {EXTRA_RECENT_DAYS.map((days) => (
                           <DropdownMenu.Item
                             key={days}
                             onSelect={() => selectRecentSessions(days)}
-                            className="flex h-7 cursor-default items-center justify-between gap-2 rounded-md px-2 text-[11px] outline-none data-[highlighted]:bg-secondary"
+                            className="flex h-8 cursor-default items-center justify-between gap-2 rounded-md px-2.5 text-xs outline-none data-[highlighted]:bg-secondary"
                           >
                             <span>近 {days} 天</span>
-                            {activeRecentDays === days && <Check className="size-3 text-primary" />}
+                            {activeRecentDays === days && <Check className="size-3.5 text-primary" />}
                           </DropdownMenu.Item>
                         ))}
                       </DropdownMenu.Content>
@@ -1162,17 +1160,17 @@ export default function DesktopBotsSidebar({
                 </div>
 
                 {runnerOptions.length > 1 && (
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         setFormRunnerFilter(ALL_RUNNERS_FILTER)
                         setActiveRecentDays(null)
                       }}
-                      className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                      className={`inline-flex h-7 items-center rounded-lg border px-2.5 text-xs transition-colors ${
                         formRunnerFilter === ALL_RUNNERS_FILTER
-                          ? 'border-primary bg-primary/10 font-medium text-foreground'
-                          : 'border-border text-muted-foreground hover:text-foreground'
+                          ? 'border-primary bg-primary/12 font-medium text-foreground'
+                          : 'border-input bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground'
                       }`}
                     >
                       全部机器{totalSelectedSessions ? ` (${totalSelectedSessions})` : ''}
@@ -1188,10 +1186,10 @@ export default function DesktopBotsSidebar({
                             setFormRunnerFilter(runner.id)
                             setActiveRecentDays(null)
                           }}
-                          className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                          className={`inline-flex h-7 items-center rounded-lg border px-2.5 text-xs transition-colors ${
                             active
-                              ? 'border-primary bg-primary/10 font-medium text-foreground'
-                              : 'border-border text-muted-foreground hover:text-foreground'
+                              ? 'border-primary bg-primary/12 font-medium text-foreground'
+                              : 'border-input bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground'
                           }`}
                         >
                           {runner.name}
@@ -1208,12 +1206,12 @@ export default function DesktopBotsSidebar({
                   placeholder={runnerOptions.length > 1 ? '搜索会话标题、项目目录或执行机…' : '搜索会话标题或项目目录…'}
                   value={sessionFilter}
                   onChange={(e) => setSessionFilter(e.target.value)}
-                  className="w-full rounded-md border border-border bg-secondary/30 px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                  className="h-9 w-full rounded-lg border border-input bg-secondary px-3 text-sm text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary"
                 />
 
-                <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-lg border border-border/80 bg-secondary/15 p-1.5">
+                <div className="max-h-64 space-y-0.5 overflow-y-auto rounded-xl border border-input bg-background/50 p-1.5">
                   {targetSessions.length === 0 ? (
-                    <div className="py-5 text-center text-[11px] text-muted-foreground">
+                    <div className="py-6 text-center text-xs text-muted-foreground">
                       {formRunnerFilter === ALL_RUNNERS_FILTER ? '暂无可选会话' : '该执行机暂无可选会话'}
                     </div>
                   ) : (
@@ -1223,12 +1221,13 @@ export default function DesktopBotsSidebar({
                       return (
                         <label
                           key={`${rId}:${session.id}`}
-                          className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors ${
-                            checked ? 'bg-primary/10' : 'hover:bg-secondary/50'
+                          className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors ${
+                            checked ? 'bg-primary/12' : 'hover:bg-secondary/60'
                           }`}
                         >
                           <input
                             type="checkbox"
+                            className="size-4 accent-primary"
                             checked={checked}
                             onChange={() => {
                               setActiveRecentDays(null)
@@ -1241,17 +1240,17 @@ export default function DesktopBotsSidebar({
                             }}
                           />
                           <span
-                            className={`size-1.5 shrink-0 rounded-full ${SESSION_DOT[session.status] ?? SESSION_DOT.idle}`}
+                            className={`size-2 shrink-0 rounded-full ${SESSION_DOT[session.status] ?? SESSION_DOT.idle}`}
                           />
-                          <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                             {session.title || '未命名会话'}
                           </span>
                           {runnerOptions.length > 1 && formRunnerFilter === ALL_RUNNERS_FILTER && (
-                            <span className="max-w-[76px] shrink-0 truncate rounded bg-secondary/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            <span className="max-w-[96px] shrink-0 truncate rounded-md bg-secondary px-2 py-0.5 text-xs text-muted-foreground">
                               {runnerName(rId) || rId}
                             </span>
                           )}
-                          <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] text-muted-foreground">
+                          <span className="max-w-[140px] shrink-0 truncate font-mono text-xs text-muted-foreground">
                             {folderTail(session.cwd)}
                           </span>
                         </label>
@@ -1263,21 +1262,22 @@ export default function DesktopBotsSidebar({
 
               {/* Collapsed Advanced Section (Edit mode only) */}
               {dialogMode === 'edit' && editingBot && (
-                <div className="border-t border-border/70 pt-3">
+                <div className="border-t border-border pt-3.5">
                   <button
                     type="button"
                     onClick={() => setAdvancedOpen((v) => !v)}
-                    className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                    className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
                   >
-                    {advancedOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                    {advancedOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
                     高级设置
                   </button>
 
                   {advancedOpen && (
-                    <div className="mt-3 space-y-3 rounded-lg border border-border/70 bg-secondary/20 p-3">
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                    <div className="mt-3 space-y-3.5 rounded-xl border border-input bg-secondary/35 p-3.5">
+                      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground">
                         <input
                           type="checkbox"
+                          className="size-4 accent-primary"
                           checked={formAllowCreate}
                           onChange={(e) => setFormAllowCreate(e.target.checked)}
                         />
@@ -1289,32 +1289,32 @@ export default function DesktopBotsSidebar({
                           type="button"
                           disabled={resetting}
                           onClick={() => void handleResetBotConversation()}
-                          className="flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-foreground hover:bg-secondary disabled:opacity-50"
+                          className="flex h-8 items-center gap-1.5 rounded-lg border border-input bg-background px-3 text-xs text-foreground hover:bg-secondary disabled:opacity-50"
                         >
-                          <RotateCcw className={`size-3 ${resetting ? 'animate-spin' : ''}`} />
+                          <RotateCcw className={`size-3.5 ${resetting ? 'animate-spin' : ''}`} />
                           {resetting ? '重置中…' : '重置对话'}
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleToggleEnabled()}
-                          className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-foreground hover:bg-secondary"
+                          className="h-8 rounded-lg border border-input bg-background px-3 text-xs text-foreground hover:bg-secondary"
                         >
                           {editingBot.enabled ? '停用此 Bot' : '重新启用'}
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleRotateToken()}
-                          className="flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                          className="flex h-8 items-center gap-1.5 rounded-lg border border-input bg-background px-3 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
                         >
-                          <KeyRound className="size-3" />
+                          <KeyRound className="size-3.5" />
                           生成外部 MCP 密钥
                         </button>
                       </div>
 
                       {revealedToken && (
-                        <div className="space-y-1.5 rounded-md border border-primary/35 bg-primary/5 p-2.5 text-[11px]">
+                        <div className="space-y-2 rounded-lg border border-primary/35 bg-primary/5 p-3 text-xs">
                           <div className="text-muted-foreground">仅供外部 MCP 客户端接入，关闭后不再显示明文：</div>
-                          <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                          <div className="flex items-center justify-between gap-2 font-mono text-xs">
                             <span className="truncate">{revealedToken.url}</span>
                             <button
                               type="button"
@@ -1324,45 +1324,45 @@ export default function DesktopBotsSidebar({
                               {copiedKey === 'url' ? '已复制' : '复制地址'}
                             </button>
                           </div>
-                          <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                          <div className="flex items-center justify-between gap-2 font-mono text-xs">
                             <span className="truncate">{revealedToken.token}</span>
                             <button
                               type="button"
                               onClick={() => void copyText('tok', revealedToken.token)}
-                              className="flex shrink-0 items-center gap-0.5 text-primary hover:underline"
+                              className="flex shrink-0 items-center gap-1 text-primary hover:underline"
                             >
-                              {copiedKey === 'tok' ? <Check className="size-3" /> : <Copy className="size-3" />}
+                              {copiedKey === 'tok' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                               {copiedKey === 'tok' ? '已复制' : '复制密钥'}
                             </button>
                           </div>
                         </div>
                       )}
 
-                      <div className="border-t border-border/60 pt-2.5">
+                      <div className="border-t border-border/60 pt-3">
                         {!confirmDelete ? (
                           <button
                             type="button"
                             onClick={() => setConfirmDelete(true)}
-                            className="flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                            className="flex items-center gap-1.5 text-xs text-destructive hover:underline"
                           >
-                            <Trash2 className="size-3" />
+                            <Trash2 className="size-3.5" />
                             删除此 Bot
                           </button>
                         ) : (
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] text-destructive">删除后将吊销所有授权并移除对话</span>
-                            <div className="flex items-center gap-1.5">
+                            <span className="text-xs text-destructive">删除后将吊销所有授权并移除对话</span>
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => setConfirmDelete(false)}
-                                className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-secondary"
+                                className="h-7 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-secondary"
                               >
                                 取消
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteBot()}
-                                className="rounded bg-destructive px-2 py-0.5 text-[11px] text-destructive-foreground"
+                                className="h-7 rounded-md bg-destructive px-2.5 text-xs font-medium text-destructive-foreground"
                               >
                                 确认删除
                               </button>
@@ -1376,11 +1376,11 @@ export default function DesktopBotsSidebar({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+            <div className="flex items-center justify-end gap-2.5 border-t border-border px-5 py-3.5 sm:px-6">
               <button
                 type="button"
                 onClick={closeDialog}
-                className="rounded-md px-3 py-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+                className="h-9 rounded-lg px-4 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
               >
                 取消
               </button>
@@ -1388,7 +1388,7 @@ export default function DesktopBotsSidebar({
                 type="button"
                 disabled={saving || !formName.trim()}
                 onClick={() => void handleSaveDialog()}
-                className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="h-9 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 {saving ? '保存中…' : dialogMode === 'create' ? '创建并对话' : '保存'}
               </button>

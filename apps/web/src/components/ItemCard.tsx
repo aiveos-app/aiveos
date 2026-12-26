@@ -83,7 +83,7 @@ export function Collapsible({
           {status && <StatusDot status={status} />}
           <span
             title={title}
-            className={`min-w-0 text-xs font-medium ${wrapTitle ? 'wrap-anywhere leading-4 tabular-nums' : 'truncate'} ${subtitle ? 'shrink-0 max-w-[45%]' : 'flex-1'} ${failed ? 'text-destructive' : 'text-foreground/85'}`}
+            className={`min-w-0 text-xs font-medium ${wrapTitle ? 'wrap-anywhere leading-4 tabular-nums' : 'truncate'} ${subtitle ? 'shrink-0 max-w-[45%]' : 'flex-1'} ${failed ? 'text-destructive' : status === 'running' ? 'aive-text-shimmer' : 'text-foreground/85'}`}
           >
             {title}
           </span>
@@ -134,7 +134,10 @@ export function Collapsible({
           >
             <div className="flex min-w-0 max-w-full items-center gap-2">
               {status && <StatusDot status={status} />}
-              <span className="min-w-0 wrap-anywhere text-sm font-medium leading-5 text-foreground" title={title}>
+              <span
+                className={`min-w-0 wrap-anywhere text-sm font-medium leading-5 ${status === 'running' ? 'aive-text-shimmer' : 'text-foreground'}`}
+                title={title}
+              >
                 {title}
               </span>
             </div>

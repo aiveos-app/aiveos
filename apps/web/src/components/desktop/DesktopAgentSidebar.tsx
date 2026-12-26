@@ -47,6 +47,7 @@ import { Input } from '../ui/input'
 import ProviderIcon from '../ProviderIcon'
 import RunnerConnectionStatus, { RunnerConnectionDetails } from '../RunnerConnectionStatus'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
+import { SessionListSkeleton } from '../LoadingStates'
 import { DesktopSessionMenu, useDesktopSessionActions } from './DesktopSessionActions'
 import {
   DropdownMenu,
@@ -928,9 +929,7 @@ function DesktopRunnerSessions({
         </div>
       )}
       {!visible && !online && groups.length === 0 ? null : !visible && fetching ? (
-        <div role="status" className="py-10 text-center text-xs text-muted-foreground">
-          加载中…
-        </div>
+        <SessionListSkeleton compact rows={5} />
       ) : groups.length > 0 ? (
         groups.map((group, index) => {
           const selected = group.key === selectedGroupKey

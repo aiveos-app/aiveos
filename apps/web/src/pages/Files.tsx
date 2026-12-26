@@ -73,6 +73,7 @@ import FileEditor, { MAX_EDIT_LINES } from '../components/FileEditor'
 import { useDocumentTitle } from '../lib/title'
 import DesktopFilePane, { type FilePaneView } from '../components/desktop/DesktopFilePane'
 import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
+import { FileTreeSkeleton, PaneLoadingBar } from '../components/LoadingStates'
 
 type View = { kind: 'list'; path: string } | FilePaneView
 const EMPTY_ENTRIES: FileEntry[] = []
@@ -929,12 +930,11 @@ export default function Files({
             onSave={() => void save()}
           />
         ) : loading ? (
-          <div role="status" className="grid min-h-full place-content-center text-sm text-muted-foreground">
-            <span className="flex items-center gap-2">
-              <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-              正在读取…
-            </span>
-          </div>
+          view.kind === 'list' ? (
+            <FileTreeSkeleton root />
+          ) : (
+            <PaneLoadingBar variant="code" label="正在读取文件…" />
+          )
         ) : error ? (
           <div className="grid min-h-full place-content-center justify-items-center gap-3 px-8 text-center">
             <FileWarning aria-hidden="true" className="size-9 text-muted-foreground" strokeWidth={1.4} />

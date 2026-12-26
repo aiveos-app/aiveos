@@ -68,13 +68,13 @@ afterEach(() => {
 })
 
 describe('web upgrade manager integration', () => {
-  it('links to the exact stable release tag and the exact rolling build commit', async () => {
+  it('links to the release page for both stable and rolling latest channels', async () => {
     const { service } = fixture()
     await expect(service.status(true, 'stable')).resolves.toMatchObject({
       latest: { tag: 'v0.2.0', detailsUrl: 'https://github.com/example/aiveos/releases/tag/v0.2.0' },
     })
     await expect(service.status(true, 'latest')).resolves.toMatchObject({
-      latest: { ...target, detailsUrl: `https://github.com/example/aiveos/commit/${commit}` },
+      latest: { ...target, detailsUrl: 'https://github.com/example/aiveos/releases/tag/latest' },
     })
   })
 

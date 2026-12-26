@@ -69,6 +69,7 @@ import { matchesFilePath, type FileRef } from '../../lib/fileLink'
 import type { SettingsRunnerTarget } from '../../pages/Settings'
 import WorkbenchTabs from './WorkbenchTabs'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
+import { PaneLoadingBar } from '../LoadingStates'
 import WorkbenchSplitDivider, { columnTracks } from './WorkbenchSplitDivider'
 import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
 import TerminalDrawer from './TerminalDrawer'
@@ -102,7 +103,7 @@ const MAX_MOUNTED_CHATS = 5
 const MAX_MOUNTED_FILES = 3
 
 function PaneFallback() {
-  return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">加载中…</div>
+  return <PaneLoadingBar label="正在加载面板…" />
 }
 
 function WorkbenchBrand({ unified, runnerOnline }: { unified: boolean; runnerOnline: boolean }) {

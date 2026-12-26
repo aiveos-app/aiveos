@@ -244,7 +244,7 @@ function parseRelease(raw: unknown, channel: UpdateChannel): FeedRelease {
     throw new FeedError('feed_invalid', 'invalid application artifact')
   }
   const { repository } = manifest
-  const detailsPath = channel === 'latest' ? `commit/${manifest.commit}` : `releases/tag/${manifest.tag}`
+  const detailsPath = `releases/tag/${manifest.tag}`
   const detailsUrl =
     typeof repository === 'string' &&
     REPOSITORY_RE.test(repository) &&

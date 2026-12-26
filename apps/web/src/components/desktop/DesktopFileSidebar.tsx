@@ -32,6 +32,7 @@ import { useWorkbenchStoreApi } from '../../lib/workbench'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
 import WorkspaceSearchPanel from '../WorkspaceSearchPanel'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
+import { FileTreeSkeleton } from '../LoadingStates'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -133,7 +134,7 @@ function DirectoryFeedback({
       </div>
     )
   }
-  if (!directory?.entries) return <span role="status">加载中…</span>
+  if (!directory?.entries) return <FileTreeSkeleton root={root} />
   if (directory.entries.length === 0) return <span>{root ? '工作区为空' : '空目录'}</span>
   return null
 }

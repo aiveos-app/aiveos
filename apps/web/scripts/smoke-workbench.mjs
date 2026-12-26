@@ -1456,7 +1456,7 @@ async function checkRunnerUpdates(browser, origin, width) {
   const release = (channel, webVersion = '0.3.0') => {
     const tag = channel === 'latest' ? 'latest' : `v0.2.0-${webVersion}`
     const commit = (channel === 'latest' ? 'a' : 'b').repeat(40)
-    const detailsUrl = channel === 'latest' ? `${github}/commit/${commit}` : `${github}/releases/tag/${tag}`
+    const detailsUrl = `${github}/releases/tag/${tag}`
     return { serverVersion: '0.2.0', webVersion, channel, tag, commit, detailsUrl }
   }
   const hubRelease = release('stable')
@@ -1627,7 +1627,7 @@ async function checkRunnerUpdates(browser, origin, width) {
     if (width < 600) await page.clock.fastForward(5_500)
     await updates.getByRole('button', { name: '更新所选 (2)', exact: true }).waitFor()
     await updates.getByText('最新开发版 · 0.2.0 / 0.3.0 · 缓存', { exact: true }).waitFor()
-    const developmentLink = updates.getByRole('link', { name: '查看构建提交', exact: true })
+    const developmentLink = updates.getByRole('link', { name: '查看更新说明', exact: true })
     assert.equal(await developmentLink.getAttribute('href'), developmentRelease.detailsUrl)
     assert.equal(await runnerBox('构建机').isChecked(), true)
     assert.equal(await runnerBox('空闲执行机').isChecked(), true)
@@ -1650,7 +1650,7 @@ async function checkRunnerUpdates(browser, origin, width) {
         buildRelease.detailsUrl,
       )
       assert.equal(
-        await confirm.getByRole('link', { name: '查看构建提交' }).getAttribute('href'),
+        await confirm.getByRole('link', { name: '查看更新说明' }).last().getAttribute('href'),
         developmentRelease.detailsUrl,
       )
       resumeLegacy()

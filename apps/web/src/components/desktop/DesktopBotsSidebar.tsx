@@ -28,6 +28,7 @@ import { getRunnerApi } from '../../lib/api'
 import { workbenchRuntime } from '../../lib/runtime'
 import type { WorkbenchApproval, WorkbenchSession } from '../../lib/workbenchRunners'
 import { BotIcon, BotIconPicker, botBadgeClass, DEFAULT_BOT_ICON, randomBotIcon } from '../BotIcon'
+import { SessionListSkeleton } from '../LoadingStates'
 import ProviderIcon from '../ProviderIcon'
 
 type PermissionTier = 'observe' | 'read' | 'send'
@@ -776,7 +777,9 @@ export default function DesktopBotsSidebar({
 
       {/* Ultra-clean Bot contact list (1 Bot = 1 Session) */}
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {bots.length === 0 && !loading ? (
+        {bots.length === 0 && loading ? (
+          <SessionListSkeleton compact={!mobile} rows={4} />
+        ) : bots.length === 0 ? (
           <div className="flex flex-col items-center gap-2.5 px-3 py-10 text-center">
             <div className="flex size-9 items-center justify-center rounded-full bg-primary/15 text-primary">
               <BrainCircuit className="size-4" strokeWidth={1.75} />

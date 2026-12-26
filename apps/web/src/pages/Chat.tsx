@@ -34,6 +34,7 @@ import { useRunnerSnapshot } from '../lib/runnerSnapshot'
 import PlanCard from '../components/PlanCard'
 import { MessagesSquare } from 'lucide-react'
 import ChatHeader from '../components/ChatHeader'
+import { ChatSkeleton, ThinkingIndicator } from '../components/LoadingStates'
 import { RecordingMenuItem } from '../components/WorkbenchRecording'
 import TurnReview from '../components/TurnReview'
 import { latestTurnItems } from '../lib/turnReview'
@@ -1376,14 +1377,7 @@ function ChatView({
   }, [visible])
 
   if (loading) {
-    return (
-      <div
-        role="status"
-        className={`h-full flex items-center justify-center text-muted-foreground ${embedded ? 'text-sm' : ''}`}
-      >
-        加载中…
-      </div>
-    )
+    return <ChatSkeleton embedded={embedded} />
   }
 
   if (loadError) {
@@ -1541,13 +1535,11 @@ function ChatView({
                         </div>
                       </div>
                     )}
-                    <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-warning animate-pulse" />
-                      <span>
-                        {conversationTargetLabel(inlineDispatchOperation.target)} ·{' '}
-                        {inlineDispatchOperation.submitted ? '正在思考…' : '正在连接…'}
-                      </span>
-                    </div>
+                    <ThinkingIndicator
+                      compact={compact}
+                      prefix={conversationTargetLabel(inlineDispatchOperation.target)}
+                      label={inlineDispatchOperation.submitted ? '正在思考…' : '正在连接…'}
+                    />
                   </div>
                 )
               })()}

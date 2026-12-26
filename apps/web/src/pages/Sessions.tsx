@@ -37,6 +37,7 @@ import { lastSessionProvider } from '../lib/newSessionDefaults'
 import SessionActions from '../components/SessionActions'
 import SessionList from '../components/SessionList'
 import SessionListEmpty from '../components/SessionListEmpty'
+import { SessionListSkeleton } from '../components/LoadingStates'
 import ProviderIcon from '../components/ProviderIcon'
 
 /** `'all'` is a first-class value, not "no provider selected". */
@@ -715,7 +716,7 @@ export default function Sessions({
             执行机暂时无响应，正在重试…
           </div>
         ) : loading ? (
-          <div className="py-20 text-center text-sm text-muted-foreground/70">加载中…</div>
+          <SessionListSkeleton rows={6} />
         ) : visible.length === 0 ? (
           <SessionListEmpty query={query} showArchived={showArchived} filter={filter} providerName={providerName} />
         ) : (

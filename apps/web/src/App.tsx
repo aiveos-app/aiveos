@@ -1,12 +1,13 @@
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
-import { LoaderCircle, RotateCcw, WifiOff } from 'lucide-react'
+import { RotateCcw, WifiOff } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from './lib/api'
 import { setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
 import { acquireRunnerSocket, useRunnerSocket } from './lib/ws'
 import Sessions from './pages/Sessions'
 import BottomNav from './components/BottomNav'
+import { AppBootSplash, PaneLoadingBar } from './components/LoadingStates'
 import { useUpdateBadge } from './components/UpdateBadge'
 import { Button } from './components/ui/button'
 import { useWorkspaceStore } from './lib/workspace'
@@ -45,12 +46,8 @@ const Terminal = memo(lazy(() => import('./pages/Terminal')))
 const Settings = lazy(() => import('./pages/Settings'))
 const DesktopWorkbenchShell = lazy(() => import('./components/desktop/DesktopWorkbenchShell'))
 
-function PageFallback({ full = false }: { full?: boolean }) {
-  return (
-    <div className={`${full ? 'app-height' : 'h-full'} flex items-center justify-center text-muted-foreground`}>
-      加载中…
-    </div>
-  )
+function PageFallback({ full = false, label }: { full?: boolean; label?: string }) {
+  return full ? <AppBootSplash full label={label} /> : <PaneLoadingBar label={label} />
 }
 
 const MAX_MOBILE_CHATS = 2
@@ -394,11 +391,7 @@ export default function App() {
   ])
 
   if (auth === 'checking') {
-    return (
-      <div role="status" className="app-height flex items-center justify-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> 连接中…
-      </div>
-    )
+    return <AppBootSplash full label="正在连接执行机…" delayMs={0} />
   }
 
   if (auth === 'offline') {
@@ -506,7 +499,7 @@ export default function App() {
         </div>
       )
     }
-    if (fallbackRunner) return <PageFallback full />
+    if (fallbackRunner) return <AppBootSplash full label="正在切换执行机…" delayMs={0} />
     return (
       <main className="app-height flex flex-col items-center justify-center gap-4 px-6 text-center">
         <h1 className="text-lg font-semibold">工作台没有已启用的执行机</h1>
@@ -526,6 +519,6 @@ export default function App() {
     )
   }
 
-  if (workbenchRunners && !runnerId) return <PageFallback full />
+  if (workbenchRunners && !runnerId) return <AppBootSplash full label="正在恢复工作区…" delayMs={0} />
   return <MobilePages key={runnerId} onLogout={logout} />
 }

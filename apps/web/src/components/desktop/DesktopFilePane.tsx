@@ -1,5 +1,6 @@
 import type { FileContent } from '@aiveos/protocol'
 import GitDiffActions from '../GitDiffActions'
+import { PaneLoadingBar } from '../LoadingStates'
 import {
   Check,
   ChevronRight,
@@ -284,12 +285,7 @@ export default function DesktopFilePane({
       {view.kind === 'diff' && view.git && !error && <GitDiffActions git={view.git} diff={loading ? '' : diff} />}
       <div ref={scrollRef} onScroll={onScroll} className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
         {loading ? (
-          <div role="status" className="grid h-full place-content-center text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-2">
-              <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-              正在读取…
-            </span>
-          </div>
+          <PaneLoadingBar variant="code" label="正在读取文件…" />
         ) : error ? (
           <div className="grid min-h-full place-content-center justify-items-center gap-3 px-6 text-center text-sm">
             <FileWarning aria-hidden="true" className="size-9 text-muted-foreground" strokeWidth={1.4} />

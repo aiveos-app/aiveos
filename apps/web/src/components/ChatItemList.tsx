@@ -14,6 +14,7 @@ import { groupProcessSteps, processGroupSummary } from '../lib/processSteps'
 import type { FileRef } from '../lib/fileLink'
 import CopyButton from './CopyButton'
 import ItemCard, { Collapsible } from './ItemCard'
+import { ThinkingIndicator } from './LoadingStates'
 import StreamingBlock from './StreamingBlock'
 
 const NO_STREAMS: string[] = []
@@ -144,8 +145,14 @@ const ChatItemList = memo(function ChatItemList({
               forkDisabled={forking}
             />
           )}
-          {inProgress && target && (
-            <div className="mt-1.5 text-[11px] text-muted-foreground">{conversationTargetLabel(target)}</div>
+          {inProgress && (
+            <div className="mt-2">
+              <ThinkingIndicator
+                compact={desktop}
+                prefix={target ? conversationTargetLabel(target) : undefined}
+                label="正在思考…"
+              />
+            </div>
           )}
         </div>
       )

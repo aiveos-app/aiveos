@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { sha256 } from '../deploy/lib/common.mjs'
 
 const TAG = 'latest'
@@ -67,14 +67,36 @@ function readSnapshot(dir, commit, repository) {
   return { manifest, archives, aliases: [...installers, ...indexes] }
 }
 
+function readUnreleasedChanges() {
+  try {
+    const changelogPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'CHANGELOG.md')
+    const raw = fs.readFileSync(changelogPath, 'utf8')
+    const start = raw.search(/^## Unreleased\r?$/m)
+    if (start < 0) return ''
+    const afterHeader = raw.slice(start).replace(/^## Unreleased\r?\n/, '')
+    const nextHeading = afterHeader.search(/^## /m)
+    const section = nextHeading >= 0 ? afterHeader.slice(0, nextHeading) : afterHeader
+    return section
+      .split(/\r?\n/)
+      .filter((line) => /^\s*[-*]\s+/.test(line))
+      .slice(0, 12)
+      .join('\n')
+      .trim()
+  } catch {
+    return ''
+  }
+}
+
 function releaseNotes({ repository, serverUrl, commit, manifest, runId }) {
   const project = `${serverUrl}/${repository}`
   const base = `${project}/releases/download/${TAG}`
+  const unreleased = readUnreleasedChanges()
   return [
     'Automatically built from `main` for development and testing.',
     '',
     `Commit: [${commit.slice(0, 12)}](${project}/commit/${commit})`,
     `Server: ${manifest.serverVersion} · Web: ${manifest.webVersion} · [Build](${project}/actions/runs/${runId})`,
+    ...(unreleased ? ['', '## 最新改动', '', unreleased] : []),
     '',
     '## Install or upgrade the development build',
     '',

@@ -25,6 +25,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Radar,
   Search,
   Settings as SettingsIcon,
   Star,
@@ -85,7 +86,14 @@ import './workbench.css'
 const Chat = lazy(() => import('../../pages/Chat'))
 const Files = lazy(() => import('../../pages/Files'))
 const Settings = lazy(() => import('../../pages/Settings'))
-const SIDEBAR_LABELS = { agents: '会话', files: '资源管理器', favorites: '收藏', git: '源代码管理' }
+const DesktopBotsSidebar = lazy(() => import('./DesktopBotsSidebar'))
+const SIDEBAR_LABELS = {
+  agents: '会话',
+  files: '资源管理器',
+  favorites: '收藏',
+  git: '源代码管理',
+  bots: 'Bots 与待办',
+}
 // Keep recently visited panes warm without retaining every transcript and file DOM.
 const MAX_MOUNTED_CHATS = 5
 const MAX_MOUNTED_FILES = 3
@@ -619,7 +627,7 @@ function WorkbenchShell({
   }, [paneIds, recentPaneIds, tabs])
   const cachedTabs = tabs.filter((tab) => retainedPaneIds.includes(tab.id) && !paneIds.includes(tab.id))
   const activeFile = activeTab?.kind === 'file' ? activeTab : visibleTabs.find((tab) => tab?.kind === 'file')
-  const needsSessions = commandPaletteOpen || inspectorOpen
+  const needsSessions = commandPaletteOpen || inspectorOpen || (sidebarOpen && sidebarTab === 'bots')
   const {
     sessions: runnerSessions,
     setSessions,
@@ -1054,6 +1062,21 @@ function WorkbenchShell({
             >
               <Star className="size-[18px]" strokeWidth={1.65} />
             </ChromeButton>
+            <div className="relative">
+              <ChromeButton
+                label="Bots 与待办"
+                active={sidebarOpen && sidebarTab === 'bots'}
+                onClick={() => setSidebarTab('bots')}
+              >
+                <Radar className="size-[18px]" strokeWidth={1.65} />
+              </ChromeButton>
+              {pendingApprovals > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-warning"
+                />
+              )}
+            </div>
             <div className="mt-auto">
               <ChromeButton
                 label="设置"
@@ -1159,6 +1182,41 @@ function WorkbenchShell({
                     }}
                   />
                 </RunnerScopeContext.Provider>
+              </div>
+            )}
+            {sidebarTab === 'bots' && (
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <Suspense fallback={<PaneFallback />}>
+                  <DesktopBotsSidebar
+                    runners={enabledRunners ?? []}
+                    defaultRunnerId={primaryRunner}
+                    sessions={sessions}
+                    approvals={approvals}
+                    runnerName={runnerName}
+                    onSelectSessionId={(id, rId) => {
+                      const matched = sessions.find(
+                        (session) =>
+                          session.id === id && (session.runnerId ?? primaryRunner) === (rId ?? primaryRunner),
+                      )
+                      if (matched) handleSelectSession(matched)
+                      else
+                        openChatTab({
+                          threadId: id,
+                          title: '会话',
+                          runnerId: runnerSnapshot ? (rId ?? primaryRunner) : undefined,
+                        })
+                    }}
+                    onOpenBotChat={(chat) =>
+                      openChatTab({
+                        threadId: chat.sessionId,
+                        title: chat.title,
+                        provider: chat.provider,
+                        cwd: chat.cwd,
+                        runnerId: runnerSnapshot ? chat.runnerId : undefined,
+                      })
+                    }
+                  />
+                </Suspense>
               </div>
             )}
             {sidebarTab === 'favorites' && (

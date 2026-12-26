@@ -16,6 +16,7 @@ import {
   SessionProviderMismatchError,
   type AgentProvider,
   type ListSessionsOptions,
+  type SessionMcpServer,
   type TurnOptions,
   type TurnPermissions,
 } from '../providers/types.js'
@@ -66,6 +67,8 @@ interface Options {
   checkDirectory(cwd: string): Promise<string>
   handoffDirectory?: string
   imagePath?(token: string): string | undefined
+  resolveSessionMcp?(conversationId: string): SessionMcpServer | undefined
+  onBindingCreated?(conversationId: string, binding: { nativeSessionId: string; provider: string; cwd: string }): void
   startTurn(
     provider: AgentProvider,
     id: string,
@@ -644,10 +647,17 @@ export class ConversationService {
         if (!(error instanceof SessionNotFoundError || error instanceof SessionProviderMismatchError)) throw error
       }
     }
+    const mcpServer = this.options.resolveSessionMcp?.(conversation.id)
     const created = await provider.createSession({
       cwd,
       model: model ?? undefined,
       ...permissions,
+      ...(mcpServer ? { mcpServer } : {}),
+    })
+    this.options.onBindingCreated?.(conversation.id, {
+      nativeSessionId: created.id,
+      provider: provider.id,
+      cwd,
     })
     return {
       binding: this.store.addBinding(conversation.id, { provider: provider.id, nativeSessionId: created.id, scope }),

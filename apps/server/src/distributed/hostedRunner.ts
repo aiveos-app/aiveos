@@ -1,13 +1,24 @@
+import crypto from 'node:crypto'
 import { PeerLeases } from './peerLease.js'
-import { HOSTED_VERSION, type HostedPairing } from '@aiveos/protocol/hosted'
+import { HOSTED_CHANNEL, HOSTED_VERSION, connectFramedChannel, type HostedPairing } from '@aiveos/protocol/hosted'
 import { type RTCIceCandidateInit, RTCPeerConnection } from 'werift'
 import { WebSocket } from 'ws'
+import { registerHostedPeerOpener, type HostedPeerChannel } from '../bots/hostedPeerBridge.js'
 import { bindWorkbenchPeer, type BridgeOptions } from './bridge.js'
+import { parseFrame, type Frame } from './wire.js'
 
 type ConnectionError = 'runner_negotiation_failed' | 'runner_ice_failed' | 'runner_connection_timeout'
 type HostedPeer = {
   addCandidate?: (candidate: RTCIceCandidateInit | null) => void
   stop: (error?: ConnectionError) => void
+}
+type OutboundPeer = {
+  targetRunnerId: string
+  relay: boolean
+  onReady: (iceServers: { urls: string; username?: string; credential?: string }[], trickleIce: boolean) => void
+  onAnswer: (sdp: string) => void
+  onCandidate: (candidate: RTCIceCandidateInit | null) => void
+  stop: (reason?: string) => void
 }
 
 export function parseHostedPairing(raw: string): HostedPairing {
@@ -41,6 +52,205 @@ export function connectHostedRunner(
   let stopped = false
   let attempts = 0
   const peers = new Map<string, HostedPeer>()
+  const outboundPeers = new Map<string, OutboundPeer>()
+
+  const sendSignal = (message: object) => {
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(message))
+      return true
+    }
+    return false
+  }
+
+  const openOutboundPeer = (
+    targetRunnerId: string,
+    callbacks: {
+      onOpen: (channel: HostedPeerChannel) => void
+      onFrame: (frame: Frame) => void
+      onClose: (reason?: string) => void
+    },
+    relay = false,
+  ): (() => void) => {
+    let closed = false
+    let activePeerId: string | undefined
+    let rtc: RTCPeerConnection | undefined
+    let transport: ReturnType<typeof connectFramedChannel> | undefined
+    let deadline: NodeJS.Timeout | undefined
+    let fallbackDispose: (() => void) | undefined
+
+    const finish = (reason?: string, notifySignal = true) => {
+      if (closed) return
+      closed = true
+      clearTimeout(deadline)
+      if (activePeerId) {
+        outboundPeers.delete(activePeerId)
+        if (notifySignal) sendSignal({ type: 'peer.close', peerId: activePeerId })
+      }
+      transport?.close()
+      void rtc?.close().catch(() => {})
+      fallbackDispose?.()
+      callbacks.onClose(reason)
+    }
+
+    const startAttempt = (useRelay: boolean) => {
+      const peerId = crypto.randomUUID()
+      activePeerId = peerId
+      let opened = false
+      const candidateQueue: (RTCIceCandidateInit | null)[] = []
+      let answerApplied = false
+
+      const retryWithRelay = (reason?: string) => {
+        if (closed || opened) return
+        clearTimeout(deadline)
+        outboundPeers.delete(peerId)
+        sendSignal({ type: 'peer.close', peerId })
+        transport?.close()
+        void rtc?.close().catch(() => {})
+        rtc = undefined
+        transport = undefined
+        if (!useRelay) {
+          startAttempt(true)
+          return
+        }
+        finish(reason || 'runner_ice_failed', false)
+      }
+
+      deadline = setTimeout(() => retryWithRelay('runner_connection_timeout'), useRelay ? 25_000 : 8_000)
+      deadline.unref?.()
+
+      const entry: OutboundPeer = {
+        targetRunnerId,
+        relay: useRelay,
+        onReady: (iceServers, trickleIce) => {
+          if (closed || activePeerId !== peerId) return
+          const peer = new RTCPeerConnection({
+            iceServers,
+            iceTransportPolicy: useRelay ? 'relay' : 'all',
+            iceUseDefaultStunServer: false,
+          })
+          rtc = peer
+          const channel = peer.createDataChannel(HOSTED_CHANNEL, { ordered: true })
+          transport = connectFramedChannel(
+            {
+              get readyState() {
+                return channel.readyState
+              },
+              get bufferedAmount() {
+                return channel.bufferedAmount
+              },
+              set bufferedAmountLowThreshold(value: number) {
+                channel.bufferedAmountLowThreshold = value
+              },
+              send: (bytes) => channel.send(Buffer.from(bytes)),
+              close: () => channel.close(),
+              onOpen: (fn) => {
+                channel.stateChange.subscribe((state) => {
+                  if (state === 'open') fn()
+                })
+              },
+              onClose: (fn) => {
+                channel.stateChange.subscribe((state) => {
+                  if (state === 'closed') fn()
+                })
+              },
+              onDrain: (fn) => {
+                channel.bufferedAmountLow.subscribe(fn)
+              },
+              onMessage: (fn) => {
+                channel.onMessage.subscribe((data) => {
+                  if (typeof data === 'string') finish('invalid_channel_data')
+                  else fn(data)
+                })
+              },
+            },
+            (rawFrame) => {
+              if (closed) return
+              try {
+                callbacks.onFrame(parseFrame(Buffer.from(rawFrame)))
+              } catch {
+                finish('invalid_frame')
+              }
+            },
+            () => {
+              if (!opened) retryWithRelay('channel_closed')
+              else finish('channel_closed')
+            },
+          )
+          channel.stateChange.subscribe((state) => {
+            if (state === 'open' && !opened && !closed && transport) {
+              opened = true
+              clearTimeout(deadline)
+              callbacks.onOpen({
+                send: (frame) => transport?.send(frame) ?? false,
+                close: () => finish('closed'),
+              })
+            }
+          })
+          peer.connectionStateChange.subscribe((state) => {
+            if (state === 'failed' || state === 'closed') {
+              if (!opened) retryWithRelay('runner_ice_failed')
+              else finish('runner_ice_failed')
+            }
+          })
+          if (trickleIce) {
+            peer.onIceCandidate.subscribe((candidate) => {
+              if (candidate?.candidate && activePeerId === peerId) {
+                sendSignal({ type: 'peer.candidate', peerId, candidate: candidate.toJSON() })
+              }
+            })
+            peer.iceGatheringStateChange.subscribe((state) => {
+              if (state === 'complete' && activePeerId === peerId) {
+                sendSignal({ type: 'peer.candidate', peerId, candidate: null })
+              }
+            })
+          }
+          void (async () => {
+            const offer = await peer.createOffer()
+            await peer.setLocalDescription(offer)
+            if (closed || activePeerId !== peerId) return
+            const sdp = trickleIce
+              ? offer.sdp.replace(/^a=(?:candidate:[^\r\n]*|end-of-candidates)\r?\n/gm, '')
+              : (peer.localDescription?.sdp ?? offer.sdp)
+            sendSignal({ type: 'peer.offer', peerId, sdp })
+          })().catch(() => retryWithRelay('runner_negotiation_failed'))
+        },
+        onAnswer: (sdp) => {
+          if (closed || activePeerId !== peerId || !rtc) return
+          void rtc
+            .setRemoteDescription({ type: 'answer', sdp })
+            .then(() => {
+              answerApplied = true
+              for (const candidate of candidateQueue.splice(0)) {
+                void rtc?.addIceCandidate(candidate).catch(() => {})
+              }
+            })
+            .catch(() => retryWithRelay('runner_negotiation_failed'))
+        },
+        onCandidate: (candidate) => {
+          if (closed || activePeerId !== peerId || !rtc) return
+          if (!answerApplied) candidateQueue.push(candidate)
+          else void rtc.addIceCandidate(candidate).catch(() => {})
+        },
+        stop: (reason) => {
+          if (!opened && !useRelay && reason && !['runner_offline', 'runner_not_found'].includes(reason)) {
+            retryWithRelay(reason)
+          } else {
+            finish(reason, false)
+          }
+        },
+      }
+      outboundPeers.set(peerId, entry)
+      if (!sendSignal({ type: 'peer.connect', peerId, targetRunnerId, relay: useRelay })) {
+        outboundPeers.delete(peerId)
+        finish('signal_offline', false)
+      }
+    }
+
+    startAttempt(relay)
+    return () => finish('aborted')
+  }
+
+  registerHostedPeerOpener((targetRunnerId, callbacks) => openOutboundPeer(targetRunnerId, callbacks, false))
 
   function connect() {
     if (stopped) return
@@ -69,6 +279,14 @@ export function connectHostedRunner(
         if (value.type === 'registered' && value.version === HOSTED_VERSION) {
           attempts = 0
           options.onStatus?.('connected')
+        } else if (value.type === 'peer.ready' && typeof value.peerId === 'string' && Array.isArray(value.iceServers)) {
+          outboundPeers.get(value.peerId)?.onReady(value.iceServers, value.trickleIce === true)
+        } else if (value.type === 'peer.answer' && typeof value.peerId === 'string' && typeof value.sdp === 'string') {
+          outboundPeers.get(value.peerId)?.onAnswer(value.sdp)
+        } else if (value.type === 'peer.candidate' && typeof value.peerId === 'string') {
+          outboundPeers.get(value.peerId)?.onCandidate(value.candidate ?? null)
+        } else if ((value.type === 'peer.close' || value.type === 'peer.error') && typeof value.peerId === 'string') {
+          outboundPeers.get(value.peerId)?.stop(typeof value.error === 'string' ? value.error : undefined)
         } else if (value.type === 'close' && typeof value.id === 'string') {
           peers.get(value.id)?.stop()
         } else if (
@@ -153,7 +371,7 @@ export function connectHostedRunner(
             if (state === 'closed') stop()
           })
           cleanup = bindWorkbenchPeer(
-            options,
+            { ...options, botPeerOnly: value.botPeerOnly === true },
             peer,
             () => {
               clearTimeout(deadline)
@@ -185,6 +403,8 @@ export function connectHostedRunner(
     signal.on('close', (code) => {
       clearInterval(watchdog)
       for (const [id, peer] of peers) if (code === 1008 || !leases.valid(id)) peer.stop()
+      for (const peer of outboundPeers.values()) peer.stop('signal_disconnected')
+      outboundPeers.clear()
       options.onStatus?.('disconnected')
       if (!stopped) retry = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5)))
     })
@@ -193,8 +413,11 @@ export function connectHostedRunner(
   connect()
   return () => {
     stopped = true
+    registerHostedPeerOpener(undefined)
     clearTimeout(retry)
     socket?.terminate()
     for (const peer of peers.values()) peer.stop()
+    for (const peer of outboundPeers.values()) peer.stop('runner_stopped')
+    outboundPeers.clear()
   }
 }

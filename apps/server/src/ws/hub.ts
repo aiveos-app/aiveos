@@ -14,6 +14,7 @@ import type { Config } from '../config.js'
 import type { SessionColors } from '../providers/sessionColors.js'
 import type { SessionFavorites } from '../providers/sessionFavorites.js'
 import type { ConversationService } from '../conversations/service.js'
+import type { BotPeerRuntime } from '../bots/peerRuntime.js'
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import { registry } from '../providers/registry.js'
 import { UnknownApprovalError, type AgentProvider, type TurnOptions } from '../providers/types.js'
@@ -50,6 +51,7 @@ export function registerHub(
   conversations?: ConversationService,
   sessionColors?: SessionColors,
   sessionFavorites?: SessionFavorites,
+  botRuntime?: BotPeerRuntime,
 ): () => boolean {
   const clients = new Set<Client>()
   const activeSessions = new Set<string>()
@@ -93,6 +95,7 @@ export function registerHub(
       approvals.pending.delete(event.requestId)
       approvals.owner.delete(event.requestId)
     }
+    botRuntime?.onEvent(event)
     for (const client of clients) {
       if (isGlobal(event) || client.subscribed.has(threadIdOf(event))) {
         send(client, { type: 'event', event })
@@ -226,7 +229,10 @@ export function registerHub(
         return
       }
       const starting = msg?.type === 'startTurn' || msg?.type === 'conversation.send'
-      if (starting) startingTurns++
+      if (starting) {
+        startingTurns++
+        if ('threadId' in msg && typeof msg.threadId === 'string') botRuntime?.recordHumanActivity(msg.threadId)
+      }
       handleClientMessage(
         app,
         client,

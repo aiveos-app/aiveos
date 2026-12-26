@@ -7,7 +7,12 @@ import websocket from '@fastify/websocket'
 import fastifyStatic from '@fastify/static'
 import type { Config } from '../config.js'
 import { build } from '../buildInfo.js'
-import type { CreateRunnerRequest, RenameRunnerRequest, SetRunnerWorkbenchRequest } from '@aiveos/protocol'
+import type {
+  CreateRunnerRequest,
+  IssueBotGrantResponse,
+  RenameRunnerRequest,
+  SetRunnerWorkbenchRequest,
+} from '@aiveos/protocol'
 import { FILE_UPLOAD_CHUNK_BYTES, FILE_UPLOAD_ID } from '@aiveos/protocol/file-upload'
 import { verifySession } from '../auth/jwt.js'
 import { extractSessionToken, isNativeOrigin, registerNativeCors, stripTicketQuery } from '../auth/requestAuth.js'
@@ -16,6 +21,10 @@ import { registerDeviceRoutes } from '../routes/devices.js'
 import { registerSystemRoutes } from '../routes/system.js'
 import { requireAuth } from '../routes/guards.js'
 import { memoryClient, registerMemoryRoutes, registerRunnerMemory } from '../routes/memory.js'
+import { BotStore } from '../bots/botStore.js'
+import { HubTunnelTransport } from '../bots/hubTransport.js'
+import { BotLiveMirror } from '../bots/mirror.js'
+import { registerBotRoutes } from '../bots/routes.js'
 import { signSkillAction, type SkillInstallAction } from '../memory/skillInstall.js'
 import { startMemoryPack } from '../memory/pack.js'
 import { MemorySettings } from '../memory/settings.js'
@@ -340,6 +349,14 @@ export async function createHub(
     })
   }
 
+  const hubBotStore = new BotStore('hub', defaultRunner, config.stateDir)
+  const hubBotTransport = new HubTunnelTransport({
+    getTunnel: (runner) => entries.get(runner)?.tunnel,
+    getRunnerName: (runner) => entries.get(runner)?.spec.name,
+  })
+  const hubBotMirror = new BotLiveMirror(hubBotStore, hubBotTransport)
+  hubBotMirror.start()
+
   for (const uploading of [false, true])
     app.get(
       uploading ? '/runner/uploads' : '/runner/connect',
@@ -376,6 +393,7 @@ export async function createHub(
           })
           entry.tunnel = tunnel
           entry.reconnect.finish(tunnel)
+          hubBotTransport.onRunnerConnected(entry.spec.id)
           tunnel.supportsLease = req.headers['x-aiveos-peer-lease'] === '1'
           if (tunnel.supportsLease)
             socket.on('ping', (raw) => {
@@ -419,6 +437,7 @@ export async function createHub(
           if (uploading && entry.uploads?.socket === socket) entry.uploads = undefined
           else if (!uploading && entry.tunnel?.socket === socket) {
             entry.tunnel = undefined
+            hubBotTransport.onRunnerDisconnected(entry.spec.id)
             if (code === 1008) entry.reconnect.finish()
             else entry.reconnect.start()
             app.log.info({ runner: entry.spec.id, code, missed }, 'runner control disconnected')
@@ -454,6 +473,49 @@ export async function createHub(
       return replacement.request('GET', path, undefined, undefined, signal)
     }
   }
+  registerBotRoutes(app, config, {
+    hostMode: 'hub',
+    hostRunnerId: defaultRunner,
+    botStore: hubBotStore,
+    mirror: hubBotMirror,
+    transport: hubBotTransport,
+    issueGrantOnTarget: async (targetRunnerId, request) => {
+      const payload = Buffer.from(JSON.stringify(request), 'utf8').toString('base64')
+      const response = await tunnelFor(targetRunnerId).request('POST', '/api/bot-grants', payload)
+      const parsed = JSON.parse(Buffer.from(response.body, 'base64').toString('utf8')) as
+        | IssueBotGrantResponse
+        | { error?: string }
+      if (response.status >= 400 || !('token' in parsed)) {
+        throw Object.assign(new Error((parsed as { error?: string }).error || 'issue_grant_failed'), {
+          statusCode: response.status >= 400 ? response.status : 502,
+        })
+      }
+      return parsed
+    },
+    revokeGrantOnTarget: async (targetRunnerId, grantId) => {
+      await tunnelFor(targetRunnerId).request('DELETE', `/api/bot-grants/${encodeURIComponent(grantId)}`)
+    },
+    mcpUrlForRunner: (targetRunnerId, mcpPath) => {
+      const protocol = https ? 'https' : 'http'
+      if (targetRunnerId === defaultRunner) return `${protocol}://127.0.0.1:${config.port}${mcpPath}`
+      const origin = publicOrigins[0]
+      return origin ? `${origin}${mcpPath}` : `${protocol}://127.0.0.1:${config.port}${mcpPath}`
+    },
+    createBotSessionOnRunner: async (targetRunnerId, payload) => {
+      const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64')
+      const response = await tunnelFor(targetRunnerId).request('POST', '/api/bot-sessions', encoded)
+      const parsed = JSON.parse(Buffer.from(response.body, 'base64').toString('utf8'))
+      if (response.status >= 400) {
+        throw Object.assign(new Error(parsed?.error || 'create_bot_session_failed'), {
+          statusCode: response.status,
+        })
+      }
+      return parsed
+    },
+    deleteBotSessionOnRunner: async (targetRunnerId, sessionId) => {
+      await tunnelFor(targetRunnerId).request('DELETE', `/api/bot-sessions/${encodeURIComponent(sessionId)}`)
+    },
+  })
   registerMemoryRoutes(app, config, {
     client: memorySettings.client,
     settings: memorySettings,
@@ -590,7 +652,7 @@ export async function createHub(
       let path = stripTicketQuery(
         `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`,
       )
-      if (path.startsWith('/api/memory-source/') || !allowedPath(path))
+      if (path.startsWith('/api/memory-source/') || path.startsWith('/api/bot-peer/') || !allowedPath(path))
         return reply.code(404).send({ error: 'path_not_allowed' })
       // Pass the Hub-scoped mount prefix to preview routes so HTML base/src/href and redirects stay scoped to this runner.
       const previewMatch = path.match(/^\/api\/preview\/(\d{4,5})(?:\/|\?|$)/)
@@ -642,6 +704,8 @@ export async function createHub(
     })
   }
   app.addHook('onClose', async () => {
+    hubBotMirror.close()
+    hubBotStore.close()
     for (const entry of entries.values()) {
       entry.reconnect.finish()
       entry.tunnel?.socket.terminate()

@@ -15,6 +15,7 @@ import { resolveDirectory, workspaceAccessRoots, WorkspaceError } from '../files
 import type { AgentProfileStore } from '../agents/profiles.js'
 import { isAgentRuntimeId } from '../agents/manifest.js'
 import { OPENCODE_PROFILE_PROVIDER, opencodeProfileModelId } from '../agents/profileRuntime.js'
+import { isBotWorkspacePath } from '../bots/workspace.js'
 import { ProjectNameStore, projectNameKey } from '../providers/projectNames.js'
 
 /**
@@ -75,8 +76,13 @@ export function registerSessionRoutes(
   conversations?: ConversationService,
   sessionColors?: SessionColors,
   sessionFavorites?: SessionFavorites,
+  isBotSession?: (sessionId: string) => boolean,
 ): void {
   const auth = { preHandler: requireAuth(config) }
+  const hideBotSessions = (items: SessionSummary[], includeBots: boolean) =>
+    includeBots
+      ? items
+      : items.filter((item) => !isBotSession?.(item.id) && !isBotWorkspacePath(config.stateDir, item.cwd))
 
   // ------------------------------------------------------------ providers
 
@@ -167,7 +173,9 @@ export function registerSessionRoutes(
 
   app.get('/api/projects', auth, async (req) => {
     const provider = registry.default
-    const projects = provider ? await provider.listProjects() : []
+    const projects = (provider ? await provider.listProjects() : []).filter(
+      (project) => !isBotWorkspacePath(config.stateDir, project.path),
+    )
     const names = (() => {
       try {
         return projectNames.list()
@@ -202,10 +210,12 @@ export function registerSessionRoutes(
       limit?: string
       archived?: string
       search?: string
+      includeBots?: string
     }
   }>('/api/sessions', auth, async (req) => {
     const limit = req.query.limit ? Number(req.query.limit) : 50
     const archived = req.query.archived === 'true'
+    const includeBots = req.query.includeBots === 'true'
     // Passed through to the provider as-is (bar the length cut): what a search
     // matches is the backend's business, and the two differ — Codex forwards it
     // to the app-server as a title filter, Claude matches in memory. Neither
@@ -237,9 +247,10 @@ export function registerSessionRoutes(
         ),
       )
       const native = lists.flat().sort((a, b) => b.updatedAt - a.updatedAt)
+      const merged =
+        conversations?.mergeList(native, { provider: ALL_PROVIDERS, cwd: req.query.cwd, search, archived }) ?? native
       return {
-        data:
-          conversations?.mergeList(native, { provider: ALL_PROVIDERS, cwd: req.query.cwd, search, archived }) ?? native,
+        data: hideBotSessions(merged, includeBots),
       }
     }
 
@@ -266,8 +277,10 @@ export function registerSessionRoutes(
     // client lists sessions and then opens one by id, without ever naming the
     // provider again.
     for (const session of data) registry.bind(provider.id, session.id)
+    const merged =
+      conversations?.mergeList(data, { ...req.query, provider: provider.id, limit, search, archived }) ?? data
     return {
-      data: conversations?.mergeList(data, { ...req.query, provider: provider.id, limit, search, archived }) ?? data,
+      data: hideBotSessions(merged, includeBots),
     }
   })
 

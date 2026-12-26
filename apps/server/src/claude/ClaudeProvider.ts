@@ -72,6 +72,7 @@ import type {
   CreateSessionOptions,
   ListSessionsOptions,
   ProviderProbe,
+  SessionMcpServer,
   TurnOptions,
   TurnPermissions,
 } from '../providers/types.js'
@@ -165,6 +166,8 @@ export interface ClaudeProviderOptions {
    * session that may act unattended is not that kind of message.
    */
   onNotice?: (line: string) => void
+  /** Per-session MCP resolver (returns an HTTP MCP server only for isolated Bot sessions). */
+  resolveSessionMcp?: (sessionId: string) => SessionMcpServer | undefined
 }
 
 // ------------------------------------------------------------------- state
@@ -323,6 +326,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
   #images?: ImageStore
   /** Where runtime packs live, or undefined to always use the SDK's bundled CLI. */
   #agentsDir?: string
+  #resolveSessionMcp?: (sessionId: string) => SessionMcpServer | undefined
   #quota = new QuotaCache()
   #nativeQuota?: NativeAgentConfigStore
   async accountQuota(refresh: boolean) {
@@ -375,6 +379,7 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     )
     this.#images = opts.stateDir ? new ImageStore(path.join(opts.stateDir, 'images'), opts.onLog) : undefined
     this.#agentsDir = opts.agentsDir
+    this.#resolveSessionMcp = opts.resolveSessionMcp
   }
 
   /**
@@ -1350,8 +1355,20 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     // marker; otherwise the CLI's own policy applies.
     const resolvedModel = this.#resolvedModels.get(session.model ?? 'default')
     const autoCompactWindow = autoCompactWindowFor(session.contextWindow ?? guessedContextWindowForModel(resolvedModel))
+    const sessionMcp = this.#resolveSessionMcp?.(session.id)
     const options: Options = {
       ...this.#baseOptions(session.cwd, session.started ? undefined : push.lessonContext),
+      ...(sessionMcp
+        ? {
+            mcpServers: {
+              [sessionMcp.name]: {
+                type: 'http',
+                url: sessionMcp.url,
+                ...(sessionMcp.headers ? { headers: sessionMcp.headers } : {}),
+              },
+            },
+          }
+        : {}),
       // Keep auto-compaction explicitly on. The CLI's default is not reliable
       // for proxy models such as DeepSeek 1M: whether compaction is considered
       // enabled depends on the model catalogue the CLI has, and an unknown

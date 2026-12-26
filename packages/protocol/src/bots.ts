@@ -1,0 +1,260 @@
+import type { ApprovalPolicy, SandboxMode } from './api.js'
+import type { ApprovalRequest, ProviderId, SessionStatus, TurnStatus } from './events.js'
+
+export type BotAction = 'observe' | 'read' | 'send' | 'create'
+
+export interface BotGrantScope {
+  sessions: string[]
+  projects?: string[]
+}
+
+export interface BotGrantSummary {
+  grantId: string
+  botId: string
+  botName: string
+  botRunnerId: string
+  targetRunnerId: string
+  scope: BotGrantScope
+  actions: BotAction[]
+  createdAt: number
+  updatedAt: number
+  expiresAt?: number
+}
+
+export interface UpsertBotGrantRequest {
+  grantId?: string
+  botId: string
+  botName: string
+  botRunnerId: string
+  targetRunnerId: string
+  scope: BotGrantScope
+  actions: BotAction[]
+  expiresAt?: number
+}
+
+export interface IssueBotGrantResponse {
+  grant: BotGrantSummary
+  token: string
+}
+
+export interface BotAuditEntry {
+  id: number
+  at: number
+  grantId: string
+  botId: string
+  action: string
+  sessionId?: string
+  detail?: Record<string, unknown>
+}
+
+export type BotHostMode = 'hub' | 'runner'
+
+export interface BotTargetBinding {
+  grantId: string
+  targetRunnerId: string
+  targetRunnerName?: string
+  scope: BotGrantScope
+  actions: BotAction[]
+  expiresAt?: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface BotSummary {
+  id: string
+  name: string
+  description?: string
+  enabled: boolean
+  hostMode: BotHostMode
+  hostRunnerId?: string
+  mcpTokenPrefix: string
+  createdAt: number
+  updatedAt: number
+  targets: BotTargetBinding[]
+}
+
+export interface ListBotsResponse {
+  hostMode: BotHostMode
+  mcpPath: string
+  data: BotSummary[]
+}
+
+export interface CreateBotRequest {
+  name: string
+  description?: string
+  enabled?: boolean
+}
+
+export interface CreateBotResponse {
+  bot: BotSummary
+  mcpToken: string
+  mcpPath: string
+}
+
+export interface UpdateBotRequest {
+  name?: string
+  description?: string
+  enabled?: boolean
+}
+
+export interface RotateBotTokenResponse {
+  bot: BotSummary
+  mcpToken: string
+  mcpPath: string
+}
+
+export interface BindBotTargetRequest {
+  grantId?: string
+  targetRunnerId: string
+  targetRunnerName?: string
+  /** Provided directly in Hosted/manual mode when target Runner issued the grant out-of-band. */
+  grantToken?: string
+  scope: BotGrantScope
+  actions: BotAction[]
+  expiresAt?: number
+}
+
+export interface BotPeerSessionItem {
+  runnerId: string
+  runnerName?: string
+  sessionId: string
+  title: string
+  provider: ProviderId
+  cwd: string
+  status: SessionStatus | 'unconfirmed'
+  updatedAt: number
+  pendingApprovals: number
+  lastHumanAt?: number
+  preview?: string
+}
+
+export interface BotPeerApprovalItem {
+  runnerId: string
+  runnerName?: string
+  requestId: string
+  threadId: string
+  title?: string
+  type: ApprovalRequest['type']
+  detail?: string
+  reason?: string | null
+  questions?: ApprovalRequest['questions']
+}
+
+export interface BotPeerTranscriptItem {
+  kind: string
+  role?: 'user' | 'assistant'
+  text?: string
+  command?: string
+  exitCode?: number | null
+  status?: string
+  files?: string[]
+}
+
+export interface BotPeerTranscriptTurn {
+  id: string
+  status: TurnStatus
+  items: BotPeerTranscriptItem[]
+}
+
+export interface BotPeerTranscriptSummary {
+  runnerId: string
+  runnerName?: string
+  sessionId: string
+  title: string
+  provider: ProviderId
+  status: SessionStatus
+  turns: BotPeerTranscriptTurn[]
+  hasMore?: boolean
+  nextCursor?: string
+  truncated?: boolean
+}
+
+export interface BotPeerSendRequest {
+  grantToken?: string
+  sessionId: string
+  text: string
+  mode?: 'if_idle' | 'queue'
+  idempotencyKey: string
+  provider?: string
+  model?: string
+  sandbox?: SandboxMode
+  approvalPolicy?: ApprovalPolicy
+}
+
+export type BotPeerSendResponse =
+  | {
+      ok: true
+      dispatched: boolean
+      operationId?: string
+      queuePosition?: number
+      sessionId: string
+    }
+  | {
+      ok: false
+      blocked: 'waiting_human' | 'human_active' | 'session_archived' | 'unsupported'
+      reason: string
+      approval?: ApprovalRequest
+    }
+
+export interface BotPeerCreateSessionRequest {
+  grantToken?: string
+  cwd: string
+  provider?: string
+  model?: string
+  initialPrompt?: string
+  sandbox?: SandboxMode
+  approvalPolicy?: ApprovalPolicy
+}
+
+export interface BotPeerCreateSessionResponse {
+  session: BotPeerSessionItem
+  dispatched: boolean
+}
+
+export type BotAttentionKind = 'approval' | 'waiting_input' | 'error' | 'completed' | 'offline'
+
+export interface BotAttentionItem {
+  id: string
+  botId?: string
+  botName?: string
+  runnerId: string
+  runnerName?: string
+  sessionId?: string
+  title: string
+  provider?: ProviderId
+  kind: BotAttentionKind
+  reason: string
+  updatedAt: number
+  approvalRequestId?: string
+}
+
+export interface BotSessionRecord {
+  sessionId: string
+  botId: string
+  botName: string
+  runnerId: string
+  provider: ProviderId
+  title: string
+  cwd: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CreateBotChatRequest {
+  runnerId?: string
+  provider?: string
+  model?: string
+}
+
+export interface CreateBotChatResponse {
+  session: {
+    id: string
+    provider: ProviderId
+    title: string
+    cwd: string
+    status: SessionStatus
+    updatedAt: number
+  }
+  botSession: BotSessionRecord
+  runnerId: string
+}

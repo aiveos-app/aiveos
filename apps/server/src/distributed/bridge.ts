@@ -4,6 +4,7 @@ import { FILE_UPLOAD_CHANNEL } from '@aiveos/protocol/file-upload'
 import type { RTCPeerConnection } from 'werift'
 import {
   allowedPath,
+  isBotPeerPath,
   MAX_BODY,
   MAX_BUFFER,
   MAX_CHANNELS,
@@ -154,17 +155,20 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
 }
 
 export function bindWorkbenchPeer(
-  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'>,
+  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'> & { botPeerOnly?: boolean },
   peer: RTCPeerConnection,
   onOpen: () => void,
   onClose: () => void,
 ): () => void {
   let bound = false
   let cleanup: (() => void) | undefined
-  const acceptUpload = acceptUploadChannels((chunk, signal) => forwardUploadChunk(options, chunk, signal))
+  const acceptUpload = options.botPeerOnly
+    ? undefined
+    : acceptUploadChannels((chunk, signal) => forwardUploadChunk(options, chunk, signal))
   peer.onDataChannel.subscribe((channel) => {
     if (channel.label === FILE_UPLOAD_CHANNEL) {
-      acceptUpload(channel)
+      if (acceptUpload) acceptUpload(channel)
+      else channel.close()
       return
     }
     if (bound || channel.label !== HOSTED_CHANNEL || !channel.ordered) {
@@ -225,7 +229,7 @@ export function bindWorkbenchPeer(
 }
 
 export function bindExecutionBridge(
-  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'> & { allowUploadPeer?: boolean },
+  options: Pick<BridgeOptions, 'localUrl' | 'serviceToken'> & { allowUploadPeer?: boolean; botPeerOnly?: boolean },
   channel: { send(frame: Frame): boolean; onClose(cleanup: () => void): void },
 ): (frame: Frame) => Promise<void> {
   const local = new URL(options.localUrl)
@@ -238,6 +242,7 @@ export function bindExecutionBridge(
   const receive = async (frame: Frame) => {
     if (frame.type === 'http') {
       if (
+        (options.botPeerOnly && !isBotPeerPath(frame.path, false)) ||
         !allowedPath(frame.path) ||
         (!options.allowUploadPeer && frame.path.split('?')[0] === '/api/files/uploads/peer')
       ) {
@@ -312,7 +317,7 @@ export function bindExecutionBridge(
         requests.delete(frame.id)
       }
     } else if (frame.type === 'open') {
-      if (!allowedPath(frame.path, true)) {
+      if ((options.botPeerOnly && !isBotPeerPath(frame.path, true)) || !allowedPath(frame.path, true)) {
         fail(frame.id, 'path_not_allowed')
         return
       }

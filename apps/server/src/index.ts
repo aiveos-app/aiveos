@@ -52,12 +52,23 @@ import { startMemoryPack } from './memory/pack.js'
 import { MemorySettings } from './memory/settings.js'
 import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
+import { BotGrantStore } from './bots/grantStore.js'
+import { BotPeerRuntime } from './bots/peerRuntime.js'
+import { createIsolatedBotSession, deleteIsolatedBotSession, registerBotPeerRoutes } from './bots/peerRoutes.js'
+import { isBotWorkspacePath } from './bots/workspace.js'
+import { BotStore } from './bots/botStore.js'
+import { BotLiveMirror } from './bots/mirror.js'
+import { LocalBotTransport } from './bots/transport.js'
+import { HostedWebRtcBotTransport } from './bots/hostedTransport.js'
+import { registerBotRoutes } from './bots/routes.js'
 import { ConversationService } from './conversations/service.js'
 import { ConversationStore } from './conversations/store.js'
 import { ImageStore } from './images/store.js'
 import { resolveNativeDirectory, workspaceAccessRoots } from './files/workspace.js'
 
 const config = loadConfig()
+const botGrantStore = new BotGrantStore(config.stateDir)
+const resolveSessionMcp = (sessionId: string) => botGrantStore.getBotSession(sessionId)?.mcp
 const resolveAgyCli = () => findCli(config.antigravityBin)
 const agentNetworkProxies = new AgentNetworkProxyStore(config.stateDir)
 // Runner-local provider profiles are loaded before any agent child process is
@@ -119,6 +130,12 @@ if (serviceToken) {
     // explicit execution API allowlist.
     if (req.method === 'GET' && req.url === '/api/manager-health' && req.raw.socket.remoteAddress === '127.0.0.1')
       return
+    // Loopback MCP clients on a Runner authenticate directly with a Bot MCP bearer token.
+    if (
+      (req.url === '/api/bot-mcp' || req.url.startsWith('/api/bot-mcp?')) &&
+      (req.raw.socket.remoteAddress === '127.0.0.1' || req.raw.socket.remoteAddress === '::1')
+    )
+      return
     if (req.headers.authorization !== `Bearer ${serviceToken}`) return reply.code(401).send({ error: 'unauthorized' })
   })
   config.workspaceMountedAccess = true
@@ -144,6 +161,7 @@ const codex = new CodexProvider({
   // notice that a thread came back on an unattended pair, and `debug` is
   // invisible at the deployed level.
   onNotice: (line) => app.log.warn(line),
+  resolveSessionMcp,
 })
 registry.register(codex)
 
@@ -161,6 +179,7 @@ const claude = new ClaudeProvider({
   // Warn rather than debug: this is the line that says a session came back on
   // a level that acts without asking, and the deployment runs at `info`.
   onNotice: (line) => app.log.warn(line),
+  resolveSessionMcp,
 })
 registry.register(claude)
 
@@ -191,6 +210,7 @@ const antigravity = new AntigravityProvider({
   workspaceRoots: config.workspaceRoots,
   workspaceMountedAccess: config.workspaceMountedAccess,
   stateDir: config.stateDir,
+  resolveSessionMcp,
   maxOpenSessions: 24,
   onTurnTiming: (timing) => {
     if (timing.totalMs >= 1_000) app.log.info(timing, 'Antigravity turn startup')
@@ -306,15 +326,116 @@ const conversations: ConversationService = new ConversationService(new Conversat
   handoffDirectory: path.join(config.stateDir, 'conversation-handoffs'),
   imagePath: (token) => conversationImages.get(token)?.path,
   checkDirectory: (cwd) =>
-    resolveNativeDirectory(workspaceAccessRoots(config.workspaceRoots, config.workspaceMountedAccess), cwd),
+    isBotWorkspacePath(config.stateDir, cwd)
+      ? Promise.resolve(path.resolve(cwd))
+      : resolveNativeDirectory(workspaceAccessRoots(config.workspaceRoots, config.workspaceMountedAccess), cwd),
+  resolveSessionMcp,
+  onBindingCreated: (conversationId, binding) => {
+    const parent = botGrantStore.getBotSession(conversationId)
+    if (!parent) return
+    botGrantStore.registerBotSession({
+      sessionId: binding.nativeSessionId,
+      botId: parent.botId,
+      botName: parent.botName,
+      runnerId: parent.runnerId,
+      provider: binding.provider,
+      title: parent.title,
+      cwd: binding.cwd,
+      mcp: parent.mcp,
+    })
+  },
   startTurn: (provider, id, input, options) =>
     lessonRecall ? lessonRecall.startTurn(provider, id, input, options) : provider.startTurn(id, input, options),
   warn: (err, message) => app.log.warn({ err }, message),
 })
 const sessionColors = new SessionColors(config.stateDir)
 const sessionFavorites = new SessionFavorites(config.stateDir)
-const hasActiveTasks = registerHub(app, config, lessonRecall, conversations, sessionColors, sessionFavorites)
-app.addHook('onClose', () => conversations.close())
+const botRuntime = new BotPeerRuntime()
+const hasActiveTasks = registerHub(
+  app,
+  config,
+  lessonRecall,
+  conversations,
+  sessionColors,
+  sessionFavorites,
+  botRuntime,
+)
+registerBotPeerRoutes(app, config, {
+  runnerId: memoryRunner,
+  grantStore: botGrantStore,
+  botRuntime,
+  conversations,
+  lessonRecall,
+})
+const runnerBotStore = new BotStore('runner', memoryRunner, config.stateDir)
+const localBotTransport = new LocalBotTransport({
+  selfRunnerId: memoryRunner,
+  selfRunnerName: process.env.AIVEOS_RUNNER_NAME?.trim() || memoryRunner,
+  localUrl: () => `http://127.0.0.1:${config.port}`,
+  serviceToken,
+  subscribeLocal: (grantToken, callbacks) => {
+    const grant = botGrantStore.verifyToken(grantToken)
+    if (!grant || !botGrantStore.hasAction(grant, 'observe')) {
+      callbacks.onState(false)
+      return () => {}
+    }
+    callbacks.onState(true)
+    callbacks.onReady?.()
+    return botRuntime.subscribe((event) => {
+      const current = botGrantStore.getGrant(grant.grantId)
+      if (!current) {
+        callbacks.onState(false)
+        return
+      }
+      const threadId =
+        event.kind === 'approval.requested'
+          ? event.approval.threadId
+          : 'threadId' in event && typeof event.threadId === 'string'
+            ? event.threadId
+            : undefined
+      if (threadId && current.scope.sessions.includes(threadId)) callbacks.onEvent(event)
+    })
+  },
+})
+const runnerBotTransport = process.env.AIVEOS_HOSTED_PAIRING_FILE
+  ? new HostedWebRtcBotTransport(memoryRunner, localBotTransport)
+  : localBotTransport
+const runnerBotMirror = new BotLiveMirror(runnerBotStore, runnerBotTransport)
+runnerBotMirror.start()
+registerBotRoutes(app, config, {
+  hostMode: 'runner',
+  hostRunnerId: memoryRunner,
+  botStore: runnerBotStore,
+  mirror: runnerBotMirror,
+  transport: runnerBotTransport,
+  issueGrantOnTarget: async (targetRunnerId, request) => {
+    if (targetRunnerId !== memoryRunner) throw Object.assign(new Error('grant_token_required'), { statusCode: 400 })
+    return botGrantStore.issueGrant(request)
+  },
+  revokeGrantOnTarget: async (targetRunnerId, grantId) => {
+    if (targetRunnerId === memoryRunner) botGrantStore.revokeGrant(grantId)
+  },
+  mcpUrlForRunner: (_targetRunnerId, mcpPath) => `http://127.0.0.1:${config.port}${mcpPath}`,
+  createBotSessionOnRunner: async (targetRunnerId, payload) => {
+    if (targetRunnerId !== memoryRunner) throw Object.assign(new Error('runner_not_local'), { statusCode: 400 })
+    return createIsolatedBotSession(
+      config,
+      { runnerId: memoryRunner, grantStore: botGrantStore, conversations },
+      payload,
+    )
+  },
+  deleteBotSessionOnRunner: async (targetRunnerId, sessionId) => {
+    if (targetRunnerId !== memoryRunner) return
+    await deleteIsolatedBotSession(botGrantStore, sessionId)
+  },
+})
+app.addHook('onClose', async () => {
+  runnerBotMirror.close()
+  if (runnerBotTransport instanceof HostedWebRtcBotTransport) runnerBotTransport.close()
+  runnerBotStore.close()
+  botGrantStore.close()
+  await conversations.close()
+})
 registerSystemRoutes(app, config, hasActiveTasks)
 const codexGlobal = new CodexGlobalStore({ skills: () => codex.listGlobalSkills() })
 registerCodexGlobalRoutes(
@@ -353,7 +474,9 @@ registerAgentGlobalRoutes(
     proxyEnv: () => agentNetworkProxies.env('antigravity'),
   }),
 )
-registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, sessionColors, sessionFavorites)
+registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, sessionColors, sessionFavorites, (id) =>
+  botGrantStore.isBotSession(id),
+)
 registerFileRoutes(app, config)
 registerGitRoutes(app, config)
 registerPreviewRoutes(app, config)

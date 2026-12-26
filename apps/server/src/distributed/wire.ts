@@ -38,10 +38,18 @@ export type Frame =
   | { type: 'close'; id: string }
   | { type: 'failure'; id: string; error: string }
 
+export function isBotPeerPath(value: string, ws = false): boolean {
+  if (value.length > 16_384 || /[\\#\r\n\0]/.test(value)) return false
+  const pathname = value.split('?')[0]
+  if (ws) return pathname === '/ws/bot-peer'
+  return /^\/api\/bot-peer\/(?:sessions|approvals|transcript|send|create-session)$/.test(pathname)
+}
+
 // Only the existing execution API is exposed. No absolute URL, auth, static,
 // arbitrary TCP target, redirects, or caller-supplied HTTP headers cross here.
 export function allowedPath(value: string, ws = false): boolean {
   if (value.length > 16_384 || /[\\#\r\n\0]/.test(value)) return false
+  if (isBotPeerPath(value, ws)) return true
   const pathname = value.split('?')[0]
   if (ws)
     return (
@@ -49,6 +57,18 @@ export function allowedPath(value: string, ws = false): boolean {
       pathname === '/ws/terminal' ||
       (/^\/ws\/preview\/\d{4,5}\//.test(pathname) && !/(?:\.\.|%2e|%2f|%5c)/i.test(pathname))
     )
+  if (
+    /^\/api\/bot-grants(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(pathname) ||
+    /^\/api\/bot-sessions(?:\/[a-zA-Z0-9_:-]{1,160})?$/.test(pathname) ||
+    pathname === '/api/bot-audit'
+  )
+    return true
+  if (
+    /^\/api\/bots(?:\/(?:attention|[a-zA-Z0-9_-]{1,128}(?:\/(?:rotate-token|sessions|attention|chat|chats(?:\/[a-zA-Z0-9_:-]{1,160})?|targets(?:\/[a-zA-Z0-9_-]{1,128})?))?))?$/.test(
+      pathname,
+    )
+  )
+    return true
   if (/^\/api\/providers\/(?:codex|claude|antigravity)\/quota$/.test(pathname)) return true
   if (pathname === '/api/agent-profiles/antigravity/key') return true
   if (/^\/api\/memory-source\/(?:locate|import|status|skill)$/.test(pathname)) return true

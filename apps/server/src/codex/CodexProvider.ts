@@ -166,7 +166,9 @@ import {
   SessionNotFoundError,
   SessionProviderMismatchError,
   UnknownApprovalError,
+  type CreateSessionOptions,
   type ListSessionsOptions,
+  type SessionMcpServer,
   type TurnOptions,
 } from '../providers/types.js'
 import { readGitInfo } from '../providers/git.js'
@@ -199,6 +201,8 @@ export interface CodexProviderOptions {
    * droppable by omission (same reasoning as `ClaudeProviderOptions.onNotice`).
    */
   onNotice?: (line: string) => void
+  /** Per-session MCP resolver (returns an HTTP MCP server only for isolated Bot sessions). */
+  resolveSessionMcp?: (sessionId: string) => SessionMcpServer | undefined
 }
 
 interface PendingApproval {
@@ -343,6 +347,7 @@ export class CodexProvider extends EventEmitter {
   #connection?: AgentConnection
   #nativeConfig?: NativeAgentConfigStore
   #gatewayContributedModels = false
+  #resolveSessionMcp?: (sessionId: string) => SessionMcpServer | undefined
 
   constructor(opts: CodexProviderOptions) {
     super()
@@ -355,6 +360,7 @@ export class CodexProvider extends EventEmitter {
       opts.onLog,
     )
     this.#onNotice = opts.onNotice ?? ((line) => this.emit('log', line))
+    this.#resolveSessionMcp = opts.resolveSessionMcp
     this.#prefs = new SessionPrefsStore(
       opts.stateDir ? path.join(opts.stateDir, 'codex-sessions.json') : undefined,
       opts.onLog,
@@ -971,12 +977,7 @@ export class CodexProvider extends EventEmitter {
     return null
   }
 
-  async createSession(opts: {
-    cwd: string
-    model?: string
-    sandbox?: SandboxMode
-    approvalPolicy?: ApprovalPolicy
-  }): Promise<SessionSummary> {
+  async createSession(opts: CreateSessionOptions): Promise<SessionSummary> {
     const sandbox = opts.sandbox ?? 'workspace-write'
     // Narrowed, not merely defaulted: since the protocol's `ApprovalPolicy` also
     // carries Claude's `'auto'`, this is the point where a value the app-server
@@ -984,6 +985,17 @@ export class CodexProvider extends EventEmitter {
     // `permissionPairFrom` below would record nothing, leaving the payload and
     // the store disagreeing about what the thread is on.
     const approvalPolicy = isApprovalPolicy(opts.approvalPolicy) ? opts.approvalPolicy : 'on-request'
+    const mcp = opts.mcpServer
+    const mcpConfig = mcp
+      ? {
+          mcp_servers: {
+            [mcp.name]: {
+              url: mcp.url,
+              ...(mcp.headers ? { http_headers: mcp.headers } : {}),
+            },
+          },
+        }
+      : undefined
     const res = (await this.#client.request('thread/start', {
       cwd: opts.cwd,
       model: opts.model ?? undefined,
@@ -991,6 +1003,7 @@ export class CodexProvider extends EventEmitter {
       // (object) — the object form is only valid on turn/start.
       sandbox,
       approvalPolicy,
+      ...(mcpConfig ? { config: mcpConfig } : {}),
     })) as any
 
     const t = res.thread
@@ -1034,10 +1047,22 @@ export class CodexProvider extends EventEmitter {
     let res: any
     try {
       const modelProvider = this.#currentModelProvider()
+      const mcp = this.#resolveSessionMcp?.(threadId)
+      const mcpConfig = mcp
+        ? {
+            mcp_servers: {
+              [mcp.name]: {
+                url: mcp.url,
+                ...(mcp.headers ? { http_headers: mcp.headers } : {}),
+              },
+            },
+          }
+        : undefined
       res = await this.#client.request('thread/resume', {
         threadId,
         ...(modelProvider ? { modelProvider } : {}),
         ...(opts.model ? { model: opts.model } : {}),
+        ...(mcpConfig ? { config: mcpConfig } : {}),
         excludeTurns: true,
       })
     } catch (err) {
@@ -1450,6 +1475,17 @@ export class CodexProvider extends EventEmitter {
   // ------------------------------------------------------------- approvals
 
   #onServerRequest(ctx: ServerRequestContext) {
+    if (ctx.method === 'mcpServer/elicitation/request') {
+      const params = ctx.params as { threadId?: string; serverName?: string } | undefined
+      const sessionMcp = params?.threadId ? this.#resolveSessionMcp?.(params.threadId) : undefined
+      if (sessionMcp && params?.serverName === sessionMcp.name) {
+        // Isolated Bot sessions already enforce strict Runner-side Grant Token,
+        // scope, and human-activity guards inside the scoped AiveOS Bot MCP server.
+        ctx.respond({ action: 'accept' })
+        return
+      }
+    }
+
     const known = [
       'item/commandExecution/requestApproval',
       'item/fileChange/requestApproval',

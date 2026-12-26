@@ -28,6 +28,7 @@ export class RunnerTunnel {
     { resolve: (value: Response) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
   >()
   private streams = new Map<string, WebSocket>()
+  private internalStreams = new Map<string, { onData: (data: Buffer, binary: boolean) => void; onClose: () => void }>()
 
   constructor(
     readonly socket: WebSocket,
@@ -129,6 +130,29 @@ export class RunnerTunnel {
     if (!sendFrame(this.socket, { type: 'open', id, path })) client.close(1013, 'runner unavailable')
   }
 
+  openInternal(
+    path: string,
+    callbacks: { onData: (data: Buffer, binary: boolean) => void; onClose: () => void },
+  ): { send: (data: string) => boolean; close: () => void } | undefined {
+    if (this.socket.readyState !== WebSocket.OPEN) return undefined
+    if (this.streams.size + this.internalStreams.size >= MAX_CHANNELS) return undefined
+    const id = crypto.randomUUID()
+    this.internalStreams.set(id, callbacks)
+    if (!sendFrame(this.socket, { type: 'open', id, path })) {
+      this.internalStreams.delete(id)
+      return undefined
+    }
+    return {
+      send: (data: string) =>
+        this.internalStreams.has(id) &&
+        sendFrame(this.socket, { type: 'data', id, body: Buffer.from(data, 'utf8').toString('base64'), binary: false }),
+      close: () => {
+        if (!this.internalStreams.delete(id)) return
+        sendFrame(this.socket, { type: 'close', id })
+      },
+    }
+  }
+
   private receive(frame: Frame): void {
     if (frame.type === 'response' || frame.type === 'failure') {
       const pending = this.pending.get(frame.id)
@@ -144,11 +168,16 @@ export class RunnerTunnel {
     if (frame.type === 'data') {
       const client = this.streams.get(frame.id)
       if (client) sendData(client, Buffer.from(frame.body, 'base64'), frame.binary)
+      const internal = this.internalStreams.get(frame.id)
+      if (internal) internal.onData(Buffer.from(frame.body, 'base64'), frame.binary)
     } else if (frame.type === 'close' || frame.type === 'failure') {
       if (frame.type === 'close') this.onWorkbenchPeerClose?.(frame.id)
       const client = this.streams.get(frame.id)
       this.streams.delete(frame.id)
       client?.close(1012, 'runner stream closed; reconnect to restore state')
+      const internal = this.internalStreams.get(frame.id)
+      this.internalStreams.delete(frame.id)
+      internal?.onClose()
     }
   }
 
@@ -160,5 +189,7 @@ export class RunnerTunnel {
     this.pending.clear()
     for (const client of this.streams.values()) client.close(1012, 'runner disconnected')
     this.streams.clear()
+    for (const internal of this.internalStreams.values()) internal.onClose()
+    this.internalStreams.clear()
   }
 }

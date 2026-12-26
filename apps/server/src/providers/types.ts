@@ -52,11 +52,19 @@ export interface ListSessionsOptions {
   search?: string
 }
 
+export interface SessionMcpServer {
+  name: string
+  url: string
+  headers?: Record<string, string>
+}
+
 export interface CreateSessionOptions {
   cwd: string
   model?: string
   sandbox?: SandboxMode
   approvalPolicy?: ApprovalPolicy
+  /** Scoped per-session MCP injected only for isolated Bot sessions (never written to global config). */
+  mcpServer?: SessionMcpServer
 }
 
 export interface TurnOptions {

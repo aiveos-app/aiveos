@@ -60,7 +60,7 @@ export interface TerminalTab {
   cwd?: string
 }
 
-export type SidebarTab = 'agents' | 'files' | 'favorites' | 'git'
+export type SidebarTab = 'agents' | 'files' | 'favorites' | 'git' | 'bots'
 export type AgentPanePosition = 'start' | 'end'
 export type PaneCount = 1 | 2 | 3 | 4
 export const MAX_PANES = 4
@@ -286,7 +286,10 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
       settingsReturn,
       sidebarOpen: parsed.sidebarOpen ?? true,
       sidebarTab:
-        parsed.sidebarTab === 'git' || parsed.sidebarTab === 'files' || parsed.sidebarTab === 'favorites'
+        parsed.sidebarTab === 'git' ||
+        parsed.sidebarTab === 'files' ||
+        parsed.sidebarTab === 'favorites' ||
+        parsed.sidebarTab === 'bots'
           ? parsed.sidebarTab
           : 'agents',
       sidebarWidth: clamp(parsed.sidebarWidth ?? SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),

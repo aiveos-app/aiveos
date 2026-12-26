@@ -10,6 +10,7 @@ import {
   type ClientConnection,
   type ContentBlock,
   type InitializeResponse,
+  type McpServer,
   type SessionConfigOption,
   type SessionModeState,
   type SessionNotification,
@@ -38,7 +39,9 @@ import {
   type CreateSessionOptions,
   type ListSessionsOptions,
   type ProviderProbe,
+  type SessionMcpServer,
 } from '../providers/types.js'
+import { isBotWorkspacePath } from '../bots/workspace.js'
 import { AgyApprovals } from './approvals.js'
 import {
   AntigravityCliUnavailableError,
@@ -126,6 +129,7 @@ interface ProviderOptions {
   nativeConnection?: typeof nativeApiKeyConnection
   proxyEnv?: () => NodeJS.ProcessEnv | undefined
   historyRevision?: (nativeId: string) => string | undefined
+  resolveSessionMcp?: (sessionId: string) => SessionMcpServer | undefined
   connect?: typeof connectCli
   onTurnTiming?: (timing: {
     threadId: string
@@ -966,15 +970,28 @@ export class AntigravityProvider implements AgentProvider {
 
   async createSession(opts: CreateSessionOptions) {
     const policy = permissionFor(opts)
-    const cwd = await resolveDirectory(
-      workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess),
-      opts.cwd,
-    )
+    const cwd = isBotWorkspacePath(this.opts.stateDir, opts.cwd)
+      ? opts.cwd
+      : await resolveDirectory(
+          workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess),
+          opts.cwd,
+        )
     const model = opts.model || supplierModels(this.opts.profile?.())[0]
     const client = await this.#client(model, policy === 'never')
+    const sessionMcp = opts.mcpServer
+    const mcpServers: McpServer[] = sessionMcp
+      ? [
+          {
+            type: 'http',
+            name: sessionMcp.name,
+            url: sessionMcp.url,
+            headers: Object.entries(sessionMcp.headers ?? {}).map(([name, value]) => ({ name, value })),
+          },
+        ]
+      : []
     let session: OpenSession | undefined
     try {
-      const result = await client.connection.agent.request('session/new', { cwd, mcpServers: [] }, deadline(30_000))
+      const result = await client.connection.agent.request('session/new', { cwd, mcpServers }, deadline(30_000))
       const summary = this.#remember({ sessionId: result.sessionId, cwd }, client, true)
       session = this.#open(summary, client, true)
       this.#controls(session, result)
@@ -1031,14 +1048,27 @@ export class AntigravityProvider implements AgentProvider {
 
   async #attach(session: OpenSession, replay: boolean) {
     const { connection, info } = session.client
-    const cwd = await resolveDirectory(
-      workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess),
-      session.summary.cwd,
-    )
+    const cwd = isBotWorkspacePath(this.opts.stateDir, session.summary.cwd)
+      ? session.summary.cwd
+      : await resolveDirectory(
+          workspaceAccessRoots(this.opts.workspaceRoots, this.opts.workspaceMountedAccess),
+          session.summary.cwd,
+        )
+    const sessionMcp = this.opts.resolveSessionMcp?.(session.summary.id)
+    const mcpServers: McpServer[] = sessionMcp
+      ? [
+          {
+            type: 'http',
+            name: sessionMcp.name,
+            url: sessionMcp.url,
+            headers: Object.entries(sessionMcp.headers ?? {}).map(([name, value]) => ({ name, value })),
+          },
+        ]
+      : []
     const method = !replay && info.agentCapabilities?.sessionCapabilities?.resume ? 'session/resume' : 'session/load'
     const result = await connection.agent.request(
       method,
-      { sessionId: session.nativeId, cwd, mcpServers: [] },
+      { sessionId: session.nativeId, cwd, mcpServers },
       deadline(120_000),
     )
     if (method === 'session/load') session.historyLoaded = true

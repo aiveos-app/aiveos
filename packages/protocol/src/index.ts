@@ -1,5 +1,6 @@
 export * from './events.js'
 export * from './conversations.js'
 export * from './memory.js'
+export * from './bots.js'
 export * from './api.js'
 export * from './fileUpload.mjs'

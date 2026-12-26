@@ -97,9 +97,17 @@ describe('agent network proxy', () => {
     })
     const port = await listen(upstream)
     proxy.save('antigravity', { url: `socks5h://127.0.0.1:${port}`, noProxy: '' })
+    expect(proxy.env('antigravity')).toBeUndefined()
+    const loginProxy = await proxy.openSavedProxy('antigravity')
+    try {
+      expect(await connect(loginProxy?.env.HTTPS_PROXY)).toBe(200)
+      expect(proxy.env('antigravity')).toBeUndefined()
+    } finally {
+      await loginProxy?.close()
+    }
     await proxy.restart('antigravity', async () => {
       expect(await connect(proxy.env('antigravity')?.HTTPS_PROXY)).toBe(200)
     })
-    expect(names).toEqual(['model.example.test'])
+    expect(names).toEqual(['model.example.test', 'model.example.test'])
   })
 })

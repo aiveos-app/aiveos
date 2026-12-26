@@ -25,6 +25,7 @@ import { useRunnerId } from '../lib/runnerScope'
 import { clearProviderSnapshot } from '../lib/providerSnapshot'
 import { agentProfileErrorLabel } from '../lib/agentProfileErrors'
 import { DEFAULT_NATIVE_PROFILE_LABEL, nativeProfileLabel } from '../lib/currentProvider'
+import AntigravityNativeLoginSheet from './AntigravityNativeLoginSheet'
 import SelectField from './SelectField'
 import Sheet from './Sheet'
 import { Button } from './ui/button'
@@ -337,10 +338,22 @@ export default function AgentProfilesSection({
                       id="antigravity-native-login-description"
                       className="mt-1 block text-xs text-muted-foreground"
                     >
-                      可复用 agy 的 Google 登录
+                      使用原生 agy 完成或复用 Google 账号登录
                     </span>
                   )}
                 </button>
+                {selected === 'antigravity' && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setPanel({ kind: 'native-login' })}
+                    className="h-11 px-3 text-[13px] text-primary"
+                  >
+                    Google 登录
+                  </Button>
+                )}
                 {!native.active && (
                   <Button
                     variant="ghost"
@@ -457,14 +470,15 @@ export default function AgentProfilesSection({
       </div>
 
       {panel?.kind === 'native-login' && (
-        <Sheet title={nativeLabel} onClose={() => setPanel(null)}>
-          <div className="space-y-3 px-4 pt-3 pb-5 text-sm text-muted-foreground">
-            <p>沿用当前执行机上 agy 的认证设置，可复用终端已保存的 Google 登录。</p>
-            <p>
-              Google 账号登录请在执行机运行 <code>agy acp --login</code>。
-            </p>
-          </div>
-        </Sheet>
+        <AntigravityNativeLoginSheet
+          title={nativeLabel}
+          nativeActive={Boolean(native?.active)}
+          onClose={() => setPanel(null)}
+          onAuthChanged={() => {
+            clearProviderSnapshot(runnerId, 'antigravity')
+            onChanged?.()
+          }}
+        />
       )}
       {panel?.kind === 'edit' && (
         <Sheet

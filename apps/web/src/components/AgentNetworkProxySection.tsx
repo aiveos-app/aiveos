@@ -159,7 +159,11 @@ export default function AgentNetworkProxySection({
             </div>
             <div className="flex items-center justify-between gap-2">
               <p role="status" className="text-xs text-muted-foreground">
-                {status.restartRequired ? '已保存，重启后生效。' : '代理地址留空可继承执行机配置。'}
+                {status.restartRequired
+                  ? agent === 'antigravity'
+                    ? 'Google 登录已可使用保存的代理。重启 agy 后应用到会话。'
+                    : '已保存，重启后生效。'
+                  : '代理地址留空可继承执行机配置。'}
               </p>
               <Button
                 size="sm"

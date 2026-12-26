@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.149` / `web 0.1.262`。
+当前 workspace 版本：`server 0.1.150` / `web 0.1.263`。
+
+- 支持在 Antigravity 代理设置中登录 Google 账号。当前执行机上的 agy 生成授权链接，用户在浏览器授权后粘贴授权码或回调链接，由 agy 使用执行机上已保存的 Antigravity 代理配置完成登录并保存凭据。
 
 - 修复 Bots 侧边栏因父组件重渲染导致 `onSyncBotTab` 引用变化而每 5 秒重复触发刷新与闪烁的问题。
 

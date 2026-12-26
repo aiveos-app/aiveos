@@ -9,6 +9,9 @@ import type {
   AgentProfilesResponse,
   AgentRuntimeId,
   AgentRuntimeStatus,
+  AntigravityNativeLoginPending,
+  AntigravityNativeLoginStatus,
+  AntigravityNativeLoginSubmitRequest,
   AuthSessionsResponse,
   BindBotTargetRequest,
   BotAttentionItem,
@@ -320,6 +323,21 @@ function createRunnerApi(scope: string) {
       }),
     restartAgent: (id: AgentNetworkProxyId) =>
       request<AgentNetworkProxyStatus>(`/api/agents/${id}/restart`, { method: 'POST' }),
+    antigravityNativeLogin: () => request<AntigravityNativeLoginStatus>('/api/agents/antigravity/native-login'),
+    startAntigravityNativeLogin: () =>
+      request<AntigravityNativeLoginPending>('/api/agents/antigravity/native-login/start', { method: 'POST' }),
+    submitAntigravityNativeLogin: (body: AntigravityNativeLoginSubmitRequest) =>
+      request<AntigravityNativeLoginStatus>('/api/agents/antigravity/native-login/submit', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    cancelAntigravityNativeLogin: (loginId: string) =>
+      request<null>('/api/agents/antigravity/native-login/cancel', {
+        method: 'POST',
+        body: JSON.stringify({ loginId }),
+      }),
+    logoutAntigravityNativeLogin: () =>
+      request<AntigravityNativeLoginStatus>('/api/agents/antigravity/native-login/logout', { method: 'POST' }),
     agentProfiles: () => request<AgentProfilesResponse>('/api/agent-profiles'),
     globalSettings: {
       codex: globalSettings('codex'),

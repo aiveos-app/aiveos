@@ -983,7 +983,7 @@ describe('Antigravity ACP session lifecycle', () => {
       throw new RequestError(-32000, 'Authentication required')
     })
     await expect(provider.probe()).resolves.toMatchObject({ available: true, authenticated: false, version: '1.5.16' })
-    await expect(provider.createSession({ cwd })).rejects.toThrow('agy acp --login')
+    await expect(provider.createSession({ cwd })).rejects.toThrow('完成 Google 登录')
     const missing = new AntigravityProvider({ bin: path.join(cwd, 'missing-agy'), workspaceRoots: [cwd] })
     await expect(missing.probe()).resolves.toMatchObject({ available: false })
   })

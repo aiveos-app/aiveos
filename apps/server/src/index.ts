@@ -13,6 +13,7 @@ import { CodexProvider } from './codex/CodexProvider.js'
 import { ClaudeProvider } from './claude/ClaudeProvider.js'
 import { OpencodeProvider } from './opencode/OpencodeProvider.js'
 import { AntigravityProvider } from './antigravity/AntigravityProvider.js'
+import { AntigravityNativeLoginManager } from './antigravity/nativeLogin.js'
 import { findCli, nativeApiKeyConnection } from './antigravity/connection.js'
 import { registerNativeCors } from './auth/requestAuth.js'
 import { registerAuthRoutes } from './routes/auth.js'
@@ -28,6 +29,7 @@ import { registerImageRoutes } from './routes/images.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerAgentRoutes } from './routes/agents.js'
 import { registerAgentNetworkProxyRoutes } from './routes/agentNetworkProxy.js'
+import { registerAntigravityLoginRoutes } from './routes/antigravityLogin.js'
 import { AgentNetworkProxyStore } from './agents/networkProxy.js'
 import type { AgentNetworkProxyId } from '@aiveos/protocol'
 import { AgentProfileStore, AgentProfileError } from './agents/profiles.js'
@@ -280,6 +282,21 @@ codex.on('error', (err: Error) => app.log.error({ err }, 'codex provider error')
 claude.on('error', (err: Error) => app.log.error({ err }, 'claude provider error'))
 opencode.on('error', (err: Error) => app.log.error({ err }, 'opencode provider error'))
 
+const antigravityNativeLogin = new AntigravityNativeLoginManager({
+  bin: resolveAgyCli,
+  openProxy: () => agentNetworkProxies.openSavedProxy('antigravity'),
+  canChangeAuth: () => Boolean(agentProfiles.current('antigravity')) || !antigravity.hasActiveTurn,
+  onAuthChanged: async () => {
+    try {
+      if (!agentProfiles.current('antigravity') && !antigravity.hasActiveTurn) await antigravity.stop()
+    } finally {
+      clearProviderModels(antigravity)
+      probeCache.clear('antigravity')
+    }
+  },
+})
+
+app.addHook('preClose', async () => antigravityNativeLogin.close())
 app.addHook('onClose', async () => {
   await Promise.allSettled(registry.list().map((provider) => provider.stop()))
   await agentNetworkProxies.close()
@@ -309,6 +326,7 @@ registerAgentNetworkProxyRoutes(app, config, agentNetworkProxies, networkProxyAv
     probeCache.clear(id)
   }
 })
+registerAntigravityLoginRoutes(app, config, antigravityNativeLogin)
 registerAgentProfileRoutes(
   app,
   config,

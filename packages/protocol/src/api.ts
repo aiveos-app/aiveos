@@ -114,6 +114,27 @@ export interface AntigravityConnectionRequest {
   baseUrl?: string
 }
 
+export interface AntigravityNativeLoginPending {
+  loginId: string
+  authUrl: string
+  expiresAt: number
+}
+
+export interface AntigravityNativeLoginStatus {
+  available: boolean
+  /** Null when agy cannot verify saved credentials. */
+  authenticated: boolean | null
+  /** Account summary reported by `agy login --status`, when signed in. */
+  account: string | null
+  /** Active `agy login --no-browser` session waiting for an authorization code. */
+  pending: AntigravityNativeLoginPending | null
+}
+
+export interface AntigravityNativeLoginSubmitRequest {
+  loginId: string
+  code: string
+}
+
 export interface NativeAgentProvider {
   id: string
   name: string

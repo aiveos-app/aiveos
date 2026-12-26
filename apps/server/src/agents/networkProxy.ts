@@ -10,6 +10,11 @@ type ProxyConfig = { url: string; noProxy: string }
 type ProxyLaunch = { config: ProxyConfig; bridge?: Server }
 type AgentAvailability = Pick<AgentNetworkProxyStatus, 'managed' | 'available'>
 
+export interface AgentNetworkProxyConnection {
+  env: NodeJS.ProcessEnv
+  close(): Promise<void>
+}
+
 export class AgentNetworkProxyError extends Error {
   constructor(
     code: string,
@@ -145,6 +150,19 @@ export class AgentNetworkProxyStore {
     const active = this.#active.get(agent)
     if (!active?.bridge && !active?.config.noProxy) return undefined
     return proxyEnvironment(active.config, active.bridge && `http://127.0.0.1:${active.bridge.port}`)
+  }
+
+  /** CLI login uses the saved settings and keeps its own bridge until the command ends. */
+  async openSavedProxy(agent: AgentNetworkProxyId): Promise<AgentNetworkProxyConnection | undefined> {
+    const config = this.#saved[agent]
+    if (!config.url && !config.noProxy) return undefined
+    const { bridge } = await this.#launch(config)
+    return {
+      env: proxyEnvironment(config, bridge && `http://127.0.0.1:${bridge.port}`),
+      close: async () => {
+        await bridge?.close(true)
+      },
+    }
   }
 
   async restart(agent: AgentNetworkProxyId, restart: () => Promise<void>) {

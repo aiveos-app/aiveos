@@ -79,6 +79,7 @@ export function allowedPath(value: string, ws = false): boolean {
   )
     return true
   if (/^\/api\/agents\/(codex|antigravity)\/(network-proxy|restart)$/.test(pathname)) return true
+  if (/^\/api\/agents\/antigravity\/native-login(?:\/(?:start|submit|cancel|logout))?$/.test(pathname)) return true
   if (
     /^\/api\/(?:codex|claude|opencode|antigravity)\/global(?:\/(?:document|skills|mcp|mcp-document|mcp-status|mcp-login|plugins|hooks))?$/.test(
       pathname,

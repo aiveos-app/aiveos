@@ -1922,6 +1922,10 @@ async function checkSettings(browser, origin) {
   const opencodeMcp = []
   const agyGlobal = '/r/build/api/antigravity/global'
   const agyPlugins = []
+  const agyLogin = '/r/build/api/agents/antigravity/native-login'
+  const agyAuthUrl = 'https://accounts.google.com/o/oauth2/auth?state=browser-fixture'
+  let agyPending = null
+  let agyAccount = null
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname, searchParams } = new URL(route.request().url())
@@ -2032,7 +2036,33 @@ async function checkSettings(browser, origin) {
         return route.fulfill({ json: { ok: true } })
       }
       if (pathname.endsWith('/api/agent-profiles')) {
-        return route.fulfill({ json: { data: { codex: [] }, active: { codex: null } } })
+        return route.fulfill({
+          json: {
+            data: { codex: [], antigravity: [] },
+            active: { codex: null, antigravity: null },
+            native: { antigravity: { id: 'native', name: '执行机现有配置', active: true } },
+          },
+        })
+      }
+      if (pathname === agyLogin) {
+        return route.fulfill({
+          json: { available: true, authenticated: Boolean(agyAccount), account: agyAccount, pending: agyPending },
+        })
+      }
+      if (pathname === `${agyLogin}/start`) {
+        agyPending = { loginId: 'agy-browser-fixture', authUrl: agyAuthUrl, expiresAt: Date.now() + 300_000 }
+        return route.fulfill({ json: agyPending })
+      }
+      if (pathname === `${agyLogin}/cancel`) {
+        assert.deepEqual(route.request().postDataJSON(), { loginId: agyPending.loginId })
+        agyPending = null
+        return route.fulfill({ status: 204 })
+      }
+      if (pathname === `${agyLogin}/submit`) {
+        assert.deepEqual(route.request().postDataJSON(), { loginId: agyPending.loginId, code: '4/fixture-code' })
+        agyPending = null
+        agyAccount = 'agy-fixture@example.test'
+        return route.fulfill({ json: { available: true, authenticated: true, account: agyAccount, pending: null } })
       }
       if (pathname.endsWith('/api/codex/global')) {
         return route.fulfill({ json: { codexHome: '', entries: [], warnings: [], memoryEnabled: null } })
@@ -2183,6 +2213,27 @@ async function checkSettings(browser, origin) {
 
     await page.getByRole('button', { name: 'Antigravity详情', exact: true }).click()
     const agyDialog = page.getByRole('dialog', { name: 'Antigravity | 构建机', exact: true })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+    const loginButton = agyDialog.getByRole('button', { name: 'Google 登录', exact: true })
+    const loginSheet = page.getByRole('dialog', { name: '沿用执行机配置', exact: true })
+    const openLogin = async () => {
+      await loginButton.click()
+      await loginSheet.getByRole('button', { name: '获取授权链接', exact: true }).click()
+      await loginSheet.getByRole('link', { name: '打开授权页', exact: true }).waitFor()
+    }
+    await openLogin()
+    const cancelled = page.waitForResponse((response) => new URL(response.url()).pathname === `${agyLogin}/cancel`)
+    await loginSheet.getByRole('button', { name: '关闭', exact: true }).click()
+    assert.equal((await cancelled).status(), 204)
+    await loginSheet.waitFor({ state: 'hidden' })
+    await openLogin()
+    await loginSheet.getByRole('button', { name: '复制授权链接', exact: true }).click()
+    await loginSheet.getByRole('button', { name: '已复制', exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), agyAuthUrl)
+    await loginSheet.getByRole('textbox', { name: /粘贴授权码/ }).fill(' 4/fixture-code ')
+    await loginSheet.getByRole('button', { name: '完成登录', exact: true }).click()
+    await loginSheet.getByText('agy-fixture@example.test', { exact: true }).waitFor()
+    await loginSheet.getByRole('button', { name: '关闭', exact: true }).click()
     await agyDialog.getByRole('button', { name: /^插件/ }).click()
     const agyPluginSheet = page.getByRole('dialog', { name: '插件', exact: true })
     await agyPluginSheet.getByRole('button', { name: '安装插件', exact: true }).click()

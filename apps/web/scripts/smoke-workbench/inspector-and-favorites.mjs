@@ -121,6 +121,7 @@ export async function checkSessionFavorites(browser, origin) {
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), [
       '分屏打开',
       '在左侧定位会话',
+      '标为未读',
       '重命名',
       '收藏',
       '置顶',

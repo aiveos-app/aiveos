@@ -209,7 +209,10 @@ export async function checkRunnerUpdates(browser, origin, width) {
     if (width < 600) await page.clock.fastForward(5_500)
     await updates.getByRole('button', { name: '更新所选 (2)', exact: true }).waitFor()
     await updates.getByText('最新开发版 · 0.2.0 / 0.3.0 · 缓存', { exact: true }).waitFor()
-    const developmentLink = updates.getByRole('link', { name: '查看更新说明', exact: true })
+    const developmentLink = updates
+      .getByRole('listitem')
+      .filter({ hasText: '空闲执行机' })
+      .getByRole('link', { name: '查看更新说明', exact: true })
     assert.equal(await developmentLink.getAttribute('href'), developmentRelease.detailsUrl)
     assert.equal(await runnerBox('构建机').isChecked(), true)
     assert.equal(await runnerBox('空闲执行机').isChecked(), true)
@@ -231,8 +234,9 @@ export async function checkRunnerUpdates(browser, origin, width) {
         await buildTarget.getByRole('link', { name: '查看更新说明' }).getAttribute('href'),
         buildRelease.detailsUrl,
       )
+      const idleTarget = confirm.getByRole('listitem').filter({ hasText: '空闲执行机' })
       assert.equal(
-        await confirm.getByRole('link', { name: '查看更新说明' }).last().getAttribute('href'),
+        await idleTarget.getByRole('link', { name: '查看更新说明' }).getAttribute('href'),
         developmentRelease.detailsUrl,
       )
       resumeLegacy()

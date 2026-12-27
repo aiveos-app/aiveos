@@ -117,7 +117,7 @@ export default function App() {
           const validScope = !runnerId || runners.data.some((runner) => runner.id === runnerId)
           if (preferUnifiedWorkbench && !validScope) {
             navigateTopLevel('/workbench')
-            return
+            if (!switchRunner) return
           }
           if (
             preferUnifiedWorkbench ||
@@ -132,7 +132,7 @@ export default function App() {
                   ? runnerSwitchUrl(fallback.id)
                   : `/r/${encodeURIComponent(fallback.id)}/`,
               )
-              return
+              if (!switchRunner) return
             }
           }
         }

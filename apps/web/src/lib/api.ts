@@ -21,10 +21,10 @@ import type {
   UpdateSelection,
   UpdateStatus,
 } from '@aiveos/protocol'
-import { createAgentsApi } from './api/agents'
-import { createBotsApi } from './api/bots'
-import { createFilesApi } from './api/files'
-import { ApiError, qs, type RequestOptions, requestForRunner, requestHub, requestRunnerHttp } from './api/http'
+import { createAgentsApi } from './apiClient/agents'
+import { createBotsApi } from './apiClient/bots'
+import { createFilesApi } from './apiClient/files'
+import { ApiError, qs, type RequestOptions, requestForRunner, requestHub, requestRunnerHttp } from './apiClient/http'
 import { type RunnerInfo, runnerId, runnerPath } from './runner'
 import { useRunnerId } from './runnerScope'
 import { mediaUrl } from './runtime'

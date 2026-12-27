@@ -37,6 +37,7 @@ export async function routeHttp(route, mode = 'multi', settings) {
   }
   if (pathname === '/api/auth/mode') return route.fulfill({ json: { authDisabled: mode === 'multi' } })
   if (pathname === '/api/auth/me') return route.fulfill({ json: { authenticated: true } })
+  if (pathname === '/api/auth/sessions') return route.fulfill({ json: { data: [] } })
   if (pathname === '/api/auth/logout-all' && settings) return route.fulfill({ json: { ok: true } })
   if (pathname === '/api/runners') {
     if (settings && route.request().method() === 'POST') {

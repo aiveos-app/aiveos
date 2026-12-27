@@ -120,6 +120,14 @@ export class ConversationService {
     return this.store.get(id) ?? undefined
   }
 
+  /** Resolve a managed conversation to its active native provider and session id, if bound. */
+  resolveActiveNative(id: string): { provider: string; nativeSessionId: string } | null {
+    const conversation = this.get(id)
+    if (!conversation?.activeBindingId) return null
+    const binding = this.store.getBinding(conversation.activeBindingId)
+    return binding ? { provider: binding.provider, nativeSessionId: binding.nativeSessionId } : null
+  }
+
   async transcript(id: string, page: PageRequest) {
     const transcript = await this.store.transcript(id, page)
     if (!transcript) return null

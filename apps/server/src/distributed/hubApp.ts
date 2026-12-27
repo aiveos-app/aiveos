@@ -223,12 +223,13 @@ export async function createHub(
             : runnerName && !parsed.title.includes(runnerName)
               ? `[${runnerName}] ${parsed.title}`
               : parsed.title
+        const bareTag = parsed.tag.replace(/^aiveos:/, '')
         void webPush.notify({
           ...parsed,
           runnerId,
           runnerName,
           title,
-          tag: `aiveos:${runnerId}:${parsed.tag}`,
+          tag: `aiveos:${runnerId}:${bareTag}`,
           url,
         })
       } catch {

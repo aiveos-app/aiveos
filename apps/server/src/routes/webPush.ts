@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { WebPushConfigResponse, WebPushSubscriptionInput } from '@aiveos/protocol'
+import type { WebPushConfigResponse, WebPushPrefsUpdateRequest, WebPushSubscriptionInput } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import type { WebPushService } from '../push/webPushService.js'
 import { requireAuth } from './guards.js'
@@ -24,6 +24,11 @@ export function registerWebPushRoutes(app: FastifyInstance, config: Config, push
   app.delete<{ Body: { endpoint?: string } }>('/api/push/subscribe', auth, async (req, reply) => {
     reply.header('cache-control', 'no-store')
     return pushService.unsubscribe(req.body?.endpoint ?? '')
+  })
+
+  app.patch<{ Body: Partial<WebPushPrefsUpdateRequest> }>('/api/push/prefs', auth, async (req, reply) => {
+    reply.header('cache-control', 'no-store')
+    return pushService.updatePrefs(req.body?.endpoint ?? '', req.body?.prefs ?? {})
   })
 
   app.post('/api/push/test', auth, async (_req, reply) => {

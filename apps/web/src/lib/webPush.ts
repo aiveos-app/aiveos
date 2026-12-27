@@ -1,4 +1,6 @@
+import type { WebPushNotificationPrefs } from '@aiveos/protocol'
 import { api } from './api'
+import { useNotificationPrefs } from './notificationPrefs'
 import { requestDesktopNotificationPermission } from './notifications'
 
 export interface WebPushState {
@@ -122,13 +124,32 @@ export async function enableWebPush(): Promise<WebPushState> {
   const auth = toBase64Url(sub.getKey('auth'))
   if (!p256dh || !auth) throw new Error('浏览器未返回推送密钥，请重试。')
 
+  const { prefs } = useNotificationPrefs.getState()
   await api.subscribeWebPush({
     endpoint: sub.endpoint,
     expirationTime: sub.expirationTime,
     keys: { p256dh, auth },
     deviceName: navigator.userAgent.slice(0, 80),
+    prefs: {
+      onApproval: prefs.onApproval,
+      onCompleted: prefs.onCompleted,
+      onError: prefs.onError,
+      minDurationSec: prefs.minDurationSec,
+    },
   })
   return readWebPushState()
+}
+
+export async function syncWebPushPrefs(prefs: WebPushNotificationPrefs): Promise<void> {
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js')
+    const sub = await reg?.pushManager.getSubscription()
+    if (!sub) return
+    await api.updateWebPushPrefs({ endpoint: sub.endpoint, prefs })
+  } catch {
+    /* best-effort sync */
+  }
 }
 
 export async function disableWebPush(): Promise<WebPushState> {

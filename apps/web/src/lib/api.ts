@@ -22,6 +22,7 @@ import type {
   UpdateSelection,
   UpdateStatus,
   WebPushConfigResponse,
+  WebPushPrefsUpdateRequest,
   WebPushSubscriptionInput,
   WebPushTestResponse,
 } from '@aiveos/protocol'
@@ -112,6 +113,12 @@ function createRunnerApi(scope: string) {
       request<{ ok: true; count: number }>(
         '/api/push/subscribe',
         { method: 'DELETE', body: JSON.stringify({ endpoint }) },
+        { hub: true },
+      ),
+    updateWebPushPrefs: (body: WebPushPrefsUpdateRequest) =>
+      request<{ ok: true; updated: boolean }>(
+        '/api/push/prefs',
+        { method: 'PATCH', body: JSON.stringify(body) },
         { hub: true },
       ),
     testWebPush: () => request<WebPushTestResponse>('/api/push/test', { method: 'POST' }, { hub: true }),

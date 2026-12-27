@@ -57,6 +57,8 @@ export function buildVapidAuthorization(
 const WEBPUSH_INFO_PREFIX = Buffer.from('WebPush: info\0', 'utf8')
 const CEK_INFO = Buffer.from('Content-Encoding: aes128gcm\0', 'utf8')
 const NONCE_INFO = Buffer.from('Content-Encoding: nonce\0', 'utf8')
+/** RFC 8291 single-record payload ceiling (rs=4096 minus auth tag, delimiter, and safety margin). */
+export const MAX_WEBPUSH_PLAINTEXT_BYTES = 3900
 
 /**
  * Encrypt a Web Push message body using RFC 8291 (`aes128gcm`).
@@ -67,6 +69,10 @@ export function encryptWebPushPayload(
   uaPublicKeyB64Url: string,
   authSecretB64Url: string,
 ): Buffer {
+  const data = typeof plaintext === 'string' ? Buffer.from(plaintext, 'utf8') : plaintext
+  if (data.length > MAX_WEBPUSH_PLAINTEXT_BYTES) {
+    throw new Error(`web push payload exceeds ${MAX_WEBPUSH_PLAINTEXT_BYTES} bytes`)
+  }
   const uaPublic = base64urlDecode(uaPublicKeyB64Url)
   const authSecret = base64urlDecode(authSecretB64Url)
   if (uaPublic.length !== 65 || uaPublic[0] !== 0x04) {
@@ -88,7 +94,6 @@ export function encryptWebPushPayload(
   const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, NONCE_INFO, 12))
 
   // RFC 8188 single-record delimiter 0x02 marks the final record.
-  const data = typeof plaintext === 'string' ? Buffer.from(plaintext, 'utf8') : plaintext
   const padded = Buffer.concat([data, Buffer.from([0x02])])
 
   const cipher = crypto.createCipheriv('aes-128-gcm', cek, nonce)

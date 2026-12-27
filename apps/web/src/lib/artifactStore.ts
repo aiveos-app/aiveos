@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { ArtifactAnnotation, SessionArtifact } from './artifacts'
+import { registerLogoutCleanup } from './runtime'
 
 export type ArtifactApprovalState = 'pending' | 'approved' | 'changesRequested'
 
@@ -95,3 +96,7 @@ export const useArtifactReviewStore = create<ArtifactReviewStore>((set) => ({
 export function emptyArtifactEntry(): ArtifactEntryState {
   return EMPTY_ENTRY
 }
+
+registerLogoutCleanup(() => {
+  useArtifactReviewStore.setState({ entries: {}, snapshots: {} })
+})

@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentItem, PlanStep } from '@aiveos/protocol'
-import { CheckCircle2, Code2, Eye, FileText, ListChecks, MessageSquarePlus, Play, Send, X } from 'lucide-react'
+import {
+  CheckCircle2,
+  Code2,
+  Eye,
+  FileText,
+  ListChecks,
+  LoaderCircle,
+  MessageSquarePlus,
+  Play,
+  Send,
+  X,
+} from 'lucide-react'
+import { getRunnerApi } from '../lib/api'
 import { getRunnerApprovalStore } from '../lib/approvals'
 import {
   type ArtifactBlock,
@@ -17,7 +29,15 @@ import { useRunnerId } from '../lib/runnerScope'
 import { useMountedChat } from '../lib/store'
 import { getRunnerSocket } from '../lib/ws'
 import { ArtifactBlockList, type SelectionDraft } from './artifact/ArtifactBlockList'
+import { useArtifactSelection } from './artifact/useArtifactSelection'
 import { Button } from './ui/button'
+
+const SANDBOX_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:;">`
+
+function sandboxedHtml(raw: string): string {
+  if (/<head[\s>]/i.test(raw)) return raw.replace(/<head([\s>])/i, `<head$1${SANDBOX_CSP}`)
+  return `<!doctype html><html><head>${SANDBOX_CSP}</head><body>${raw}</body></html>`
+}
 
 export default function ArtifactPane({
   threadId,
@@ -46,7 +66,10 @@ export default function ArtifactPane({
   const runnerId = propRunnerId ?? scopeRunner
   const mountedItems = useMountedChat(threadId, (s) => s.items)
   const mountedPlan = useMountedChat(threadId, (s) => s.plan)
-  const items = overrideItems ?? mountedItems
+  const [fetchedItems, setFetchedItems] = useState<AgentItem[] | null>(null)
+  const [loadingFallback, setLoadingFallback] = useState(false)
+
+  const items = overrideItems ?? (mountedItems.length > 0 ? mountedItems : (fetchedItems ?? mountedItems))
   const livePlan = overridePlan ?? mountedPlan
   const storeKey = artifactStoreKey(runnerId, threadId, artifactId)
 
@@ -69,10 +92,30 @@ export default function ArtifactPane({
     if (liveArtifact) setSnapshot(storeKey, liveArtifact)
   }, [liveArtifact, setSnapshot, storeKey])
 
+  // Fallback transcript load when an artifact tab is restored after reload before its chat tab mounts.
+  useEffect(() => {
+    if (overrideItems || mountedItems.length > 0 || snapshot || !threadId) return
+    let active = true
+    setLoadingFallback(true)
+    void getRunnerApi(runnerId)
+      .session(threadId, { items: 60 })
+      .then((res) => {
+        if (active) setFetchedItems(res.turns.flatMap((t) => t.items))
+      })
+      .catch(() => {
+        if (active) setFetchedItems([])
+      })
+      .finally(() => {
+        if (active) setLoadingFallback(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [mountedItems.length, overrideItems, runnerId, snapshot, threadId])
+
   const artifact: SessionArtifact | undefined = liveArtifact ?? snapshot
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null)
   const [viewMode, setViewMode] = useState<'review' | 'source' | 'html'>('review')
-  const [floatingSelection, setFloatingSelection] = useState<SelectionDraft | null>(null)
   const [activeDraft, setActiveDraft] = useState<SelectionDraft | null>(null)
   const [commentText, setCommentText] = useState('')
   const [feedback, setFeedback] = useState<string | null>(null)
@@ -88,51 +131,25 @@ export default function ArtifactPane({
   }, [artifact, selectedVersion])
 
   const blocks = useMemo(() => (revision ? splitArtifactBlocks(revision.content) : []), [revision])
+  const { floatingSelection, clearFloatingSelection, handleMouseUp } = useArtifactSelection({
+    blocks,
+    enabled: viewMode === 'review',
+    containerRef: contentRef,
+  })
 
-  const handleMouseUp = useCallback(() => {
-    if (viewMode !== 'review' || !contentRef.current) return
-    const sel = window.getSelection()
-    if (!sel || sel.isCollapsed) {
-      setFloatingSelection(null)
-      return
-    }
-    const text = sel.toString().trim()
-    if (text.length < 2) {
-      setFloatingSelection(null)
-      return
-    }
-    const anchor = sel.anchorNode
-    const anchorEl = anchor instanceof HTMLElement ? anchor : anchor?.parentElement
-    const blockEl = anchorEl?.closest<HTMLElement>('[data-artifact-block]')
-    if (!blockEl || !contentRef.current.contains(blockEl)) {
-      setFloatingSelection(null)
-      return
-    }
-    const blockIndex = Number(blockEl.dataset.artifactBlock)
-    if (!Number.isInteger(blockIndex)) return
-    const block = blocks[blockIndex]
-    const range = sel.getRangeAt(0)
-    const rect = range.getBoundingClientRect()
-    const hostRect = contentRef.current.getBoundingClientRect()
-    setFloatingSelection({
-      blockIndex,
-      heading: block?.heading,
-      quote: text.slice(0, 300),
-      top: Math.max(8, rect.top - hostRect.top + contentRef.current.scrollTop - 38),
-      left: Math.max(12, Math.min(rect.left - hostRect.left, Math.max(12, hostRect.width - 140))),
-    })
-  }, [blocks, viewMode])
-
-  const openBlockAnnotation = useCallback((block: ArtifactBlock, quote?: string) => {
-    setFloatingSelection(null)
-    setActiveDraft({
-      blockIndex: block.index,
-      heading: block.heading,
-      quote: (quote ?? block.plainText).slice(0, 260),
-    })
-    setCommentText('')
-    setFeedback(null)
-  }, [])
+  const openBlockAnnotation = useCallback(
+    (block: ArtifactBlock, quote?: string) => {
+      clearFloatingSelection()
+      setActiveDraft({
+        blockIndex: block.index,
+        heading: block.heading,
+        quote: (quote ?? block.plainText).slice(0, 260),
+      })
+      setCommentText('')
+      setFeedback(null)
+    },
+    [clearFloatingSelection],
+  )
 
   const saveDraftAnnotation = useCallback(
     (sendImmediately: boolean) => {
@@ -230,9 +247,15 @@ export default function ArtifactPane({
   if (!artifact || !revision) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-        <FileText aria-hidden="true" className="size-7 opacity-60" />
-        <p className="font-medium text-foreground">{fallbackTitle || '暂无可审阅的交付物'}</p>
-        <p>当 Agent 生成执行计划或 Artifact 文档时，会在这里展示并支持划词批注与批准执行。</p>
+        {loadingFallback ? (
+          <LoaderCircle aria-hidden="true" className="size-6 animate-spin text-primary" />
+        ) : (
+          <FileText aria-hidden="true" className="size-7 opacity-60" />
+        )}
+        <p className="font-medium text-foreground">
+          {loadingFallback ? '正在恢复交付物内容…' : fallbackTitle || '暂无可审阅的交付物'}
+        </p>
+        {!loadingFallback && <p>当 Agent 生成执行计划或 Artifact 文档时，会在这里展示并支持划词批注与批准执行。</p>}
       </div>
     )
   }
@@ -365,7 +388,8 @@ export default function ArtifactPane({
           <iframe
             title={artifact.title}
             sandbox="allow-scripts"
-            srcDoc={revision.content}
+            referrerPolicy="no-referrer"
+            srcDoc={sandboxedHtml(revision.content)}
             className="h-full min-h-[420px] w-full rounded-lg border border-border bg-white"
           />
         ) : viewMode === 'source' ? (

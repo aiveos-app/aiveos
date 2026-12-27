@@ -83,6 +83,65 @@ function artifactTypeForPath(filePath?: string): ArtifactType {
   return 'markdown'
 }
 
+export interface ParsedArtifactTool {
+  key: string
+  artifactType: ArtifactType
+  title: string
+  path?: string
+  summary?: string
+  content: string
+  requiresApproval: boolean
+  explicitMetadata: boolean
+}
+
+/**
+ * Single source of truth for extracting an artifact descriptor from a tool call
+ * (`ArtifactMetadata` writes and plan/HTML file writes). Shared by both the
+ * artifact extractor and inline transcript cards so keys and titles never drift.
+ */
+export function parseArtifactToolItem(item: Extract<AgentItem, { kind: 'tool' }>): ParsedArtifactTool | null {
+  const input = asRecord(item.input)
+  if (!input) return null
+  const meta = asRecord(input.ArtifactMetadata)
+  const filePath = asNonEmptyString(input.Path) ?? asNonEmptyString(input.file_path) ?? asNonEmptyString(input.path)
+  const content = asNonEmptyString(input.Content) ?? asNonEmptyString(input.content)
+  if (!content) return null
+
+  if (meta) {
+    const type = artifactTypeForPath(filePath)
+    const fallbackTitle = filePath ? fileBasename(filePath) : '交付物'
+    return {
+      key: filePath ? `artifact:${filePath.replace(/\\/g, '/')}` : `artifact:${item.id}`,
+      artifactType: type,
+      title: extractTitleFromMarkdown(content, fallbackTitle),
+      path: filePath,
+      summary: asNonEmptyString(meta.Summary),
+      content,
+      requiresApproval: meta.RequestFeedback === true || type === 'plan',
+      explicitMetadata: true,
+    }
+  }
+
+  if (
+    (item.name === 'write_file' || item.name === 'Write') &&
+    filePath &&
+    (isPlanPath(filePath) || filePath.toLowerCase().endsWith('.html'))
+  ) {
+    const type = artifactTypeForPath(filePath)
+    return {
+      key: `artifact:${filePath.replace(/\\/g, '/')}`,
+      artifactType: type,
+      title: extractTitleFromMarkdown(content, fileBasename(filePath)),
+      path: filePath,
+      content,
+      requiresApproval: type === 'plan',
+      explicitMetadata: false,
+    }
+  }
+
+  return null
+}
+
 /**
  * Derive all reviewable Artifacts & Plans from a session's transcript items and live plan steps.
  * Groups updates to the same logical artifact into versioned revisions (`v1`, `v2`, ...).
@@ -185,44 +244,17 @@ export function extractSessionArtifacts(items: AgentItem[], livePlan: PlanStep[]
         continue
       }
 
-      const input = asRecord(item.input)
-      if (!input) continue
-      const meta = asRecord(input.ArtifactMetadata)
-      const filePath = asNonEmptyString(input.Path) ?? asNonEmptyString(input.file_path) ?? asNonEmptyString(input.path)
-      const content = asNonEmptyString(input.Content) ?? asNonEmptyString(input.content)
-
-      if (meta && content) {
-        const type = artifactTypeForPath(filePath)
-        const fallbackTitle = filePath ? fileBasename(filePath) : '交付物'
+      const parsed = parseArtifactToolItem(item)
+      if (parsed) {
         pushRevision({
-          key: filePath ? `artifact:${filePath.replace(/\\/g, '/')}` : `artifact:${item.id}`,
+          key: parsed.key,
           id: item.id,
-          artifactType: type,
-          title: extractTitleFromMarkdown(content, fallbackTitle),
-          path: filePath,
-          summary: asNonEmptyString(meta.Summary),
-          content,
-          requiresApproval: meta.RequestFeedback === true || type === 'plan',
-        })
-        continue
-      }
-
-      // Recognize explicit plan markdown files written by Claude/Codex/AGY (e.g. implementation_plan.md or .claude/plans/*).
-      if (
-        (item.name === 'write_file' || item.name === 'Write') &&
-        filePath &&
-        content &&
-        (isPlanPath(filePath) || filePath.toLowerCase().endsWith('.html'))
-      ) {
-        const type = artifactTypeForPath(filePath)
-        pushRevision({
-          key: `artifact:${filePath.replace(/\\/g, '/')}`,
-          id: item.id,
-          artifactType: type,
-          title: extractTitleFromMarkdown(content, fileBasename(filePath)),
-          path: filePath,
-          content,
-          requiresApproval: type === 'plan',
+          artifactType: parsed.artifactType,
+          title: parsed.title,
+          path: parsed.path,
+          summary: parsed.summary,
+          content: parsed.content,
+          requiresApproval: parsed.requiresApproval,
         })
       }
     }

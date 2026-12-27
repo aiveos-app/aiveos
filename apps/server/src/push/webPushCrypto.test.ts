@@ -64,6 +64,10 @@ describe('webPushCrypto', () => {
     const encrypted = encryptWebPushPayload(message, base64urlEncode(ua.getPublicKey()), base64urlEncode(authSecret))
     const decrypted = decryptWebPushPayload(encrypted, ua, authSecret)
     expect(decrypted.toString('utf8')).toBe(message)
+
+    expect(() =>
+      encryptWebPushPayload('x'.repeat(4000), base64urlEncode(ua.getPublicKey()), base64urlEncode(authSecret)),
+    ).toThrow(/exceeds/)
   })
 })
 
@@ -118,5 +122,71 @@ describe('WebPushService', () => {
 
     svc.clearAll()
     expect(svc.subscriptionCount()).toBe(0)
+  })
+
+  it('filters notifications per subscription preferences and allows dismiss/test unconditionally', async () => {
+    const dir = makeTempDir()
+    const ua = crypto.createECDH('prime256v1')
+    ua.generateKeys()
+    const auth = crypto.randomBytes(16)
+    let delivered = 0
+    const svc = new WebPushService(dir, {
+      fetchImpl: async () => {
+        delivered++
+        return new Response(null, { status: 201 })
+      },
+    })
+
+    const endpoint = 'https://push.example.com/filtered'
+    svc.subscribe({
+      endpoint,
+      keys: { p256dh: base64urlEncode(ua.getPublicKey()), auth: base64urlEncode(auth) },
+      prefs: { onApproval: true, onCompleted: false, onError: true, minDurationSec: 30 },
+    })
+
+    // Completed event should be filtered out
+    const r1 = await svc.notify({
+      kind: 'completed',
+      title: '完成',
+      body: 'ok',
+      tag: 'aiveos:local:turn:t1:1',
+      durationSec: 60,
+      ts: 1,
+    })
+    expect(r1.sent).toBe(0)
+    expect(delivered).toBe(0)
+
+    // Enable completed with 30s threshold: 10s skipped, 45s delivered
+    svc.updatePrefs(endpoint, { onCompleted: true, minDurationSec: 30 })
+    const r2 = await svc.notify({
+      kind: 'completed',
+      title: '短任务',
+      body: 'ok',
+      tag: 'aiveos:local:turn:t1:2',
+      durationSec: 10,
+      ts: 2,
+    })
+    expect(r2.sent).toBe(0)
+
+    const r3 = await svc.notify({
+      kind: 'completed',
+      title: '长任务',
+      body: 'ok',
+      tag: 'aiveos:local:turn:t1:3',
+      durationSec: 45,
+      ts: 3,
+    })
+    expect(r3.sent).toBe(1)
+
+    // Dismiss always delivers even if approval pref toggled off
+    svc.updatePrefs(endpoint, { onApproval: false })
+    const r4 = await svc.notify({
+      kind: 'dismiss',
+      title: '',
+      body: '',
+      tag: 'aiveos:local:approval:req-1',
+      ts: 4,
+    })
+    expect(r4.sent).toBe(1)
   })
 })

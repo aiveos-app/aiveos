@@ -3,6 +3,7 @@ import { FileText, MessageSquarePlus } from 'lucide-react'
 import CopyButton from '../CopyButton'
 import PlanCard from '../PlanCard'
 import { planUpdateSteps, taskRequest, taskResults, type ToolItem } from '../../lib/agyToolCards'
+import { parseArtifactToolItem } from '../../lib/artifacts'
 import { isReadTool, isSearchTool, readFileInput, stepStatus } from '../../lib/processSteps'
 import { Collapsible, Pre, StatusDot, ToolDetails, ToolSection, type LinkContext } from './Collapsible'
 
@@ -264,48 +265,22 @@ export function ToolItemCard({
     return (
       <PlanUpdateCard item={item} desktop={desktop} cwd={cwd} onOpenFile={onOpenFile} onOpenArtifact={onOpenArtifact} />
     )
-  const rawInput =
-    item.input && typeof item.input === 'object' && !Array.isArray(item.input)
-      ? (item.input as Record<string, unknown>)
-      : null
-  const artifactMeta =
-    rawInput?.ArtifactMetadata && typeof rawInput.ArtifactMetadata === 'object'
-      ? (rawInput.ArtifactMetadata as Record<string, unknown>)
-      : null
-  const artifactPath =
-    typeof rawInput?.Path === 'string'
-      ? rawInput.Path
-      : typeof rawInput?.file_path === 'string'
-        ? rawInput.file_path
-        : typeof rawInput?.path === 'string'
-          ? rawInput.path
-          : undefined
-  const artifactContent =
-    typeof rawInput?.Content === 'string'
-      ? rawInput.Content
-      : typeof rawInput?.content === 'string'
-        ? rawInput.content
-        : undefined
-  if (artifactMeta && artifactContent && onOpenArtifact) {
-    const fallbackTitle = artifactPath
-      ? artifactPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '交付物'
-      : '交付物'
-    const headingMatch = /^#\s+(.+)$/m.exec(artifactContent)
-    const title = headingMatch ? headingMatch[1].trim().slice(0, 80) : fallbackTitle
-    const summary = typeof artifactMeta.Summary === 'string' ? artifactMeta.Summary.trim() : undefined
-    const artifactKey = artifactPath ? `artifact:${artifactPath.replace(/\\/g, '/')}` : `artifact:${item.id}`
+  const parsedArtifact = onOpenArtifact ? parseArtifactToolItem(item) : null
+  if (parsedArtifact?.explicitMetadata && onOpenArtifact) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-card/65 px-3 py-2.5 text-xs">
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-medium text-foreground">{title}</div>
-            {summary && <div className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{summary}</div>}
+            <div className="truncate font-medium text-foreground">{parsedArtifact.title}</div>
+            {parsedArtifact.summary && (
+              <div className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{parsedArtifact.summary}</div>
+            )}
           </div>
         </div>
         <button
           type="button"
-          onClick={() => onOpenArtifact({ id: artifactKey, title })}
+          onClick={() => onOpenArtifact({ id: parsedArtifact.key, title: parsedArtifact.title })}
           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/18"
         >
           <MessageSquarePlus aria-hidden="true" className="size-3.5" />

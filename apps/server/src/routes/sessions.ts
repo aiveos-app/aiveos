@@ -360,14 +360,21 @@ export function registerSessionRoutes(
     },
   )
 
+  const resolveSessionTarget = async (id: string) => {
+    const native = conversations?.resolveActiveNative(id)
+    if (native) {
+      return { provider: registry.get(native.provider) ?? null, sessionId: native.nativeSessionId }
+    }
+    return { provider: await registry.forSession(id), sessionId: id }
+  }
+
   app.get<{ Params: { id: string } }>('/api/sessions/:id/background-terminals', auth, async (req, reply) => {
-    const { id } = req.params
-    const provider = await registry.forSession(id)
+    const { provider, sessionId } = await resolveSessionTarget(req.params.id)
     if (!provider?.listBackgroundTerminals) {
       return reply.header('cache-control', 'no-store').send({ supported: false, data: [] })
     }
     try {
-      const data = await provider.listBackgroundTerminals(id)
+      const data = await provider.listBackgroundTerminals(sessionId)
       return reply.header('cache-control', 'no-store').send({ supported: true, data })
     } catch (err) {
       return notFoundOr(err, reply)
@@ -380,12 +387,12 @@ export function registerSessionRoutes(
     async (req, reply) => {
       const { id, processId } = req.params
       if (!processId || processId.length > 160) return reply.code(400).send({ error: 'invalid_process_id' })
-      const provider = await registry.forSession(id)
+      const { provider, sessionId } = await resolveSessionTarget(id)
       if (!provider?.terminateBackgroundTerminal) {
         return reply.code(501).send({ error: 'background_terminals_not_supported' })
       }
       try {
-        return await provider.terminateBackgroundTerminal(id, processId)
+        return await provider.terminateBackgroundTerminal(sessionId, processId)
       } catch (err) {
         return notFoundOr(err, reply)
       }

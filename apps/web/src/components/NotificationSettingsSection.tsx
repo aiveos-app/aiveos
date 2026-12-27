@@ -9,7 +9,14 @@ import {
   requestDesktopNotificationPermission,
   sendTestDesktopNotification,
 } from '../lib/notifications'
-import { disableWebPush, enableWebPush, readWebPushState, sendTestWebPush, type WebPushState } from '../lib/webPush'
+import {
+  disableWebPush,
+  enableWebPush,
+  readWebPushState,
+  sendTestWebPush,
+  syncWebPushPrefs,
+  type WebPushState,
+} from '../lib/webPush'
 
 const DURATION_OPTIONS = [
   { value: 0, label: '每次完成都提醒' },
@@ -164,6 +171,21 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
 
   const canSubscribePush = Boolean(pushState?.browserSupported && pushState.secureContext && pushState.serverSupported)
 
+  const updateEventPref = (
+    patch: Partial<Pick<typeof prefs, 'onApproval' | 'onCompleted' | 'onError' | 'minDurationSec'>>,
+  ) => {
+    update(patch)
+    const next = { ...prefs, ...patch }
+    if (pushState?.subscribed) {
+      void syncWebPushPrefs({
+        onApproval: next.onApproval,
+        onCompleted: next.onCompleted,
+        onError: next.onError,
+        minDurationSec: next.minDurationSec,
+      })
+    }
+  }
+
   return (
     <div className="divide-y divide-border/70">
       <div className={`flex flex-wrap items-center justify-between gap-2 ${embedded ? 'px-3 py-2.5' : 'px-4 py-3'}`}>
@@ -287,7 +309,7 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
         description="Agent 请求命令/文件授权或提出问题时立即提醒（推荐开启）。"
         checked={prefs.onApproval}
         embedded={embedded}
-        onToggle={() => update({ onApproval: !prefs.onApproval })}
+        onToggle={() => updateEventPref({ onApproval: !prefs.onApproval })}
       />
 
       <ToggleRow
@@ -295,7 +317,7 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
         description="Agent 完成本轮执行后提醒查看结果。"
         checked={prefs.onCompleted}
         embedded={embedded}
-        onToggle={() => update({ onCompleted: !prefs.onCompleted })}
+        onToggle={() => updateEventPref({ onCompleted: !prefs.onCompleted })}
       />
 
       <ToggleRow
@@ -303,7 +325,7 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
         description="回合运行失败或异常中止时提醒。"
         checked={prefs.onError}
         embedded={embedded}
-        onToggle={() => update({ onError: !prefs.onError })}
+        onToggle={() => updateEventPref({ onError: !prefs.onError })}
       />
 
       {prefs.onCompleted && (
@@ -319,7 +341,7 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
           <select
             aria-label="完成提醒门槛"
             value={prefs.minDurationSec}
-            onChange={(event) => update({ minDurationSec: Number(event.target.value) })}
+            onChange={(event) => updateEventPref({ minDurationSec: Number(event.target.value) })}
             className="h-8 rounded-md border border-input bg-secondary px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {DURATION_OPTIONS.map((opt) => (

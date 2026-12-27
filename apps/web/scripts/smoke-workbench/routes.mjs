@@ -59,6 +59,9 @@ export async function routeHttp(route, mode = 'multi', settings) {
     const count = settings?.pushSubs?.size ?? 0
     return route.fulfill({ json: { ok: true, sent: count, failed: 0, removed: 0 } })
   }
+  if (pathname === '/api/push/prefs') {
+    return route.fulfill({ json: { ok: true, updated: true } })
+  }
   if (pathname === '/api/runners') {
     if (settings && route.request().method() === 'POST') {
       const { name } = route.request().postDataJSON()

@@ -1,5 +1,12 @@
 /** Web Push (VAPID / RFC 8291) subscription & notification contracts. */
 
+export interface WebPushNotificationPrefs {
+  onApproval?: boolean
+  onCompleted?: boolean
+  onError?: boolean
+  minDurationSec?: number
+}
+
 export interface WebPushSubscriptionInput {
   endpoint: string
   expirationTime?: number | null
@@ -8,6 +15,12 @@ export interface WebPushSubscriptionInput {
     auth: string
   }
   deviceName?: string
+  prefs?: WebPushNotificationPrefs
+}
+
+export interface WebPushPrefsUpdateRequest {
+  endpoint: string
+  prefs: WebPushNotificationPrefs
 }
 
 export interface WebPushConfigResponse {
@@ -34,6 +47,7 @@ export interface WebPushNotificationPayload {
   runnerName?: string
   threadId?: string
   requestId?: string
+  durationSec?: number
   url?: string
   ts: number
 }

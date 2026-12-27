@@ -263,7 +263,16 @@ function initializeWorkbench(
     closeTab: (id) => commit((state) => removeTabs(state, [id])),
     closeTabs: (ids) => commit((state) => removeTabs(state, ids)),
     closeChatTab: (threadId, requested) =>
-      commit((state) => removeTabs(state, [chatTabId(threadId, scopeFor(requested))])),
+      commit((state) => {
+        const scope = scopeFor(requested)
+        const ids = [
+          chatTabId(threadId, scope),
+          ...state.tabs
+            .filter((tab) => tab.kind === 'artifact' && tab.threadId === threadId && tab.runnerId === scope)
+            .map((tab) => tab.id),
+        ]
+        return removeTabs(state, ids)
+      }),
 
     fileChanged: (filePath, replacement, requested, includeDescendants = false) =>
       commit((state) => applyFileChange(state, filePath, replacement, scopeFor(requested), includeDescendants)),

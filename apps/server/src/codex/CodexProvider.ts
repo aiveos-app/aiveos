@@ -29,6 +29,7 @@ import { TurnRetryStore } from '../providers/turnRetries.js'
 import type { CreateSessionOptions, ListSessionsOptions, SessionMcpServer, TurnOptions } from '../providers/types.js'
 import { AppServerClient } from './AppServerClient.js'
 import { answerCodexApproval, clearPendingCodexApprovals, handleCodexServerRequest } from './codexApprovals.js'
+import { listCodexBackgroundTerminals, terminateCodexBackgroundTerminal } from './codexAux.js'
 import {
   CODEX_MODEL_CACHE_TTL_MS,
   codexThreadRpc,
@@ -424,46 +425,11 @@ export class CodexProvider extends EventEmitter {
     return this.#pendingApprovals.size
   }
 
-  async listBackgroundTerminals(threadId: string): Promise<BackgroundTerminalInfo[]> {
-    if (!this.ready) return []
-    try {
-      const response = (await this.#ctx.threadRpc(threadId, 'thread/backgroundTerminals/list', {})) as {
-        data?: Array<{
-          itemId?: string
-          processId?: string
-          command?: string
-          cwd?: string | null
-          osPid?: number | null
-          cpuPercent?: number | null
-          rssKb?: number | bigint | null
-        }>
-      }
-      return (response?.data ?? [])
-        .filter((entry) => typeof entry?.processId === 'string' && entry.processId.length > 0)
-        .map((entry) => ({
-          itemId: String(entry.itemId ?? entry.processId),
-          processId: String(entry.processId),
-          command: String(entry.command ?? ''),
-          cwd: typeof entry.cwd === 'string' ? entry.cwd : null,
-          osPid: typeof entry.osPid === 'number' ? entry.osPid : null,
-          cpuPercent: typeof entry.cpuPercent === 'number' ? entry.cpuPercent : null,
-          rssKb:
-            typeof entry.rssKb === 'number'
-              ? entry.rssKb
-              : typeof entry.rssKb === 'bigint'
-                ? Number(entry.rssKb)
-                : null,
-        }))
-    } catch {
-      return []
-    }
+  listBackgroundTerminals(threadId: string): Promise<BackgroundTerminalInfo[]> {
+    return listCodexBackgroundTerminals(this.#ctx, threadId)
   }
 
-  async terminateBackgroundTerminal(threadId: string, processId: string): Promise<{ terminated: boolean }> {
-    if (!this.ready) return { terminated: false }
-    const response = (await this.#ctx.threadRpc(threadId, 'thread/backgroundTerminals/terminate', {
-      processId,
-    })) as { terminated?: boolean }
-    return { terminated: Boolean(response?.terminated) }
+  terminateBackgroundTerminal(threadId: string, processId: string): Promise<{ terminated: boolean }> {
+    return terminateCodexBackgroundTerminal(this.#ctx, threadId, processId)
   }
 }

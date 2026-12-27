@@ -1,6 +1,7 @@
 import type { AgentEvent } from '@aiveos/protocol'
 import { useNotificationPrefs } from './notificationPrefs'
-import { playNotificationTone, wireAudioUnlock, type NotificationToneKind } from './notificationSound'
+import { type NotificationToneKind, playNotificationTone, wireAudioUnlock } from './notificationSound'
+import { registerLogoutCleanup } from './runtime'
 
 export interface NotificationTarget {
   runnerId?: string
@@ -20,6 +21,34 @@ let activeFocusResolver: ActiveFocusResolver | null = null
 let swMessageWired = false
 
 const DEDUP_WINDOW_MS = 3000
+const MAX_TRACKED = 500
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
+  map.delete(key)
+  if (map.size >= MAX_TRACKED) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, value)
+}
+
+function notificationTag(scope: string, semanticTag: string): string {
+  return `aiveos:${scope || 'local'}:${semanticTag}`
+}
+
+registerLogoutCleanup(() => {
+  for (const notification of openNotifications.values()) {
+    try {
+      notification.close()
+    } catch {
+      /* ignore */
+    }
+  }
+  openNotifications.clear()
+  sessionTitles.clear()
+  turnStartedAt.clear()
+  recentTags.clear()
+})
 
 export function desktopNotificationSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window
@@ -180,17 +209,17 @@ export function sendTestDesktopNotification(): { sounded: boolean; notified: boo
 
 export function receiveNotificationEvent(scope: string, event: AgentEvent): void {
   if (event.kind === 'thread.title' && event.title) {
-    sessionTitles.set(sessionKey(scope, event.threadId), event.title)
+    setBounded(sessionTitles, sessionKey(scope, event.threadId), event.title)
     return
   }
 
   if (event.kind === 'turn.started') {
-    turnStartedAt.set(sessionKey(scope, event.threadId), Date.now())
+    setBounded(turnStartedAt, sessionKey(scope, event.threadId), Date.now())
     return
   }
 
   if (event.kind === 'approval.resolved') {
-    dismissBrowserNotification(`aiveos:${scope}:approval:${event.requestId}`)
+    dismissBrowserNotification(notificationTag(scope, `approval:${event.requestId}`))
     return
   }
 
@@ -213,17 +242,18 @@ export function receiveNotificationEvent(scope: string, event: AgentEvent): void
       kind: 'approval',
       title,
       body,
-      tag: `aiveos:${scope}:approval:${event.approval.requestId}`,
+      tag: notificationTag(scope, `approval:${event.approval.requestId}`),
       runnerId: scope || undefined,
       threadId: event.approval.threadId,
     })
     return
   }
 
-  if (event.kind === 'turn.completed' && (event.status === 'completed' || event.status === 'failed')) {
+  if (event.kind === 'turn.completed' && event.status !== 'inProgress') {
     const key = sessionKey(scope, event.threadId)
     const started = turnStartedAt.get(key)
     turnStartedAt.delete(key)
+    if (event.status !== 'completed' && event.status !== 'failed') return
     const durationSec = started ? Math.round((Date.now() - started) / 1000) : undefined
     const sessionTitle = sessionTitles.get(key) || 'AiveOS 会话'
 
@@ -233,7 +263,7 @@ export function receiveNotificationEvent(scope: string, event: AgentEvent): void
         kind: 'failed',
         title: `${sessionTitle} · 执行出错`,
         body: event.error?.message || '本轮任务执行失败，点击查看详情。',
-        tag: `aiveos:${scope}:turn:${event.threadId}:${event.turnId}`,
+        tag: notificationTag(scope, `turn:${event.threadId}:${event.turnId}`),
         runnerId: scope || undefined,
         threadId: event.threadId,
       })
@@ -247,7 +277,7 @@ export function receiveNotificationEvent(scope: string, event: AgentEvent): void
       title: `${sessionTitle} · 任务完成`,
       body:
         durationSec && durationSec >= 2 ? `耗时 ${durationSec} 秒，点击查看结果。` : '本轮任务已完成，点击查看结果。',
-      tag: `aiveos:${scope}:turn:${event.threadId}:${event.turnId}`,
+      tag: notificationTag(scope, `turn:${event.threadId}:${event.turnId}`),
       runnerId: scope || undefined,
       threadId: event.threadId,
     })

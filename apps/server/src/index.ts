@@ -73,7 +73,8 @@ registerHealthRoutes(app, config)
 const webPush = serviceToken ? undefined : new WebPushService(config.stateDir)
 const unsubscribePush = webPush
   ? subscribeRunnerNotify((payload) => {
-      void webPush.notify(payload)
+      const bareTag = payload.tag.replace(/^aiveos:/, '')
+      void webPush.notify({ ...payload, tag: `aiveos:local:${bareTag}` })
     })
   : undefined
 if (unsubscribePush) app.addHook('onClose', async () => unsubscribePush())

@@ -4,7 +4,12 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { WebPushNotificationPayload, WebPushSubscriptionInput, WebPushTestResponse } from '@aiveos/protocol'
+import type {
+  WebPushNotificationPayload,
+  WebPushNotificationPrefs,
+  WebPushSubscriptionInput,
+  WebPushTestResponse,
+} from '@aiveos/protocol'
 import {
   buildVapidAuthorization,
   encryptWebPushPayload,
@@ -16,8 +21,34 @@ interface StoredSubscription {
   endpoint: string
   keys: { p256dh: string; auth: string }
   deviceName?: string
+  prefs?: WebPushNotificationPrefs
   createdAt: number
   updatedAt: number
+}
+
+function sanitizePrefs(raw: unknown): WebPushNotificationPrefs | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as Record<string, unknown>
+  const out: WebPushNotificationPrefs = {}
+  if (typeof r.onApproval === 'boolean') out.onApproval = r.onApproval
+  if (typeof r.onCompleted === 'boolean') out.onCompleted = r.onCompleted
+  if (typeof r.onError === 'boolean') out.onError = r.onError
+  if (typeof r.minDurationSec === 'number' && Number.isFinite(r.minDurationSec) && r.minDurationSec >= 0) {
+    out.minDurationSec = Math.min(300, Math.round(r.minDurationSec))
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+function allowsPayload(prefs: WebPushNotificationPrefs | undefined, payload: WebPushNotificationPayload): boolean {
+  if (!prefs || payload.kind === 'test' || payload.kind === 'dismiss') return true
+  if (payload.kind === 'approval') return prefs.onApproval !== false
+  if (payload.kind === 'failed') return prefs.onError !== false
+  if (payload.kind === 'completed') {
+    if (prefs.onCompleted === false) return false
+    const min = prefs.minDurationSec ?? 0
+    if (min > 0 && typeof payload.durationSec === 'number' && payload.durationSec < min) return false
+  }
+  return true
 }
 
 const MAX_SUBSCRIPTIONS = 30
@@ -105,11 +136,13 @@ export class WebPushService {
         : undefined
     const current = this.#loadSubscriptions()
     const prior = current.find((item) => item.endpoint === input.endpoint)
+    const prefs = sanitizePrefs(input.prefs) ?? prior?.prefs
     const next: StoredSubscription[] = [
       {
         endpoint: input.endpoint,
         keys: { p256dh, auth },
         ...(deviceName ? { deviceName } : {}),
+        ...(prefs ? { prefs } : {}),
         createdAt: prior?.createdAt ?? now,
         updatedAt: now,
       },
@@ -117,6 +150,26 @@ export class WebPushService {
     ].slice(0, MAX_SUBSCRIPTIONS)
     this.#saveSubscriptions(next)
     return { ok: true, count: next.length }
+  }
+
+  updatePrefs(endpoint: string, rawPrefs: WebPushNotificationPrefs): { ok: true; updated: boolean } {
+    if (typeof endpoint !== 'string' || !endpoint.trim()) {
+      throw Object.assign(new Error('endpoint_required'), { statusCode: 400 })
+    }
+    const clean = endpoint.trim()
+    const prefs = sanitizePrefs(rawPrefs)
+    let updated = false
+    const next = this.#loadSubscriptions().map((item) => {
+      if (item.endpoint !== clean) return item
+      updated = true
+      return {
+        ...item,
+        ...(prefs ? { prefs: { ...item.prefs, ...prefs } } : {}),
+        updatedAt: Date.now(),
+      }
+    })
+    if (updated) this.#saveSubscriptions(next)
+    return { ok: true, updated }
   }
 
   unsubscribe(endpoint: string): { ok: true; count: number } {
@@ -134,7 +187,7 @@ export class WebPushService {
   }
 
   async notify(payload: WebPushNotificationPayload): Promise<WebPushTestResponse> {
-    const subs = this.#loadSubscriptions()
+    const subs = this.#loadSubscriptions().filter((sub) => allowsPayload(sub.prefs, payload))
     if (subs.length === 0) return { ok: true, sent: 0, failed: 0, removed: 0 }
 
     const keys = this.#ensureKeys()

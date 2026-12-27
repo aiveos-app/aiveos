@@ -5,7 +5,7 @@
  * 1. Single-file line limits (production <= 500 lines, tests <= 800 lines).
  * 2. Zero circular dependencies across server, web, and deploy modules.
  * 3. Layer boundaries:
- *    - apps/server/src/routes/** must not import concrete provider directories.
+ *    - apps/server/src/{routes,ws,distributed}/** must not import concrete provider directories.
  *    - apps/web/src/components/** must not import apps/web/src/pages/**.
  *    - packages/protocol/** must not import apps/**.
  */
@@ -95,8 +95,10 @@ function analyzeGraph(
       const hit = candidates.find((c) => fileSet.has(c))
       if (!hit || hit === r) continue
       targets.add(hit)
-      if (checkServerLayers && r.startsWith('routes/') && CONCRETE_PROVIDERS.test(hit)) {
-        layerViolations.push(`${baseRel}/${r} -> ${baseRel}/${hit} (route must not import concrete provider)`)
+      if (checkServerLayers && /^(routes|ws|distributed)\//.test(r) && CONCRETE_PROVIDERS.test(hit)) {
+        layerViolations.push(
+          `${baseRel}/${r} -> ${baseRel}/${hit} (routes/ws/distributed must not import concrete provider)`,
+        )
       }
       if (checkWebLayers && r.startsWith('components/') && hit.startsWith('pages/')) {
         layerViolations.push(`${baseRel}/${r} -> ${baseRel}/${hit} (component must not import page)`)

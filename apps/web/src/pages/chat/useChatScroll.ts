@@ -11,6 +11,7 @@ export interface UseChatScrollOptions {
   items: AgentItem[]
   plan: PlanStep[]
   loading: boolean
+  running: boolean
   visible: boolean
   inlineDispatchOperation: ConversationOperationSummary | undefined
 }
@@ -22,6 +23,7 @@ export function useChatScroll({
   items,
   plan,
   loading,
+  running,
   visible,
   inlineDispatchOperation,
 }: UseChatScrollOptions) {
@@ -133,7 +135,7 @@ export function useChatScroll({
     }
   }, [api, chatStore, loadedThread, threadId])
 
-  // Restore the reading position before the browser paints the taller transcript.
+  // Restore the reading position or keep pinned to the bottom before the browser paints.
   useLayoutEffect(() => {
     if (!visible) {
       restoreScroll.current = true
@@ -143,14 +145,17 @@ export function useChatScroll({
     if (!el?.clientHeight) return
     const anchor = olderAnchor.current
     olderAnchor.current = null
-    if (anchor) el.scrollTop = el.scrollHeight - anchor.height + anchor.top
-    else if (restoreScroll.current && !initialScrollPending.current) {
-      el.scrollTop = pinnedToBottom.current ? el.scrollHeight : rememberedScrollTop.current
+    if (anchor) {
+      el.scrollTop = el.scrollHeight - anchor.height + anchor.top
+    } else if (!initialScrollPending.current && pinnedToBottom.current) {
+      el.scrollTop = el.scrollHeight
+    } else if (restoreScroll.current && !initialScrollPending.current) {
+      el.scrollTop = rememberedScrollTop.current
     }
     restoreScroll.current = false
     rememberedScrollHeight.current = el.scrollHeight
     rememberedScrollTop.current = el.scrollTop
-  }, [items, visible])
+  }, [items, plan, loading, running, visible, inlineDispatchOperation])
 
   // Keep asking until the transcript overflows on large displays.
   useEffect(() => {
@@ -181,6 +186,17 @@ export function useChatScroll({
     }
   }, [loadOlder, visible])
 
+  const pinToBottom = useCallback(() => {
+    pinnedToBottom.current = true
+    setIsAtBottom(true)
+    const el = scrollRef.current
+    if (el?.clientHeight) {
+      el.scrollTop = el.scrollHeight
+      rememberedScrollHeight.current = el.scrollHeight
+      rememberedScrollTop.current = el.scrollTop
+    }
+  }, [])
+
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
@@ -191,11 +207,7 @@ export function useChatScroll({
 
   useEffect(() => {
     const el = scrollRef.current
-    if (!visible || !el?.clientHeight || !pinnedToBottom.current) return
-    if (!initialScrollPending.current) {
-      el.scrollTop = el.scrollHeight
-      return
-    }
+    if (!visible || !el?.clientHeight || !pinnedToBottom.current || !initialScrollPending.current) return
 
     let secondFrame = 0
     const firstFrame = window.requestAnimationFrame(() => {
@@ -245,6 +257,7 @@ export function useChatScroll({
     isAtBottom,
     loadOlder,
     onScroll,
+    pinToBottom,
     scrollToBottom,
     resetScrollState,
     applyInitialCursor,

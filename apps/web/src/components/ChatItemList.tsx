@@ -33,6 +33,7 @@ const ChatItemList = memo(function ChatItemList({
   turnTargets,
   cwd,
   running,
+  activeTurnId,
   desktop = false,
   onOpenFile,
   onDownloadTurn,
@@ -45,6 +46,8 @@ const ChatItemList = memo(function ChatItemList({
   turnTargets: Record<string, ConversationAgent>
   /** A turn is still executing; its actions would act on a moving target. */
   running: boolean
+  /** Current active turn id when running, used to avoid marking the prior turn in progress before the new turn's first item flushes. */
+  activeTurnId?: string | null
   onDownloadTurn: (turnId: string, items: AgentItem[]) => void
   onForkTurn?: (turnId: string) => void
   forking: boolean
@@ -95,13 +98,13 @@ const ChatItemList = memo(function ChatItemList({
       // The last turn is still being written while `running`: offering export
       // or copy there would capture a partial answer, so the actions appear
       // only once it has finished.
-      const inProgress = running && index === visibleGroups.length - 1
+      const inProgress =
+        running &&
+        index === visibleGroups.length - 1 &&
+        (!activeTurnId || !group.turnId || group.turnId === activeTurnId)
       const target = turnTargets[group.turnId]
       return (
-        <div
-          key={group.items[0]?.id ?? group.turnId}
-          className={!inProgress ? '[content-visibility:auto] [contain-intrinsic-size:auto_180px]' : undefined}
-        >
+        <div key={group.items[0]?.id ?? group.turnId}>
           <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
             {(prefs.autoCollapse
               ? groupProcessSteps(displayItems, streamingIds, prefs.foldFailedCommands)
@@ -167,6 +170,7 @@ const ChatItemList = memo(function ChatItemList({
     turnTargets,
     cwd,
     running,
+    activeTurnId,
     onOpenFile,
     onDownloadTurn,
     onForkTurn,

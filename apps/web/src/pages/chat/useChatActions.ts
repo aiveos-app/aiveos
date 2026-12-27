@@ -44,6 +44,7 @@ export interface UseChatActionsOptions {
   refreshLatestTranscript: () => Promise<void>
   retryModels: () => void
   getExportTurnCursor: (id: string) => string | undefined
+  onBeforeSend?: () => void
   onSelectSession?: (session: SessionSummary) => void
   composerProvider: string | undefined
   crossingAgent: boolean
@@ -78,6 +79,7 @@ export function useChatActions({
   refreshLatestTranscript,
   retryModels,
   getExportTurnCursor,
+  onBeforeSend,
   onSelectSession,
   composerProvider,
   crossingAgent,
@@ -146,6 +148,7 @@ export function useChatActions({
     async (input: AgentInput[], opts?: TurnOptions) => {
       if (!threadId || readOnly || busy.current || needsPermission || (crossingAgent && !canSwitchAgents)) return false
       busy.current = true
+      onBeforeSend?.()
       setSendNotice(null)
       setSendStatus('发送中…')
       const pending = pendingConversationSend(draftId)
@@ -282,6 +285,7 @@ export function useChatActions({
       setOperations,
       refreshLatestTranscript,
       showSendFailure,
+      onBeforeSend,
     ],
   )
 

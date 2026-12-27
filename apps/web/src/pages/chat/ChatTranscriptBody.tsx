@@ -104,7 +104,7 @@ export function ChatTranscriptBody({
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className={`scroll-y h-full ${embedded ? 'workbench-chat-scroll isolate bg-background px-4 py-5 lg:px-6' : 'mobile-transcript px-4 py-5'}`}
+        className={`scroll-y h-full [overflow-anchor:none] ${embedded ? 'workbench-chat-scroll isolate bg-background px-4 py-5 lg:px-6' : 'mobile-transcript px-4 py-5'}`}
       >
         <div className={embedded ? 'w-full min-w-0' : undefined}>
           {items.length === 0 && !inlineDispatchOperation && !loading && !embedded && !readOnly ? (
@@ -149,6 +149,7 @@ export function ChatTranscriptBody({
               status === 'waitingApproval' ||
               status === 'waitingInput'
             }
+            activeTurnId={turnId}
             onOpenFile={onOpenFile}
             onDownloadTurn={onDownloadTurn}
             onForkTurn={canForkFromTurn ? onForkTurn : undefined}

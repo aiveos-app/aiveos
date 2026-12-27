@@ -206,6 +206,7 @@ function ChatView({
     items,
     plan,
     loading,
+    running,
     visible,
     inlineDispatchOperation,
   })
@@ -227,6 +228,7 @@ function ChatView({
     refreshLatestTranscript,
     retryModels: target.retryModels,
     getExportTurnCursor: scroll.getExportTurnCursor,
+    onBeforeSend: scroll.pinToBottom,
     onSelectSession,
     composerProvider: target.composerProvider,
     crossingAgent: target.crossingAgent,

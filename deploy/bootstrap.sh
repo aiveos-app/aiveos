@@ -6,6 +6,7 @@ repository=@REPOSITORY@
 manifest_url=@MANIFEST_URL@
 manager_url=@MANAGER_URL@
 manager_sha256=@MANAGER_SHA256@
+mirror_urls=@MIRROR_URLS@
 public_key=@MANIFEST_PUBLIC_KEY@
 node_version=@NODE_VERSION@
 
@@ -15,7 +16,8 @@ die() {
 }
 
 download() {
-    curl -fLsS --retry 3 --connect-timeout 15 -o "$2" "$1"
+    rm -f -- "$2"
+    curl -fLsS --connect-timeout 10 --speed-limit 20480 --speed-time 15 --max-time 180 -o "$2" "$1"
 }
 
 checksum() {
@@ -30,6 +32,50 @@ checksum() {
 
 verify() {
     [ "$(checksum "$1")" = "$2" ] || die "SHA-256 verification failed: $1"
+}
+
+verify_quiet() {
+    [ -f "$1" ] && [ "$(checksum "$1")" = "$2" ]
+}
+
+# Interleaved cross-mirror download for the independent manager archive.
+download_manager() {
+    target_file=$1
+    expected_sha=$2
+    rel_path=""
+    case "$manager_url" in
+        */releases/download/*) rel_path="releases/download/${manager_url#*/releases/download/}" ;;
+    esac
+    urls="$manager_url"
+    if [ -n "$mirror_urls" ] && [ "$mirror_urls" != "undefined" ] && [ -n "$rel_path" ]; then
+        old_ifs=$IFS
+        IFS=,
+        for base in $mirror_urls; do
+            base=${base%/}
+            [ -n "$base" ] && urls="$urls
+$base/$rel_path"
+        done
+        IFS=$old_ifs
+    fi
+
+    round=1
+    while [ "$round" -le 2 ]; do
+        old_ifs=$IFS
+        IFS='
+'
+        for candidate in $urls; do
+            [ -n "$candidate" ] || continue
+            if download "$candidate" "$target_file" 2>/dev/null && verify_quiet "$target_file" "$expected_sha"; then
+                IFS=$old_ifs
+                return 0
+            fi
+            rm -f -- "$target_file"
+            printf 'Download from %s failed or was too slow, trying next mirror...\n' "$candidate" >&2
+        done
+        IFS=$old_ifs
+        round=$((round + 1))
+    done
+    die "Could not download and verify manager archive ($expected_sha)"
 }
 
 node_ready() {
@@ -56,12 +102,27 @@ ensure_node() {
     runtime="${XDG_DATA_HOME:-$HOME/.local/share}/aiveos/runtime"
     if [ ! -x "$runtime/$dist/bin/node" ]; then
         printf 'Installing Node.js %s for the current user...\n' "$node_version"
-        node_url="https://nodejs.org/dist/$node_version"
-        download "$node_url/SHASUMS256.txt" "$tmp/node-checksums"
-        hash=$(awk -v file="$dist.tar.gz" '$2 == file {print $1}' "$tmp/node-checksums")
-        [ -n "$hash" ] || die "Node.js distribution is unavailable: $dist"
-        download "$node_url/$dist.tar.gz" "$tmp/node.tar.gz"
-        verify "$tmp/node.tar.gz" "$hash"
+        default_node_mirrors="https://nodejs.org/dist/,https://npmmirror.com/mirrors/node/"
+        node_mirror_list="${AIVEOS_NODE_MIRRORS:-${NODEJS_ORG_MIRROR:-$default_node_mirrors}}"
+        downloaded_node=0
+        old_ifs=$IFS
+        IFS=,
+        for node_base in $node_mirror_list; do
+            node_base=${node_base%/}
+            [ -n "$node_base" ] || continue
+            node_url="$node_base/$node_version"
+            if download "$node_url/SHASUMS256.txt" "$tmp/node-checksums" 2>/dev/null; then
+                hash=$(awk -v file="$dist.tar.gz" '$2 == file {print $1}' "$tmp/node-checksums")
+                if [ -n "$hash" ] && download "$node_url/$dist.tar.gz" "$tmp/node.tar.gz" 2>/dev/null && verify_quiet "$tmp/node.tar.gz" "$hash"; then
+                    downloaded_node=1
+                    break
+                fi
+            fi
+            rm -f -- "$tmp/node-checksums" "$tmp/node.tar.gz"
+            printf 'Node.js download from %s failed, trying next mirror...\n' "$node_base" >&2
+        done
+        IFS=$old_ifs
+        [ "$downloaded_node" = 1 ] || die "Node.js distribution is unavailable: $dist"
         tar -xzf "$tmp/node.tar.gz" -C "$tmp"
         mkdir -p "$runtime"
         # The versioned runtime is shared by both roles. A concurrent installer
@@ -102,6 +163,7 @@ AiveOS $role installer
   --opencode-port=<port>     OpenCode sidecar port (Hub: 24773, Runner: 24782)
   --tls                      Enable native Hub HTTPS
   --public-origin=<origins>  Allowed browser origins for Hub (comma-separated, first install)
+  --mirrors=<urls>           Comma-separated mirror URLs (or "none" to disable)
   --no-start                 Prepare the deployment without starting PM2
   --hub-url=<url>             Hub address for a runner
   --runner-id=<id>            Runner ID
@@ -121,8 +183,7 @@ EOF
     trap 'exit 143' TERM
 
     printf 'Downloading AiveOS %s manager (%s)...\n' "$role" "$channel"
-    download "$manager_url" "$tmp/manager.tar.gz"
-    verify "$tmp/manager.tar.gz" "$manager_sha256"
+    download_manager "$tmp/manager.tar.gz" "$manager_sha256"
     mkdir "$tmp/manager"
     tar -xzf "$tmp/manager.tar.gz" -C "$tmp/manager"
     [ -f "$tmp/manager/manager.mjs" ] || die 'Invalid manager package.'
@@ -135,6 +196,9 @@ EOF
     # The manager is installed outside the application releases. The same
     # command handles both a fresh installation and an interactive upgrade.
     set -- install "$@" "--role=$role" "--channel=$channel" "--source=$source" "--manifest-url=$manifest_url" "--public-key=$public_key"
+    if [ -n "$mirror_urls" ] && [ "$mirror_urls" != "undefined" ]; then
+        set -- "$@" "--mirrors=$mirror_urls"
+    fi
     NODE_USE_ENV_PROXY=1
     export NODE_USE_ENV_PROXY
     # In a curl | sh pipeline stdin carries the installer itself. Interactive

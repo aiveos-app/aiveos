@@ -169,7 +169,13 @@ export class UpdateFeed {
   #sourceKey(): string {
     const env = readEnvFile(path.join(this.config.installDir, 'aiveos.env'))
     return createHash('sha256')
-      .update(JSON.stringify([env.AIVEOS_UPDATE_SOURCE ?? this.config.update.source, env.AIVEOS_UPDATE_PUBLIC_KEY]))
+      .update(
+        JSON.stringify([
+          env.AIVEOS_UPDATE_SOURCE ?? this.config.update.source,
+          env.AIVEOS_UPDATE_MIRRORS ?? '',
+          env.AIVEOS_UPDATE_PUBLIC_KEY,
+        ]),
+      )
       .digest('hex')
   }
 

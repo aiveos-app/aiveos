@@ -1,14 +1,10 @@
 /** Independent installation and upgrade manager. Installed outside the application release tree. */
-import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import http from 'node:http'
-import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { Writable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import {
   checkPort,
@@ -39,6 +35,30 @@ import {
   writeEnvFile,
 } from './lib/common.mjs'
 import { isPidAlive, isTerminal, lockInstall, readJob, updateJob, writeJob } from './lib/job.mjs'
+import {
+  DEFAULT_GITHUB_SOURCE,
+  DEFAULT_HEDGE_DELAY_MS,
+  DEFAULT_LOW_SPEED_TIME_MS,
+  DEFAULT_MIN_SPEED_BYTES,
+  downloadUrl,
+  fetchBuffer,
+  interleaveMirrors,
+  isLocalHost,
+  mirrorAssetUrl,
+  mirrorDirectManifestUrl,
+  parseMirrorList,
+  raceMirrors,
+  rankMirrors,
+  readMirrorHealth,
+  recordMirrorFailure,
+  recordMirrorSuccess,
+  recordNpmRegistrySuccess,
+  resolveGiteeStableTag,
+  resolveMirrors,
+  resolveNpmRegistries,
+  sourceUrl as parseSourceUrl,
+  trustedUrl as parseTrustedUrl,
+} from './lib/mirrors.mjs'
 import { dependencyFingerprint } from './lib/release-format.mjs'
 import { registerPosixStartup } from './lib/startup-posix.mjs'
 import { registerWindowsStartup } from './lib/startup-windows.mjs'
@@ -54,7 +74,10 @@ const defaultTarget = (role) => path.join(dataHome || path.join(os.homedir(), '.
 const validChannel = (channel) => channel === 'stable' || channel === 'latest'
 const json = (file, value) => writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`)
 const HTTP_TEST = flag('allowHttpTest') || process.env.AIVEOS_UPDATE_ALLOW_HTTP_TEST === '1'
-const isLocal = (value) => ['127.0.0.1', 'localhost', '[::1]'].includes(value.hostname)
+const isLocal = isLocalHost
+const HEDGE_DELAY_MS = Number(process.env.AIVEOS_HEDGE_DELAY_MS ?? DEFAULT_HEDGE_DELAY_MS)
+const MIN_SPEED_BYTES = Number(process.env.AIVEOS_DOWNLOAD_MIN_SPEED ?? DEFAULT_MIN_SPEED_BYTES)
+const LOW_SPEED_TIME_MS = Number(process.env.AIVEOS_DOWNLOAD_LOW_SPEED_MS ?? DEFAULT_LOW_SPEED_TIME_MS)
 const VERSION = /^\d+\.\d+\.\d+$/
 const SHA = /^[a-f0-9]{64}$/
 const COMMIT = /^[a-f0-9]{7,40}$/
@@ -137,23 +160,11 @@ function ensureLoopbackNoProxy(env) {
 }
 
 function trustedUrl(value) {
-  const url = new URL(value)
-  if (
-    (url.protocol !== 'https:' && !(HTTP_TEST && url.protocol === 'http:' && isLocal(url))) ||
-    url.username ||
-    url.password ||
-    url.hash
-  )
-    fail('Invalid HTTPS release URL')
-  return url
+  return parseTrustedUrl(value, { allowHttpTest: HTTP_TEST })
 }
 
 function sourceUrl(value) {
-  const url = trustedUrl(value)
-  if (url.search || !/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(url.pathname))
-    fail('Update source must be a repository URL')
-  if (url.hostname !== 'github.com' && !(HTTP_TEST && isLocal(url))) fail('Unsupported update source')
-  return url.href.replace(/\/+$/, '')
+  return parseSourceUrl(value, { allowHttpTest: HTTP_TEST })
 }
 
 function channelManifest(source, channel) {
@@ -161,7 +172,7 @@ function channelManifest(source, channel) {
   return `${source}/releases/${channel === 'stable' ? 'latest/download' : 'download/latest'}/manifest.json`
 }
 
-function verifyEntry(artifact, base) {
+function verifyEntry(artifact, bases) {
   if (
     !artifact ||
     typeof artifact.file !== 'string' ||
@@ -169,190 +180,95 @@ function verifyEntry(artifact, base) {
     !SHA.test(artifact.sha256) ||
     !Number.isSafeInteger(artifact.bytes) ||
     artifact.bytes <= 0 ||
-    artifact.url !== `${base}/${encodeURIComponent(artifact.file)}`
+    !bases.some((base) => artifact.url === `${base}/${encodeURIComponent(artifact.file)}`)
   )
     fail('feed_invalid: invalid release artifact')
   trustedUrl(artifact.url)
 }
 
-async function request(url, timeout = 30000) {
-  let current = trustedUrl(url)
-  const signal = AbortSignal.timeout(timeout)
-  for (let count = 0; count <= 5; count++) {
-    const response = await new Promise((resolve, reject) => {
-      const client = current.protocol === 'https:' ? https : http
-      // npm and tar are blocking children. Avoid reusing a connection that
-      // may have been closed by the server while the event loop was blocked.
-      const req = client.get(current, { signal, headers: { Connection: 'close' } }, resolve)
-      req.on('error', reject)
-    })
-    if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
-      const location = response.headers.location
-      response.destroy()
-      if (!location) fail('Invalid download redirect')
-      current = trustedUrl(new URL(location, current))
-      continue
-    }
-    if (response.statusCode !== 200) {
-      response.destroy()
-      fail(`feed_unreachable: HTTP ${response.statusCode}`)
-    }
-    return response
-  }
-  fail('Too many download redirects')
+function configuredMirrorsValue(env) {
+  return env?.AIVEOS_UPDATE_MIRRORS ?? option('mirrors') ?? process.env.AIVEOS_UPDATE_MIRRORS
 }
 
-// Use the same HTTPS transport as the shell installer. In particular, curl
-// supports the proxy environment of containers running older Node 22 releases.
-function curlDownload(url, destination, timeout) {
-  let current = trustedUrl(url)
-  const deadline = Date.now() + timeout
-  for (let count = 0; count <= 5; count++) {
-    const remaining = Math.ceil((deadline - Date.now()) / 1000)
-    if (remaining <= 0) fail('feed_unreachable: download timed out')
-    const result = run(
-      'curl',
-      [
-        '--disable',
-        '--silent',
-        '--show-error',
-        '--fail',
-        '--proto',
-        '=https',
-        '--connect-timeout',
-        '15',
-        '--max-time',
-        String(remaining),
-        '--retry',
-        '2',
-        '--retry-max-time',
-        String(remaining),
-        '--output',
-        destination,
-        '--write-out',
-        '%{http_code}\n%{redirect_url}',
-        current.href,
-      ],
-      { capture: true, allowFailure: true },
-    )
-    const [statusText, location] = result.stdout.trim().split(/\r?\n/)
-    const status = Number(statusText)
-    if (result.status !== 0) {
-      if (status >= 400) fail(`feed_unreachable: HTTP ${status}`)
-      fail(`feed_unreachable: curl download failed (exit ${result.status})`)
-    }
-    if ([301, 302, 303, 307, 308].includes(status)) {
-      if (!location) fail('Invalid download redirect')
-      current = trustedUrl(new URL(location, current))
-      fs.rmSync(destination, { force: true })
-      continue
-    }
-    if (status !== 200) fail(`feed_unreachable: HTTP ${status}`)
-    return
-  }
-  fail('Too many download redirects')
-}
-
-// Windows PowerShell uses the system proxy configuration. Node's HTTP client may
-// be unable to reach a release network that PowerShell can access successfully.
-function windowsDownload(url, destination, timeout) {
-  trustedUrl(url)
-  const script = `
-$ErrorActionPreference = 'Stop'
-$next = [uri]$env:AIVEOS_DOWNLOAD_URL
-$timeout = [int]$env:AIVEOS_DOWNLOAD_TIMEOUT
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-for ($i = 0; $i -le 5; $i++) {
-  if ($next.Scheme -ne 'https' -or $next.UserInfo -or $next.Fragment) { throw 'Invalid HTTPS redirect' }
-  $request = [Net.WebRequest]::Create($next)
-  $request.AllowAutoRedirect = $false
-  $request.Timeout = $timeout
-  $request.ReadWriteTimeout = $timeout
-  $request.UserAgent = 'AiveOS manager'
-  $response = $request.GetResponse()
-  try {
-    if ([int]$response.StatusCode -in @(301,302,303,307,308)) {
-      if (!$response.Headers['Location']) { throw 'Invalid download redirect' }
-      $next = [uri]::new($next, $response.Headers['Location'])
-      continue
-    }
-    if ([int]$response.StatusCode -ne 200) { throw 'Download failed' }
-    $output = [IO.File]::Open($env:AIVEOS_DOWNLOAD_FILE, [IO.FileMode]::CreateNew)
-    try { $response.GetResponseStream().CopyTo($output) } finally { $output.Dispose() }
-    exit 0
-  } finally { $response.Dispose() }
-}
-throw 'Too many download redirects'
-`
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    timeout,
-    encoding: 'utf8',
-    windowsHide: true,
-    env: {
-      ...process.env,
-      AIVEOS_DOWNLOAD_URL: url,
-      AIVEOS_DOWNLOAD_FILE: destination,
-      AIVEOS_DOWNLOAD_TIMEOUT: String(timeout),
-    },
-  })
-  if (result.error || result.status !== 0) fail('feed_unreachable: Windows system proxy download failed')
-}
-
-async function downloadUrl(url, destination, timeout = 30000) {
-  const httpsDownload = trustedUrl(url).protocol === 'https:'
-  if (!isWindows && httpsDownload && hasCommand('curl')) {
-    curlDownload(url, destination, timeout)
-    return
-  }
-  const useFallback = isWindows && httpsDownload
-  try {
-    const response = await request(url, useFallback ? Math.min(timeout, 15000) : timeout)
-    await pipeline(response, fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 }))
-  } catch (error) {
-    if (!useFallback || error.message.startsWith('feed_unreachable: HTTP')) throw error
-    fs.rmSync(destination, { force: true })
-    windowsDownload(url, destination, timeout)
-  }
-}
-
-async function readDownload(url) {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-manifest-'))
-  try {
-    const file = path.join(temp, 'manifest')
-    try {
-      await downloadUrl(url, file)
-    } catch (error) {
-      fail(`feed_unreachable: release metadata download failed (${error.message})`)
-    }
-    if (fs.statSync(file).size > 1024 * 1024) fail('feed_invalid: oversized manifest')
-    return fs.readFileSync(file)
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true })
-  }
-}
-
-async function readManifest(source, channel, pinned, publicKey) {
-  const url = pinned || channelManifest(source, channel)
-  trustedUrl(url)
+function extractPinnedTag(source, channel, pinned) {
+  if (!pinned) return null
+  trustedUrl(pinned)
   const expected = channelManifest(source, channel)
+  if (pinned === expected) return null
   if (
-    url !== expected &&
-    !(
-      channel === 'stable' &&
-      url.startsWith(`${source}/releases/download/v`) &&
-      url.endsWith('/manifest.json') &&
-      /^v[0-9.]+(?:-[w0-9.]+)?$/.test(url.split('/').at(-2))
-    )
-  )
-    fail('Unexpected manifest URL')
-  const raw = await readDownload(url)
+    channel === 'stable' &&
+    pinned.startsWith(`${source}/releases/download/v`) &&
+    pinned.endsWith('/manifest.json') &&
+    /^v[0-9.]+(?:-[w0-9.]+)?$/.test(pinned.split('/').at(-2))
+  ) {
+    return pinned.split('/').at(-2)
+  }
+  fail('Unexpected manifest URL')
+}
+
+async function readManifestFromMirror(mirror, source, channel, pinnedTag, publicKey, signal) {
+  let manifestUrl
+  if (pinnedTag) {
+    manifestUrl = mirrorAssetUrl(mirror, pinnedTag, 'manifest.json')
+  } else {
+    const direct = mirrorDirectManifestUrl(mirror, channel)
+    if (direct) {
+      manifestUrl = direct
+    } else if (mirror.type === 'gitee' && channel === 'stable') {
+      const tag = await resolveGiteeStableTag(mirror, { signal, allowHttpTest: HTTP_TEST })
+      manifestUrl = mirrorAssetUrl(mirror, tag, 'manifest.json')
+    } else {
+      fail('Unsupported mirror channel resolution')
+    }
+  }
+  const raw = await fetchBuffer(manifestUrl, {
+    timeout: 25_000,
+    connectTimeout: 10_000,
+    signal,
+    allowHttpTest: HTTP_TEST,
+  })
   const signature = publicKey
-    ? (await readDownload(url.replace(/manifest\.json$/, 'manifest.sig'))).toString('utf8')
+    ? (
+        await fetchBuffer(manifestUrl.replace(/manifest\.json$/, 'manifest.sig'), {
+          timeout: 25_000,
+          connectTimeout: 10_000,
+          signal,
+          allowHttpTest: HTTP_TEST,
+        })
+      ).toString('utf8')
     : ''
   const manifest = validateManifest(source, channel, publicKey, raw, signature)
-  if (pinned && pinned !== expected && pinned !== `${source}/releases/download/${manifest.tag}/manifest.json`)
-    fail('feed_invalid: release tag mismatch')
+  if (pinnedTag && manifest.tag !== pinnedTag) fail('feed_invalid: release tag mismatch')
   return { manifest, raw: raw.toString('base64'), signature }
+}
+
+async function readManifest(source, channel, pinned, publicKey, { configuredMirrors, stateDir, note } = {}) {
+  const pinnedTag = extractPinnedTag(source, channel, pinned)
+  const mirrors = resolveMirrors({ source, configuredMirrors, allowHttpTest: HTTP_TEST })
+  const ranked = rankMirrors(mirrors, readMirrorHealth(stateDir))
+  const result = await raceMirrors(
+    ranked,
+    (mirror, signal) => readManifestFromMirror(mirror, source, channel, pinnedTag, publicKey, signal),
+    { hedgeDelayMs: Number.isFinite(HEDGE_DELAY_MS) && HEDGE_DELAY_MS >= 0 ? HEDGE_DELAY_MS : DEFAULT_HEDGE_DELAY_MS },
+  )
+  for (const failed of result.failures) {
+    recordMirrorFailure(stateDir, failed.mirror.url, { reason: failed.error?.message })
+  }
+  recordMirrorSuccess(stateDir, result.mirror.url, { latencyMs: result.durationMs })
+  if (ranked.length > 1 && result.mirror.url !== ranked[0].url && note) {
+    note(`Loaded release metadata from mirror ${result.mirror.host}`)
+  }
+  const trustedManifestMirrors =
+    (Boolean(publicKey) || HTTP_TEST) && Array.isArray(result.value.manifest.mirrors)
+      ? result.value.manifest.mirrors
+      : []
+  const allMirrors = resolveMirrors({
+    source,
+    configuredMirrors,
+    manifestMirrors: trustedManifestMirrors,
+    allowHttpTest: HTTP_TEST,
+  })
+  return { ...result.value, winningMirror: result.mirror, mirrors: allMirrors }
 }
 
 function validateManifest(source, channel, publicKey, raw, signature) {
@@ -362,11 +278,13 @@ function validateManifest(source, channel, publicKey, raw, signature) {
       fail('feed_invalid: signature mismatch')
   }
   const manifest = JSON.parse(raw.toString('utf8'))
+  const sourceParsed = new URL(source)
+  const expectedRepo = sourceParsed.pathname.replace(/^\/+|\/+$/g, '')
   if (
     manifest?.format !== 2 ||
     manifest.channel !== channel ||
     manifest.dirty !== false ||
-    manifest.repository !== new URL(source).pathname.slice(1) ||
+    manifest.repository !== expectedRepo ||
     !COMMIT.test(manifest.commit) ||
     !VERSION.test(manifest.serverVersion) ||
     !VERSION.test(manifest.webVersion) ||
@@ -376,16 +294,69 @@ function validateManifest(source, channel, publicKey, raw, signature) {
     (channel === 'latest' ? manifest.tag !== 'latest' : !/^v\d+\.\d+\.\d+(?:-w?\d+\.\d+\.\d+)?$/.test(manifest.tag))
   )
     fail('feed_invalid: invalid release manifest')
-  const base = `${source}/releases/download/${manifest.tag}`
-  verifyEntry(manifest.artifacts?.app, base)
-  verifyEntry(manifest.artifacts?.manager, base)
-  for (const native of Object.values(manifest.artifacts?.native ?? {})) verifyEntry(native, base)
+  if (manifest.mirrors !== undefined) {
+    if (!Array.isArray(manifest.mirrors) || manifest.mirrors.some((entry) => typeof entry !== 'string'))
+      fail('feed_invalid: invalid manifest mirrors')
+    for (const entry of manifest.mirrors) trustedUrl(entry)
+  }
+  const bases = [`${source}/releases/download/${manifest.tag}`]
+  if (sourceParsed.hostname === 'gitee.com') {
+    bases.push(`https://github.com/${expectedRepo}/releases/download/${manifest.tag}`)
+  }
+  verifyEntry(manifest.artifacts?.app, bases)
+  verifyEntry(manifest.artifacts?.manager, bases)
+  for (const native of Object.values(manifest.artifacts?.native ?? {})) verifyEntry(native, bases)
   return manifest
 }
 
-async function download(artifact, dest) {
-  await downloadUrl(artifact.url, dest, 10 * 60 * 1000)
-  if (fs.statSync(dest).size !== artifact.bytes || sha256(dest) !== artifact.sha256) fail('update_checksum_mismatch')
+async function download(artifact, dest, downloadCtx = {}) {
+  const { tag, mirrors = [], preferredUrl, stateDir, note } = downloadCtx
+  if (!mirrors.length || !tag) {
+    await downloadUrl(artifact.url, dest, { timeout: 10 * 60 * 1000, allowHttpTest: HTTP_TEST })
+    if (fs.statSync(dest).size !== artifact.bytes || sha256(dest) !== artifact.sha256) fail('update_checksum_mismatch')
+    return null
+  }
+  const ranked = rankMirrors(mirrors, readMirrorHealth(stateDir), { preferredUrl })
+  const attempts = interleaveMirrors(ranked, 2)
+  const useSpeedGuard = ranked.length > 1 || (Number.isFinite(MIN_SPEED_BYTES) && MIN_SPEED_BYTES > 0)
+  const minSpeedBytes = useSpeedGuard && Number.isFinite(MIN_SPEED_BYTES) ? MIN_SPEED_BYTES : 0
+  const lowSpeedTimeMs = Number.isFinite(LOW_SPEED_TIME_MS) ? LOW_SPEED_TIME_MS : DEFAULT_LOW_SPEED_TIME_MS
+  let lastError
+  let sawChecksumMismatch = false
+  for (let index = 0; index < attempts.length; index++) {
+    const mirror = attempts[index]
+    const url = mirrorAssetUrl(mirror, tag, artifact.file)
+    fs.rmSync(dest, { force: true })
+    const startedAt = Date.now()
+    try {
+      await downloadUrl(url, dest, {
+        timeout: 10 * 60 * 1000,
+        connectTimeout: ranked.length > 1 ? 10_000 : 15_000,
+        minSpeedBytes: mirror.url.startsWith('http://') && !process.env.AIVEOS_DOWNLOAD_MIN_SPEED ? 0 : minSpeedBytes,
+        lowSpeedTimeMs,
+        retries: ranked.length === 1 ? 2 : 0,
+        allowHttpTest: HTTP_TEST,
+      })
+      if (fs.statSync(dest).size !== artifact.bytes || sha256(dest) !== artifact.sha256) {
+        sawChecksumMismatch = true
+        fail('update_checksum_mismatch')
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000)
+      recordMirrorSuccess(stateDir, mirror.url, { bytesPerSec: artifact.bytes / elapsedSec })
+      if (index > 0 && note) note(`Downloaded ${artifact.file} from ${mirror.host}`)
+      return mirror
+    } catch (error) {
+      fs.rmSync(dest, { force: true })
+      lastError = error
+      recordMirrorFailure(stateDir, mirror.url, { reason: error.message })
+      const next = attempts[index + 1]
+      if (next && note) {
+        note(`Download of ${artifact.file} from ${mirror.host} failed (${error.message}); trying ${next.host}`)
+      }
+    }
+  }
+  if (sawChecksumMismatch) fail('update_checksum_mismatch')
+  throw lastError ?? new Error('feed_unreachable: all release mirrors failed')
 }
 
 function extract(archive, target) {
@@ -525,7 +496,38 @@ const NPM_ENV = {
   unset: ['NODE_ENV', 'npm_config_production', 'npm_config_omit', 'npm_config_build_from_source', 'npm_config_prefix'],
 }
 
-async function prepareDependencies(target, app, manifest, temp, note, preparing) {
+function runNpmWithMirrorFallback(npmArgs, options = {}, { stateDir, env = {}, note } = {}) {
+  const mergedEnv = { ...process.env, ...env }
+  const registries = resolveNpmRegistries({ env: mergedEnv, health: readMirrorHealth(stateDir) })
+  let lastError
+  for (let index = 0; index < registries.length; index++) {
+    const registry = registries[index]
+    const isDefaultRegistry =
+      registry === 'https://registry.npmjs.org' &&
+      index === 0 &&
+      !mergedEnv.AIVEOS_NPM_REGISTRY &&
+      !mergedEnv.npm_config_registry
+    const attemptArgs = isDefaultRegistry ? npmArgs : [...npmArgs, `--registry=${registry}`]
+    const attemptOptions = isDefaultRegistry
+      ? options
+      : { ...options, env: { ...options.env, npm_config_registry: registry } }
+    try {
+      const result = runNpm(attemptArgs, attemptOptions)
+      if (registries.length > 1) recordNpmRegistrySuccess(stateDir, registry)
+      if (index > 0 && note) note(`npm succeeded via fallback registry ${registry}`)
+      return result
+    } catch (error) {
+      lastError = error
+      const next = registries[index + 1]
+      if (next && note) {
+        note(`npm ${npmArgs[0]} failed with ${registry} (${error.message}); retrying via ${next}`)
+      }
+    }
+  }
+  throw lastError
+}
+
+async function prepareDependencies(target, app, manifest, temp, note, preparing, downloadCtx = {}) {
   const fingerprint = crypto
     .createHash('sha256')
     .update([manifest.dependencyFingerprint, process.versions.node, process.platform, process.arch].join(':'))
@@ -572,7 +574,7 @@ async function prepareDependencies(target, app, manifest, temp, note, preparing)
     const options = { cwd: stage, ...NPM_ENV, env: nativeBuildEnv() }
     if (!canUsePrebuilt) ensureBuildTools(options, note, preparing)
     note('Installing locked runtime dependencies from npm')
-    runNpm(
+    runNpmWithMirrorFallback(
       [
         'ci',
         '--omit=dev',
@@ -584,10 +586,11 @@ async function prepareDependencies(target, app, manifest, temp, note, preparing)
         ...(canUsePrebuilt ? ['--ignore-scripts'] : []),
       ],
       options,
+      { stateDir: downloadCtx.stateDir, env: downloadCtx.env, note },
     )
     if (canUsePrebuilt) {
       const archive = path.join(temp, native.file)
-      await download(native, archive)
+      await download(native, archive, downloadCtx)
       extract(archive, stage)
       runNpm(['rebuild', '@opencode/cli'], options)
       if (!probeDependencies(stage)) {
@@ -605,7 +608,7 @@ async function prepareDependencies(target, app, manifest, temp, note, preparing)
   }
 }
 
-async function stageApp(target, manifest, temp, phase, note, mode = 'online') {
+async function stageApp(target, manifest, temp, phase, note, mode = 'online', downloadCtx = {}) {
   const artifact = manifest.artifacts.app
   const releaseRoot = path.join(target, 'releases')
   ensureDir(releaseRoot)
@@ -624,7 +627,8 @@ async function stageApp(target, manifest, temp, phase, note, mode = 'online') {
   const dir = path.join(releaseRoot, entries.length ? `${artifact.sha256}-${crypto.randomUUID()}` : artifact.sha256)
   const archive = path.join(temp, artifact.file)
   phase('downloading')
-  await download(artifact, archive)
+  const usedMirror = await download(artifact, archive, downloadCtx)
+  const nextCtx = usedMirror ? { ...downloadCtx, preferredUrl: usedMirror.url } : downloadCtx
   phase('verifying')
   fs.mkdirSync(dir)
   const stage = dir
@@ -633,7 +637,7 @@ async function stageApp(target, manifest, temp, phase, note, mode = 'online') {
     extract(archive, stage)
     validateApp(stage, manifest)
     phase('installing')
-    const dependencies = await prepareDependencies(target, stage, manifest, temp, note, mode === 'prepare')
+    const dependencies = await prepareDependencies(target, stage, manifest, temp, note, mode === 'prepare', nextCtx)
     for (const workspace of ['', ...WORKSPACES]) {
       const modules = path.join(workspace, 'node_modules')
       const source = path.join(dependencies, modules)
@@ -665,7 +669,7 @@ if (version !== current.sha256 && !new RegExp('^'+current.sha256+'-[a-f0-9-]{36}
 await import(pathToFileURL(path.join(dir,'versions',version,'manager.mjs')).href)
 `
 
-async function stageManager(target, manifest, temp, mode = 'online') {
+async function stageManager(target, manifest, temp, mode = 'online', downloadCtx = {}) {
   const artifact = manifest.artifacts.manager
   const root = path.join(target, 'manager')
   const versions = path.join(root, 'versions')
@@ -680,7 +684,7 @@ async function stageManager(target, manifest, temp, mode = 'online') {
     if (mode === 'prepared') fail('update_not_prepared')
     dir = path.join(versions, entries.length ? `${artifact.sha256}-${crypto.randomUUID()}` : artifact.sha256)
     const archive = path.join(temp, artifact.file)
-    await download(artifact, archive)
+    await download(artifact, archive, downloadCtx)
     const stage = fs.mkdtempSync(path.join(versions, '.staging-'))
     try {
       extract(archive, stage)
@@ -768,12 +772,30 @@ async function prepareUpdate(target, env, source, channel, publicKey) {
   if (!SHA.test(active?.appSha256)) fail('Active release metadata is missing')
   if (active.channel === channel && active.appSha256 === expected) return
   preparePm2(target, env, 'prepared')
-  const { manifest, raw, signature } = await readManifest(source, channel, undefined, publicKey)
+  const { manifest, raw, signature, winningMirror, mirrors } = await readManifest(
+    source,
+    channel,
+    undefined,
+    publicKey,
+    {
+      configuredMirrors: configuredMirrorsValue(env),
+      stateDir,
+      note: console.log,
+    },
+  )
   if (manifest.artifacts.app.sha256 !== expected) fail('update_target_changed')
+  const downloadCtx = {
+    tag: manifest.tag,
+    mirrors,
+    preferredUrl: winningMirror?.url,
+    stateDir,
+    note: console.log,
+    env,
+  }
   const temp = fs.mkdtempSync(path.join(target, '.update-'))
   try {
-    const dir = await stageApp(target, manifest, temp, () => {}, console.log, 'prepare')
-    await stageManager(target, manifest, temp, 'prepare')
+    const dir = await stageApp(target, manifest, temp, () => {}, console.log, 'prepare', downloadCtx)
+    await stageManager(target, manifest, temp, 'prepare', downloadCtx)
     json(file, {
       format: 1,
       source,
@@ -841,6 +863,11 @@ async function initialEnv(target, role, source, channel) {
     AIVEOS_LOG: 'info',
     AIVEOS_MANAGER: path.join(target, 'manager', 'manager.mjs'),
     AIVEOS_UPDATE_SOURCE: source,
+    ...(option('mirrors') || process.env.AIVEOS_UPDATE_MIRRORS
+      ? { AIVEOS_UPDATE_MIRRORS: String(option('mirrors') ?? process.env.AIVEOS_UPDATE_MIRRORS) }
+      : {}),
+    ...(process.env.AIVEOS_NPM_REGISTRY ? { AIVEOS_NPM_REGISTRY: process.env.AIVEOS_NPM_REGISTRY } : {}),
+    ...(process.env.AIVEOS_NPM_MIRROR ? { AIVEOS_NPM_MIRROR: process.env.AIVEOS_NPM_MIRROR } : {}),
     AIVEOS_UPDATE_CHANNEL: channel,
     AIVEOS_UPDATE: 'on',
     ...(HTTP_TEST ? { AIVEOS_UPDATE_ALLOW_HTTP_TEST: '1' } : {}),
@@ -974,14 +1001,22 @@ function requireInstallationAccount(target, env) {
   }
 }
 
-function preparePm2(target, env, mode = 'online') {
+function preparePm2(target, env, mode = 'online', note = console.log) {
   const prefix = path.join(target, 'manager', 'tools')
   process.env.npm_config_prefix = prefix
   process.env.PM2_HOME = env.PM2_HOME
   const bin = path.join(prefix, ...(isWindows ? [] : ['lib']), 'node_modules', 'pm2', 'bin', 'pm2')
   if (!noStart && !fs.existsSync(bin)) {
     if (mode === 'prepared') fail('update_not_prepared')
-    runNpm(['install', '-g', '--prefix', prefix, 'pm2@6', '--no-audit', '--no-fund'])
+    runNpmWithMirrorFallback(
+      ['install', '-g', '--prefix', prefix, 'pm2@6', '--no-audit', '--no-fund'],
+      {},
+      {
+        stateDir: env.AIVEOS_STATE_DIR,
+        env,
+        note,
+      },
+    )
   }
   env.AIVEOS_PM2_BIN = bin
   env.npm_config_prefix = prefix
@@ -1268,9 +1303,11 @@ async function main() {
   if (command !== 'install' && !installed) fail('Update installation not found')
   if (installed && command === 'install' && env.AIVEOS_ROLE !== role) fail('Existing installation has a different role')
   if (installed && !env.AIVEOS_MANAGER) fail('Installation was not created by this manager')
-  const source = sourceUrl(env.AIVEOS_UPDATE_SOURCE ?? option('source') ?? 'https://github.com/aiveos-app/aiveos')
+  const source = sourceUrl(env.AIVEOS_UPDATE_SOURCE ?? option('source') ?? DEFAULT_GITHUB_SOURCE)
   if (installed && option('source') && source !== sourceUrl(option('source')))
     fail('Installed update source is different')
+  const configuredMirrors = configuredMirrorsValue(env)
+  if (configuredMirrors) parseMirrorList(configuredMirrors, { allowHttpTest: HTTP_TEST })
   const publicKey = String(env.AIVEOS_UPDATE_PUBLIC_KEY ?? '')
   const suppliedKey = String(option('publicKey') ?? '')
   if (installed && suppliedKey && suppliedKey !== publicKey)
@@ -1284,7 +1321,10 @@ async function main() {
   }
   let channel = String(request?.channel ?? option('channel') ?? env.AIVEOS_UPDATE_CHANNEL ?? 'stable')
   if (command === 'check') {
-    const { manifest } = await readManifest(source, channel, undefined, pinnedKey)
+    const { manifest } = await readManifest(source, channel, undefined, pinnedKey, {
+      configuredMirrors,
+      stateDir: env.AIVEOS_STATE_DIR,
+    })
     console.log(JSON.stringify({ ...manifest, preparationSupported: true }))
     return
   }
@@ -1355,16 +1395,29 @@ async function main() {
     }
     channel = String(request?.channel ?? option('channel') ?? env.AIVEOS_UPDATE_CHANNEL ?? 'stable')
     if (!installed) fs.writeFileSync(path.join(target, '.installing'), '', { mode: 0o600 })
-    const manifest =
+    const loaded =
       mode === 'prepared'
-        ? preparedManifest(
-            preparedFile(stateDir, channel),
-            source,
-            channel,
-            pinnedKey,
-            readJson(path.join(target, 'active-release.json')),
-          )
-        : (await readManifest(source, channel, option('manifestUrl'), pinnedKey)).manifest
+        ? {
+            manifest: preparedManifest(
+              preparedFile(stateDir, channel),
+              source,
+              channel,
+              pinnedKey,
+              readJson(path.join(target, 'active-release.json')),
+            ),
+            mirrors: resolveMirrors({
+              source,
+              configuredMirrors: configuredMirrorsValue(env),
+              allowHttpTest: HTTP_TEST,
+            }),
+            winningMirror: null,
+          }
+        : await readManifest(source, channel, option('manifestUrl'), pinnedKey, {
+            configuredMirrors: configuredMirrorsValue(env),
+            stateDir,
+            note,
+          })
+    const { manifest } = loaded
     if (request) checkRequest(request, manifest, env, target)
     if (installed && !request && !flag('yes')) {
       if (flag('nonInteractive')) fail('An installation already exists. Use --target for a new installation.')
@@ -1410,13 +1463,21 @@ async function main() {
       }
     } else {
       env = await initialEnv(target, role, source, channel)
-      preparePm2(target, env)
+      preparePm2(target, env, 'online', note)
     }
     env.AIVEOS_UPDATE_CHANNEL = channel
     const proxyChanged = ensureLoopbackNoProxy(env)
     if (pinnedKey) env.AIVEOS_UPDATE_PUBLIC_KEY = pinnedKey
-    const dir = await stageApp(target, manifest, temp, phase, note, mode)
-    const managerSha = await stageManager(target, manifest, temp, mode)
+    const downloadCtx = {
+      tag: manifest.tag,
+      mirrors: loaded.mirrors,
+      preferredUrl: loaded.winningMirror?.url,
+      stateDir: env.AIVEOS_STATE_DIR,
+      note,
+      env,
+    }
+    const dir = await stageApp(target, manifest, temp, phase, note, mode, downloadCtx)
+    const managerSha = await stageManager(target, manifest, temp, mode, downloadCtx)
     const current = readJson(path.join(target, 'active-release.json'))
     const managerVersion = readJson(path.join(target, 'manager', 'current.json'))
     let alreadyActive =

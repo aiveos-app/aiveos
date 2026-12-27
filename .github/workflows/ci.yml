@@ -112,6 +112,7 @@ jobs:
       - name: Package latest main build
         env:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+          RELEASE_MIRROR_URLS: ${{ vars.RELEASE_MIRROR_URLS }}
         run: |
           node scripts/release.mjs --skip-verify \
             --build-id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
@@ -161,3 +162,73 @@ jobs:
 
       - name: Publish latest prerelease
         run: node scripts/publish-latest.mjs
+
+  sync-gitee-latest:
+    needs: publish-latest
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    concurrency:
+      group: sync-gitee-latest
+      cancel-in-progress: false
+    env:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      GITEE_REPOSITORY: ${{ vars.GITEE_REPOSITORY || 'aiveos-app/aiveos' }}
+    steps:
+      - name: Check Gitee credentials
+        id: check
+        shell: bash
+        run: |
+          if [[ -z "$GITEE_TOKEN" ]]; then
+            echo "GITEE_TOKEN secret is not configured; skipping Gitee latest release sync."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          node-version-file: .nvmrc
+
+      - uses: actions/download-artifact@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          name: latest-assets
+          path: release
+
+      - name: Sync main branch and rolling latest tag to Gitee
+        if: steps.check.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gitee_user=$(curl -fsSL "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); if (!d.login) process.exit(1); process.stdout.write(d.login)")
+          echo "::add-mask::$gitee_user"
+          askpass="$RUNNER_TEMP/gitee-askpass.sh"
+          cat > "$askpass" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$GITEE_ASKPASS_USER" ;;
+            *Password*) printf '%s\n' "$GITEE_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          export GIT_TERMINAL_PROMPT=0
+          export GITEE_ASKPASS_USER="$gitee_user"
+          remote_url="https://gitee.com/${GITEE_REPOSITORY}.git"
+          git push "$remote_url" "HEAD:refs/heads/main" || true
+          git tag -f latest "$GITHUB_SHA"
+          git push --force "$remote_url" "refs/tags/latest:refs/tags/latest"
+
+      - name: Sync latest prerelease assets to Gitee
+        if: steps.check.outputs.enabled == 'true'
+        run: node scripts/sync-gitee-release.mjs --dir=release --tag=latest

@@ -7,6 +7,7 @@ $repository = @REPOSITORY@
 $manifestUrl = @MANIFEST_URL@
 $managerUrl = @MANAGER_URL@
 $managerSha256 = @MANAGER_SHA256@
+$mirrorUrls = @MIRROR_URLS@
 $publicKey = @MANIFEST_PUBLIC_KEY@
 $nodeVersion = @NODE_VERSION@
 
@@ -24,6 +25,7 @@ AiveOS $role installer
   --opencode-port=<port>     OpenCode sidecar port (Hub: 24773, Runner: 24782)
   --tls                      Enable native Hub HTTPS
   --public-origin=<origins>  Allowed browser origins for Hub (comma-separated, first install)
+  --mirrors=<urls>           Comma-separated mirror URLs (or "none" to disable)
   --no-start                 Prepare the deployment without starting PM2
   --hub-url=<url>             Hub address for a runner
   --runner-id=<id>            Runner ID
@@ -37,18 +39,47 @@ Explicit ports must be available and distinct. Upgrades retain configured ports.
 }
 
 function Receive-File($Url, $Destination) {
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -TimeoutSec 180
-    } catch {
-        & curl.exe -fLsS --retry 2 --connect-timeout 15 --max-time 180 -o $Destination $Url
-        if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
+    if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Force }
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+        & $curl.Source -fLsS --connect-timeout 10 --speed-limit 20480 --speed-time 15 --max-time 180 -o $Destination $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $Destination)) { return }
+        if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Force }
+    }
+    $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -TimeoutSec 180 -PassThru
+    $contentType = $response.Headers['Content-Type']
+    if ($contentType -and $contentType -match '^\s*(text/html|application/xhtml\+xml)\b') {
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+        throw 'Mirror returned HTML instead of release asset.'
     }
 }
 
-function Assert-Checksum($File, $Hash) {
-    if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ine $Hash) {
-        throw "SHA-256 verification failed: $File"
+function Test-Checksum($File, $Hash) {
+    if (-not (Test-Path -LiteralPath $File)) { return $false }
+    return (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ieq $Hash
+}
+
+function Receive-Manager($Destination, $Hash) {
+    $candidates = @($managerUrl)
+    if ($mirrorUrls -and $mirrorUrls -ne 'undefined' -and $managerUrl -match '/releases/download/(.+)$') {
+        $relPath = 'releases/download/' + $Matches[1]
+        foreach ($base in ($mirrorUrls -split '[,\s]+' | Where-Object { $_ })) {
+            $candidates += ($base.TrimEnd('/') + '/' + $relPath)
+        }
     }
+    for ($round = 1; $round -le 2; $round++) {
+        foreach ($candidate in $candidates) {
+            try {
+                Receive-File $candidate $Destination
+                if (Test-Checksum $Destination $Hash) { return }
+            } catch {
+                # Try next mirror.
+            }
+            if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue }
+            Write-Host "Download from $candidate failed or was too slow, trying next mirror..."
+        }
+    }
+    throw "SHA-256 verification or download failed: $Destination"
 }
 
 function Find-Node {
@@ -78,14 +109,29 @@ function Find-Node {
     $nodeExe = Join-Path $nodeDir 'node.exe'
     if (-not (Test-Path -LiteralPath $nodeExe)) {
         Write-Host "Installing Node.js $nodeVersion for the current user..."
-        $nodeUrl = "https://nodejs.org/dist/$nodeVersion"
+        $defaultNodeMirrors = 'https://nodejs.org/dist/,https://npmmirror.com/mirrors/node/'
+        $mirrorList = if ($env:AIVEOS_NODE_MIRRORS) { $env:AIVEOS_NODE_MIRRORS } elseif ($env:NODEJS_ORG_MIRROR) { $env:NODEJS_ORG_MIRROR } else { $defaultNodeMirrors }
         $checksumFile = Join-Path $tempInstall 'node-checksums'
         $zip = Join-Path $tempInstall 'node.zip'
-        Receive-File "$nodeUrl/SHASUMS256.txt" $checksumFile
-        $entry = Get-Content -LiteralPath $checksumFile | Where-Object { $_ -match "\s+$([regex]::Escape($dist)).zip$" } | Select-Object -First 1
-        if (-not $entry) { throw "Node.js distribution is unavailable: $dist" }
-        Receive-File "$nodeUrl/$dist.zip" $zip
-        Assert-Checksum $zip (($entry -split '\s+')[0])
+        $downloaded = $false
+        foreach ($nodeBase in ($mirrorList -split '[,\s]+' | Where-Object { $_ })) {
+            $nodeUrl = $nodeBase.TrimEnd('/') + "/$nodeVersion"
+            try {
+                Receive-File "$nodeUrl/SHASUMS256.txt" $checksumFile
+                $entry = Get-Content -LiteralPath $checksumFile | Where-Object { $_ -match "\s+$([regex]::Escape($dist)).zip$" } | Select-Object -First 1
+                if (-not $entry) { continue }
+                Receive-File "$nodeUrl/$dist.zip" $zip
+                if (Test-Checksum $zip (($entry -split '\s+')[0])) {
+                    $downloaded = $true
+                    break
+                }
+            } catch {
+                # Try next Node.js mirror.
+            }
+            Remove-Item -LiteralPath $checksumFile, $zip -Force -ErrorAction SilentlyContinue
+            Write-Host "Node.js download from $nodeBase failed, trying next mirror..."
+        }
+        if (-not $downloaded) { throw "Node.js distribution is unavailable: $dist" }
         & tar.exe -xf $zip -C $tempInstall
         if ($LASTEXITCODE -ne 0) { throw 'Could not extract Node.js.' }
         New-Item -ItemType Directory -Force -Path $runtime | Out-Null
@@ -103,8 +149,7 @@ try {
     Write-Host "Downloading AiveOS $role manager ($channel)..."
     $archive = Join-Path $tempInstall 'manager.tar.gz'
     $package = Join-Path $tempInstall 'manager'
-    Receive-File $managerUrl $archive
-    Assert-Checksum $archive $managerSha256
+    Receive-Manager $archive $managerSha256
     New-Item -ItemType Directory -Path $package | Out-Null
     & tar.exe -xzf $archive -C $package
     if ($LASTEXITCODE -ne 0) { throw 'Could not extract the manager package.' }
@@ -115,7 +160,11 @@ try {
     $source = $manifestUrl -replace '/releases/download/.*$', ''
     if ($source -eq $manifestUrl) { $source = $manifestUrl -replace '/manifest\.json$', '' }
     $env:NODE_USE_ENV_PROXY = '1'
-    & $node $manager install @args "--role=$role" "--channel=$channel" "--source=$source" "--manifest-url=$manifestUrl" "--public-key=$publicKey"
+    $managerArgs = @('install') + $args + @("--role=$role", "--channel=$channel", "--source=$source", "--manifest-url=$manifestUrl", "--public-key=$publicKey")
+    if ($mirrorUrls -and $mirrorUrls -ne 'undefined') {
+        $managerArgs += "--mirrors=$mirrorUrls"
+    }
+    & $node $manager @managerArgs
     if ($LASTEXITCODE -ne 0) { throw 'AiveOS installation failed.' }
 } finally {
     # This path was created above with an unpredictable name under the system temporary directory.

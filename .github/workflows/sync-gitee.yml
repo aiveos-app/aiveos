@@ -1,0 +1,73 @@
+name: Sync to Gitee
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Optional branch or tag to sync (defaults to main + all v* tags)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-gitee-git
+  cancel-in-progress: false
+
+jobs:
+  sync-git:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      GITEE_REPO: ${{ vars.GITEE_REPOSITORY || 'aiveos-app/aiveos' }}
+    steps:
+      - name: Check Gitee credentials
+        id: check
+        shell: bash
+        run: |
+          if [[ -z "$GITEE_TOKEN" ]]; then
+            echo "GITEE_TOKEN secret is not configured; skipping Gitee mirror sync."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Push branch and tags to Gitee
+        if: steps.check.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gitee_user=$(curl -fsSL "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); if (!d.login) process.exit(1); process.stdout.write(d.login)")
+          echo "::add-mask::$gitee_user"
+          askpass="$RUNNER_TEMP/gitee-askpass.sh"
+          cat > "$askpass" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$GITEE_ASKPASS_USER" ;;
+            *Password*) printf '%s\n' "$GITEE_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          export GIT_TERMINAL_PROMPT=0
+          export GITEE_ASKPASS_USER="$gitee_user"
+          remote_url="https://gitee.com/${GITEE_REPO}.git"
+
+          if [[ -n "${{ inputs.ref }}" ]]; then
+            git push "$remote_url" "${{ inputs.ref }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            git push "$remote_url" "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          else
+            git push "$remote_url" "HEAD:refs/heads/main"
+            git push "$remote_url" --tags || true
+          fi

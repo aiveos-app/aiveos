@@ -37,6 +37,13 @@ if (typeof repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test
 if (typeof tag !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(tag)) fail('invalid release tag')
 if (github && (github[1] !== repository || github[2] !== tag)) fail('release URL disagrees with repository or tag')
 
+const primarySource = github ? `${downloadBase.origin}/${repository}` : downloadBase.href.replace(/\/+$/, '')
+const mirrors = resolveMirrorUrls({
+  raw: args['mirror-urls'] ?? args['mirror-url'] ?? process.env.RELEASE_MIRROR_URLS,
+  repository,
+  primarySource,
+})
+
 const appFiles = [
   'package.json',
   'package-lock.json',
@@ -52,6 +59,7 @@ const managerFiles = {
   'deploy/manager.mjs': 'manager.mjs',
   'deploy/lib/common.mjs': 'lib/common.mjs',
   'deploy/lib/job.mjs': 'lib/job.mjs',
+  'deploy/lib/mirrors.mjs': 'lib/mirrors.mjs',
   'deploy/lib/windows-process.mjs': 'lib/windows-process.mjs',
   'deploy/lib/release-format.mjs': 'lib/release-format.mjs',
   'deploy/lib/startup-posix.mjs': 'lib/startup-posix.mjs',
@@ -165,6 +173,7 @@ for (const role of ['hub', 'runner']) {
     MANIFEST_URL: new URL('manifest.json', downloadBase).href,
     MANAGER_URL: manager.url,
     MANAGER_SHA256: manager.sha256,
+    MIRROR_URLS: mirrors.join(','),
     NODE_VERSION: `v${nodeVersion}`,
     MANIFEST_PUBLIC_KEY: signingPublicKey,
   }
@@ -183,7 +192,13 @@ for (const role of ['hub', 'runner']) {
   }
 }
 
-const manifest = { ...metadata, dependencyFingerprint: fingerprint, artifacts: { app, manager, native }, installers }
+const manifest = {
+  ...metadata,
+  ...(mirrors.length ? { mirrors } : {}),
+  dependencyFingerprint: fingerprint,
+  artifacts: { app, manager, native },
+  installers,
+}
 const manifestPath = path.join(outDir, 'manifest.json')
 writeJson(manifestPath, manifest)
 const entries = [app, manager, ...Object.values(native), ...Object.values(installers), artifact(manifestPath)]
@@ -206,9 +221,34 @@ function parseArgs() {
   for (const token of process.argv.slice(2)) {
     if (!token.startsWith('--')) fail(`unexpected argument: ${token}`)
     const eq = token.indexOf('=')
-    values[token.slice(2, eq === -1 ? undefined : eq)] = eq === -1 ? true : token.slice(eq + 1)
+    const key = token.slice(2, eq === -1 ? undefined : eq)
+    const val = eq === -1 ? true : token.slice(eq + 1)
+    if (key === 'mirror-url' && Object.hasOwn(values, key)) {
+      values[key] = Array.isArray(values[key]) ? [...values[key], val] : [values[key], val]
+    } else {
+      values[key] = val
+    }
   }
   return values
+}
+
+function resolveMirrorUrls({ raw, repository: repo, primarySource: primary }) {
+  const tokens = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw])
+    .flatMap((entry) => String(entry).split(/[\s,]+/))
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+  if (tokens.length === 1 && ['none', 'off', 'disabled'].includes(tokens[0].toLowerCase())) return []
+  const defaults = repo === 'aiveos-app/aiveos' ? ['https://gitee.com/aiveos-app/aiveos'] : []
+  const seen = new Set([primary])
+  const resolved = []
+  for (const candidate of [...defaults, ...tokens]) {
+    const parsed = releaseBase(candidate)
+    const normalized = parsed.href.replace(/\/+$/, '')
+    if (seen.has(normalized)) continue
+    seen.add(normalized)
+    resolved.push(normalized)
+  }
+  return resolved
 }
 
 function flag(name) {

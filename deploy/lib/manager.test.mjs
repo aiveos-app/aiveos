@@ -82,6 +82,7 @@ if (process.argv[2]==='ci') {
   for (const file of [
     'common.mjs',
     'job.mjs',
+    'mirrors.mjs',
     'windows-process.mjs',
     'release-format.mjs',
     'startup-posix.mjs',
@@ -684,4 +685,102 @@ test('local health probes bypass a configured HTTP proxy', async (t) => {
   assert.equal(exit, 0, output + stderr)
   assert.equal(proxied, 0)
   assert.equal(JSON.parse(JSON.parse(output).body).defaultRunnerOnline, true)
+})
+
+test('manager races mirrors, crosses over on download failure, verifies signatures, and falls back npm registry', async (t) => {
+  const f = await fixture(t)
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
+  const pubBase64 = publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const rel = f.release('stable', '555555555555')
+  const manifestRaw = Buffer.from(JSON.stringify(rel))
+  const signature = `${crypto.sign(null, manifestRaw, privateKey).toString('base64')}\n`
+
+  // Create a mock Gitee mirror server (serving v5 API + signed manifest + archives).
+  const mirrorHits = []
+  const mirrorServer = http.createServer((req, res) => {
+    mirrorHits.push(req.url)
+    if (req.url.startsWith('/api/v5/repos/owner/repo/releases')) {
+      res.setHeader('content-type', 'application/json')
+      res.end(
+        JSON.stringify([
+          { tag_name: 'latest', prerelease: true, created_at: '2026-12-27T12:00:00Z' },
+          { tag_name: rel.tag, prerelease: false, created_at: '2026-12-26T12:00:00Z' },
+        ]),
+      )
+      return
+    }
+    const file = new URL(req.url, 'http://localhost').pathname.split('/').at(-1)
+    if (file === 'manifest.json') {
+      res.end(manifestRaw)
+      return
+    }
+    if (file === 'manifest.sig') {
+      res.end(signature)
+      return
+    }
+    const asset = path.join(f.directory, 'assets', file)
+    if (fs.existsSync(asset)) {
+      fs.createReadStream(asset).pipe(res)
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise((resolve) => mirrorServer.listen(0, '127.0.0.1', resolve))
+  t.after(() => mirrorServer.close())
+  const giteeMirror = `gitee+http://127.0.0.1:${mirrorServer.address().port}/owner/repo`
+
+  // Create a mock npm-cli that fails without --registry=https://registry.npmmirror.com and succeeds with it.
+  const npmCalls = path.join(f.directory, 'npm-fallback-calls.log')
+  const fallbackNpmDir = path.join(f.directory, 'fallback-npm')
+  fs.mkdirSync(fallbackNpmDir, { recursive: true })
+  const fallbackNpm = path.join(fallbackNpmDir, 'npm-cli.js')
+  fs.writeFileSync(
+    fallbackNpm,
+    `const fs=require('node:fs'); const path=require('node:path');
+fs.appendFileSync(${JSON.stringify(npmCalls)}, process.argv.slice(2).join(' ') + '\\n')
+if (process.argv[2]==='ci') {
+  if (!process.argv.some(arg => arg === '--registry=https://registry.npmmirror.com')) process.exit(1)
+  fs.mkdirSync('node_modules/node-pty',{recursive:true})
+  fs.writeFileSync('node_modules/node-pty/index.js','module.exports={}')
+  fs.mkdirSync('node_modules/@openai/codex',{recursive:true})
+  fs.writeFileSync('node_modules/@openai/codex/package.json','{}')
+  fs.mkdirSync('apps/server/node_modules/toml-eslint-parser',{recursive:true})
+  fs.writeFileSync('apps/server/node_modules/toml-eslint-parser/index.js','module.exports={}')
+  fs.mkdirSync('node_modules/@aiveos',{recursive:true})
+  fs.symlinkSync(path.resolve('packages/protocol'), 'node_modules/@aiveos/protocol', process.platform === 'win32' ? 'junction' : 'dir')
+}
+`,
+  )
+
+  // Primary source is completely offline (503) — install must succeed seamlessly via the Gitee mirror + npmmirror fallback.
+  f.setOffline(true)
+  const install = await f.run(
+    manager,
+    [
+      'install',
+      '--role=hub',
+      '--channel=stable',
+      `--source=${f.source}`,
+      `--mirrors=${giteeMirror}`,
+      `--public-key=${pubBase64}`,
+      `--target=${f.target}`,
+      '--no-start',
+      '--allow-root',
+    ],
+    { npm_execpath: fallbackNpm, AIVEOS_HEDGE_DELAY_MS: '50' },
+  )
+  assert.equal(install.code, 0, install.output)
+  assert.ok(mirrorHits.some((u) => u.startsWith('/api/v5/repos/owner/repo/releases')))
+  assert.ok(mirrorHits.some((u) => u.endsWith('/manifest.sig')))
+  assert.ok(mirrorHits.some((u) => u.endsWith(`/${rel.artifacts.app.file}`)))
+  const env = readEnvFile(path.join(f.target, 'aiveos.env'))
+  assert.equal(env.AIVEOS_UPDATE_MIRRORS, giteeMirror)
+  const npmLog = fs.readFileSync(npmCalls, 'utf8').trim().split('\n')
+  assert.equal(npmLog.length, 2)
+  assert.ok(npmLog[1].includes('--registry=https://registry.npmmirror.com'))
+
+  // Health state should remember both the working mirror and the working npm fallback registry.
+  const health = JSON.parse(fs.readFileSync(path.join(env.AIVEOS_STATE_DIR, 'update-mirror-health.json'), 'utf8'))
+  assert.equal(health.npm.preferred, 'https://registry.npmmirror.com')
+  assert.equal(health.mirrors[giteeMirror.replace(/^gitee\+/, '')].consecutiveFailures, 0)
 })

@@ -258,6 +258,7 @@ fs.writeFileSync(process.env.AIVEOS_BOOTSTRAP_RESULT, JSON.stringify({args: proc
         MANIFEST_URL: `http://127.0.0.1:${server.address().port}/releases/download/latest/manifest.json`,
         MANAGER_URL: `http://127.0.0.1:${server.address().port}/manager.tar.gz`,
         MANAGER_SHA256: sha256(archive),
+        MIRROR_URLS: '',
         MANIFEST_PUBLIC_KEY: 'test-key',
         NODE_VERSION: process.version,
       }

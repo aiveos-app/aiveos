@@ -2,22 +2,29 @@ import { SessionMark, SessionPalette } from '../SessionColors'
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
+import type { SessionStatus } from '@aiveos/protocol'
 import type { WorkbenchTab } from '../../lib/workbench'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
 import { shortPath } from '../../lib/format'
+import { sessionStatusKey, useLiveSessionStatuses } from '../../lib/sessionStatus'
+import { useAllUnreadMap } from '../../lib/sessionUnread'
+import { getRunnerSocket } from '../../lib/ws'
 import { BotIcon, isBotChatTab } from '../BotIcon'
 import ProviderIcon from '../ProviderIcon'
 
-function TabStatusDot({ tab }: { tab: WorkbenchTab }) {
-  if (tab.kind !== 'chat' || !tab.status || tab.status === 'idle') return null
-  if (tab.status === 'working') {
+function TabStatusDot({ tab, status, unread }: { tab: WorkbenchTab; status?: SessionStatus; unread: boolean }) {
+  if (tab.kind !== 'chat') return null
+  if (status === 'working') {
     return <span className="size-1.5 shrink-0 motion-safe:animate-pulse rounded-full bg-success" title="执行中" />
   }
-  if (tab.status === 'waitingApproval' || tab.status === 'waitingInput') {
+  if (status === 'waitingApproval' || status === 'waitingInput') {
     return <span className="size-1.5 shrink-0 rounded-full bg-warning" title="等待处理" />
   }
-  if (tab.status === 'error') {
+  if (status === 'error') {
     return <span className="size-1.5 shrink-0 rounded-full bg-destructive" title="出错" />
+  }
+  if (unread) {
+    return <span className="size-1.5 shrink-0 rounded-full bg-primary" title="未读" />
   }
   return null
 }
@@ -66,6 +73,7 @@ export default function WorkbenchTabs({
   compact = false,
   contextPath,
   contextRunner,
+  defaultScope = '',
   runnerName,
   menuContainer,
 }: {
@@ -86,9 +94,12 @@ export default function WorkbenchTabs({
   compact?: boolean
   contextPath?: string
   contextRunner?: string
+  defaultScope?: string
   runnerName?: (id?: string) => string | undefined
   menuContainer: HTMLElement | null
 }) {
+  const unreadMap = useAllUnreadMap()
+  const liveStatuses = useLiveSessionStatuses()
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
@@ -231,6 +242,13 @@ export default function WorkbenchTabs({
           {tabs.map((tab, index) => {
             const isActive = tab.id === activeTabId
             const isSecondary = tab.id === secondaryTabId
+            const tabScope = tab.runnerId ?? defaultScope
+            const liveStatus =
+              tab.kind === 'chat'
+                ? (liveStatuses[sessionStatusKey(tabScope, tab.threadId)]?.status ?? tab.status)
+                : undefined
+            const isUnread = Boolean(tab.kind === 'chat' && unreadMap.get(tabScope)?.has(tab.threadId))
+            const showInactiveUnread = isUnread && !isActive && !isSecondary
             return (
               <ContextMenu.Root key={tab.id}>
                 <ContextMenu.Trigger asChild>
@@ -239,7 +257,12 @@ export default function WorkbenchTabs({
                     role="tab"
                     aria-selected={isActive}
                     tabIndex={isActive ? 0 : -1}
-                    title={[tab.title, tab.runnerId && runnerName?.(tab.runnerId), isActive && contextPath]
+                    title={[
+                      tab.title,
+                      showInactiveUnread ? '未读' : undefined,
+                      tab.runnerId && runnerName?.(tab.runnerId),
+                      isActive && contextPath,
+                    ]
                       .filter(Boolean)
                       .join('\n')}
                     onClick={() => {
@@ -282,7 +305,9 @@ export default function WorkbenchTabs({
                         ? 'bg-[var(--workbench-selection)] font-medium text-foreground'
                         : isSecondary
                           ? 'bg-secondary/50 text-foreground/85 ring-1 ring-border/70'
-                          : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'
+                          : showInactiveUnread
+                            ? 'font-medium text-foreground/95 hover:bg-secondary/40'
+                            : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'
                     }`}
                   >
                     {tab.kind === 'chat' && <SessionMark id={tab.threadId} scope={tab.runnerId} edge="top" />}
@@ -308,7 +333,7 @@ export default function WorkbenchTabs({
                         </span>
                       )}
                     </span>
-                    <TabStatusDot tab={tab} />
+                    <TabStatusDot tab={tab} status={liveStatus} unread={showInactiveUnread} />
                     <button
                       type="button"
                       tabIndex={isActive ? 0 : -1}
@@ -340,6 +365,16 @@ export default function WorkbenchTabs({
                           }}
                         >
                           {isBotChatTab(tab) ? '在左侧定位 Bot' : '在左侧定位会话'}
+                        </ContextMenu.Item>
+                        <ContextMenu.Item
+                          className={menuItemClass}
+                          onSelect={() =>
+                            void getRunnerSocket(tabScope).setSessionUnread(tab.threadId, !isUnread, {
+                              manual: !isUnread,
+                            })
+                          }
+                        >
+                          {isUnread ? '标为已读' : '标为未读'}
                         </ContextMenu.Item>
                         <ContextMenu.Separator className="my-1 h-px bg-border" />
                       </>

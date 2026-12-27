@@ -14,6 +14,7 @@ import { runnerId } from './runner'
 import { runnerReady } from './runnerReads'
 import { receiveColors, receiveColor, useColors } from './sessionColors'
 import { receiveFavorite, receiveFavorites, useSessionFavorites } from './sessionFavorites'
+import { applyLocalClearAllUnread, receiveSessionUnread, receiveSessionUnreadSnapshot } from './sessionUnread'
 import type { SessionColor, SessionFavorite, SessionFavoriteInput } from '@aiveos/protocol'
 import { openRunnerSocket, runnerWorkbenchSignal, workbenchRuntime, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
@@ -145,6 +146,7 @@ class AgentSocket {
           if (this.#state === 'open') break
           receiveColors(this.scope, msg.sessionColors ?? {})
           if (Array.isArray(msg.sessionFavorites)) receiveFavorites(this.scope, msg.sessionFavorites)
+          if (Array.isArray(msg.sessionUnread)) receiveSessionUnreadSnapshot(this.scope, msg.sessionUnread)
           // The Hub can upgrade the browser socket before an offline runner is rejected.
           // Only the runner's handshake confirms readiness and resets the backoff.
           this.#attempt = 0
@@ -161,6 +163,12 @@ class AgentSocket {
           break
         case 'session.favorite':
           receiveFavorite(this.scope, msg.threadId, msg.favorite)
+          break
+        case 'session.unread':
+          receiveSessionUnread(this.scope, msg.threadId, msg.unread, { fromServer: true })
+          break
+        case 'session.unread.snapshot':
+          receiveSessionUnreadSnapshot(this.scope, msg.threadIds)
           break
         case 'event':
           receiveSessionStatusEvent(this.scope, msg.event)
@@ -346,6 +354,30 @@ class AgentSocket {
         next.delete(key)
         return { pending: next }
       })
+    }
+  }
+
+  async setSessionUnread(threadId: string, unread: boolean, opts?: { manual?: boolean }): Promise<void> {
+    if (!threadId) return
+    receiveSessionUnread(this.scope, threadId, unread, { manual: opts?.manual })
+    if (this.#state !== 'open' || this.#socket?.readyState !== WebSocket.OPEN) return
+    try {
+      await this.#command({ type: 'session.unread', threadId, unread })
+    } catch {
+      /* ignore older runners or transient disconnects; next hello resyncs */
+    }
+  }
+
+  async clearAllSessionUnread(threadIds?: string[]): Promise<void> {
+    applyLocalClearAllUnread(this.scope, threadIds)
+    if (this.#state !== 'open' || this.#socket?.readyState !== WebSocket.OPEN) return
+    try {
+      await this.#command({
+        type: 'session.unread.clearAll',
+        ...(Array.isArray(threadIds) ? { threadIds } : {}),
+      })
+    } catch {
+      /* ignore older runners or transient disconnects; next hello resyncs */
     }
   }
 

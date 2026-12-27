@@ -8,6 +8,7 @@ import { ApiError, getRunnerApi } from '../../lib/api'
 import { workbenchNamespace } from '../../lib/runtime'
 import { useSessionFavorites } from '../../lib/sessionFavorites'
 import { notifySessionMutated, onSessionMutated, onSessionRenamed, type SessionMutation } from '../../lib/sessionLists'
+import { useSessionUnread } from '../../lib/sessionUnread'
 import { useRunnerId, RunnerScopeContext } from '../../lib/runnerScope'
 import { useRenameWorkbenchSession } from '../../lib/workbenchRunners'
 import { getRunnerSocket } from '../../lib/ws'
@@ -356,6 +357,7 @@ export function DesktopSessionMenu({
   const online = actions.isOnline(scope)
   const target = { scope, session }
   const favored = actions.favorites.some((item) => item.scope === scope && item.session.id === session.id)
+  const unread = useSessionUnread(scope, session.id)
   return (
     <WorkbenchContextMenu label="会话操作" trigger={trigger} container={actions.container}>
       <ContextMenu.Item
@@ -370,6 +372,13 @@ export function DesktopSessionMenu({
           在左侧定位会话
         </ContextMenu.Item>
       )}
+      <ContextMenu.Item
+        className={MENU_ITEM}
+        disabled={!online}
+        onSelect={() => void getRunnerSocket(scope).setSessionUnread(session.id, !unread, { manual: !unread })}
+      >
+        {unread ? '标为已读' : '标为未读'}
+      </ContextMenu.Item>
       <ContextMenu.Separator className="my-1 h-px bg-border" />
       <SessionPalette id={session.id} scope={scope} disabled={!online} />
       <ContextMenu.Separator className="my-1 h-px bg-border" />

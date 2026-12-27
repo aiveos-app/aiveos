@@ -25,6 +25,7 @@ import type { ConversationService } from '../conversations/service.js'
 import { resolveDirectory, workspaceAccessRoots, WorkspaceError } from '../files/workspace.js'
 import type { FirstTurnLessons } from '../memory/lessons.js'
 import { registry } from '../providers/registry.js'
+import type { SessionUnread } from '../providers/sessionUnread.js'
 import type { SessionMcpServer } from '../providers/types.js'
 import { requireAuth } from '../routes/guards.js'
 import { BotGrantError, type BotGrantStore } from './grantStore.js'
@@ -67,6 +68,7 @@ export interface BotPeerRoutesOptions {
   botRuntime: BotPeerRuntime
   conversations?: ConversationService
   lessonRecall?: FirstTurnLessons
+  sessionUnread?: SessionUnread
   humanActiveGuardMs?: number
 }
 
@@ -414,6 +416,7 @@ export function registerBotPeerRoutes(app: FastifyInstance, config: Config, opti
 
   app.delete<{ Params: { sessionId: string } }>('/api/bot-sessions/:sessionId', auth, async (req, reply) => {
     await deleteIsolatedBotSession(grantStore, req.params.sessionId)
+    options.sessionUnread?.set(req.params.sessionId, false)
     return reply.header('cache-control', 'no-store').send({ ok: true })
   })
 

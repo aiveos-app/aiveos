@@ -21,6 +21,7 @@ import { registerDeviceRoutes } from './routes/devices.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { SessionColors } from './providers/sessionColors.js'
 import { SessionFavorites } from './providers/sessionFavorites.js'
+import { SessionUnread } from './providers/sessionUnread.js'
 import { registerFileRoutes } from './routes/files.js'
 import { registerGitRoutes } from './routes/git.js'
 import { registerPreviewGateway } from './routes/previewGateway.js'
@@ -373,6 +374,7 @@ const conversations: ConversationService = new ConversationService(new Conversat
 })
 const sessionColors = new SessionColors(config.stateDir)
 const sessionFavorites = new SessionFavorites(config.stateDir)
+const sessionUnread = new SessionUnread(config.stateDir)
 const botRuntime = new BotPeerRuntime()
 const hasActiveTasks = registerHub(
   app,
@@ -382,6 +384,7 @@ const hasActiveTasks = registerHub(
   sessionColors,
   sessionFavorites,
   botRuntime,
+  sessionUnread,
 )
 registerBotPeerRoutes(app, config, {
   runnerId: memoryRunner,
@@ -389,6 +392,7 @@ registerBotPeerRoutes(app, config, {
   botRuntime,
   conversations,
   lessonRecall,
+  sessionUnread,
 })
 const runnerBotStore = new BotStore('runner', memoryRunner, config.stateDir)
 const localBotTransport = new LocalBotTransport({
@@ -450,6 +454,7 @@ registerBotRoutes(app, config, {
   deleteBotSessionOnRunner: async (targetRunnerId, sessionId) => {
     if (targetRunnerId !== memoryRunner) return
     await deleteIsolatedBotSession(botGrantStore, sessionId)
+    sessionUnread.set(sessionId, false)
   },
   getBotSessionStatusesOnRunner: async (targetRunnerId, sessionIds) => {
     if (targetRunnerId !== memoryRunner) return {}
@@ -501,8 +506,16 @@ registerAgentGlobalRoutes(
     proxyEnv: () => agentNetworkProxies.env('antigravity'),
   }),
 )
-registerSessionRoutes(app, config, agentProfiles, lessonRecall, conversations, sessionColors, sessionFavorites, (id) =>
-  botGrantStore.isBotSession(id),
+registerSessionRoutes(
+  app,
+  config,
+  agentProfiles,
+  lessonRecall,
+  conversations,
+  sessionColors,
+  sessionFavorites,
+  (id) => botGrantStore.isBotSession(id),
+  sessionUnread,
 )
 registerFileRoutes(app, config)
 registerGitRoutes(app, config)

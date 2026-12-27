@@ -3,6 +3,9 @@ import { useState } from 'react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { useRunnerApi } from '../lib/api'
+import { useRunnerId } from '../lib/runnerScope'
+import { useSessionUnread } from '../lib/sessionUnread'
+import { getRunnerSocket } from '../lib/ws'
 import Sheet from './Sheet'
 import SessionRenameSheet from './SessionRenameSheet'
 
@@ -33,6 +36,8 @@ export default function SessionActions({
   onPinned: (pinned: boolean) => void
 }) {
   const api = useRunnerApi()
+  const runnerId = useRunnerId()
+  const unread = useSessionUnread(runnerId, session.id)
   const [mode, setMode] = useState<Mode>(initialMode)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -128,6 +133,15 @@ export default function SessionActions({
         <div className="space-y-2">
           <Action disabled={busy} onClick={() => setMode('rename')}>
             重命名
+          </Action>
+          <Action
+            disabled={busy}
+            onClick={() => {
+              void getRunnerSocket(runnerId).setSessionUnread(session.id, !unread, { manual: !unread })
+              onClose()
+            }}
+          >
+            {unread ? '标为已读' : '标为未读'}
           </Action>
           {/* Labelled with what it will do, not with what the session is. The
               two states are only distinguishable here if the row says so, and a

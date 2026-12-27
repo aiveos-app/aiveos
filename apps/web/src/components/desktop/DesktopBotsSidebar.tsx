@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BrainCircuit,
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -34,6 +35,8 @@ import {
   setLiveSessionStatus,
   useLiveSessionStatuses,
 } from '../../lib/sessionStatus'
+import { useAllUnreadMap } from '../../lib/sessionUnread'
+import { getRunnerSocket } from '../../lib/ws'
 import {
   useWorkbenchRunnerConnections,
   type WorkbenchApproval,
@@ -247,10 +250,31 @@ export default function DesktopBotsSidebar({
 
   const hasRunners = runners.length > 0
   const liveStatuses = useLiveSessionStatuses()
+  const unreadMap = useAllUnreadMap()
   const chatScope = useCallback(
     (chat: Pick<BotSessionRecord, 'runnerId'>) => (hasRunners ? chat.runnerId || defaultRunnerId : defaultRunnerId),
     [defaultRunnerId, hasRunners],
   )
+
+  const unreadBotChatIdsByScope = useMemo(() => {
+    const grouped = new Map<string, string[]>()
+    for (const bot of bots) {
+      for (const chat of botChats[bot.id] ?? []) {
+        const scope = chatScope(chat)
+        if (!unreadMap.get(scope)?.has(chat.sessionId)) continue
+        const list = grouped.get(scope)
+        if (list) list.push(chat.sessionId)
+        else grouped.set(scope, [chat.sessionId])
+      }
+    }
+    return grouped
+  }, [botChats, bots, chatScope, unreadMap])
+  const hasUnreadBotChats = unreadBotChatIdsByScope.size > 0
+  const markAllBotsRead = () => {
+    for (const [scope, sessionIds] of unreadBotChatIdsByScope) {
+      void getRunnerSocket(scope).clearAllSessionUnread(sessionIds)
+    }
+  }
 
   const liveChatRunnerScopes = useMemo(() => {
     if (!visible) return []
@@ -896,6 +920,17 @@ export default function DesktopBotsSidebar({
           )}
         </div>
         <div className="flex items-center gap-1">
+          {hasUnreadBotChats && (
+            <button
+              type="button"
+              title="全部标为已读"
+              aria-label="全部标为已读"
+              onClick={markAllBotsRead}
+              className="rounded-md p-1 text-primary transition-colors hover:bg-secondary"
+            >
+              <CheckCheck className="size-3.5" />
+            </button>
+          )}
           <button
             type="button"
             title="刷新"
@@ -1002,10 +1037,18 @@ export default function DesktopBotsSidebar({
           <div className="space-y-0.5">
             {bots.map((bot) => {
               const primaryChat = botChats[bot.id]?.[0]
+              const primaryScope = primaryChat ? chatScope(primaryChat) : undefined
               const isActive = Boolean(primaryChat && activeThreadId && primaryChat.sessionId === activeThreadId)
               const isOpening = openingBotId === bot.id
               const botStatus = resolveBotStatus(bot, primaryChat)
+              const isUnread = Boolean(
+                primaryChat && primaryScope !== undefined && unreadMap.get(primaryScope)?.has(primaryChat.sessionId),
+              )
+              const showUnread = isUnread && botStatus === 'idle'
               const statusMeta = BOT_STATUS_META[botStatus]
+              const effectiveDotClass = statusMeta.dotClass ?? (showUnread ? 'bg-primary' : undefined)
+              const effectiveBadgeClass = statusMeta.badgeClass ?? (showUnread ? 'text-primary' : undefined)
+              const effectiveLabel = showUnread ? '未读' : statusMeta.label
               return (
                 <ContextMenu.Root key={bot.id}>
                   <ContextMenu.Trigger asChild>
@@ -1021,7 +1064,7 @@ export default function DesktopBotsSidebar({
                       <button
                         type="button"
                         disabled={isOpening}
-                        title={`${bot.name} · ${statusMeta.label}`}
+                        title={`${bot.name} · ${effectiveLabel}`}
                         onClick={() => void openOrCreateBotSession(bot)}
                         className={`flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:opacity-60 ${
                           mobile ? 'px-3 py-3' : 'px-2.5 py-2'
@@ -1037,26 +1080,26 @@ export default function DesktopBotsSidebar({
                           ) : (
                             <BotIcon icon={bot.icon} className={mobile ? 'size-5' : 'size-4'} />
                           )}
-                          {statusMeta.dotClass && (
+                          {effectiveDotClass && (
                             <span
                               aria-hidden="true"
-                              className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${statusMeta.dotClass}`}
+                              className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${effectiveDotClass}`}
                             />
                           )}
-                          <span className="sr-only">{statusMeta.label}</span>
+                          <span className="sr-only">{effectiveLabel}</span>
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-1.5">
                             <span
-                              className={`min-w-0 truncate font-medium text-foreground ${mobile ? 'text-sm' : 'text-xs'}`}
+                              className={`min-w-0 truncate text-foreground ${showUnread ? 'font-semibold' : 'font-medium'} ${mobile ? 'text-sm' : 'text-xs'}`}
                             >
                               {bot.name}
                             </span>
-                            {statusMeta.badgeClass && (
+                            {effectiveBadgeClass && (
                               <span
                                 className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium ${
                                   mobile ? 'text-[11px]' : 'text-[10px]'
-                                } ${statusMeta.badgeClass}`}
+                                } ${effectiveBadgeClass}`}
                               >
                                 <span
                                   aria-hidden="true"
@@ -1064,7 +1107,7 @@ export default function DesktopBotsSidebar({
                                     statusMeta.pulse ? 'motion-safe:animate-pulse' : ''
                                   }`}
                                 />
-                                {statusMeta.label}
+                                {effectiveLabel}
                               </span>
                             )}
                           </div>
@@ -1102,6 +1145,18 @@ export default function DesktopBotsSidebar({
                       >
                         打开对话
                       </ContextMenu.Item>
+                      {primaryChat && primaryScope !== undefined && (
+                        <ContextMenu.Item
+                          className={CONTEXT_MENU_ITEM_CLASS}
+                          onSelect={() =>
+                            void getRunnerSocket(primaryScope).setSessionUnread(primaryChat.sessionId, !isUnread, {
+                              manual: !isUnread,
+                            })
+                          }
+                        >
+                          {isUnread ? '标为已读' : '标为未读'}
+                        </ContextMenu.Item>
+                      )}
                       <ContextMenu.Item className={CONTEXT_MENU_ITEM_CLASS} onSelect={() => openEditDialog(bot)}>
                         <Settings2 className="size-3.5 text-muted-foreground" />
                         设置与权限

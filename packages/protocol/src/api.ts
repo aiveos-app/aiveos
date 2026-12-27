@@ -791,6 +791,8 @@ export type SessionFavoriteInput = Omit<SessionFavorite, 'id' | 'favoritedAt'>
 export type ClientMessage =
   | { type: 'session.color'; threadId: string; color: SessionColor | null }
   | { type: 'session.favorite'; threadId: string; favorite: SessionFavoriteInput | null }
+  | { type: 'session.unread'; threadId: string; unread: boolean }
+  | { type: 'session.unread.clearAll'; threadIds?: string[] }
   | { type: 'subscribe'; threadId: string }
   | { type: 'unsubscribe'; threadId: string }
   | {
@@ -860,9 +862,12 @@ export type ServerMessage =
       pendingApprovalIds?: string[]
       sessionColors?: Record<string, SessionColor>
       sessionFavorites?: SessionFavorite[]
+      sessionUnread?: string[]
     }
   | { type: 'session.color'; threadId: string; color: SessionColor | null }
   | { type: 'session.favorite'; threadId: string; favorite: SessionFavorite | null }
+  | { type: 'session.unread'; threadId: string; unread: boolean }
+  | { type: 'session.unread.snapshot'; threadIds: string[] }
   | { type: 'event'; event: AgentEvent }
   | { type: 'ack'; requestId: string; ok: true; data?: unknown }
   | { type: 'nack'; requestId: string; ok: false; error: string }

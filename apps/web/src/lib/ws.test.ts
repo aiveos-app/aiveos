@@ -3,6 +3,7 @@ import type { ClientMessage, ServerMessage } from '@aiveos/protocol'
 import { acquireRunnerSocket, getRunnerSocket } from './ws'
 import { useColors } from './sessionColors'
 import { clearSessionFavorites, useSessionFavorites } from './sessionFavorites'
+import { clearSessionUnreadStores, isSessionUnread, useSessionUnreadStore } from './sessionUnread'
 
 type SentMessage = ClientMessage & { clientRequestId?: string }
 
@@ -60,6 +61,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   clearSessionFavorites()
+  clearSessionUnreadStores()
 })
 
 it('rolls back rejected favorite edits and syncs favorites across broadcasts and reconnects', async () => {
@@ -133,6 +135,32 @@ it('rolls back rejected color edits and replaces stale colors on reconnect', asy
   next.open()
   next.receive({ type: 'hello', subscribed: [], sessionColors: {} })
   expect(useColors.getState().saved.get('colors')?.size).toBe(0)
+})
+
+it('syncs session unread state across hello, live updates, setSessionUnread, and clearAll', async () => {
+  connect('unread')
+  const [ws] = FakeWebSocket.sockets
+  ws.open()
+  ws.receive({ type: 'hello', subscribed: [], sessionUnread: ['s1', 's2'] })
+  expect(useSessionUnreadStore.getState().supported.has('unread')).toBe(true)
+  expect(isSessionUnread('unread', 's1')).toBe(true)
+  expect(isSessionUnread('unread', 's2')).toBe(true)
+
+  const markRead = getRunnerSocket('unread').setSessionUnread('s1', false)
+  expect(isSessionUnread('unread', 's1')).toBe(false)
+  ws.receive({ type: 'ack', requestId: ws.sent.at(-1)!.clientRequestId!, ok: true })
+  await markRead
+
+  ws.receive({ type: 'session.unread', threadId: 's3', unread: true })
+  expect(isSessionUnread('unread', 's3')).toBe(true)
+
+  const clearSome = getRunnerSocket('unread').clearAllSessionUnread(['s2'])
+  expect(isSessionUnread('unread', 's2')).toBe(false)
+  expect(isSessionUnread('unread', 's3')).toBe(true)
+  ws.receive({ type: 'session.unread.snapshot', threadIds: ['s3'] })
+  ws.receive({ type: 'ack', requestId: ws.sent.at(-1)!.clientRequestId!, ok: true })
+  await clearSome
+  expect(isSessionUnread('unread', 's3')).toBe(true)
 })
 
 it('shares one connection per runner while keeping matching threads and command IDs isolated', async () => {

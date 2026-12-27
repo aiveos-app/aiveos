@@ -4,6 +4,7 @@ import type { FirstTurnLessons } from '../memory/lessons.js'
 import type { Config } from '../config.js'
 import type { SessionColors } from '../providers/sessionColors.js'
 import type { SessionFavorites } from '../providers/sessionFavorites.js'
+import type { SessionUnread } from '../providers/sessionUnread.js'
 import type { ConversationService } from '../conversations/service.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
@@ -77,6 +78,7 @@ export function registerSessionRoutes(
   sessionColors?: SessionColors,
   sessionFavorites?: SessionFavorites,
   isBotSession?: (sessionId: string) => boolean,
+  sessionUnread?: SessionUnread,
 ): void {
   const auth = { preHandler: requireAuth(config) }
   const hideBotSessions = (items: SessionSummary[], includeBots: boolean) =>
@@ -424,6 +426,11 @@ export function registerSessionRoutes(
       sessionFavorites?.set(id, null)
     } catch (err) {
       app.log.warn({ err }, 'Could not remove deleted session favorite')
+    }
+    try {
+      sessionUnread?.set(id, false)
+    } catch (err) {
+      app.log.warn({ err }, 'Could not remove deleted session unread state')
     }
   }
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', auth, async (req, reply) => {

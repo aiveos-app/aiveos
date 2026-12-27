@@ -1,5 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import { BrainCircuit, FolderOpen, MessagesSquare, Settings, Terminal } from 'lucide-react'
+import { useRunnerId } from '../lib/runnerScope'
+import { useRunnerUnreadSet } from '../lib/sessionUnread'
 import ConnectionBanner from './ConnectionBanner'
 
 const TABS = [
@@ -18,6 +20,8 @@ export default function BottomNav({
   onSelectPrimaryTab?: (path: '/' | '/bots') => void
 }) {
   const settingsSearch = settingsSection ? `?${new URLSearchParams({ section: settingsSection })}` : ''
+  const runnerId = useRunnerId()
+  const hasUnread = useRunnerUnreadSet(runnerId).size > 0
   return (
     <nav aria-label="主导航" className="safe-bottom shrink-0 border-t border-border bg-background/95 backdrop-blur-xl">
       <ConnectionBanner />
@@ -39,9 +43,18 @@ export default function BottomNav({
             {({ isActive }) => (
               <>
                 <span
-                  className={`flex h-7 w-11 items-center justify-center rounded-xl ${isActive ? 'bg-secondary' : ''}`}
+                  className={`relative flex h-7 w-11 items-center justify-center rounded-xl ${isActive ? 'bg-secondary' : ''}`}
                 >
                   <Icon aria-hidden="true" className="size-5" strokeWidth={isActive ? 2 : 1.75} />
+                  {to === '/' && hasUnread && !isActive && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0.5 right-2 size-2 rounded-full bg-primary ring-2 ring-background"
+                      />
+                      <span className="sr-only">有未读会话</span>
+                    </>
+                  )}
                 </span>
                 <span>{label}</span>
               </>

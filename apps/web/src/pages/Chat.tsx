@@ -18,6 +18,7 @@ import { CommandOutcomeUnknownError, useRunnerSocket } from '../lib/ws'
 import { useApprovalStore } from '../lib/approvals'
 import { clearSessionLists, notifySessionCreated, onSessionRenamed } from '../lib/sessionLists'
 import { currentSessionStatusSeq, hydrateSessionStatuses } from '../lib/sessionStatus'
+import { clearManuallyMarkedUnread, isManuallyMarkedUnread, useSessionUnread } from '../lib/sessionUnread'
 import { createChatStore, registerChatStore } from '../lib/store'
 import {
   downloadMarkdown,
@@ -145,6 +146,32 @@ function ChatView({
   useEffect(() => {
     if (embedded && threadId) return registerChatStore(threadId, chatStore, runnerId)
   }, [chatStore, embedded, runnerId, threadId])
+
+  const isUnread = useSessionUnread(runnerId, threadId ?? '')
+  useEffect(() => {
+    if (!threadId) return
+    if (!visible) {
+      clearManuallyMarkedUnread(runnerId, threadId)
+      return
+    }
+    if (!isUnread) return
+    const markReadIfVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      if (isManuallyMarkedUnread(runnerId, threadId)) return
+      void socket.setSessionUnread(threadId, false)
+    }
+    markReadIfVisible()
+    document.addEventListener('visibilitychange', markReadIfVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', markReadIfVisible)
+    }
+  }, [isUnread, runnerId, socket, threadId, visible])
+  useEffect(
+    () => () => {
+      if (threadId) clearManuallyMarkedUnread(runnerId, threadId)
+    },
+    [runnerId, threadId],
+  )
 
   const [session, setSession] = useState<SessionSummary | null>(null)
   const latestRename = useRef<SessionRename>(undefined)

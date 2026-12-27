@@ -2,6 +2,8 @@ import { SessionMark } from './SessionColors'
 import { memo } from 'react'
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { relativeTime } from '../lib/format'
+import { useRunnerId } from '../lib/runnerScope'
+import { useSessionUnread } from '../lib/sessionUnread'
 import ProviderIcon from './ProviderIcon'
 
 const STATUS: Record<Exclude<SessionStatus, 'idle'>, { label: string; tone: string }> = {
@@ -34,8 +36,11 @@ export default memo(function SessionRow({
   onOpen: (session: SessionSummary) => void
   onActions: (session: SessionSummary) => void
 }) {
+  const runnerId = useRunnerId()
+  const unread = useSessionUnread(runnerId, session.id)
   const directory = session.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? session.cwd
   const status = session.status === 'idle' ? undefined : STATUS[session.status]
+  const showUnread = unread && !status
   return (
     // data-session-id is how the list remembers the row the user was looking at.
     <li
@@ -55,10 +60,11 @@ export default memo(function SessionRow({
         >
           <div className="flex items-start gap-2">
             <span
-              className="min-w-0 flex-1 line-clamp-2 text-base font-semibold leading-6 text-foreground"
-              title={session.title || '未命名会话'}
+              className="flex min-w-0 flex-1 items-start gap-2 text-base font-semibold leading-6 text-foreground"
+              title={showUnread ? `${session.title || '未命名会话'} · 未读` : session.title || '未命名会话'}
             >
-              {session.title || '未命名会话'}
+              {showUnread && <span aria-hidden="true" className="mt-2 size-2 shrink-0 rounded-full bg-primary" />}
+              <span className="min-w-0 flex-1 line-clamp-2">{session.title || '未命名会话'}</span>
             </span>
             <span className="shrink-0 pt-0.5 text-[11px] tabular-nums text-muted-foreground">
               {relativeTime(session.updatedAt)}
@@ -75,6 +81,7 @@ export default memo(function SessionRow({
               {providerName}
             </span>
             {status && <StatusLabel {...status} pulse={session.status === 'working'} />}
+            {showUnread && <StatusLabel label="未读" tone="text-primary" />}
             {session.needsAttention && session.status !== 'waitingApproval' && session.status !== 'waitingInput' && (
               <StatusLabel label="等待你" tone="text-warning" />
             )}

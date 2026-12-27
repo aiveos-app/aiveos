@@ -13,6 +13,7 @@ import { extractSessionToken } from '../auth/requestAuth.js'
 import type { Config } from '../config.js'
 import type { SessionColors } from '../providers/sessionColors.js'
 import type { SessionFavorites } from '../providers/sessionFavorites.js'
+import type { SessionUnread } from '../providers/sessionUnread.js'
 import type { ConversationService } from '../conversations/service.js'
 import type { BotPeerRuntime } from '../bots/peerRuntime.js'
 import type { FirstTurnLessons } from '../memory/lessons.js'
@@ -52,9 +53,11 @@ export function registerHub(
   sessionColors?: SessionColors,
   sessionFavorites?: SessionFavorites,
   botRuntime?: BotPeerRuntime,
+  sessionUnread?: SessionUnread,
 ): () => boolean {
   const clients = new Set<Client>()
   const activeSessions = new Set<string>()
+  const runningThreads = new Set<string>()
   let startingTurns = 0
 
   /**
@@ -88,6 +91,14 @@ export function registerHub(
     sessionFavorites.onChange = (threadId, favorite) => {
       for (const client of clients) send(client, { type: 'session.favorite', threadId, favorite })
     }
+  if (sessionUnread) {
+    sessionUnread.onChange = (threadId, unread) => {
+      for (const client of clients) send(client, { type: 'session.unread', threadId, unread })
+    }
+    sessionUnread.onSnapshot = (threadIds) => {
+      for (const client of clients) send(client, { type: 'session.unread.snapshot', threadIds })
+    }
+  }
   const broadcast = (event: AgentEvent) => {
     if (event.kind === 'approval.requested') {
       approvals.pending.set(event.approval.requestId, event.approval)
@@ -99,6 +110,22 @@ export function registerHub(
     for (const client of clients) {
       if (isGlobal(event) || client.subscribed.has(threadIdOf(event))) {
         send(client, { type: 'event', event })
+      }
+    }
+    if (sessionUnread) {
+      if (event.kind === 'turn.started') {
+        runningThreads.add(event.threadId)
+      } else if (event.kind === 'session.status') {
+        if (event.status === 'working' || event.status === 'waitingApproval' || event.status === 'waitingInput') {
+          runningThreads.add(event.threadId)
+        } else if (runningThreads.delete(event.threadId)) {
+          sessionUnread.set(event.threadId, true)
+        }
+      } else if (event.kind === 'turn.completed' && event.status !== 'inProgress') {
+        runningThreads.delete(event.threadId)
+        if (event.status === 'completed' || event.status === 'failed') {
+          sessionUnread.set(event.threadId, true)
+        }
       }
     }
   }
@@ -208,6 +235,7 @@ export function registerHub(
       pendingApprovalIds: [...approvals.pending.keys()],
       sessionColors: sessionColors?.snapshot(),
       sessionFavorites: sessionFavorites?.snapshot(),
+      sessionUnread: sessionUnread?.snapshot(),
     })
 
     // Replay anything still blocked on a human. Without this, reloading the
@@ -231,7 +259,10 @@ export function registerHub(
       const starting = msg?.type === 'startTurn' || msg?.type === 'conversation.send'
       if (starting) {
         startingTurns++
-        if ('threadId' in msg && typeof msg.threadId === 'string') botRuntime?.recordHumanActivity(msg.threadId)
+        if ('threadId' in msg && typeof msg.threadId === 'string') {
+          botRuntime?.recordHumanActivity(msg.threadId)
+          sessionUnread?.set(msg.threadId, false)
+        }
       }
       handleClientMessage(
         app,
@@ -244,6 +275,7 @@ export function registerHub(
         conversations,
         sessionColors,
         sessionFavorites,
+        sessionUnread,
       )
         .catch((err) => {
           send(client, {
@@ -279,6 +311,7 @@ async function handleClientMessage(
   conversations?: ConversationService,
   sessionColors?: SessionColors,
   sessionFavorites?: SessionFavorites,
+  sessionUnread?: SessionUnread,
 ): Promise<void> {
   // The id must be the one the client sent — echoing a literal command name
   // here would leave the client waiting on a reply it can never match. It is
@@ -295,6 +328,14 @@ async function handleClientMessage(
     case 'session.favorite':
       if (!sessionFavorites) throw new Error('Session favorites unavailable')
       reply(sessionFavorites.set(msg.threadId, msg.favorite))
+      return
+    case 'session.unread':
+      if (!sessionUnread) throw new Error('Session unread unavailable')
+      reply(sessionUnread.set(msg.threadId, Boolean(msg.unread)))
+      return
+    case 'session.unread.clearAll':
+      if (!sessionUnread) throw new Error('Session unread unavailable')
+      reply(sessionUnread.clearAll(Array.isArray(msg.threadIds) ? msg.threadIds : undefined))
       return
     case 'ping':
       send(client, { type: 'pong' })

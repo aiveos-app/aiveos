@@ -1,4 +1,4 @@
-import { Archive, Ellipsis, RefreshCw, ChevronDown, Plus, TriangleAlert } from 'lucide-react'
+import { Archive, CheckCheck, Ellipsis, RefreshCw, ChevronDown, Plus, TriangleAlert } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -29,6 +29,7 @@ import {
 } from '../lib/sessionLists'
 import { getProviderSnapshot, readProviderSnapshot } from '../lib/providerSnapshot'
 import { useRunnerSocket } from '../lib/ws'
+import { useRunnerUnreadSet } from '../lib/sessionUnread'
 import { useWorkspaceStore } from '../lib/workspace'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from '../components/ui/select'
 import RunnerSelector from '../components/RunnerSelector'
@@ -119,6 +120,7 @@ export default function Sessions({
   const runnerId = useRunnerId()
   const api = useRunnerApi()
   const socket = useRunnerSocket()
+  const unreadSet = useRunnerUnreadSet(runnerId)
 
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = useWorkspaceStore((state) => state.defaultCwd)
@@ -612,6 +614,12 @@ export default function Sessions({
                 <RefreshCw />
                 刷新
               </DropdownMenuItem>
+              {unreadSet.size > 0 && (
+                <DropdownMenuItem className="min-h-11" onSelect={() => void socket.clearAllSessionUnread()}>
+                  <CheckCheck />
+                  全部标为已读
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem className="min-h-11" onSelect={() => setShowArchived((v) => !v)}>
                 <Archive />
                 {showArchived ? '隐藏已归档会话' : '显示已归档会话'}

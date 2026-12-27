@@ -49,6 +49,7 @@ import { pathAfterScope, scopeFromPath } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { getRunnerSnapshot, preferredRunner, publishRunnerSnapshot, useRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
+import { useAllUnreadMap } from '../../lib/sessionUnread'
 import {
   useRunnerConnectionRevision,
   workbenchNamespace,
@@ -386,6 +387,9 @@ function WorkbenchShell({
   useWorkbenchRunnerConnections(runnerSnapshot ? onlineScopes : [])
   const approvals = useWorkbenchApprovals(enabledRunners ? enabledRunners.map((runner) => runner.id) : [primaryRunner])
   const pendingApprovals = approvals.length
+  const unreadMap = useAllUnreadMap()
+  const unreadScopes = enabledRunners ? enabledRunners.map((runner) => runner.id) : [primaryRunner]
+  const hasUnreadSessions = unreadScopes.some((scope) => (unreadMap.get(scope)?.size ?? 0) > 0)
 
   const savedTabs = useWorkbenchStore((s) => s.tabs)
   const tabs = useMemo(
@@ -1036,12 +1040,17 @@ function WorkbenchShell({
               >
                 <MessagesSquare className="size-[18px]" strokeWidth={1.65} />
               </ChromeButton>
-              {pendingApprovals > 0 && (
+              {pendingApprovals > 0 ? (
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-warning"
                 />
-              )}
+              ) : hasUnreadSessions ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-primary"
+                />
+              ) : null}
             </div>
             <ChromeButton label="文件" active={sidebarOpen && sidebarTab === 'files'} onClick={showFiles}>
               <FilesIcon className="size-[18px]" strokeWidth={1.65} />
@@ -1479,6 +1488,7 @@ function WorkbenchShell({
                                 compact={paneIds.length > 1 && paneTabs.length === 1}
                                 contextPath={paneWorkingDirectory(tab, workspace, projects)}
                                 contextRunner={tab.kind === 'chat' ? paneRunnerName : undefined}
+                                defaultScope={primaryRunner}
                                 runnerName={runnerName}
                                 label={
                                   paneTabs.some((item) => (item.kind === 'chat') !== (tab.kind === 'chat'))

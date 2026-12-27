@@ -2,6 +2,7 @@ import { SessionMark } from '../SessionColors'
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Bot,
+  CheckCheck,
   ChevronRight,
   Columns2,
   Ellipsis,
@@ -32,6 +33,7 @@ import {
   updateSessionListsStatus,
   withSessionStatus,
 } from '../../lib/sessionLists'
+import { useAllUnreadMap, useRunnerUnreadSet, useSessionUnread } from '../../lib/sessionUnread'
 import { relativeTime } from '../../lib/format'
 import { groupSessionsByWorkspace, sidebarSessionTitle, type WorkspaceSessionGroup } from '../../lib/desktopSessions'
 import { runnerStorageKey } from '../../lib/runner'
@@ -140,6 +142,15 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
   const [creationTarget, setCreationTarget] = useState<{ scope: string; cwd?: string }>()
   const [renamingRunner, setRenamingRunner] = useState<RunnerInfo>()
   const knownRunners = runners ?? [scopedRunner ?? { id: scope, name: '', online: true, lastSeen: null }]
+  const unreadMap = useAllUnreadMap()
+  const hasAnyUnread = knownRunners.some((runner) => (unreadMap.get(runner.id)?.size ?? 0) > 0)
+  const markAllRead = () => {
+    for (const runner of knownRunners) {
+      if ((unreadMap.get(runner.id)?.size ?? 0) > 0) {
+        void getRunnerSocket(runner.id).clearAllSessionUnread()
+      }
+    }
+  }
   const showRunnerHeadings = runners ? runners.length > 0 : Boolean(scopedRunner)
   const filteredRunner = runners?.find((runner) => runner.id === runnerFilter)
   const selectedRunner =
@@ -383,6 +394,17 @@ export default memo(function DesktopAgentSidebar(props: SidebarProps) {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
+        {hasAnyUnread && (
+          <button
+            type="button"
+            onClick={markAllRead}
+            title="全部标为已读"
+            aria-label="全部标为已读"
+            className={`${TOOL_BUTTON} text-primary`}
+          >
+            <CheckCheck className="size-3.5" strokeWidth={1.75} />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -783,6 +805,7 @@ function DesktopRunnerSessions({
     [loadSessions, scope, updateSessions],
   )
 
+  const unreadSet = useRunnerUnreadSet(scope)
   const visible = result?.key === filterKey ? result : null
   const groups = useMemo(
     () =>
@@ -945,15 +968,22 @@ function DesktopRunnerSessions({
             : Object.hasOwn(groupExpansion, group.key)
               ? groupExpansion[group.key]
               : defaultExpanded
+          const unreadCount = group.sessions.reduce(
+            (count, session) => count + (unreadSet.has(session.id) && session.status === 'idle' ? 1 : 0),
+            0,
+          )
           const FolderIcon = expanded ? FolderOpen : Folder
           const activity = group.attention
             ? `${group.attention} 待处理`
             : group.working
               ? `${group.working} 运行中`
-              : ''
+              : unreadCount
+                ? `${unreadCount} 未读`
+                : ''
           const projectCounts = [
             group.attention && `${group.attention} 个待处理`,
             group.working && `${group.working} 个运行中`,
+            unreadCount && `${unreadCount} 个未读`,
             `${group.sessions.length} 个会话`,
           ]
             .filter(Boolean)
@@ -994,7 +1024,7 @@ function DesktopRunnerSessions({
                         <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
                       )}
                       <span
-                        className={`shrink-0 text-[10px] tabular-nums ${group.attention ? 'text-warning' : group.working ? 'text-success' : 'text-muted-foreground'}`}
+                        className={`shrink-0 text-[10px] tabular-nums ${group.attention ? 'text-warning' : group.working ? 'text-success' : unreadCount ? 'text-primary font-medium' : 'text-muted-foreground'}`}
                         title={projectCounts}
                       >
                         {activity || group.sessions.length}
@@ -1072,8 +1102,11 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
   onSelectSession: (session: SessionSummary, scope: string) => void
 }) {
   const actions = useDesktopSessionActions()
+  const unread = useSessionUnread(scope, session.id)
+  const showUnreadDot = unread && session.status === 'idle'
   const title = session.title || '未命名会话'
   const status = SESSION_STATUS[session.status]
+  const statusLabel = showUnreadDot ? '未读' : status.label
   const time = relativeTime(session.updatedAt)
   const providerName = PROVIDER_NAMES[session.provider] ?? session.provider
   return (
@@ -1095,30 +1128,37 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
             type="button"
             ref={revealRef}
             aria-current={selected || undefined}
-            title={title}
+            title={showUnreadDot ? `${title} · 未读` : title}
             onClick={() => onSelectSession(session, scope)}
             className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
           >
             <span
               className="relative flex size-5 shrink-0 items-center justify-center rounded bg-secondary/50"
-              title={`${providerName} · ${status.label}`}
+              title={`${providerName} · ${statusLabel}`}
             >
               <ProviderIcon provider={session.provider} className="size-4" />
               <span className="sr-only">
-                {providerName} · {status.label}
+                {providerName} · {statusLabel}
               </span>
-              {session.status !== 'idle' && (
+              {session.status !== 'idle' ? (
                 <span
                   className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card ${status.color}`}
                 />
-              )}
+              ) : showUnreadDot ? (
+                <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-primary ring-2 ring-card" />
+              ) : null}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 text-[12.5px] leading-4 font-medium break-words">
+              <span
+                className={`line-clamp-2 text-[12.5px] leading-4 break-words ${
+                  showUnreadDot ? 'font-semibold text-foreground' : 'font-medium'
+                }`}
+              >
                 {sidebarSessionTitle(session)}
               </span>
               <span className="mt-0.5 flex min-h-5 items-center gap-1.5 pr-12 text-[10px] leading-3.5 text-muted-foreground">
                 {session.pinned && <Pin className="size-3 shrink-0" strokeWidth={1.6} aria-label="已置顶" />}
+                {showUnreadDot && <span className="shrink-0 font-medium text-primary">未读</span>}
                 {time && <span className="truncate">{time}</span>}
               </span>
             </span>

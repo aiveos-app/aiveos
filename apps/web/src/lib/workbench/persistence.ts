@@ -2,6 +2,9 @@ import { runnerStorageKey } from '../runner'
 import { workbenchNamespace } from '../runtime'
 import { clamp, normalizeColumnWidths, normalizeSplitRatio, orderMixed, restoreSelection, tabSelection } from './layout'
 import {
+  INSPECTOR_DEFAULT,
+  INSPECTOR_MAX,
+  INSPECTOR_MIN,
   LEGACY_STORAGE_KEY,
   type PersistedWorkbench,
   SIDEBAR_DEFAULT,
@@ -49,6 +52,7 @@ export function defaultState(scope?: string): PersistedWorkbench {
     terminalFollowPaneExplicit: undefined,
     terminalHeight: TERMINAL_DEFAULT,
     inspectorOpen: false,
+    inspectorWidth: INSPECTOR_DEFAULT,
     terminals: [first],
     activeTerminalId: first.id,
   }
@@ -157,6 +161,7 @@ export function loadPersisted(storageKey: string, scope?: string): PersistedWork
       terminalFollowPaneExplicit,
       terminalHeight: clamp(parsed.terminalHeight ?? TERMINAL_DEFAULT, TERMINAL_MIN, TERMINAL_MAX),
       inspectorOpen: Boolean(parsed.inspectorOpen),
+      inspectorWidth: clamp(parsed.inspectorWidth ?? INSPECTOR_DEFAULT, INSPECTOR_MIN, INSPECTOR_MAX),
       terminals,
       activeTerminalId,
     }
@@ -238,6 +243,7 @@ export function pickPersisted(s: WorkbenchState): PersistedWorkbench {
     terminalFollowPaneExplicit: s.terminalFollowPaneExplicit,
     terminalHeight: s.terminalHeight,
     inspectorOpen: s.inspectorOpen,
+    inspectorWidth: s.inspectorWidth,
     terminals: s.terminals,
     activeTerminalId: s.activeTerminalId,
   }

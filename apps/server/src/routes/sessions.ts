@@ -359,4 +359,36 @@ export function registerSessionRoutes(
       }
     },
   )
+
+  app.get<{ Params: { id: string } }>('/api/sessions/:id/background-terminals', auth, async (req, reply) => {
+    const { id } = req.params
+    const provider = await registry.forSession(id)
+    if (!provider?.listBackgroundTerminals) {
+      return reply.header('cache-control', 'no-store').send({ supported: false, data: [] })
+    }
+    try {
+      const data = await provider.listBackgroundTerminals(id)
+      return reply.header('cache-control', 'no-store').send({ supported: true, data })
+    } catch (err) {
+      return notFoundOr(err, reply)
+    }
+  })
+
+  app.post<{ Params: { id: string; processId: string } }>(
+    '/api/sessions/:id/background-terminals/:processId/terminate',
+    auth,
+    async (req, reply) => {
+      const { id, processId } = req.params
+      if (!processId || processId.length > 160) return reply.code(400).send({ error: 'invalid_process_id' })
+      const provider = await registry.forSession(id)
+      if (!provider?.terminateBackgroundTerminal) {
+        return reply.code(501).send({ error: 'background_terminals_not_supported' })
+      }
+      try {
+        return await provider.terminateBackgroundTerminal(id, processId)
+      } catch (err) {
+        return notFoundOr(err, reply)
+      }
+    },
+  )
 }

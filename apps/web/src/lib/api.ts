@@ -1,5 +1,6 @@
 import type {
   AuthSessionsResponse,
+  BackgroundTerminalsResponse,
   CreateSessionOptions,
   HealthResponse,
   LoginResponse,
@@ -192,6 +193,12 @@ function createRunnerApi(scope: string) {
     forkSession: (id: string) => sessionRequest<SessionSummary>(id, '/fork', { method: 'POST' }),
     forkSessionFromTurn: (id: string, turnId: string) =>
       sessionRequest<SessionSummary>(id, '/fork-turn', { method: 'POST', body: JSON.stringify({ turnId }) }),
+    sessionBackgroundTerminals: (id: string, signal?: AbortSignal) =>
+      sessionRequest<BackgroundTerminalsResponse>(id, '/background-terminals', { signal }),
+    terminateBackgroundTerminal: (id: string, processId: string) =>
+      sessionRequest<{ terminated: boolean }>(id, `/background-terminals/${encodeURIComponent(processId)}/terminate`, {
+        method: 'POST',
+      }),
 
     ...createAgentsApi(request),
     ...createFilesApi(request),

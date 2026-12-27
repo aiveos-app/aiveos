@@ -17,6 +17,7 @@ import type {
   ApprovalDecision,
   ApprovalPolicy,
   AccountQuota,
+  BackgroundTerminalInfo,
   ModelInfo,
   Project,
   SandboxMode,
@@ -258,4 +259,9 @@ export interface AgentProvider {
 
   /** Re-subscribe every known session. Called after a backend reconnect. */
   resubscribeAll?(): Promise<void>
+
+  /** List live background terminal processes associated with a session (when supported). */
+  listBackgroundTerminals?(sessionId: string): Promise<BackgroundTerminalInfo[]>
+  /** Terminate a live background terminal process owned by a session. */
+  terminateBackgroundTerminal?(sessionId: string, processId: string): Promise<{ terminated: boolean }>
 }

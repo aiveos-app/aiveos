@@ -139,3 +139,18 @@ export type ServerMessage =
   | { type: 'ack'; requestId: string; ok: true; data?: unknown }
   | { type: 'nack'; requestId: string; ok: false; error: string }
   | { type: 'pong' }
+
+export interface BackgroundTerminalInfo {
+  itemId: string
+  processId: string
+  command: string
+  cwd?: string | null
+  osPid?: number | null
+  cpuPercent?: number | null
+  rssKb?: number | null
+}
+
+export interface BackgroundTerminalsResponse {
+  supported: boolean
+  data: BackgroundTerminalInfo[]
+}

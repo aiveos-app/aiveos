@@ -34,6 +34,8 @@ import {
   chatTabId,
   diffTabId,
   fileTabId,
+  INSPECTOR_MAX,
+  INSPECTOR_MIN,
   isSettingsTabId,
   LEGACY_STORAGE_KEY,
   MAX_PANES,
@@ -393,6 +395,8 @@ function initializeWorkbench(
 
     toggleInspector: () => commit((state) => ({ inspectorOpen: !state.inspectorOpen })),
     setInspectorOpen: (open) => commit(() => ({ inspectorOpen: open })),
+    setInspectorWidth: (width) =>
+      commit(() => ({ inspectorWidth: Math.round(clamp(width, INSPECTOR_MIN, INSPECTOR_MAX)) })),
 
     setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
     resetWorkbench: () => {

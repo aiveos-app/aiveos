@@ -190,6 +190,24 @@ export async function routeHttp(route, mode = 'multi', settings) {
     })
   if (endpoint === '/api/providers')
     return route.fulfill({ json: { default: 'codex', data: [{ id: 'codex', name: 'Codex', available: true }] } })
+  if (/^\/api\/sessions\/[^/]+\/background-terminals$/.test(endpoint)) {
+    return route.fulfill({
+      json: {
+        supported: true,
+        data: settings?.bgTerminals ? [...settings.bgTerminals] : [],
+      },
+    })
+  }
+  const termKillMatch = /^\/api\/sessions\/[^/]+\/background-terminals\/([^/]+)\/terminate$/.exec(endpoint)
+  if (termKillMatch && route.request().method() === 'POST') {
+    const pid = decodeURIComponent(termKillMatch[1])
+    if (settings?.bgTerminals) {
+      settings.bgTerminals = settings.bgTerminals.filter((t) => t.processId !== pid)
+      settings.killedTerminals ??= []
+      settings.killedTerminals.push(pid)
+    }
+    return route.fulfill({ json: { terminated: true } })
+  }
   if (endpoint === '/api/files/locations') return route.fulfill({ json: { data: [] } })
   if (endpoint === '/api/files') {
     if (id === 'build' && searchParams.get('path') === emptyProjectCwd) {

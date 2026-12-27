@@ -282,6 +282,55 @@ export function normalizeItem(item: any, opts?: MapItemOptions): AgentItem {
     case 'plan':
       return { kind: 'plan', id: item.id, text: item.text ?? '' }
 
+    case 'collabAgentToolCall': {
+      const receiverIds = Array.isArray(item.receiverThreadIds)
+        ? item.receiverThreadIds.filter((id: unknown): id is string => typeof id === 'string')
+        : []
+      const toolName = typeof item.tool === 'string' ? item.tool : 'collab'
+      const summaryTitle =
+        typeof item.prompt === 'string' && item.prompt.trim()
+          ? item.prompt.trim().split(/\r?\n/)[0].slice(0, 80)
+          : receiverIds.length
+            ? `${toolName} (${receiverIds.length})`
+            : toolName
+      return {
+        kind: 'tool',
+        id: item.id,
+        name: 'collab_agent',
+        label: '子代理协作',
+        title: summaryTitle,
+        status: mapItemStatus(item.status),
+        subagentType: toolName,
+        input: {
+          tool: toolName,
+          senderThreadId: item.senderThreadId,
+          receiverThreadIds: receiverIds,
+          prompt: item.prompt ?? null,
+          model: item.model ?? null,
+          reasoningEffort: item.reasoningEffort ?? null,
+          agentsStates: item.agentsStates ?? {},
+        },
+      }
+    }
+
+    case 'subAgentActivity':
+      return {
+        kind: 'tool',
+        id: item.id,
+        name: 'subagent_activity',
+        label: '子代理活动',
+        title: typeof item.agentPath === 'string' && item.agentPath ? item.agentPath : String(item.kind ?? 'subagent'),
+        status: 'done',
+        subagentType: typeof item.kind === 'string' ? item.kind : 'activity',
+        input: {
+          kind: item.kind,
+          agentThreadId: item.agentThreadId,
+          agentPath: item.agentPath,
+          model: item.model ?? null,
+          reasoningEffort: item.reasoningEffort ?? null,
+        },
+      }
+
     case 'imageView':
       return { kind: 'image', id: item.id, url: item.url ?? '' }
 

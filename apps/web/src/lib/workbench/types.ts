@@ -85,6 +85,10 @@ export const TERMINAL_MIN = 150
 export const TERMINAL_MAX = 560
 export const TERMINAL_DEFAULT = 260
 
+export const INSPECTOR_MIN = 248
+export const INSPECTOR_MAX = 480
+export const INSPECTOR_DEFAULT = 296
+
 export const LEGACY_STORAGE_KEY = 'aiveos.workbench.v1'
 export const UNIFIED_STORAGE_KEY = 'aiveos.workbench.runners.v1'
 
@@ -118,6 +122,7 @@ export interface PersistedWorkbench extends TabSelection {
   terminalFollowPaneExplicit?: true
   terminalHeight: number
   inspectorOpen: boolean
+  inspectorWidth: number
   terminals: TerminalTab[]
   activeTerminalId: string
 }
@@ -206,6 +211,7 @@ export interface WorkbenchState extends PersistedWorkbench {
 
   toggleInspector: () => void
   setInspectorOpen: (open: boolean) => void
+  setInspectorWidth: (width: number) => void
 
   setCommandPaletteOpen: (open: boolean) => void
   resetWorkbench: () => void

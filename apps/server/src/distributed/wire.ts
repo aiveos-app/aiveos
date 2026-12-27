@@ -95,6 +95,8 @@ export function allowedPath(value: string, ws = false): boolean {
     return true
   if (pathname === '/api/preview/ports' || /^\/api\/preview\/\d{4,5}(?:\/.*)?$/.test(pathname))
     return !/%(?:2f|5c|2e)/i.test(pathname) && !pathname.includes('..')
+  if (/^\/api\/sessions\/[^/]+\/background-terminals(?:\/[^/]+\/terminate)?$/.test(pathname))
+    return !/%(?:2f|5c|2e)/i.test(pathname) && !pathname.includes('..')
   return (
     /^\/api\/(?:health|features|providers(?:\/[^/]+\/models)?|projects|sessions(?:\/[^/]+(?:\/(?:open|fork|fork-turn))?)?|files(?:\/(?:locations|content|diff|find|search|image|download|video))?|images\/[^/]+|agents(?:\/[^/]+\/(?:update|check))?|agent-profiles(?:\/(?:codex|claude|opencode|antigravity)(?:\/(?:profile-[a-f0-9]{16}|native)(?:\/activate|\/models)?|\/models)?)?|system\/update(?:\/check)?)$/.test(
       pathname,

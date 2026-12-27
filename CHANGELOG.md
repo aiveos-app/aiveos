@@ -6,7 +6,17 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.152` / `web 0.1.265`。
+当前 workspace 版本：`server 0.1.154` / `web 0.1.269`。
+
+- 导航布局、图标辨识度与 PC 端响应式思考强度：桌面端左侧栏与移动端底部栏统一调整为「会话 → 文件 → Bots」顺序且默认选中「会话」，将「会话」图标更换为圆形对话气泡（`MessageCircleMore`）与「文件」「Bots」清晰区分；PC 端底部输入框新增基于容器宽度的响应式思考强度快捷选择器（宽屏一键展示与切换，窄屏 `< 420px` 自动隐藏防换行）。
+
+- 修复 AGY 及其他 Agent 发送消息后、Agent 刚有动作时对话区滚动条跳回上一条用户消息处的问题（移除轮次 `content-visibility: auto` 高度重置、锁定 `activeTurnId`、禁用 `overflow-anchor` 并将吸底同步前移至 `useLayoutEffect`）。
+
+- 全仓模块化架构重构与 CI 架构门禁：拆分超长模块，达成生产文件 ≤ 500 行、零循环依赖、零层级违规并接入 `npm run check:arch` 自动化校验；同步修复开发态 `/api/` 路径碰撞与单执行机移动端 SPA 启动跳转卡住问题。
+
+- 新增 Gitee 代码与 Release 镜像同步、在线升级多镜像交叉并发回退（预留 OSS/R2 扩展位）以及 `npm ci` / Node.js 国内镜像自动回退；主分支 CI 与 Gitee 同步增加前后端版本号抬升门控。
+
+- 界面与工作台细节修复：删除会话时自动关闭已打开的对应聊天标签页；未读标记统一改为黄色高亮并清理 Antigravity 全局规则配置。
 
 - 全栈性能与架构优化：后端接入零依赖 Brotli/Gzip 压缩与静态资源 `immutable` 强缓存、优化 SQLite WAL/索引并消除逐 Token 全量读库与 N+1 查询、修复 OpenCode 流式放大 / Claude 内存泄漏与双 CLI 冷启动 / 终端 PTY 缓冲计数与探活、加固登录限流与文件正则 ReDoS 防护、加速 Windows 文件/Git 操作并精简 Docker 镜像；前端重构 Vite 分包（入口包减重 67%）、移除静态 `yaml` 并将代码高亮迁入共享 Worker、消除流式 Markdown 60fps DOM 重建与登录二维码轮询 Bug、收敛高频状态订阅与按需懒加载。
 

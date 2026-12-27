@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/server/package.json'
+      - 'apps/web/package.json'
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +13,27 @@ permissions:
   contents: read
 
 jobs:
+  version-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check server/web version bump
+        id: check
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: node scripts/check-version-bump.mjs
+
   verify:
+    needs: version-gate
+    if: needs.version-gate.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -67,7 +90,8 @@ jobs:
           retention-days: 7
 
   native:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: version-gate
+    if: needs.version-gate.outputs.should_run == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:

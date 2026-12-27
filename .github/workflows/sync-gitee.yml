@@ -3,7 +3,9 @@ name: Sync to Gitee
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    paths:
+      - 'apps/server/package.json'
+      - 'apps/web/package.json'
   workflow_dispatch:
     inputs:
       ref:
@@ -42,8 +44,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Push branch and tags to Gitee
+      - name: Check server/web version bump
+        id: version
         if: steps.check.outputs.enabled == 'true'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: node scripts/check-version-bump.mjs
+
+      - name: Push branch and tags to Gitee
+        if: steps.check.outputs.enabled == 'true' && steps.version.outputs.should_run == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -65,8 +76,6 @@ jobs:
 
           if [[ -n "${{ inputs.ref }}" ]]; then
             git push "$remote_url" "${{ inputs.ref }}"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            git push "$remote_url" "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
           else
             git push "$remote_url" "HEAD:refs/heads/main"
             git push "$remote_url" --tags || true

@@ -1059,8 +1059,8 @@ export default function DesktopBotsSidebar({
               )
               const showUnread = isUnread && botStatus === 'idle'
               const statusMeta = BOT_STATUS_META[botStatus]
-              const effectiveDotClass = statusMeta.dotClass ?? (showUnread ? 'bg-primary' : undefined)
-              const effectiveBadgeClass = statusMeta.badgeClass ?? (showUnread ? 'text-primary' : undefined)
+              const effectiveDotClass = statusMeta.dotClass ?? (showUnread ? 'bg-unread' : undefined)
+              const effectiveBadgeClass = statusMeta.badgeClass ?? (showUnread ? 'text-unread' : undefined)
               const effectiveLabel = showUnread ? '未读' : statusMeta.label
               return (
                 <ContextMenu.Root key={bot.id}>

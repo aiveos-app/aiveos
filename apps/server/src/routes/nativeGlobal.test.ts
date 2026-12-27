@@ -99,12 +99,19 @@ it('limits discovery to native OpenCode and Antigravity rule and skill locations
   const agy = (await instance.inject(antigravity)).json<AgentGlobalCatalog>()
   expect(agy.entries.map((item) => item.relativePath).sort()).toEqual([
     'AGENTS.md',
-    'AGENTS.md',
-    'GEMINI.md',
     'GEMINI.md',
     'cli/SKILL.md',
     'learned.md',
   ])
+  write('.gemini/config/AGENTS.md', 'Config rule')
+  const agyWithConfigRule = (await instance.inject(antigravity)).json<AgentGlobalCatalog>()
+  const configRule = agyWithConfigRule.entries.find(
+    (item) => item.path === path.join(home, '.gemini', 'config', 'AGENTS.md'),
+  )
+  expect(configRule).toMatchObject({ title: 'AGENTS.md', exists: true })
+  expect((await instance.inject(`${antigravity}/document?id=${configRule?.id ?? ''}`)).json()).toMatchObject({
+    text: 'Config rule',
+  })
   const response = await instance.inject({
     method: 'POST',
     url: antigravity + '/skills',

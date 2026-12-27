@@ -50,7 +50,7 @@ export default function BottomNav({
                     <>
                       <span
                         aria-hidden="true"
-                        className="absolute top-0.5 right-2 size-2 rounded-full bg-primary ring-2 ring-background"
+                        className="absolute top-0.5 right-2 size-2 rounded-full bg-unread ring-2 ring-background"
                       />
                       <span className="sr-only">有未读会话</span>
                     </>

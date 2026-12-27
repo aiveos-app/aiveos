@@ -81,6 +81,21 @@ function errorLabel(error: unknown): string {
   return ERRORS[message] ?? message
 }
 
+export function formatGlobalEntrySubtitle(entry: {
+  source: string
+  title: string
+  relativePath: string
+  exists: boolean
+}) {
+  return [
+    entry.source,
+    entry.relativePath !== entry.title ? entry.relativePath : undefined,
+    !entry.exists ? '尚未创建' : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 export default function CodexGlobalSection({ agent = 'codex' }: { agent?: GlobalSettingsAgent }) {
   const [category, setCategory] = useState<Setting | null>(null)
   const close = () => setCategory(null)
@@ -589,8 +604,7 @@ export function CodexGlobalManager({
                     <span className="min-w-0 flex-1">
                       <span className="block break-words text-[15px] font-medium">{entry.title}</span>
                       <span className="mt-1 block break-all text-[11px] text-muted-foreground">
-                        {entry.source} · {entry.relativePath}
-                        {!entry.exists && ' · 尚未创建'}
+                        {formatGlobalEntrySubtitle(entry)}
                       </span>
                     </span>
                     <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />

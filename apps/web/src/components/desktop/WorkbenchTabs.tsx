@@ -24,7 +24,7 @@ function TabStatusDot({ tab, status, unread }: { tab: WorkbenchTab; status?: Ses
     return <span className="size-1.5 shrink-0 rounded-full bg-destructive" title="出错" />
   }
   if (unread) {
-    return <span className="size-1.5 shrink-0 rounded-full bg-primary" title="未读" />
+    return <span className="size-1.5 shrink-0 rounded-full bg-unread" title="未读" />
   }
   return null
 }

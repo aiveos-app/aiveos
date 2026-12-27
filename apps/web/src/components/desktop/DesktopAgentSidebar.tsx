@@ -929,7 +929,7 @@ function DesktopRunnerSessions({
                         <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
                       )}
                       <span
-                        className={`shrink-0 text-[10px] tabular-nums ${group.attention ? 'text-warning' : group.working ? 'text-success' : unreadCount ? 'text-primary font-medium' : 'text-muted-foreground'}`}
+                        className={`shrink-0 text-[10px] tabular-nums ${group.attention ? 'text-warning' : group.working ? 'text-success' : unreadCount ? 'text-unread font-medium' : 'text-muted-foreground'}`}
                         title={projectCounts}
                       >
                         {activity || group.sessions.length}
@@ -1050,7 +1050,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
                   className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card ${status.color}`}
                 />
               ) : showUnreadDot ? (
-                <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-primary ring-2 ring-card" />
+                <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-unread ring-2 ring-card" />
               ) : null}
             </span>
             <span className="min-w-0 flex-1">
@@ -1063,7 +1063,7 @@ const DesktopSessionRow = memo(function DesktopSessionRow({
               </span>
               <span className="mt-0.5 flex min-h-5 items-center gap-1.5 pr-12 text-[10px] leading-3.5 text-muted-foreground">
                 {session.pinned && <Pin className="size-3 shrink-0" strokeWidth={1.6} aria-label="已置顶" />}
-                {showUnreadDot && <span className="shrink-0 font-medium text-primary">未读</span>}
+                {showUnreadDot && <span className="shrink-0 font-medium text-unread">未读</span>}
                 {time && <span className="truncate">{time}</span>}
               </span>
             </span>

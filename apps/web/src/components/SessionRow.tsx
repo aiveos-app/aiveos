@@ -63,7 +63,7 @@ export default memo(function SessionRow({
               className="flex min-w-0 flex-1 items-start gap-2 text-base font-semibold leading-6 text-foreground"
               title={showUnread ? `${session.title || '未命名会话'} · 未读` : session.title || '未命名会话'}
             >
-              {showUnread && <span aria-hidden="true" className="mt-2 size-2 shrink-0 rounded-full bg-primary" />}
+              {showUnread && <span aria-hidden="true" className="mt-2 size-2 shrink-0 rounded-full bg-unread" />}
               <span className="min-w-0 flex-1 line-clamp-2">{session.title || '未命名会话'}</span>
             </span>
             <span className="shrink-0 pt-0.5 text-[11px] tabular-nums text-muted-foreground">
@@ -81,7 +81,7 @@ export default memo(function SessionRow({
               {providerName}
             </span>
             {status && <StatusLabel {...status} pulse={session.status === 'working'} />}
-            {showUnread && <StatusLabel label="未读" tone="text-primary" />}
+            {showUnread && <StatusLabel label="未读" tone="text-unread" />}
             {session.needsAttention && session.status !== 'waitingApproval' && session.status !== 'waitingInput' && (
               <StatusLabel label="等待你" tone="text-warning" />
             )}

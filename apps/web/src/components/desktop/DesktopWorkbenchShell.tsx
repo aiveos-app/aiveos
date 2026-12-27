@@ -1173,7 +1173,7 @@ function WorkbenchShell({
               ) : hasUnreadSessions ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-primary"
+                  className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-unread"
                 />
               ) : null}
             </div>

@@ -35,6 +35,7 @@
 
   /* APP EXTENSIONS -- not part of shadcn's token set, see @theme inline. */
   --warning: oklch(0.666 0.179 58.318);
+  --unread: oklch(0.681 0.162 75.834);
   --success: oklch(0.596 0.145 163.225);
   --raised: oklch(0.92 0 0);
   --raised-hover: oklch(0.87 0 0);
@@ -75,6 +76,7 @@
   --ring: oklch(0.556 0 0);
 
   --warning: oklch(0.828 0.189 84.429);
+  --unread: oklch(0.879 0.195 95);
   --success: oklch(0.765 0.177 163.223);
   --raised: oklch(0.32 0 0);
   --raised-hover: oklch(0.38 0 0);
@@ -117,6 +119,7 @@
    *    `active:` state in the app silently becomes a no-op.
    * Values live in :root/.dark above, so both themes can diverge later. */
   --color-warning: var(--warning);
+  --color-unread: var(--unread);
   --color-success: var(--success);
   --color-raised: var(--raised);
   --color-raised-hover: var(--raised-hover);

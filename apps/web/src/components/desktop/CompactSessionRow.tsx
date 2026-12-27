@@ -45,7 +45,7 @@ export default function CompactSessionRow({
             <span className="relative shrink-0">
               <ProviderIcon provider={session.provider} className="size-4" />
               {showUnread && (
-                <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-primary ring-2 ring-card" />
+                <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-unread ring-2 ring-card" />
               )}
             </span>
             <span className="min-w-0 flex-1">
@@ -56,7 +56,7 @@ export default function CompactSessionRow({
                 {session.pinned && <Pin className="size-2.5 shrink-0" aria-label="已置顶" />}
               </span>
               <span className="flex items-center gap-1.5 text-[10px] leading-tight text-muted-foreground">
-                {showUnread && <span className="shrink-0 font-medium text-primary">未读</span>}
+                {showUnread && <span className="shrink-0 font-medium text-unread">未读</span>}
                 {directory && <span className="truncate">{directory}</span>}
                 {session.archived && <span className="shrink-0">已归档</span>}
                 <span className="shrink-0">{relativeTime(session.updatedAt)}</span>

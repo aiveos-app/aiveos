@@ -151,6 +151,8 @@ interface Root {
   within?: string
   names?: readonly string[]
   scanDepth?: number
+  /** Secondary compatible locations: only list and open when the file already exists. */
+  existingOnly?: boolean
 }
 
 export interface GlobalSkillLocation {
@@ -215,20 +217,21 @@ class GlobalDocumentStore {
       const gemini = path.resolve(this.#home, '.gemini')
       this.directory = path.join(gemini, 'config')
       this.#roots = [
-        { key: 'rules', directory: gemini, category: 'rules', label: '个人规则 · .gemini', names: AGY_RULES },
+        { key: 'rules', directory: gemini, category: 'rules', label: '个人规则（~/.gemini）', names: AGY_RULES },
         {
           key: 'config-rules',
           directory: this.directory,
           category: 'rules',
-          label: '个人规则 · config',
+          label: '个人规则（~/.gemini/config）',
           names: AGY_RULES,
           within: gemini,
+          existingOnly: true,
         },
         {
           key: 'user-rules',
           directory: path.join(this.directory, 'rules'),
           category: 'rules',
-          label: '规则目录',
+          label: '规则目录（~/.gemini/config/rules）',
           within: gemini,
           scanDepth: 0,
         },
@@ -500,7 +503,9 @@ class GlobalDocumentStore {
     for (const root of this.#roots.filter((item) => item.category === 'rules')) {
       for (const name of root.names ?? []) {
         try {
-          entries.push(this.#entry(root, path.join(root.directory, name), name))
+          const entry = this.#entry(root, path.join(root.directory, name), name)
+          if (root.existingOnly && !entry.exists) continue
+          entries.push(entry)
         } catch {
           warnings.push('无法读取 ' + name + '，请检查文件权限或链接。')
         }
@@ -601,7 +606,11 @@ class GlobalDocumentStore {
   read(id: string): CodexGlobalDocument {
     const { root, file, relative } = this.#decode(id)
     const entry = this.#entry(root, file)
-    if (!entry.exists && !root.names && !(root.key === 'plugin-hooks' && relative === OPENCODE_HOOKS_FILE))
+    if (
+      !entry.exists &&
+      (!root.names || root.existingOnly) &&
+      !(root.key === 'plugin-hooks' && relative === OPENCODE_HOOKS_FILE)
+    )
       throw new CodexGlobalError('codex_global_not_found', 404)
     const bytes = entry.exists ? this.#readBytes(file) : null
     const truncated = entry.bytes > MAX_BYTES

@@ -68,7 +68,8 @@ function mockGiteeApi() {
     const tagMatch = /^\/releases\/tags\/([^/]+)$/.exec(rest)
     if (tagMatch && method === 'GET') {
       const release = state.releases.get(decodeURIComponent(tagMatch[1]))
-      return release ? response(200, release) : response(404, { message: 'Not Found' })
+      // Gitee OpenAPI v5 returns HTTP 200 with JSON `null` when a tag has no release yet.
+      return release ? response(200, release) : response(200, null)
     }
     if (rest === '/releases' && method === 'POST') {
       const body = JSON.parse(init.body)

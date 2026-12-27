@@ -181,7 +181,7 @@ jobs:
   sync-gitee:
     needs: publish
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     continue-on-error: true
     env:
       GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
@@ -222,21 +222,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gitee_user=$(curl -fsSL "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); if (!d.login) process.exit(1); process.stdout.write(d.login)")
+          echo "Resolving Gitee username..."
+          gitee_user=$(curl -fsSL --http1.1 --connect-timeout 15 --max-time 30 --retry 2 "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); if (!d.login) process.exit(1); process.stdout.write(d.login)")
           echo "::add-mask::$gitee_user"
-          askpass="$RUNNER_TEMP/gitee-askpass.sh"
-          cat > "$askpass" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "$GITEE_ASKPASS_USER" ;;
-            *Password*) printf '%s\n' "$GITEE_TOKEN" ;;
-          esac
-          EOF
-          chmod 700 "$askpass"
-          export GIT_ASKPASS="$askpass"
-          export GIT_TERMINAL_PROMPT=0
-          export GITEE_ASKPASS_USER="$gitee_user"
-          git push "https://gitee.com/${GITEE_REPOSITORY}.git" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          basic_auth=$(printf '%s:%s' "$gitee_user" "$GITEE_TOKEN" | base64 -w 0)
+          echo "::add-mask::$basic_auth"
+          remote_url="https://gitee.com/${GITEE_REPOSITORY}.git"
+
+          for attempt in 1 2 3; do
+            echo "Pushing tag ${RELEASE_TAG} to Gitee (attempt $attempt)..."
+            if git \
+              -c http.version=HTTP/1.1 \
+              -c http.postBuffer=524288000 \
+              -c http.lowSpeedLimit=1024 \
+              -c http.lowSpeedTime=60 \
+              -c "http.https://gitee.com/.extraheader=AUTHORIZATION: basic ${basic_auth}" \
+              push --progress "$remote_url" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"; then
+              exit 0
+            fi
+            echo "Push attempt $attempt failed; retrying in 5s..."
+            sleep 5
+          done
+          exit 1
 
       - name: Sync release assets to Gitee
         if: steps.check.outputs.enabled == 'true'

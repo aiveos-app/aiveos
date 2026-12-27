@@ -191,7 +191,7 @@ jobs:
     needs: publish-latest
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     continue-on-error: true
     concurrency:
       group: sync-gitee-latest
@@ -234,24 +234,35 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gitee_user=$(curl -fsSL "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); if (!d.login) process.exit(1); process.stdout.write(d.login)")
+          echo "Resolving Gitee username..."
+          gitee_user=$(curl -fsSL --http1.1 --connect-timeout 15 --max-time 30 --retry 2 "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); if (!d.login) process.exit(1); process.stdout.write(d.login)")
           echo "::add-mask::$gitee_user"
-          askpass="$RUNNER_TEMP/gitee-askpass.sh"
-          cat > "$askpass" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "$GITEE_ASKPASS_USER" ;;
-            *Password*) printf '%s\n' "$GITEE_TOKEN" ;;
-          esac
-          EOF
-          chmod 700 "$askpass"
-          export GIT_ASKPASS="$askpass"
-          export GIT_TERMINAL_PROMPT=0
-          export GITEE_ASKPASS_USER="$gitee_user"
+          basic_auth=$(printf '%s:%s' "$gitee_user" "$GITEE_TOKEN" | base64 -w 0)
+          echo "::add-mask::$basic_auth"
           remote_url="https://gitee.com/${GITEE_REPOSITORY}.git"
-          git push "$remote_url" "HEAD:refs/heads/main" || true
+
+          push_gitee() {
+            local attempt
+            for attempt in 1 2 3; do
+              echo "Pushing $* to Gitee (attempt $attempt)..."
+              if git \
+                -c http.version=HTTP/1.1 \
+                -c http.postBuffer=524288000 \
+                -c http.lowSpeedLimit=1024 \
+                -c http.lowSpeedTime=60 \
+                -c "http.https://gitee.com/.extraheader=AUTHORIZATION: basic ${basic_auth}" \
+                push --progress "$remote_url" "$@"; then
+                return 0
+              fi
+              echo "Push attempt $attempt failed; retrying in 5s..."
+              sleep 5
+            done
+            return 1
+          }
+
+          push_gitee "HEAD:refs/heads/main" || true
           git tag -f latest "$GITHUB_SHA"
-          git push --force "$remote_url" "refs/tags/latest:refs/tags/latest"
+          push_gitee --force "refs/tags/latest:refs/tags/latest"
 
       - name: Sync latest prerelease assets to Gitee
         if: steps.check.outputs.enabled == 'true'

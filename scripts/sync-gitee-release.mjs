@@ -148,21 +148,27 @@ export async function syncGiteeRelease({
       : defaultReleaseNotes({ serverUrl, repository, tag, manifest, isLatest })
 
   // 1. Find or create the release for this tag.
+  // Gitee OpenAPI v5 returns HTTP 200 with body `null` (or 404) when no release exists for the tag.
   let release
   const lookup = await apiRequest(fetchImpl, `${apiRoot}/releases/tags/${encodeURIComponent(tag)}?${tokenQuery}`)
-  if (lookup.status === 404) {
-    const created = await apiRequest(fetchImpl, `${apiRoot}/releases`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        access_token: token,
-        tag_name: tag,
-        name: title,
-        body: notes,
-        prerelease: isLatest,
-        target_commitish: manifest.commit,
-      }),
-    })
+  if (lookup.status === 404 || (lookup.ok && !lookup.data?.id)) {
+    const createRelease = (targetCommitish) =>
+      apiRequest(fetchImpl, `${apiRoot}/releases`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          access_token: token,
+          tag_name: tag,
+          name: title,
+          body: notes,
+          prerelease: isLatest,
+          target_commitish: targetCommitish,
+        }),
+      })
+    let created = await createRelease(manifest.commit)
+    if (!created.ok && (created.status === 400 || created.status === 422)) {
+      created = await createRelease('main')
+    }
     release = assertOk(created, `create release ${tag}`)
   } else {
     release = assertOk(lookup, `lookup release ${tag}`)

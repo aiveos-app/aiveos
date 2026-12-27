@@ -1,13 +1,10 @@
-import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { RotateCcw, WifiOff } from 'lucide-react'
-import type { SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from './lib/api'
 import { runLogoutCleanups, setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
 import { acquireRunnerSocket, useRunnerSocket } from './lib/ws'
-import BottomNav from './components/BottomNav'
 import { AppBootSplash, PaneLoadingBar } from './components/LoadingStates'
-import { useUpdateBadge } from './components/UpdateBadge'
 import { Button } from './components/ui/button'
 import { useWorkspaceStore } from './lib/workspace'
 import { SwitchRunnerContext, useRunnerId } from './lib/runnerScope'
@@ -16,155 +13,20 @@ import { routeTitle, useDocumentTitle } from './lib/title'
 import { useIsDesktop } from './lib/viewport'
 import { updateSessionListsStatus } from './lib/sessionLists'
 import { preferredRunner, publishRunnerSnapshot, readRunnerSnapshot, useRunnerSnapshot } from './lib/runnerSnapshot'
+import MobilePages from './pages/MobilePages'
 
 // Lazy-load pages so desktop never downloads mobile Sessions and neither
 // pulls xterm (Terminal) or react-markdown (Chat / Files) into the initial chunk.
-const Sessions = lazy(() => import('./pages/Sessions'))
 const PinLogin = lazy(() => import('./pages/Login'))
-const MobilePreviewHost = lazy(() => import('./components/PortPreviewSheet'))
 const Chat = lazy(() => import('./pages/Chat'))
-const Bots = memo(lazy(() => import('./pages/Bots')))
 const Files = memo(lazy(() => import('./pages/Files')))
 const Terminal = memo(lazy(() => import('./pages/Terminal')))
 const Settings = lazy(() => import('./pages/Settings'))
 const DesktopWorkbenchShell = lazy(() => import('./components/desktop/DesktopWorkbenchShell'))
+const DESKTOP_WORKBENCH_PAGES = { Chat, Files, Settings, Terminal }
 
 function PageFallback({ full = false, label }: { full?: boolean; label?: string }) {
   return full ? <AppBootSplash full label={label} /> : <PaneLoadingBar label={label} />
-}
-
-const MAX_MOBILE_CHATS = 2
-const MOBILE_HOME_TAB_KEY = 'aiveos.mobileHomeTab'
-
-function readMobileHomeTab(): '/' | '/bots' {
-  try {
-    return globalThis.localStorage?.getItem(MOBILE_HOME_TAB_KEY) === '/bots' ? '/bots' : '/'
-  } catch {
-    return '/'
-  }
-}
-
-function saveMobileHomeTab(path: '/' | '/bots'): void {
-  try {
-    globalThis.localStorage?.setItem(MOBILE_HOME_TAB_KEY, path)
-  } catch {
-    // Locked-down WebViews may reject storage writes.
-  }
-}
-
-function MobileSessions({ visible }: { visible: boolean }) {
-  // Keep monitoring running updates without re-rendering open chats on every poll.
-  const updateBadge = useUpdateBadge()
-  return visible ? (
-    <Suspense fallback={<PageFallback />}>
-      <Sessions updateBadge={updateBadge} />
-    </Suspense>
-  ) : null
-}
-
-function MobilePages({ onLogout }: { onLogout: () => void }) {
-  const location = useLocation()
-  const pathname = location.pathname.replace(/\/+$/, '').toLowerCase() || '/'
-  const settingsSection = pathname === '/settings' ? new URLSearchParams(location.search).get('section') : null
-  const navigate = useNavigate()
-  const threadId = useMatch('/chat/:threadId')?.params.threadId
-  const navigateRef = useRef(navigate)
-  useLayoutEffect(() => {
-    navigateRef.current = navigate
-  }, [navigate])
-  const [recentChats, setRecentChats] = useState<string[]>([])
-  const [botsVisited, setBotsVisited] = useState(pathname === '/bots')
-  const [terminalVisited, setTerminalVisited] = useState(pathname === '/terminal')
-  const [filesVisited, setFilesVisited] = useState(pathname === '/files')
-  const [lastSettingsSection, setLastSettingsSection] = useState(settingsSection)
-  const lastListPathRef = useRef<'/' | '/bots'>(pathname === '/bots' ? '/bots' : '/')
-  const [restoreBotsHome, setRestoreBotsHome] = useState(() => pathname === '/' && readMobileHomeTab() === '/bots')
-  const chatIds = [...new Set([...(threadId ? [threadId] : []), ...recentChats])].slice(0, MAX_MOBILE_CHATS)
-  const exitChat = useCallback(() => navigateRef.current(lastListPathRef.current), [])
-  const selectChat = useCallback(
-    (session: SessionSummary) => navigateRef.current(`/chat/${encodeURIComponent(session.id)}`, { replace: true }),
-    [],
-  )
-
-  useEffect(() => {
-    if (restoreBotsHome && pathname !== '/') setRestoreBotsHome(false)
-  }, [pathname, restoreBotsHome])
-
-  useEffect(() => {
-    if (threadId)
-      setRecentChats((previous) =>
-        previous[0] === threadId
-          ? previous
-          : [threadId, ...previous.filter((id) => id !== threadId)].slice(0, MAX_MOBILE_CHATS),
-      )
-  }, [threadId])
-  useEffect(() => {
-    if (pathname === '/bots') {
-      setBotsVisited(true)
-      lastListPathRef.current = '/bots'
-    } else if (pathname === '/') {
-      lastListPathRef.current = '/'
-    }
-    if (pathname === '/terminal') setTerminalVisited(true)
-    if (pathname === '/files') setFilesVisited(true)
-  }, [pathname])
-  useLayoutEffect(() => {
-    if (pathname === '/settings') setLastSettingsSection(settingsSection)
-  }, [pathname, settingsSection])
-
-  if (restoreBotsHome && pathname === '/') return <Navigate to="/bots" replace />
-  if (!threadId && !['/', '/bots', '/files', '/terminal', '/settings'].includes(pathname))
-    return <Navigate to="/" replace />
-
-  return (
-    <div className="app-height flex flex-col overflow-hidden">
-      <main className="relative min-h-0 flex-1">
-        {settingsSection !== 'updates' && <MobileSessions visible={pathname === '/'} />}
-        {(botsVisited || pathname === '/bots') && (
-          <div hidden={pathname !== '/bots'} inert={pathname !== '/bots'} className="h-full">
-            <Suspense fallback={<PageFallback />}>
-              <Bots visible={pathname === '/bots'} />
-            </Suspense>
-          </div>
-        )}
-        {chatIds.map((id) => (
-          <div key={id} hidden={id !== threadId} inert={id !== threadId} className="h-full">
-            <Suspense fallback={<PageFallback />}>
-              <Chat threadId={id} visible={threadId === id} onExit={exitChat} onSelectSession={selectChat} />
-            </Suspense>
-          </div>
-        ))}
-        {(filesVisited || pathname === '/files') && (
-          <div hidden={pathname !== '/files'} inert={pathname !== '/files'} className="h-full">
-            <Suspense fallback={<PageFallback />}>
-              <Files visible={pathname === '/files'} />
-            </Suspense>
-          </div>
-        )}
-        {(terminalVisited || pathname === '/terminal') && (
-          <div hidden={pathname !== '/terminal'} inert={pathname !== '/terminal'} className="h-full">
-            <Suspense fallback={<PageFallback />}>
-              <Terminal visible={pathname === '/terminal'} autoFocus={!workbenchRuntime().onSwitchServer} />
-            </Suspense>
-          </div>
-        )}
-        {pathname === '/settings' && (
-          <Suspense fallback={<PageFallback />}>
-            <Settings onLogout={onLogout} />
-          </Suspense>
-        )}
-      </main>
-      <Suspense fallback={null}>
-        <MobilePreviewHost />
-      </Suspense>
-      {!threadId && (
-        <BottomNav
-          settingsSection={pathname === '/settings' ? null : lastSettingsSection}
-          onSelectPrimaryTab={saveMobileHomeTab}
-        />
-      )}
-    </div>
-  )
 }
 
 type AuthState = 'checking' | 'authed' | 'anonymous' | 'offline'
@@ -488,7 +350,7 @@ export default function App() {
     }
     return (
       <Suspense fallback={<PageFallback full />}>
-        <DesktopWorkbenchShell onLogout={logout} initialRunners={workbenchRunners} />
+        <DesktopWorkbenchShell onLogout={logout} initialRunners={workbenchRunners} pages={DESKTOP_WORKBENCH_PAGES} />
       </Suspense>
     )
   }

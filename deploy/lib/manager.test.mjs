@@ -81,8 +81,16 @@ if (process.argv[2]==='ci') {
   fs.copyFileSync(manager, path.join(bundle, 'manager.mjs'))
   for (const file of [
     'common.mjs',
+    'dependencies.mjs',
+    'httpDownload.mjs',
+    'installConfig.mjs',
     'job.mjs',
+    'manifest.mjs',
     'mirrors.mjs',
+    'net.mjs',
+    'pm2.mjs',
+    'preparedCache.mjs',
+    'releaseSwitch.mjs',
     'windows-process.mjs',
     'release-format.mjs',
     'startup-posix.mjs',

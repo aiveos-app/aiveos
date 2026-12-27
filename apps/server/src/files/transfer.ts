@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { FastifyReply } from 'fastify'
-import { resolveInside, WorkspaceError } from './workspace.js'
+import { matchesIfNoneMatch, resolveInside, WorkspaceError } from './pathGuard.js'
+
+export { matchesIfNoneMatch }
 
 const VIDEO_MIMES = new Map([
   ['.mp4', 'video/mp4'],
@@ -25,16 +27,6 @@ export function byteRange(header: string, size: number): { start: number; end: n
   if (!match[1]) return last > 0 ? { start: Math.max(0, size - last), end: size - 1 } : null
   const end = match[2] ? Math.min(last, size - 1) : size - 1
   return first < size && first <= end ? { start: first, end } : null
-}
-
-export function matchesIfNoneMatch(header: string | string[] | undefined, etag: string): boolean {
-  if (!header) return false
-  const raw = Array.isArray(header) ? header.join(',') : header
-  const trimmed = raw.trim()
-  if (!trimmed) return false
-  if (trimmed === '*') return true
-  const target = etag.replace(/^W\//, '')
-  return trimmed.split(',').some((candidate) => candidate.trim().replace(/^W\//, '') === target)
 }
 
 export async function sendFileTransfer(

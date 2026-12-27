@@ -10,97 +10,44 @@ import type {
   Transcript,
   TranscriptTurn,
 } from '@aiveos/protocol'
-import { and, asc, desc, eq, gt, inArray, lt, lte, notInArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-sqlite'
-import { transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
+import type { PageRequest } from '../providers/page.js'
 import { migrateConversations } from './migrations.js'
+import { bindings, conversations, operations, turns, type ConversationTarget } from './schema.js'
+import { ConversationOperationStore } from './storeOperations.js'
+import { ConversationTurnStore } from './storeTurns.js'
 import {
-  bindings,
-  conversations,
-  items,
-  operations,
-  turns,
-  type ConversationTarget,
-  type StoredSessionSummary,
-} from './schema.js'
+  IN_CHUNK_SIZE,
+  notFound,
+  setBoundedCache,
+  type ConversationBinding,
+  type ConversationOperation,
+  type ConversationOperationPatch,
+  type ConversationRecord,
+  type ConversationTurn,
+  type ConversationTurnMeta,
+  type NewBinding,
+  type SummaryPatch,
+} from './storeTypes.js'
 
-export type { ConversationTarget } from './schema.js'
-export type ConversationRecord = typeof conversations.$inferSelect
-export type ConversationBinding = typeof bindings.$inferSelect
-export type ConversationOperation = typeof operations.$inferSelect
-export type ConversationOperationPatch = Partial<
-  Pick<
-    ConversationOperation,
-    | 'status'
-    | 'bindingId'
-    | 'nativeTurnId'
-    | 'turnId'
-    | 'error'
-    | 'handoff'
-    | 'handoffThrough'
-    | 'effectiveModel'
-    | 'target'
-  >
->
-
-type NewBinding = Pick<ConversationBinding, 'provider' | 'nativeSessionId' | 'scope'>
-type SummaryPatch = Partial<Omit<StoredSessionSummary, 'id'>>
-type TurnRow = typeof turns.$inferSelect
-
-export interface ConversationTurn {
-  seq: number
-  bindingId: string | null
-  nativeTurnId: string | null
-  turn: TranscriptTurn
-}
-
-export interface ConversationTurnMeta {
-  seq: number
-  id: string
-  bindingId: string | null
-  nativeTurnId: string | null
-  status: TranscriptTurn['status']
-  provider?: TranscriptTurn['provider']
-  model?: TranscriptTurn['model']
-  metadata: TurnRow['metadata']
-}
-
-const CACHE_LIMIT = 512
-const IN_CHUNK_SIZE = 500
-
-function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V): void {
-  cache.delete(key)
-  if (cache.size >= CACHE_LIMIT) {
-    const oldest = cache.keys().next().value
-    if (oldest !== undefined) cache.delete(oldest)
-  }
-  cache.set(key, value)
-}
-
-function toTurnMeta(row: TurnRow): ConversationTurnMeta {
-  return {
-    seq: row.seq,
-    id: row.id,
-    bindingId: row.bindingId,
-    nativeTurnId: row.nativeTurnId,
-    status: row.metadata.status,
-    provider: row.metadata.provider,
-    model: row.metadata.model,
-    metadata: row.metadata,
-  }
-}
-
-function notFound(): Error {
-  return Object.assign(new Error('Conversation not found'), { statusCode: 404 })
-}
+export type {
+  ConversationBinding,
+  ConversationOperation,
+  ConversationOperationPatch,
+  ConversationRecord,
+  ConversationTarget,
+  ConversationTurn,
+  ConversationTurnMeta,
+} from './storeTypes.js'
 
 export class ConversationStore {
   #sqlite: DatabaseSync
   #db: ReturnType<typeof drizzle>
+  #operations: ConversationOperationStore
+  #turns: ConversationTurnStore
   #transactionDepth = 0
   #nativeBindingCache = new Map<string, ConversationBinding | undefined>()
-  #turnMetaCache = new Map<string, ConversationTurnMeta>()
-  #latestTurnSeqCache = new Map<string, number>()
 
   constructor(stateDir?: string) {
     if (stateDir) mkdirSync(stateDir, { recursive: true })
@@ -111,6 +58,18 @@ export class ConversationStore {
       )
       migrateConversations(this.#sqlite)
       this.#db = drizzle({ client: this.#sqlite })
+      this.#operations = new ConversationOperationStore({
+        db: this.#db,
+        transaction: (work) => this.transaction(work),
+        requireConversation: (id) => this.#requireConversation(id),
+      })
+      this.#turns = new ConversationTurnStore({
+        db: this.#db,
+        getTransactionDepth: () => this.#transactionDepth,
+        transaction: (work) => this.transaction(work),
+        getConversation: (id) => this.get(id),
+        requireConversation: (id) => this.#requireConversation(id),
+      })
     } catch (error) {
       this.#sqlite.close()
       throw error
@@ -119,8 +78,7 @@ export class ConversationStore {
 
   #clearCaches(): void {
     this.#nativeBindingCache.clear()
-    this.#turnMetaCache.clear()
-    this.#latestTurnSeqCache.clear()
+    this.#turns.clearCaches()
   }
 
   close(): void {
@@ -211,8 +169,7 @@ export class ConversationStore {
         .where(eq(conversations.id, id))
         .run()
       this.#nativeBindingCache.clear()
-      this.#turnMetaCache.clear()
-      this.#latestTurnSeqCache.delete(id)
+      this.#turns.invalidateConversation(id)
     })
   }
 
@@ -393,52 +350,15 @@ export class ConversationStore {
     input: AgentInput[],
     target: ConversationTarget,
   ): ConversationOperation {
-    return this.transaction(() => {
-      this.#requireConversation(conversationId)
-      const existing = this.getOperation(conversationId, operationId)
-      if (existing) return existing
-
-      const timestamp = Date.now()
-      const inserted = this.#db
-        .insert(operations)
-        .values({ id: operationId, conversationId, input, target, createdAt: timestamp, updatedAt: timestamp })
-        .returning()
-        .get()
-      if (!inserted) throw new Error('Conversation operation was not saved')
-      return inserted
-    })
+    return this.#operations.enqueue(conversationId, operationId, input, target)
   }
 
   getOperation(conversationId: string, operationId: string): ConversationOperation | undefined {
-    return this.#db
-      .select()
-      .from(operations)
-      .where(and(eq(operations.conversationId, conversationId), eq(operations.id, operationId)))
-      .get()
+    return this.#operations.getOperation(conversationId, operationId)
   }
 
   confirmSend(conversationId: string, operationId: string): ConversationOperation | undefined {
-    return this.transaction(() => {
-      const conversation = this.#requireConversation(conversationId)
-      const recorded = this.getOperation(conversationId, operationId)
-      if (recorded) return recorded.input.length ? recorded : undefined
-      const now = Date.now()
-      // Fence an unseen command before returning. A delayed original send
-      // with this ID must never be admitted after the client moves on.
-      this.#db
-        .insert(operations)
-        .values({
-          id: operationId,
-          conversationId,
-          input: [],
-          target: { provider: conversation.summary.provider },
-          status: 'cancelled',
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run()
-      return undefined
-    })
+    return this.#operations.confirmSend(conversationId, operationId)
   }
 
   retry(
@@ -447,52 +367,11 @@ export class ConversationStore {
     retryId: string,
     scope: string,
   ): { operation: ConversationOperation; original?: ConversationOperation } {
-    return this.transaction(() => {
-      this.#requireConversation(conversationId)
-      const tried = this.#db
-        .select()
-        .from(operations)
-        .where(and(eq(operations.conversationId, conversationId), eq(operations.retryOf, originalId)))
-        .get()
-      if (tried) return { operation: tried }
-
-      const failed = this.getOperation(conversationId, originalId)
-      if (!failed || failed.status !== 'failed' || failed.turnId) throw new Error('This message cannot be retried')
-      const { resolvedEffort: _effort, effectivePermissions: _permissions, ...target } = failed.target
-      if (this.getOperation(conversationId, retryId)) throw new Error('This message ID is already in use')
-      const now = Date.now()
-      const operation = this.#db
-        .insert(operations)
-        .values({
-          id: retryId,
-          conversationId,
-          input: failed.input,
-          target: { ...target, scope },
-          retryOf: originalId,
-          queuePosition: failed.queuePosition ?? failed.seq,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-        .get()
-      if (!operation) throw new Error('Conversation retry was not saved')
-      const original = this.updateOperation(conversationId, originalId, { status: 'cancelled' }, 'failed')
-      return { operation, original }
-    })
+    return this.#operations.retry(conversationId, originalId, retryId, scope)
   }
 
   listOperations(conversationId: string, opts: { includeSettled?: boolean } = {}): ConversationOperation[] {
-    return this.#db
-      .select()
-      .from(operations)
-      .where(
-        and(
-          eq(operations.conversationId, conversationId),
-          opts.includeSettled ? undefined : notInArray(operations.status, ['completed', 'cancelled']),
-        ),
-      )
-      .orderBy(sql`coalesce(${operations.queuePosition}, ${operations.seq})`, asc(operations.seq))
-      .all()
+    return this.#operations.listOperations(conversationId, opts)
   }
 
   updateOperation(
@@ -501,18 +380,7 @@ export class ConversationStore {
     patch: ConversationOperationPatch,
     expectedStatus?: ConversationOperationStatus,
   ): ConversationOperation | undefined {
-    return this.#db
-      .update(operations)
-      .set({ ...patch, updatedAt: Date.now() })
-      .where(
-        and(
-          eq(operations.conversationId, conversationId),
-          eq(operations.id, operationId),
-          expectedStatus === undefined ? undefined : eq(operations.status, expectedStatus),
-        ),
-      )
-      .returning()
-      .get()
+    return this.#operations.updateOperation(conversationId, operationId, patch, expectedStatus)
   }
 
   upsertTurn(
@@ -521,58 +389,19 @@ export class ConversationStore {
     turn: TranscriptTurn,
     nativeTurnId?: string | null,
   ): ConversationTurn {
-    return this.transaction(() => {
-      this.#requireConversation(conversationId)
-      const previous = this.#findTurnRow(conversationId, turn.id)
-      const { id, items: incomingItems, hasEarlierItems: _partial, ...metadata } = turn
-      const values = {
-        bindingId: bindingId ?? previous?.bindingId,
-        nativeTurnId: nativeTurnId ?? previous?.nativeTurnId,
-        metadata: { ...previous?.metadata, ...metadata },
-      }
-      const row = this.#db
-        .insert(turns)
-        .values({ id, conversationId, ...values })
-        .onConflictDoUpdate({ target: [turns.conversationId, turns.id], set: values })
-        .returning()
-        .get()
-      if (!row) throw new Error('Conversation turn was not saved')
-      this.#turnMetaCache.delete(`${conversationId}\0${id}`)
-      this.#latestTurnSeqCache.delete(conversationId)
-      for (const item of incomingItems) this.#writeItem(row.seq, item)
-      return this.#readTurn(row)
-    })
+    return this.#turns.upsertTurn(conversationId, bindingId, turn, nativeTurnId)
   }
 
   upsertItem(conversationId: string, turnId: string, item: AgentItem): boolean {
-    const meta = this.getTurnMeta(conversationId, turnId)
-    if (!meta) return false
-    this.#writeItem(meta.seq, item)
-    return true
+    return this.#turns.upsertItem(conversationId, turnId, item)
   }
 
   replaceTurnItems(conversationId: string, turnId: string, replacement: AgentItem[]): void {
-    this.transaction(() => {
-      const turn = this.#findTurnRow(conversationId, turnId)
-      if (!turn) return
-      this.#db.delete(items).where(eq(items.turnSeq, turn.seq)).run()
-      for (const item of replacement) this.#writeItem(turn.seq, item)
-    })
+    this.#turns.replaceTurnItems(conversationId, turnId, replacement)
   }
 
   findNativeTurn(conversationId: string, bindingId: string, nativeTurnId: string): ConversationTurn | undefined {
-    const row = this.#db
-      .select()
-      .from(turns)
-      .where(
-        and(
-          eq(turns.conversationId, conversationId),
-          eq(turns.bindingId, bindingId),
-          eq(turns.nativeTurnId, nativeTurnId),
-        ),
-      )
-      .get()
-    return row && this.#readTurn(row)
+    return this.#turns.findNativeTurn(conversationId, bindingId, nativeTurnId)
   }
 
   findNativeTurnMeta(
@@ -580,188 +409,39 @@ export class ConversationStore {
     bindingId: string,
     nativeTurnId: string,
   ): ConversationTurnMeta | undefined {
-    const row = this.#db
-      .select()
-      .from(turns)
-      .where(
-        and(
-          eq(turns.conversationId, conversationId),
-          eq(turns.bindingId, bindingId),
-          eq(turns.nativeTurnId, nativeTurnId),
-        ),
-      )
-      .get()
-    return row && toTurnMeta(row)
+    return this.#turns.findNativeTurnMeta(conversationId, bindingId, nativeTurnId)
   }
 
   getTurnMeta(conversationId: string, turnId: string): ConversationTurnMeta | undefined {
-    const cacheKey = `${conversationId}\0${turnId}`
-    if (this.#transactionDepth === 0) {
-      const cached = this.#turnMetaCache.get(cacheKey)
-      if (cached) return cached
-    }
-    const row = this.#findTurnRow(conversationId, turnId)
-    if (!row) return undefined
-    const meta = toTurnMeta(row)
-    if (this.#transactionDepth === 0) setBoundedCache(this.#turnMetaCache, cacheKey, meta)
-    return meta
+    return this.#turns.getTurnMeta(conversationId, turnId)
   }
 
   getTurn(conversationId: string, turnId: string): ConversationTurn | undefined {
-    const row = this.#findTurnRow(conversationId, turnId)
-    return row && this.#readTurn(row)
+    return this.#turns.getTurn(conversationId, turnId)
   }
 
   listTurns(
     conversationId: string,
     opts: { after?: number; before?: number; limit?: number; oldestFirst?: boolean } = {},
   ): ConversationTurn[] {
-    const rows = this.#db
-      .select()
-      .from(turns)
-      .where(
-        and(
-          eq(turns.conversationId, conversationId),
-          opts.after === undefined ? undefined : gt(turns.seq, opts.after),
-          opts.before === undefined ? undefined : lt(turns.seq, opts.before),
-        ),
-      )
-      .orderBy(opts.oldestFirst ? asc(turns.seq) : desc(turns.seq))
-      .limit(opts.limit ?? -1)
-      .all()
-    return this.#readTurns(rows)
+    return this.#turns.listTurns(conversationId, opts)
   }
 
   latestTurnSeq(conversationId: string): number {
-    if (this.#transactionDepth === 0) {
-      const cached = this.#latestTurnSeqCache.get(conversationId)
-      if (cached !== undefined) return cached
-    }
-    const seq =
-      this.#db
-        .select({ seq: turns.seq })
-        .from(turns)
-        .where(eq(turns.conversationId, conversationId))
-        .orderBy(desc(turns.seq))
-        .limit(1)
-        .get()?.seq ?? 0
-    if (this.#transactionDepth === 0) setBoundedCache(this.#latestTurnSeqCache, conversationId, seq)
-    return seq
+    return this.#turns.latestTurnSeq(conversationId)
   }
 
   firstUserMessage(conversationId: string): Extract<AgentItem, { kind: 'message' }> | undefined {
-    const row = this.#db
-      .select({ item: items.value })
-      .from(turns)
-      .innerJoin(items, eq(items.turnSeq, turns.seq))
-      .where(
-        and(
-          eq(turns.conversationId, conversationId),
-          sql`json_extract(${items.value}, '$.kind') = 'message' AND json_extract(${items.value}, '$.role') = 'user'`,
-          sql`(trim(json_extract(${items.value}, '$.text'), char(9, 10, 13, 32)) <> '' OR json_array_length(${items.value}, '$.images') > 0)`,
-        ),
-      )
-      .orderBy(asc(turns.seq), asc(items.seq))
-      .limit(1)
-      .get()
-    return row?.item.kind === 'message' ? row.item : undefined
+    return this.#turns.firstUserMessage(conversationId)
   }
 
   async transcript(conversationId: string, page: PageRequest = {}): Promise<Transcript | null> {
-    const record = this.get(conversationId)
-    if (!record || record.deleted) return null
-    const history = await transcriptPage(
-      conversationId,
-      `conversation:${conversationId}:`,
-      { limit: 60, ...page },
-      (_depth, _source, anchorTurn) => this.#history(conversationId, anchorTurn),
-    )
-    return { session: record.summary, ...history }
+    return this.#turns.transcript(conversationId, page)
   }
 
   #requireConversation(id: string): ConversationRecord {
     const current = this.get(id)
     if (!current || current.deleted) throw notFound()
     return current
-  }
-
-  #findTurnRow(conversationId: string, turnId: string): TurnRow | undefined {
-    return this.#db
-      .select()
-      .from(turns)
-      .where(and(eq(turns.conversationId, conversationId), eq(turns.id, turnId)))
-      .get()
-  }
-
-  #writeItem(turnSeq: number, item: AgentItem): void {
-    this.#db
-      .insert(items)
-      .values({ turnSeq, id: item.id, value: item })
-      .onConflictDoUpdate({ target: [items.turnSeq, items.id], set: { value: item } })
-      .run()
-  }
-
-  #readTurn(row: TurnRow): ConversationTurn {
-    const entries = this.#db
-      .select({ value: items.value })
-      .from(items)
-      .where(eq(items.turnSeq, row.seq))
-      .orderBy(asc(items.seq))
-      .all()
-    return {
-      seq: row.seq,
-      bindingId: row.bindingId,
-      nativeTurnId: row.nativeTurnId,
-      turn: { ...row.metadata, id: row.id, items: entries.map(({ value }) => value) },
-    }
-  }
-
-  #readTurns(rows: TurnRow[]): ConversationTurn[] {
-    if (!rows.length) return []
-    if (rows.length === 1) return [this.#readTurn(rows[0])]
-    const turnSeqs = rows.map((row) => row.seq)
-    const byTurnSeq = new Map<number, AgentItem[]>()
-    for (let i = 0; i < turnSeqs.length; i += IN_CHUNK_SIZE) {
-      const chunk = turnSeqs.slice(i, i + IN_CHUNK_SIZE)
-      const entries = this.#db
-        .select({ turnSeq: items.turnSeq, value: items.value })
-        .from(items)
-        .where(inArray(items.turnSeq, chunk))
-        .orderBy(asc(items.turnSeq), asc(items.seq))
-        .all()
-      for (const entry of entries) {
-        const list = byTurnSeq.get(entry.turnSeq)
-        if (list) list.push(entry.value)
-        else byTurnSeq.set(entry.turnSeq, [entry.value])
-      }
-    }
-    return rows.map((row) => ({
-      seq: row.seq,
-      bindingId: row.bindingId,
-      nativeTurnId: row.nativeTurnId,
-      turn: { ...row.metadata, id: row.id, items: byTurnSeq.get(row.seq) ?? [] },
-    }))
-  }
-
-  async *#history(conversationId: string, anchorTurn?: string): AsyncIterable<HistoryEntry> {
-    const anchor = anchorTurn === undefined ? undefined : this.#findTurnRow(conversationId, anchorTurn)
-    if (anchorTurn !== undefined && !anchor) return
-    let upperBound = anchor && lte(turns.seq, anchor.seq)
-    const batchSize = 32
-    for (;;) {
-      const rows = this.#db
-        .select()
-        .from(turns)
-        .where(and(eq(turns.conversationId, conversationId), upperBound))
-        .orderBy(desc(turns.seq))
-        .limit(batchSize + 1)
-        .all()
-      const hydrated = this.#readTurns(rows.slice(0, batchSize))
-      for (const [index, entry] of hydrated.entries()) {
-        yield { turn: entry.turn, hasOlder: index + 1 < rows.length }
-      }
-      if (rows.length <= batchSize) return
-      upperBound = lt(turns.seq, rows[batchSize - 1].seq)
-    }
   }
 }

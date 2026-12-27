@@ -16,7 +16,8 @@ import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } 
 import remarkGfm from 'remark-gfm'
 import { parseFileRef, type FileRef } from '../lib/fileLink'
 import { splitFrontmatter, type FrontmatterEntry } from '../lib/frontmatter'
-import MarkdownImage, { ImageScope, InsideLink } from './MarkdownImage'
+import MarkdownImage from './MarkdownImage'
+import { ImageScope, InsideLink, type MarkdownProps } from './markdownShared'
 import CopyButton from './CopyButton'
 import Mermaid from './Mermaid'
 
@@ -184,16 +185,7 @@ function Frontmatter({ entries }: { entries: FrontmatterEntry[] }) {
   )
 }
 
-export interface MarkdownProps {
-  text: string
-  /**
-   * The session's working directory — what the agent's relative links are
-   * relative to. Without it they are not file links and are left alone.
-   */
-  cwd?: string | null
-  /** Given, a file reference opens in the app instead of on the page's origin. */
-  onOpenFile?: (ref: FileRef) => void
-}
+export type { MarkdownProps }
 
 /**
  * Memoized on `text` so a long transcript does not re-parse every message on

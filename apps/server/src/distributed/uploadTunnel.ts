@@ -9,7 +9,7 @@ import {
   type FileUploadReceipt,
 } from '@aiveos/protocol/file-upload'
 import { rawBuffer, TIMEOUT } from './wire.js'
-import type { BridgeOptions } from './bridge.js'
+import type { BridgeOptions } from './bridgeTypes.js'
 
 function tunnelError(message: string, statusCode: number) {
   return Object.assign(new Error(message), { statusCode })

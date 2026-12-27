@@ -16,148 +16,74 @@
  *    runs hidden title/summary/compaction sessions and every subagent; letting
  *    their `session.status` through would put ghost "working" rows on the phone.
  */
-import type { AgentEvent, AgentItem, ApprovalRequest, SessionStatus, TranscriptTurn, Usage } from '@aiveos/protocol'
-import type { ImageStore } from '../images/store.js'
+import type { AgentItem, ApprovalRequest, SessionStatus, TranscriptTurn } from '@aiveos/protocol'
 import { liveReplayTail } from '../providers/page.js'
 import {
-  answersToForm,
-  decisionToReply,
-  FORM_REQUEST_PREFIX,
-  formToApproval,
-  PERMISSION_REQUEST_PREFIX,
-  permissionToApproval,
-} from './permission.js'
-import { toolItem } from './tools.js'
-import { userItem } from './transcript.js'
-import type {
-  OpencodeEventFrame,
-  OpencodeForm,
-  OpencodeInboxUser,
-  OpencodeModelRef,
-  OpencodePermissionRequest,
-  OpencodeTokenUsage,
-  OpencodeToolContent,
-  OpencodeToolState,
-} from './types.js'
-import { asNumber, asRecord, asString, asStructuredError, asTokenUsage } from './types.js'
+  emitUserItem,
+  handleCompactionDelta,
+  handleCompactionEnd,
+  handleCompactionStart,
+  handleFormCreated,
+  handleInbox,
+  handlePermissionAsked,
+  handleReasonDelta,
+  handleReasonEnd,
+  handleReasonStart,
+  handleRetry,
+  handleSessionUsage,
+  handleShell,
+  handleTextDelta,
+  handleTextEnd,
+  handleTextStart,
+  handleUsage,
+  resolveById,
+} from './mapParts.js'
+import {
+  clearTransientTurnBuffers,
+  emitResolved,
+  emitStatus,
+  emptySession,
+  endLiveTurn,
+  HIDDEN_AGENTS,
+  handleSessionStatus,
+  IGNORED_OPENCODE_EVENTS,
+  settleStatus,
+  startLiveTurn,
+  type LiveSession,
+  type MapperHost,
+  type MapperOptions,
+  type PendingApproval,
+} from './mapState.js'
+import {
+  handleToolCalled,
+  handleToolDone,
+  handleToolInputDelta,
+  handleToolInputEnd,
+  handleToolInputStart,
+  handleToolProgress,
+} from './mapToolState.js'
+import { answersToForm, decisionToReply, FORM_REQUEST_PREFIX, PERMISSION_REQUEST_PREFIX } from './permission.js'
+import type { OpencodeEventFrame, OpencodeInboxUser } from './types.js'
+import { asRecord, asString, asStructuredError, asTokenUsage } from './types.js'
 
-interface PendingPermission {
-  kind: 'permission'
-  sessionID: string
-  requestId: string
-  approval: ApprovalRequest
-}
-
-interface PendingForm {
-  kind: 'form'
-  sessionID: string
-  requestId: string
-  approval: ApprovalRequest
-  form: OpencodeForm
-  plan: NonNullable<ReturnType<typeof formToApproval>>
-}
-
-export type PendingApproval = PendingPermission | PendingForm
-
-interface LiveSession {
-  id: string
-  turnId: string | null
-  running: boolean
-  status: SessionStatus
-  userMessageID: string | null
-  items: Map<string, AgentItem>
-  text: Map<string, string>
-  reasoning: Map<string, string>
-  toolInput: Map<string, string>
-  toolArgs: Map<string, Record<string, unknown>>
-  toolNames: Map<string, string>
-  toolInputEmitAt: Map<string, number>
-  model: OpencodeModelRef | null
-  lastUsage: Usage | null
-  sessionTokens: number | undefined
-  compactionId: string | null
-  compactionText: string
-  pending: Map<string, PendingApproval>
-}
-
-export interface MapperOptions {
-  emit: (event: AgentEvent) => void
-  cwdOf: (sessionID: string) => string | undefined
-  contextWindowOf: (model: OpencodeModelRef | null) => number | undefined
-  images?: ImageStore
-  onLog?: (line: string) => void
-}
-
-const HIDDEN_AGENTS = new Set(['title', 'summary', 'compaction', 'checkpoint'])
-const TOOL_INPUT_THROTTLE_MS = 100
-
-function emptySession(id: string): LiveSession {
-  return {
-    id,
-    turnId: null,
-    running: false,
-    status: 'idle',
-    userMessageID: null,
-    items: new Map(),
-    text: new Map(),
-    reasoning: new Map(),
-    toolInput: new Map(),
-    toolArgs: new Map(),
-    toolNames: new Map(),
-    toolInputEmitAt: new Map(),
-    model: null,
-    lastUsage: null,
-    sessionTokens: undefined,
-    compactionId: null,
-    compactionText: '',
-    pending: new Map(),
-  }
-}
-
-/**
- * Tool arguments as an object.
- *
- * `tool.called` usually carries an object, but the streamed input and some
- * providers deliver a JSON string. Parsing both here keeps the card's
- * parameters visible regardless of which shape arrives first.
- */
-function parseToolArgs(value: unknown): Record<string, unknown> | null {
-  const record = asRecord(value)
-  if (record) return record
-  if (typeof value !== 'string' || value.trim() === '') return null
-  try {
-    return asRecord(JSON.parse(value))
-  } catch {
-    return null
-  }
-}
-
-function usageFrom(
-  tokens: OpencodeTokenUsage,
-  contextWindow: number | undefined,
-  sessionTokens: number | undefined,
-): Usage {
-  return {
-    // Measured against the live service: cache is reported separately, so the
-    // prompt is input + cache reads + cache writes. Codex includes the cache in
-    // `input`; opencode does not.
-    promptTokens: tokens.input + tokens.cache.read + tokens.cache.write,
-    cachedTokens: tokens.cache.read,
-    outputTokens: tokens.output,
-    reasoningOutputTokens: tokens.reasoning,
-    ...(sessionTokens === undefined ? {} : { sessionTokens }),
-    ...(contextWindow ? { contextWindow } : {}),
-  }
-}
+export type { MapperOptions, PendingApproval }
 
 export class OpencodeEventMapper {
   readonly #opts: MapperOptions
   readonly #sessions = new Map<string, LiveSession>()
   /** Sessions listed/created/resumed by this provider. Others are ignored. */
   readonly #tracked = new Set<string>()
+  readonly #host: MapperHost
 
   constructor(opts: MapperOptions) {
     this.#opts = opts
+    this.#host = {
+      opts,
+      state: (sessionID) => this.#state(sessionID),
+      tracked: (sessionID) => this.#tracked.has(sessionID),
+      currentTurnId: (sessionID) => this.currentTurnId(sessionID),
+      startTurn: (session, userMessageID, at) => startLiveTurn(opts, session, userMessageID, at),
+    }
   }
 
   track(sessionID: string): void {
@@ -213,8 +139,8 @@ export class OpencodeEventMapper {
       const entry = session.pending.get(requestId)
       if (!entry) continue
       session.pending.delete(requestId)
-      this.#emitResolved(session, requestId)
-      this.#settleStatus(session)
+      emitResolved(this.#opts, session, requestId)
+      settleStatus(this.#opts, session)
       return
     }
   }
@@ -234,7 +160,7 @@ export class OpencodeEventMapper {
     const session = this.#state(sessionID)
     const turnId = `oc:turn:${inbox.id}`
     if (!startOnReceipt) {
-      this.#emitUserItem(session, inbox.id, inbox.payload, inbox.time.created, turnId)
+      emitUserItem(this.#host, session, inbox.id, inbox.payload, inbox.time.created, turnId)
       return turnId
     }
     // The HTTP receipt can arrive after SSE has already started or completed the turn.
@@ -245,15 +171,15 @@ export class OpencodeEventMapper {
       // item is harmless (items are keyed by id); a queued message belongs to a
       // later turn and must not be folded into this one.
       if (session.turnId === turnId) {
-        this.#emitUserItem(session, inbox.id, inbox.payload, inbox.time.created, turnId)
+        emitUserItem(this.#host, session, inbox.id, inbox.payload, inbox.time.created, turnId)
         return session.turnId
       }
       // A queued prompt: its own turn starts when opencode delivers it.
       return turnId
     }
     session.userMessageID = inbox.id
-    this.#startTurn(session, inbox.id, inbox.time.created)
-    this.#emitUserItem(session, inbox.id, inbox.payload, inbox.time.created, turnId)
+    startLiveTurn(this.#opts, session, inbox.id, inbox.time.created)
+    emitUserItem(this.#host, session, inbox.id, inbox.payload, inbox.time.created, turnId)
     return turnId
   }
 
@@ -280,7 +206,7 @@ export class OpencodeEventMapper {
     session.running = false
     session.userMessageID = null
     session.status = 'idle'
-    this.#clearTransientTurnBuffers(session)
+    clearTransientTurnBuffers(session)
     for (const entry of session.pending.values()) {
       if (entry.approval.turnId === turnId) this.resolve(entry.requestId)
     }
@@ -305,11 +231,11 @@ export class OpencodeEventMapper {
       return
     }
     if (type === 'permission.asked') {
-      this.#onPermissionAsked(data, frame)
+      handlePermissionAsked(this.#host, data, frame)
       return
     }
     if (type === 'form.created') {
-      this.#onFormCreated(data, frame)
+      handleFormCreated(this.#host, data, frame)
       return
     }
     if (type === 'session.deleted') {
@@ -330,20 +256,21 @@ export class OpencodeEventMapper {
 
     switch (type) {
       case 'session.execution.started':
-        if (!session.running && session.userMessageID) this.#startTurn(session, session.userMessageID, frame.created)
-        else this.#emitStatus(session, 'working')
+        if (!session.running && session.userMessageID)
+          startLiveTurn(this.#opts, session, session.userMessageID, frame.created)
+        else emitStatus(this.#opts, session, 'working')
         return
       case 'session.execution.succeeded':
-        this.#endTurn(session, frame.created, 'completed')
+        endLiveTurn(this.#opts, session, frame.created, 'completed')
         return
       case 'session.execution.failed': {
         const error = asStructuredError(data.error)
-        this.#endTurn(session, frame.created, 'failed', error?.message)
+        endLiveTurn(this.#opts, session, frame.created, 'failed', error?.message)
         if (error) this.#opts.emit({ kind: 'error', threadId: session.id, message: error.message })
         return
       }
       case 'session.execution.interrupted':
-        this.#endTurn(session, frame.created, 'interrupted')
+        endLiveTurn(this.#opts, session, frame.created, 'interrupted')
         return
       case 'session.step.started': {
         const model = asRecord(data.model)
@@ -353,13 +280,14 @@ export class OpencodeEventMapper {
         if (providerID && id) {
           session.model = { id, providerID, ...(variant ? { variant } : {}) }
         }
-        if (!session.running && session.userMessageID) this.#startTurn(session, session.userMessageID, frame.created)
+        if (!session.running && session.userMessageID)
+          startLiveTurn(this.#opts, session, session.userMessageID, frame.created)
         return
       }
       case 'session.step.ended':
       case 'session.step.failed': {
         const tokens = asTokenUsage(data.tokens)
-        if (tokens) this.#usage(session, tokens)
+        if (tokens) handleUsage(this.#host, session, tokens)
         if (type === 'session.step.failed') {
           const error = asStructuredError(data.error)
           if (error) this.#opts.emit({ kind: 'error', threadId: session.id, message: error.message })
@@ -367,89 +295,89 @@ export class OpencodeEventMapper {
         return
       }
       case 'session.text.started':
-        this.#textStart(session, data)
+        handleTextStart(this.#host, session, data)
         return
       case 'session.text.delta':
-        this.#textDelta(session, data)
+        handleTextDelta(this.#host, session, data)
         return
       case 'session.text.ended':
-        this.#textEnd(session, data)
+        handleTextEnd(this.#host, session, data)
         return
       case 'session.reasoning.started':
-        this.#reasonStart(session, data)
+        handleReasonStart(this.#host, session, data)
         return
       case 'session.reasoning.delta':
-        this.#reasonDelta(session, data)
+        handleReasonDelta(this.#host, session, data)
         return
       case 'session.reasoning.ended':
-        this.#reasonEnd(session, data)
+        handleReasonEnd(this.#host, session, data)
         return
       case 'session.tool.input.started':
-        this.#toolInputStart(session, data)
+        handleToolInputStart(this.#host, session, data)
         return
       case 'session.tool.input.delta':
-        this.#toolInputDelta(session, data)
+        handleToolInputDelta(this.#host, session, data)
         return
       case 'session.tool.input.ended':
-        this.#toolInputEnd(session, data)
+        handleToolInputEnd(this.#host, session, data)
         return
       case 'session.tool.called':
-        this.#toolCalled(session, data, frame)
+        handleToolCalled(this.#host, session, data, frame)
         return
       case 'session.tool.progress':
-        this.#toolProgress(session, data)
+        handleToolProgress(this.#host, session, data)
         return
       case 'session.tool.success':
-        this.#toolDone(session, data, 'success')
+        handleToolDone(this.#host, session, data, 'success')
         return
       case 'session.tool.failed':
-        this.#toolDone(session, data, 'failed')
+        handleToolDone(this.#host, session, data, 'failed')
         return
       case 'session.shell.started':
-        this.#shell(session, data, false)
+        handleShell(this.#host, session, data, false)
         return
       case 'session.shell.ended':
-        this.#shell(session, data, true)
+        handleShell(this.#host, session, data, true)
         return
       case 'session.compaction.started':
-        this.#compactionStart(session, data, frame)
+        handleCompactionStart(this.#host, session, data, frame)
         return
       case 'session.compaction.delta':
-        this.#compactionDelta(session, data)
+        handleCompactionDelta(session, data)
         return
       case 'session.compaction.ended':
-        this.#compactionEnd(session, data, 'done')
+        handleCompactionEnd(this.#host, session, data, 'done')
         return
       case 'session.compaction.failed':
-        this.#compactionEnd(session, data, 'failed')
+        handleCompactionEnd(this.#host, session, data, 'failed')
         return
       case 'session.retry.scheduled':
-        this.#retry(session, data)
+        handleRetry(this.#host, session, data)
         return
       case 'session.status':
-        this.#status(session, data)
+        handleSessionStatus(this.#opts, session, data)
         return
       case 'session.idle':
-        this.#settleStatus(session)
+        settleStatus(this.#opts, session)
         return
       case 'session.usage.updated':
-        this.#sessionUsage(session, data)
+        handleSessionUsage(this.#host, session, data)
         return
       case 'session.inbox.enqueued':
-        this.#inbox(session, data, false)
+        handleInbox(this.#host, session, data, false)
         return
       case 'session.inbox.delivered':
-        this.#inbox(session, data, true)
+        handleInbox(this.#host, session, data, true)
         return
       case 'session.inbox.cancelled':
         if (!session.running && session.userMessageID === asString(data.inboxID)) session.userMessageID = null
         return
       case 'permission.replied':
-        this.#resolveById(session, asString(data.requestID), PERMISSION_REQUEST_PREFIX)
+        resolveById(this.#host, session, asString(data.requestID), PERMISSION_REQUEST_PREFIX)
         return
       case 'form.replied':
       case 'form.cancelled':
-        this.#resolveById(session, asString(data.id), FORM_REQUEST_PREFIX)
+        resolveById(this.#host, session, asString(data.id), FORM_REQUEST_PREFIX)
         return
       case 'session.model.selected': {
         const model = asRecord(data.model)
@@ -459,24 +387,8 @@ export class OpencodeEventMapper {
         if (id && providerID) session.model = { id, providerID, ...(variant ? { variant } : {}) }
         return
       }
-      case 'session.step.streamed':
-      case 'session.permissions':
-      case 'session.archived':
-      case 'session.unarchived':
-      case 'session.moved':
-      case 'session.metadata.updated':
-      case 'session.viewed':
-      case 'session.inbox.delivery.changed':
-      case 'command.updated':
-      case 'filesystem.changed':
-      case 'session.instructions.updated':
-      case 'session.synthetic':
-      case 'session.skill.activated':
-      case 'session.forked':
-      case 'session.agent.selected':
-        return
       default:
-        this.#opts.onLog?.(`opencode: ignoring event ${type}`)
+        if (!IGNORED_OPENCODE_EVENTS.has(type)) this.#opts.onLog?.(`opencode: ignoring event ${type}`)
     }
   }
 
@@ -513,586 +425,5 @@ export class OpencodeEventMapper {
     const agent = asString(data.agent)
     if (parentID || (agent && HIDDEN_AGENTS.has(agent))) return
     this.track(id)
-  }
-
-  #clearTransientTurnBuffers(session: LiveSession): void {
-    session.text.clear()
-    session.reasoning.clear()
-    session.toolInput.clear()
-    session.toolArgs.clear()
-    session.toolNames.clear()
-    session.toolInputEmitAt.clear()
-    session.compactionId = null
-    session.compactionText = ''
-  }
-
-  #startTurn(session: LiveSession, userMessageID: string | null, at: number): void {
-    session.running = true
-    session.status = 'working'
-    session.turnId = `oc:turn:${userMessageID ?? `${session.id}:${at}`}`
-    session.items.clear()
-    this.#clearTransientTurnBuffers(session)
-    this.#opts.emit({ kind: 'turn.started', threadId: session.id, turnId: session.turnId })
-    this.#emitStatus(session, 'working')
-  }
-
-  #endTurn(session: LiveSession, at: number, status: 'completed' | 'failed' | 'interrupted', error?: string): void {
-    const turnId = session.turnId
-    if (!turnId || !session.running) {
-      this.#settleStatus(session)
-      return
-    }
-    session.running = false
-    session.userMessageID = null
-    session.status = status === 'failed' ? 'error' : 'idle'
-    this.#clearTransientTurnBuffers(session)
-    this.#opts.emit({
-      kind: 'turn.completed',
-      threadId: session.id,
-      turnId,
-      status,
-      ...(error ? { error: { message: error } } : {}),
-      at,
-    })
-    // A permission/form still on screen after its execution ended can never be
-    // answered; leaving it there blocks the phone forever.
-    for (const entry of session.pending.values()) {
-      this.#emitResolved(session, entry.requestId)
-    }
-    session.pending.clear()
-    this.#emitStatus(session, session.status)
-  }
-
-  #emitStatus(session: LiveSession, status: SessionStatus): void {
-    // Waiting states outrank a backend that still calls itself busy.
-    if (status !== 'waitingApproval' && status !== 'waitingInput' && session.pending.size > 0) return
-    session.status = status
-    this.#opts.emit({ kind: 'session.status', threadId: session.id, status })
-  }
-
-  #settleStatus(session: LiveSession): void {
-    if (session.pending.size > 0) return
-    this.#emitStatus(session, session.running ? 'working' : 'idle')
-  }
-
-  #status(session: LiveSession, data: Record<string, unknown>): void {
-    const status = asRecord(data.status)
-    const type = status ? asString(status.type) : null
-    if (status?.type === 'retry') {
-      this.#emitStatus(session, 'working')
-      return
-    }
-    if (type === 'busy') {
-      this.#emitStatus(session, 'working')
-      return
-    }
-    if (type === 'idle') this.#settleStatus(session)
-  }
-
-  #inbox(session: LiveSession, data: Record<string, unknown>, delivered: boolean): void {
-    const inboxID = asString(data.inboxID)
-    if (!inboxID) return
-    const item = asRecord(data.item)
-    const payload = item ? asRecord(item.payload) : null
-    const delivery = item ? asString(item.delivery) : null
-    const at = item ? (asNumber(asRecord(item.time)?.created) ?? Date.now()) : Date.now()
-    if (!delivered) {
-      if (item?.type !== 'user' || typeof payload?.text !== 'string') return
-      if (!session.running) session.userMessageID ??= inboxID
-      const turnId = delivery === 'steer' && session.running && session.turnId ? session.turnId : `oc:turn:${inboxID}`
-      this.#emitUserItem(
-        session,
-        inboxID,
-        {
-          text: payload.text,
-          files: Array.isArray(payload.files) ? payload.files : undefined,
-          metadata: asRecord(payload.metadata) ?? undefined,
-        },
-        at,
-        turnId,
-      )
-      return
-    }
-    // Delivered starts the execution. For a queued message the item was already
-    // emitted under `oc:turn:<inboxID>`, which is exactly the id this turn gets.
-    session.userMessageID = inboxID
-    if (!session.running) this.#startTurn(session, inboxID, at)
-  }
-
-  #emitUserItem(
-    session: LiveSession,
-    inboxID: string,
-    payload: OpencodeInboxUser['payload'],
-    at: number,
-    turnId: string,
-  ): void {
-    const item = userItem({ ...payload, type: 'user', id: inboxID, time: { created: at } }, this.#opts.images)
-    this.#emitItem(session, turnId, item, 'started')
-  }
-
-  // -------------------------------------------------------------- approvals
-
-  #onPermissionAsked(data: Record<string, unknown>, frame: OpencodeEventFrame): void {
-    const request = parsePermission(data)
-    if (!request) return
-    if (!this.#tracked.has(request.sessionID)) return
-    const session = this.#state(request.sessionID)
-    const approval = permissionToApproval(request, {
-      turnId: this.currentTurnId(session.id),
-      cwd: this.#opts.cwdOf(session.id),
-    })
-    if (session.pending.has(approval.requestId)) return
-    session.pending.set(approval.requestId, {
-      kind: 'permission',
-      sessionID: session.id,
-      requestId: approval.requestId,
-      approval,
-    })
-    this.#opts.emit({ kind: 'approval.requested', approval })
-    this.#emitStatus(session, 'waitingApproval')
-    void frame
-  }
-
-  #onFormCreated(data: Record<string, unknown>, frame: OpencodeEventFrame): void {
-    const form = parseForm(data.form)
-    if (!form) return
-    if (!this.#tracked.has(form.sessionID)) return
-    const session = this.#state(form.sessionID)
-    const plan = formToApproval(form, {
-      turnId: this.currentTurnId(session.id),
-      cwd: this.#opts.cwdOf(session.id),
-    })
-    if (!plan) {
-      // No sheet can be rendered, so do not claim a waiting state the phone
-      // cannot clear. The error tells the operator to answer in opencode.
-      this.#opts.emit({
-        kind: 'error',
-        threadId: session.id,
-        message: '该表单包含手机无法回答的字段，请在 opencode 客户端回答',
-      })
-      return
-    }
-    if (session.pending.has(plan.approval.requestId)) return
-    session.pending.set(plan.approval.requestId, {
-      kind: 'form',
-      sessionID: session.id,
-      requestId: plan.approval.requestId,
-      approval: plan.approval,
-      form,
-      plan,
-    })
-    this.#opts.emit({ kind: 'approval.requested', approval: plan.approval })
-    this.#emitStatus(session, 'waitingInput')
-    void frame
-  }
-
-  #resolveById(session: LiveSession, id: string | null, prefix: string): void {
-    if (!id) return
-    const requestId = prefix + id
-    if (!session.pending.has(requestId)) return
-    session.pending.delete(requestId)
-    this.#emitResolved(session, requestId)
-    this.#settleStatus(session)
-  }
-
-  #emitResolved(session: LiveSession, requestId: string): void {
-    this.#opts.emit({ kind: 'approval.resolved', threadId: session.id, requestId })
-  }
-
-  // ------------------------------------------------------------------ items
-
-  #assistantMessage(data: Record<string, unknown>): { messageID: string; turnId: string } | null {
-    const messageID = asString(data.assistantMessageID)
-    const sessionID = asString(data.sessionID)
-    if (!messageID || !sessionID) return null
-    const session = this.#state(sessionID)
-    if (!session.running || !session.turnId) return null
-    return { messageID, turnId: session.turnId }
-  }
-
-  #emitItem(session: LiveSession, turnId: string, item: AgentItem, kind: 'started' | 'updated' | 'completed'): void {
-    if (session.turnId === turnId) session.items.set(item.id, item)
-    this.#opts.emit({
-      kind: `item.${kind}` as 'item.started' | 'item.updated' | 'item.completed',
-      threadId: session.id,
-      turnId,
-      item,
-    })
-  }
-
-  #ordinal(data: Record<string, unknown>): number {
-    return asNumber(data.ordinal) ?? 0
-  }
-
-  #textStart(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    if (!message) return
-    const id = `oc:text:${message.messageID}:${this.#ordinal(data)}`
-    session.text.set(id, '')
-    this.#emitItem(session, message.turnId, { kind: 'message', id, role: 'assistant', text: '' }, 'started')
-  }
-
-  #textDelta(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    if (!message) return
-    const id = `oc:text:${message.messageID}:${this.#ordinal(data)}`
-    const delta = asString(data.delta) ?? ''
-    const text = (session.text.get(id) ?? '') + delta
-    session.text.set(id, text)
-    // Keep in-memory item updated for reconnect replay without broadcasting full text per token.
-    if (session.turnId === message.turnId) {
-      session.items.set(id, { kind: 'message', id, role: 'assistant', text })
-    }
-    this.#opts.emit({
-      kind: 'delta',
-      threadId: session.id,
-      turnId: message.turnId,
-      itemId: id,
-      channel: 'text',
-      text: delta,
-    })
-  }
-
-  #textEnd(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    if (!message) return
-    const id = `oc:text:${message.messageID}:${this.#ordinal(data)}`
-    const text = asString(data.text) ?? session.text.get(id) ?? ''
-    session.text.set(id, text)
-    this.#emitItem(session, message.turnId, { kind: 'message', id, role: 'assistant', text }, 'completed')
-  }
-
-  #reasonStart(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    if (!message) return
-    const id = `oc:reasoning:${message.messageID}:${this.#ordinal(data)}`
-    session.reasoning.set(id, '')
-    this.#emitItem(session, message.turnId, { kind: 'reasoning', id, summary: [], content: [''] }, 'started')
-  }
-
-  #reasonDelta(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    if (!message) return
-    const id = `oc:reasoning:${message.messageID}:${this.#ordinal(data)}`
-    const delta = asString(data.delta) ?? ''
-    const text = (session.reasoning.get(id) ?? '') + delta
-    session.reasoning.set(id, text)
-    this.#opts.emit({
-      kind: 'delta',
-      threadId: session.id,
-      turnId: message.turnId,
-      itemId: id,
-      channel: 'reasoning',
-      text: delta,
-    })
-  }
-
-  #reasonEnd(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    if (!message) return
-    const id = `oc:reasoning:${message.messageID}:${this.#ordinal(data)}`
-    const text = asString(data.text) ?? session.reasoning.get(id) ?? ''
-    session.reasoning.set(id, text)
-    this.#emitItem(session, message.turnId, { kind: 'reasoning', id, summary: [], content: [text] }, 'completed')
-  }
-
-  #toolId(data: Record<string, unknown>): string | null {
-    return asString(data.id)
-  }
-
-  /**
-   * The tool name is only carried by `input.started`/`called`; the result
-   * events have just the id. Forgetting this turns every completed shell call
-   * into a generic tool card instead of a command.
-   */
-  #toolName(session: LiveSession, id: string, data: Record<string, unknown>): string {
-    const name = asString(data.name)
-    if (name) {
-      session.toolNames.set(id, name)
-      return name
-    }
-    return session.toolNames.get(id) ?? 'tool'
-  }
-
-  /**
-   * The arguments are only carried by `tool.called` (and the streamed input);
-   * `progress`/`success`/`failed` have just the id. Success used to overwrite
-   * the cached input with `{}`, which is why every completed shell card lost
-   * its command and every edit card showed empty parameters.
-   */
-  #toolArgs(session: LiveSession, id: string, data: Record<string, unknown>): Record<string, unknown> {
-    const fromEvent = parseToolArgs(data.input)
-    if (fromEvent) {
-      session.toolArgs.set(id, fromEvent)
-      return fromEvent
-    }
-    return session.toolArgs.get(id) ?? {}
-  }
-
-  #toolInputStart(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    const id = this.#toolId(data)
-    if (!message || !id) return
-    const name = this.#toolName(session, id, data)
-    session.toolNames.set(id, name)
-    session.toolInput.set(id, '')
-    session.toolArgs.delete(id)
-    this.#emitItem(
-      session,
-      message.turnId,
-      { kind: 'tool', id: `oc:tool:${id}`, name, title: name, status: 'running', input: '' },
-      'started',
-    )
-  }
-
-  #toolInputDelta(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    const id = this.#toolId(data)
-    if (!message || !id) return
-    const name = this.#toolName(session, id, data)
-    const text = (session.toolInput.get(id) ?? '') + (asString(data.delta) ?? '')
-    session.toolInput.set(id, text)
-    const item: AgentItem = { kind: 'tool', id: `oc:tool:${id}`, name, title: name, status: 'running', input: text }
-    if (session.turnId === message.turnId) session.items.set(item.id, item)
-    const now = Date.now()
-    const lastEmit = session.toolInputEmitAt.get(id) ?? 0
-    if (now - lastEmit < TOOL_INPUT_THROTTLE_MS) return
-    session.toolInputEmitAt.set(id, now)
-    this.#emitItem(session, message.turnId, item, 'updated')
-  }
-
-  #toolInputEnd(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    const id = this.#toolId(data)
-    if (!message || !id) return
-    const name = this.#toolName(session, id, data)
-    const text = asString(data.text) ?? session.toolInput.get(id) ?? ''
-    session.toolInput.set(id, text)
-    session.toolInputEmitAt.delete(id)
-    const parsed = parseToolArgs(text)
-    if (parsed) session.toolArgs.set(id, parsed)
-    this.#emitItem(
-      session,
-      message.turnId,
-      { kind: 'tool', id: `oc:tool:${id}`, name, title: name, status: 'running', input: text },
-      'updated',
-    )
-  }
-
-  #toolCalled(session: LiveSession, data: Record<string, unknown>, frame: OpencodeEventFrame): void {
-    const message = this.#assistantMessage(data)
-    const id = this.#toolId(data)
-    if (!message || !id) return
-    session.toolInputEmitAt.delete(id)
-    const name = this.#toolName(session, id, data)
-    const state: OpencodeToolState = {
-      status: 'running',
-      input: this.#toolArgs(session, id, data),
-      metadata: asRecord(data.metadata) ?? {},
-    }
-    this.#emitItem(session, message.turnId, toolItem(id, name, state, this.#opts.cwdOf(session.id)), 'updated')
-    void frame
-  }
-
-  #toolProgress(session: LiveSession, data: Record<string, unknown>): void {
-    const message = this.#assistantMessage(data)
-    const id = this.#toolId(data)
-    if (!message || !id) return
-    const name = this.#toolName(session, id, data)
-    const input = this.#toolArgs(session, id, data)
-    const state: OpencodeToolState = {
-      status: 'running',
-      input,
-      metadata: asRecord(data.metadata) ?? {},
-    }
-    this.#emitItem(session, message.turnId, toolItem(id, name, state, this.#opts.cwdOf(session.id)), 'updated')
-  }
-
-  #toolDone(session: LiveSession, data: Record<string, unknown>, outcome: 'success' | 'failed'): void {
-    const message = this.#assistantMessage(data)
-    const id = this.#toolId(data)
-    if (!message || !id) return
-    const name = this.#toolName(session, id, data)
-    const input = this.#toolArgs(session, id, data)
-    const content = Array.isArray(data.content) ? (data.content as OpencodeToolContent[]) : []
-    const error = asStructuredError(data.error)
-    const state: OpencodeToolState =
-      outcome === 'failed'
-        ? {
-            status: 'error',
-            input,
-            error: error ?? { type: 'tool', message: 'tool failed' },
-            content,
-            metadata: asRecord(data.metadata) ?? {},
-          }
-        : { status: 'completed', input, content, metadata: asRecord(data.metadata) ?? {} }
-    this.#emitItem(session, message.turnId, toolItem(id, name, state, this.#opts.cwdOf(session.id)), 'completed')
-  }
-
-  #shell(session: LiveSession, data: Record<string, unknown>, ended: boolean): void {
-    const shell = asRecord(data.shell)
-    if (!shell) return
-    const shellID = asString(shell.id)
-    if (!shellID) return
-    const command = asString(shell.command) ?? ''
-    const output = asRecord(data.output)
-    const text = output ? (asString(output.output) ?? '') : ''
-    const exit = asNumber(shell.exit) ?? asNumber(output?.exit)
-    const status: 'running' | 'done' | 'failed' = ended
-      ? exit === undefined || exit === 0
-        ? 'done'
-        : 'failed'
-      : 'running'
-    const item: AgentItem = {
-      kind: 'command',
-      id: `oc:shell:${shellID}`,
-      command,
-      status,
-      output: text,
-      ...(typeof exit === 'number' ? { exitCode: exit } : {}),
-    }
-    const turnId = session.turnId ?? `oc:turn:${session.id}`
-    this.#emitItem(session, turnId, item, ended ? 'completed' : 'started')
-  }
-
-  #compactionStart(session: LiveSession, data: Record<string, unknown>, frame: OpencodeEventFrame): void {
-    const inputID = asString(data.inputID)
-    const id = `oc:compaction:${inputID ?? frame.id}`
-    session.compactionId = id
-    session.compactionText = ''
-    const turnId = session.turnId ?? `oc:turn:${session.id}`
-    this.#emitItem(
-      session,
-      turnId,
-      {
-        kind: 'compaction',
-        id,
-        status: 'running',
-        ...(asString(data.reason) === 'manual' || asString(data.reason) === 'auto'
-          ? { trigger: asString(data.reason) as 'manual' | 'auto' }
-          : {}),
-      },
-      'started',
-    )
-  }
-
-  #compactionDelta(session: LiveSession, data: Record<string, unknown>): void {
-    const id = session.compactionId
-    if (!id) return
-    session.compactionText += asString(data.text) ?? ''
-  }
-
-  #compactionEnd(session: LiveSession, data: Record<string, unknown>, status: 'done' | 'failed'): void {
-    const id = session.compactionId ?? `oc:compaction:${session.id}`
-    const turnId = session.turnId ?? `oc:turn:${session.id}`
-    this.#emitItem(
-      session,
-      turnId,
-      {
-        kind: 'compaction',
-        id,
-        status,
-        ...(asString(data.reason) === 'manual' || asString(data.reason) === 'auto'
-          ? { trigger: asString(data.reason) as 'manual' | 'auto' }
-          : {}),
-      },
-      'completed',
-    )
-    session.compactionId = null
-    if (status === 'failed') {
-      const error = asStructuredError(data.error)
-      if (error) this.#opts.emit({ kind: 'error', threadId: session.id, message: error.message })
-    }
-  }
-
-  #retry(session: LiveSession, data: Record<string, unknown>): void {
-    const error = asStructuredError(data.error)
-    const attempt = asNumber(data.attempt) ?? 0
-    const delay = asNumber(data.at)
-    this.#opts.emit({
-      kind: 'error',
-      threadId: session.id,
-      message: error?.message ?? 'retrying',
-      willRetry: true,
-      retryAttempt: attempt,
-      ...(delay !== null && delay > Date.now() ? { retryInMs: delay - Date.now() } : {}),
-    })
-    if (session.turnId) {
-      this.#emitItem(
-        session,
-        session.turnId,
-        {
-          kind: 'retry',
-          id: `oc:retry:${session.turnId}:${attempt}`,
-          attempts: [{ attempt, message: error?.message ?? 'retrying' }],
-        },
-        'started',
-      )
-    }
-  }
-
-  #usage(session: LiveSession, tokens: OpencodeTokenUsage): void {
-    const usage = usageFrom(tokens, this.#opts.contextWindowOf(session.model), session.sessionTokens)
-    session.lastUsage = usage
-    this.#opts.emit({
-      kind: 'usage.updated',
-      threadId: session.id,
-      ...(session.turnId ? { turnId: session.turnId } : {}),
-      usage,
-    })
-  }
-
-  #sessionUsage(session: LiveSession, data: Record<string, unknown>): void {
-    const tokens = asTokenUsage(data.tokens)
-    if (!tokens) return
-    const total = tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
-    session.sessionTokens = total
-    if (!session.lastUsage) return
-    const usage: Usage = { ...session.lastUsage, sessionTokens: total }
-    session.lastUsage = usage
-    this.#opts.emit({
-      kind: 'usage.updated',
-      threadId: session.id,
-      ...(session.turnId ? { turnId: session.turnId } : {}),
-      usage,
-    })
-  }
-}
-
-function parsePermission(data: Record<string, unknown>): OpencodePermissionRequest | null {
-  const id = asString(data.id)
-  const sessionID = asString(data.sessionID)
-  const action = asString(data.action)
-  const resources = Array.isArray(data.resources)
-    ? data.resources.filter((value): value is string => typeof value === 'string')
-    : null
-  if (!id || !sessionID || !action || !resources) return null
-  const source = asRecord(data.source)
-  const sourceId = source ? asString(source.id) : null
-  const sourceMessage = source ? asString(source.messageID) : null
-  return {
-    id,
-    sessionID,
-    action,
-    resources,
-    ...(typeof data.message === 'string' ? { message: data.message } : {}),
-    ...(sourceId && sourceMessage ? { source: { type: 'tool', messageID: sourceMessage, id: sourceId } } : {}),
-  }
-}
-
-function parseForm(value: unknown): OpencodeForm | null {
-  const record = asRecord(value)
-  if (!record) return null
-  const id = asString(record.id)
-  const sessionID = asString(record.sessionID)
-  const title = asString(record.title)
-  const fields = Array.isArray(record.fields) ? record.fields : null
-  if (!id || !sessionID || title === null || !fields) return null
-  return {
-    id,
-    sessionID,
-    title,
-    fields: fields as OpencodeForm['fields'],
-    ...(asRecord(record.metadata) ? { metadata: asRecord(record.metadata) as Record<string, unknown> } : {}),
   }
 }

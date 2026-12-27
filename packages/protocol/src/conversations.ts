@@ -1,5 +1,4 @@
-import type { ApprovalPolicy, SandboxMode } from './api.js'
-import type { ProviderId } from './events.js'
+import type { ApprovalPolicy, ProviderId, SandboxMode } from './primitives.js'
 
 export interface ConversationTarget {
   provider: ProviderId

@@ -1,0 +1,375 @@
+import type {
+  AgentInput,
+  AgentItem,
+  ConversationOperationSummary,
+  ConversationTarget,
+  SessionSummary,
+  TurnStatus,
+} from '@aiveos/protocol'
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import type { TurnOptions } from '../../components/Composer'
+import type { QueueAction } from '../../components/ConversationQueue'
+import { useRunnerApi } from '../../lib/api'
+import { forgetConversationSend, pendingConversationSend, rememberConversationSend } from '../../lib/chatDrafts'
+import { conversationMessageId, sameConversationInput, updateConversationOperations } from '../../lib/conversation'
+import { PERMISSIONS, type PermissionCard } from '../../lib/permission'
+import { retryInput } from '../../lib/retry'
+import type { ChatStore } from '../../lib/store'
+import { CommandOutcomeUnknownError, useRunnerSocket } from '../../lib/ws'
+import { AGY_SEND_NOTICE_DELAY_MS, isStaleTurnError, type OptimisticInput, type SendNotice } from './types'
+import { useChatExportAndFork } from './useChatExportAndFork'
+
+export interface UseChatActionsOptions {
+  runnerId: string
+  threadId?: string
+  draftId: string
+  session: SessionSummary | null
+  readOnly: boolean
+  running: boolean
+  turnId: string | null
+  turnStatus: TurnStatus | null
+  lastPrompt: Extract<AgentItem, { kind: 'message' }> | undefined
+  chatStore: ChatStore
+  loadedThread: MutableRefObject<string | null>
+  optimisticInputs: MutableRefObject<Map<string, OptimisticInput>>
+  setOperations: Dispatch<SetStateAction<ConversationOperationSummary[]>>
+  refreshLatestTranscript: () => Promise<void>
+  retryModels: () => void
+  getExportTurnCursor: (id: string) => string | undefined
+  onSelectSession?: (session: SessionSummary) => void
+  composerProvider: string | undefined
+  crossingAgent: boolean
+  canSwitchAgents: boolean
+  needsPermission: boolean
+  managed: boolean
+  canConfirmSends: boolean
+  useDefaultModel: boolean
+  agy: boolean
+  model: string
+  effort: string
+  turnModel: string | undefined
+  selectedEffort: string | undefined
+  selectedPermission: PermissionCard
+  queueOnSend: boolean
+}
+
+export function useChatActions({
+  runnerId,
+  threadId,
+  draftId,
+  session,
+  readOnly,
+  running,
+  turnId,
+  turnStatus,
+  lastPrompt,
+  chatStore,
+  loadedThread,
+  optimisticInputs,
+  setOperations,
+  refreshLatestTranscript,
+  retryModels,
+  getExportTurnCursor,
+  onSelectSession,
+  composerProvider,
+  crossingAgent,
+  canSwitchAgents,
+  needsPermission,
+  managed,
+  canConfirmSends,
+  useDefaultModel,
+  agy,
+  model,
+  effort,
+  turnModel,
+  selectedEffort,
+  selectedPermission,
+  queueOnSend,
+}: UseChatActionsOptions) {
+  const api = useRunnerApi()
+  const socket = useRunnerSocket()
+
+  const [sendStatus, setSendStatus] = useState<string>()
+  const [sendNotice, setSendNotice] = useState<SendNotice | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  const [queueBusy, setQueueBusy] = useState(false)
+
+  const busy = useRef(false)
+  const queueFlight = useRef<string | null>(null)
+
+  const exportAndFork = useChatExportAndFork({
+    runnerId,
+    threadId,
+    session,
+    chatStore,
+    getExportTurnCursor,
+    onSelectSession,
+  })
+
+  useLayoutEffect(
+    () => () => {
+      optimisticInputs.current.clear()
+    },
+    [threadId, optimisticInputs],
+  )
+
+  const resetActionsState = useCallback(() => {
+    setQueueBusy(false)
+    exportAndFork.resetForkState()
+  }, [exportAndFork.resetForkState])
+
+  const showSendFailure = useCallback(
+    (error: unknown) => {
+      if (agy) retryModels()
+      if (error instanceof CommandOutcomeUnknownError) {
+        setSendNotice({ kind: 'unconfirmed', message: '发送状态待确认。草稿已保留，请核对对话后再发送。' })
+        if (socket.state === 'open') void refreshLatestTranscript().catch(() => undefined)
+        return
+      }
+      setSendNotice({
+        kind: 'error',
+        message: socket.state === 'open' ? (error as Error).message : '连接已断开，草稿已保留。',
+      })
+    },
+    [agy, refreshLatestTranscript, retryModels, socket],
+  )
+
+  const send = useCallback(
+    async (input: AgentInput[], opts?: TurnOptions) => {
+      if (!threadId || readOnly || busy.current || needsPermission || (crossingAgent && !canSwitchAgents)) return false
+      busy.current = true
+      setSendNotice(null)
+      setSendStatus('发送中…')
+      const pending = pendingConversationSend(draftId)
+      const retained =
+        pending?.threadId === threadId && 'input' in pending && sameConversationInput(pending.input, input)
+          ? pending
+          : undefined
+      const currentTarget: ConversationTarget | undefined = composerProvider
+        ? {
+            provider: composerProvider,
+            model: (agy ? turnModel : model) || undefined,
+            effort: (agy ? selectedEffort : effort) || undefined,
+            useDefaultModel: useDefaultModel || undefined,
+          }
+        : undefined
+      const samePendingSend =
+        retained &&
+        currentTarget &&
+        retained.target.provider === currentTarget.provider &&
+        retained.target.model === currentTarget.model &&
+        retained.target.effort === currentTarget.effort &&
+        retained.target.useDefaultModel === currentTarget.useDefaultModel &&
+        retained.approvalPolicy === opts?.approvalPolicy &&
+        retained.sandbox === opts?.sandbox
+      const steerTurnId =
+        running && turnStatus === 'inProgress' && !queueOnSend && !pending && !currentTarget?.useDefaultModel
+          ? turnId
+          : null
+      const noticeTimer =
+        !steerTurnId && agy && !managed
+          ? window.setTimeout(() => setSendStatus('正在等待 AGY 启动回合…'), AGY_SEND_NOTICE_DELAY_MS)
+          : undefined
+      let sendingId: string | undefined
+      try {
+        if (pending?.threadId === threadId && (canConfirmSends || !('input' in pending))) {
+          const previous = await socket.confirmConversationSend(threadId, pending.clientMessageId)
+          forgetConversationSend(draftId, pending.clientMessageId)
+          if (previous) {
+            setOperations((current) => updateConversationOperations(current, previous))
+            if (samePendingSend) return true
+            setSendNotice({ kind: 'unconfirmed', message: '上一条消息已由执行机接收。请确认记录后再发送当前草稿。' })
+            return false
+          }
+        } else if (pending && !samePendingSend) {
+          setSendNotice({ kind: 'unconfirmed', message: '请先用原消息和原发送设置确认上一次发送结果。' })
+          return false
+        }
+        const dispatchFreshTurn = async () => {
+          if (managed && currentTarget) {
+            const command = (!canConfirmSends ? retained : undefined) ?? {
+              threadId,
+              clientMessageId: conversationMessageId(),
+              input,
+              target: currentTarget,
+              approvalPolicy: opts?.approvalPolicy,
+              sandbox: opts?.sandbox,
+            }
+            sendingId = command.clientMessageId
+            optimisticInputs.current.set(command.clientMessageId, {
+              text: command.input
+                .filter((part): part is Extract<AgentInput, { type: 'text' }> => part.type === 'text')
+                .map((part) => part.text)
+                .join('\n'),
+              images: command.input
+                .filter((part): part is Extract<AgentInput, { type: 'image' }> => part.type === 'image')
+                .map((part) => part.url),
+              at: Date.now(),
+            })
+            rememberConversationSend(draftId, command, canConfirmSends)
+            await socket.sendConversationTurn(command)
+            forgetConversationSend(draftId, command.clientMessageId)
+          } else {
+            await socket.startTurn(threadId, input, {
+              ...opts,
+              model: agy ? turnModel || undefined : model || undefined,
+              effort: agy ? selectedEffort || undefined : effort || undefined,
+            })
+          }
+        }
+        if (steerTurnId) {
+          try {
+            await socket.steer(threadId, steerTurnId, input, managed && canConfirmSends ? currentTarget : undefined)
+          } catch (steerError) {
+            if (!isStaleTurnError(steerError)) throw steerError
+            await refreshLatestTranscript().catch(() => undefined)
+            const latest = chatStore.getState()
+            const stillActive =
+              latest.turnStatus === 'inProgress' ||
+              latest.status === 'working' ||
+              latest.status === 'waitingApproval' ||
+              latest.status === 'waitingInput'
+            if (stillActive && latest.turnId === steerTurnId) {
+              chatStore.setState({ turnId: null, turnStatus: null, status: 'idle' })
+            }
+            await dispatchFreshTurn()
+          }
+        } else {
+          await dispatchFreshTurn()
+        }
+        return true
+      } catch (error) {
+        if (sendingId && !(error instanceof CommandOutcomeUnknownError)) forgetConversationSend(draftId, sendingId)
+        showSendFailure(error)
+        return false
+      } finally {
+        window.clearTimeout(noticeTimer)
+        setSendStatus(undefined)
+        busy.current = false
+      }
+    },
+    [
+      socket,
+      threadId,
+      readOnly,
+      running,
+      turnStatus,
+      queueOnSend,
+      turnId,
+      managed,
+      canConfirmSends,
+      composerProvider,
+      crossingAgent,
+      canSwitchAgents,
+      needsPermission,
+      draftId,
+      model,
+      effort,
+      agy,
+      turnModel,
+      selectedEffort,
+      useDefaultModel,
+      chatStore,
+      optimisticInputs,
+      setOperations,
+      refreshLatestTranscript,
+      showSendFailure,
+    ],
+  )
+
+  const retryLastPrompt = useCallback(async () => {
+    if (!threadId || readOnly || running || busy.current || !lastPrompt) return
+    busy.current = true
+    setRetrying(true)
+    setSendNotice(null)
+    try {
+      const input = await retryInput(lastPrompt, async (token) => {
+        const response = await fetch(api.imageUrl(token), { credentials: 'include' })
+        if (!response.ok) throw new Error('无法读取上一条指令的图片，请重新选择图片后发送。')
+        const blob = await response.blob()
+        return new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result))
+          reader.onerror = () => reject(new Error('读取图片失败。'))
+          reader.readAsDataURL(blob)
+        })
+      })
+      const permission = PERMISSIONS[selectedPermission]
+      busy.current = false
+      await send(input, {
+        sandbox: permission.sandbox,
+        approvalPolicy: permission.approvalPolicy,
+      })
+    } catch (error) {
+      showSendFailure(error)
+    } finally {
+      busy.current = false
+      setRetrying(false)
+    }
+  }, [api, threadId, readOnly, running, lastPrompt, selectedPermission, send, showSendFailure])
+
+  const queueAction = useCallback(
+    async (operationId: string, action: QueueAction) => {
+      if (!threadId || queueFlight.current === threadId || readOnly) return
+      queueFlight.current = threadId
+      setQueueBusy(true)
+      setSendNotice(null)
+      try {
+        if (action === 'cancel') await socket.cancelConversationTurn(threadId, operationId)
+        else if (action === 'retry') await socket.retryConversationTurn(threadId, operationId, conversationMessageId())
+        else await socket.resolveConversationTurn(threadId, operationId, action)
+      } catch (error) {
+        if (loadedThread.current === threadId) showSendFailure(error)
+      } finally {
+        if (queueFlight.current === threadId) queueFlight.current = null
+        if (loadedThread.current === threadId) setQueueBusy(false)
+      }
+    },
+    [loadedThread, readOnly, showSendFailure, socket, threadId],
+  )
+
+  const stop = useCallback(async () => {
+    if (readOnly || !threadId) return
+    if (!turnId) {
+      setSendNotice({ kind: 'error', message: '还不知道当前回合的编号，稍等一下再试。' })
+      return
+    }
+    if (busy.current) return
+    busy.current = true
+    try {
+      await socket.interrupt(threadId, turnId)
+    } catch (err) {
+      if (isStaleTurnError(err)) {
+        await refreshLatestTranscript().catch(() => undefined)
+        const latest = chatStore.getState()
+        if (latest.turnId === turnId) chatStore.setState({ turnStatus: 'interrupted', status: 'idle' })
+        setSendNotice(null)
+      } else {
+        setSendNotice({ kind: 'error', message: (err as Error).message })
+      }
+    } finally {
+      busy.current = false
+    }
+  }, [chatStore, readOnly, refreshLatestTranscript, socket, threadId, turnId])
+
+  return {
+    sendStatus,
+    sendNotice,
+    retrying,
+    queueBusy,
+    resetActionsState,
+    send,
+    retryLastPrompt,
+    queueAction,
+    stop,
+    ...exportAndFork,
+  }
+}

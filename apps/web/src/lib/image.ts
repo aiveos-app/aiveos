@@ -8,6 +8,8 @@
  * on WiFi. So we downscale and re-encode first.
  */
 
+import { MAX_IMAGES_PER_MESSAGE } from '@aiveos/protocol/constants'
+
 /** Long edge cap. Anthropic-style vision models are trained around this. */
 const MAX_EDGE = 1568
 /** Target ceiling for the encoded payload. */
@@ -16,14 +18,11 @@ const MAX_BYTES = 1_500_000
 /**
  * How many pictures one message may carry.
  *
- * A second copy of `MAX_PER_MESSAGE` in `apps/server/src/images/store.ts`, and
- * the duplication is deliberate: `packages/protocol` is types-only, so there is
- * no module both halves can import a value from. The server keeps its own copy
- * because a hand-written WebSocket frame never went through this file — this
- * one exists so the user is told *before* they type a caption for a ninth
- * picture, not to make the server's check unnecessary.
+ * Shared with the server via `@aiveos/protocol/constants` so the client warns
+ * *before* the user types a caption for an extra picture while the server still
+ * enforces the same limit independently.
  */
-export const MAX_IMAGES = 8
+export const MAX_IMAGES = MAX_IMAGES_PER_MESSAGE
 
 export interface PreparedImage {
   dataUrl: string

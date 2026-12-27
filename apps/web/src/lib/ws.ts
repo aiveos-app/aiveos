@@ -4,23 +4,33 @@ import type {
   ApprovalDecision,
   ApprovalPolicy,
   ClientMessage,
-  ConversationOperationSummary,
   ConversationOperationStatus,
+  ConversationOperationSummary,
   ConversationTarget,
   SandboxMode,
   ServerMessage,
+  SessionColor,
+  SessionFavoriteInput,
 } from '@aiveos/protocol'
+import { receiveApprovals } from './approvals'
 import { runnerId } from './runner'
 import { runnerReady } from './runnerReads'
-import { receiveColors, receiveColor, useColors } from './sessionColors'
-import { receiveFavorite, receiveFavorites, useSessionFavorites } from './sessionFavorites'
-import { applyLocalClearAllUnread, receiveSessionUnread, receiveSessionUnreadSnapshot } from './sessionUnread'
-import type { SessionColor, SessionFavorite, SessionFavoriteInput } from '@aiveos/protocol'
-import { openRunnerSocket, runnerWorkbenchSignal, workbenchRuntime, type RunnerSocket } from './runtime'
 import { useRunnerId } from './runnerScope'
-import { receiveApprovals } from './approvals'
+import { openRunnerSocket, type RunnerSocket, runnerWorkbenchSignal, workbenchRuntime } from './runtime'
+import { receiveColor, receiveColors } from './sessionColors'
+import { receiveFavorite, receiveFavorites } from './sessionFavorites'
 import { notifySessionRenamed } from './sessionLists'
 import { receiveSessionStatusEvent } from './sessionStatus'
+import { receiveSessionUnread, receiveSessionUnreadSnapshot } from './sessionUnread'
+import { measureRunnerLatency } from './ws/latency'
+import {
+  clearAllSessionUnreadAction,
+  setSessionColorAction,
+  setSessionFavoriteAction,
+  setSessionUnreadAction,
+} from './ws/sessionActions'
+
+export { measureRunnerLatency }
 
 export type ConnectionState = 'connecting' | 'open' | 'closed'
 
@@ -312,73 +322,29 @@ class AgentSocket {
     }
   }
 
+  #actionTransport() {
+    return {
+      scope: this.scope,
+      isOpen: () => this.#state === 'open' && this.#socket?.readyState === WebSocket.OPEN,
+      sendCommand: (message: ClientMessage) => this.#command(message),
+    }
+  }
+
   /** Fire-and-forget, but awaits the server's ack so callers see errors. */
-  async setSessionColor(threadId: string, color: SessionColor | null) {
-    const key = JSON.stringify([this.scope, threadId])
-    if (useColors.getState().pending.has(key)) return
-    useColors.setState(({ pending }) => ({ pending: new Map(pending).set(key, color), error: undefined }))
-    try {
-      await this.#command({ type: 'session.color', threadId, color })
-    } catch {
-      useColors.setState({ error: '会话颜色保存失败，请检查 Runner 连接和版本后重试。' })
-    } finally {
-      useColors.setState(({ pending }) => {
-        const next = new Map(pending)
-        next.delete(key)
-        return { pending: next }
-      })
-    }
+  setSessionColor(threadId: string, color: SessionColor | null) {
+    return setSessionColorAction(this.#actionTransport(), threadId, color)
   }
 
-  async setSessionFavorite(threadId: string, favorite: SessionFavoriteInput | null): Promise<boolean> {
-    const key = JSON.stringify([this.scope, threadId])
-    if (useSessionFavorites.getState().pending.has(key)) return false
-    const optimistic: SessionFavorite | null = favorite ? { ...favorite, id: threadId, favoritedAt: Date.now() } : null
-    useSessionFavorites.setState(({ pending }) => ({
-      pending: new Map(pending).set(key, optimistic),
-      error: undefined,
-    }))
-    try {
-      const saved = (await this.#command({ type: 'session.favorite', threadId, favorite })) as
-        | SessionFavorite
-        | null
-        | undefined
-      receiveFavorite(this.scope, threadId, favorite ? (saved ?? optimistic) : null)
-      return true
-    } catch {
-      useSessionFavorites.setState({ error: '收藏保存失败，请检查执行机连接和版本后重试。' })
-      return false
-    } finally {
-      useSessionFavorites.setState(({ pending }) => {
-        const next = new Map(pending)
-        next.delete(key)
-        return { pending: next }
-      })
-    }
+  setSessionFavorite(threadId: string, favorite: SessionFavoriteInput | null): Promise<boolean> {
+    return setSessionFavoriteAction(this.#actionTransport(), threadId, favorite)
   }
 
-  async setSessionUnread(threadId: string, unread: boolean, opts?: { manual?: boolean }): Promise<void> {
-    if (!threadId) return
-    receiveSessionUnread(this.scope, threadId, unread, { manual: opts?.manual })
-    if (this.#state !== 'open' || this.#socket?.readyState !== WebSocket.OPEN) return
-    try {
-      await this.#command({ type: 'session.unread', threadId, unread })
-    } catch {
-      /* ignore older runners or transient disconnects; next hello resyncs */
-    }
+  setSessionUnread(threadId: string, unread: boolean, opts?: { manual?: boolean }): Promise<void> {
+    return setSessionUnreadAction(this.#actionTransport(), threadId, unread, opts)
   }
 
-  async clearAllSessionUnread(threadIds?: string[]): Promise<void> {
-    applyLocalClearAllUnread(this.scope, threadIds)
-    if (this.#state !== 'open' || this.#socket?.readyState !== WebSocket.OPEN) return
-    try {
-      await this.#command({
-        type: 'session.unread.clearAll',
-        ...(Array.isArray(threadIds) ? { threadIds } : {}),
-      })
-    } catch {
-      /* ignore older runners or transient disconnects; next hello resyncs */
-    }
+  clearAllSessionUnread(threadIds?: string[]): Promise<void> {
+    return clearAllSessionUnreadAction(this.#actionTransport(), threadIds)
   }
 
   #command(message: ClientMessage): Promise<unknown> {
@@ -482,38 +448,6 @@ export function useRunnerSocket() {
 
 export function acquireRunnerSocket(scope: string) {
   return getRunnerSocket(scope).acquire()
-}
-
-export function measureRunnerLatency(scope: string, onSample: (latency: number) => void) {
-  const socket = openRunnerSocket(scope, '/ws')
-  if (!socket) return () => {}
-  let sentAt: number | undefined
-  const close = () => {
-    clearTimeout(timer)
-    socket.onmessage = null
-    socket.close()
-  }
-  const timer = window.setTimeout(close, 5_000)
-
-  socket.onclose = () => clearTimeout(timer)
-  socket.onmessage = (event) => {
-    let message: ServerMessage
-    try {
-      message = JSON.parse(event.data)
-    } catch {
-      return
-    }
-    // The runner's hello arrives after the Hub has established the tunnel.
-    if (message?.type === 'hello' && sentAt === undefined) {
-      sentAt = performance.now()
-      socket.send(JSON.stringify({ type: 'ping' } satisfies ClientMessage))
-    } else if (message?.type === 'pong' && sentAt !== undefined) {
-      const latency = Math.round(performance.now() - sentAt)
-      close()
-      onSample(latency)
-    }
-  }
-  return close
 }
 
 export const socket = getRunnerSocket(runnerId)

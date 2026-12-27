@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import type { AntigravityNativeLoginSubmitRequest } from '@aiveos/protocol'
 import type { Config } from '../config.js'
-import { AntigravityNativeLoginError, type AntigravityNativeLoginManager } from '../antigravity/nativeLogin.js'
+import { AntigravityNativeLoginError, type AntigravityNativeLoginManager } from '../agents/providerFacades.js'
 import { requireAuth } from './guards.js'
 
 const BASE = '/api/agents/antigravity/native-login'

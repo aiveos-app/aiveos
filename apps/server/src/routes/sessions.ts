@@ -8,16 +8,12 @@ import type { SessionUnread } from '../providers/sessionUnread.js'
 import type { ConversationService } from '../conversations/service.js'
 import { registry } from '../providers/registry.js'
 import { DEFAULT_PAGE_ITEMS } from '../providers/page.js'
-import { probeCache } from '../providers/probeCache.js'
-import { readProviderModels } from '../providers/modelCache.js'
 import { SessionInUseError, SessionNotFoundError, SessionProviderMismatchError } from '../providers/types.js'
 import { requireAuth } from './guards.js'
 import { resolveDirectory, workspaceAccessRoots, WorkspaceError } from '../files/workspace.js'
 import type { AgentProfileStore } from '../agents/profiles.js'
-import { isAgentRuntimeId } from '../agents/manifest.js'
-import { OPENCODE_PROFILE_PROVIDER, opencodeProfileModelId } from '../agents/profileRuntime.js'
 import { isBotWorkspacePath } from '../bots/workspace.js'
-import { ProjectNameStore, projectNameKey } from '../providers/projectNames.js'
+import { registerProviderAndProjectRoutes } from './sessionProviders.js'
 
 /**
  * The sentinel `?provider=` value meaning "every provider, merged".
@@ -40,17 +36,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   ]).finally(() => clearTimeout(timer))
 }
 
-type ProviderModelsRequest = { Params: { provider: string }; Querystring: { model?: string; refresh?: string } }
-
 /**
  * How much of a `?search=` is looked at.
- *
- * A session title is extracted from a prompt, so it is short; anything past
- * this is not a search, it is a paste. Truncating rather than rejecting keeps a
- * long paste from becoming an error the user cannot see the cause of, and the
- * only thing it can cost is missing a session whose entire title happens to sit
- * beyond the cut. Length only — the value itself is passed through untouched to
- * a provider, which decides what matching means.
  */
 const MAX_SEARCH_LENGTH = 200
 const titleSegments = new Intl.Segmenter('zh', { granularity: 'grapheme' })
@@ -63,17 +50,6 @@ function branchTitle(title: string): string {
   return `${prefix} 分支`
 }
 
-/**
- * Answer 404 when the provider turns out not to have the session, and rethrow
- * anything else.
- *
- * Only the routes whose provider reports an unknown id by throwing need this:
- * `GET /api/sessions/:id` and `POST /open` get `null` instead and already have
- * a 404 branch of their own. Without it a request for a session that no longer
- * exists — a Codex thread whose app-server has since restarted, most often —
- * came back as a 500 carrying the app-server's own wording ("no rollout found
- * for thread id …"), which reads as a server fault rather than "it is gone".
- */
 function notFoundOr(err: unknown, reply: FastifyReply) {
   if (err instanceof SessionNotFoundError) {
     return reply.code(404).send({ error: 'session not found' })
@@ -98,122 +74,7 @@ export function registerSessionRoutes(
       ? items
       : items.filter((item) => !isBotSession?.(item.id) && !isBotWorkspacePath(config.stateDir, item.cwd))
 
-  // ------------------------------------------------------------ providers
-
-  app.get<{ Querystring: { refresh?: string } }>('/api/providers', auth, async (req, reply) => {
-    // Through the cache, because probing is not a status read: Claude's spawns
-    // a ~230 MB native CLI binary, and Codex's can wait out the app-server's
-    // 30 s readiness timeout. Un-cached, both were paid again on every visit to
-    // the session list and the settings screen.
-    reply.header('cache-control', 'no-store')
-    const statuses = await Promise.all(
-      registry
-        .list()
-        .map((provider) =>
-          probeCache.probe(provider, { force: req.query.refresh === 'antigravity' && provider.id === 'antigravity' }),
-        ),
-    )
-    return {
-      data: statuses.map((status) =>
-        conversations?.supports(status.id)
-          ? { ...status, conversationSwitch: true, conversationReceipts: true }
-          : status,
-      ),
-      default: registry.default?.id ?? null,
-    }
-  })
-
-  app.get<{ Params: { provider: string }; Querystring: { refresh?: string } }>(
-    '/api/providers/:provider/quota',
-    auth,
-    async (req, reply) => {
-      reply.header('Cache-Control', 'no-store')
-      const provider = registry.require(req.params.provider)
-      return { data: (await provider.accountQuota?.(req.query.refresh === '1')) ?? null }
-    },
-  )
-
-  app.get<ProviderModelsRequest>('/api/providers/:provider/models', auth, async (req, reply) => {
-    const provider = registry.require(req.params.provider)
-    const model = req.query.model
-    if (model !== undefined && (typeof model !== 'string' || model.length > 256))
-      return reply.code(400).send({ error: 'Invalid model' })
-    reply.header('cache-control', 'no-store')
-    const { data: detected, ...cache } = await readProviderModels(provider, model, req.query.refresh === '1')
-    const profile = isAgentRuntimeId(provider.id) ? profiles?.current(provider.id) : undefined
-    const saved = profile?.models ?? []
-    const configured = profile?.model ?? ''
-    const savedContextWindows = profile?.modelContextWindows ?? {}
-    const canonical = (id: string) =>
-      provider.id === 'opencode' ? `${OPENCODE_PROFILE_PROVIDER}/${opencodeProfileModelId(id) ?? id}` : id
-    const profileKey = (id: string) =>
-      provider.id === 'opencode' && id.startsWith(`${OPENCODE_PROFILE_PROVIDER}/`)
-        ? (opencodeProfileModelId(id) ?? id)
-        : id
-    const savedIds = saved.map(canonical)
-    const configuredId = configured ? canonical(configured) : ''
-    // OpenCode's native catalogue can include other providers. Keep the
-    // route defensive as well as the provider: an explicit profile list is
-    // the complete model picker for that profile.
-    const allowed = provider.id === 'opencode' && savedIds.length ? new Set([...savedIds, configuredId]) : null
-    const visible = allowed ? detected.filter((model) => allowed.has(model.id)) : detected
-    const known = new Set(visible.map((model) => model.id))
-    const manual = savedIds
-      .filter((id) => !known.has(id))
-      .map((id) => ({
-        id,
-        displayName: id,
-        ...(savedContextWindows[profileKey(id)] ? { contextWindow: savedContextWindows[profileKey(id)] } : {}),
-      }))
-    if (configuredId && !known.has(configuredId) && !savedIds.includes(configuredId))
-      manual.unshift({
-        id: configuredId,
-        displayName: configuredId,
-        ...(savedContextWindows[profileKey(configuredId)]
-          ? { contextWindow: savedContextWindows[profileKey(configuredId)] }
-          : {}),
-      })
-    const enriched = visible.map((model) =>
-      model.contextWindow || !savedContextWindows[profileKey(model.id)]
-        ? model
-        : { ...model, contextWindow: savedContextWindows[profileKey(model.id)] },
-    )
-    return { data: [...manual, ...enriched], ...cache }
-  })
-
-  // ------------------------------------------------------------- projects
-
-  const projectNames = new ProjectNameStore(config.stateDir)
-
-  app.get('/api/projects', auth, async (req) => {
-    const provider = registry.default
-    const projects = (provider ? await provider.listProjects() : []).filter(
-      (project) => !isBotWorkspacePath(config.stateDir, project.path),
-    )
-    const names = (() => {
-      try {
-        return projectNames.list()
-      } catch (err) {
-        req.log.warn({ err }, 'could not read project names')
-        return []
-      }
-    })()
-    const byPath = new Map(names.map((item) => [projectNameKey(item.path), item.name]))
-    req.log.debug({ count: projects.length }, 'listed projects')
-    return {
-      data: projects.map((project) => ({ ...project, name: byPath.get(projectNameKey(project.path)) ?? project.name })),
-      names,
-      defaultCwd: config.workspaceDefaultCwd ?? config.workspaceRoots[0],
-      mountedAccess: Boolean(config.workspaceMountedAccess),
-    }
-  })
-
-  app.patch<{ Body: { path?: unknown; name?: unknown } }>('/api/projects', auth, async (req, reply) => {
-    const { path, name } = req.body ?? {}
-    const renamed = projectNames.rename(path, name)
-    if (!renamed) return reply.code(400).send({ error: '项目路径或名称无效' })
-    return renamed
-  })
+  registerProviderAndProjectRoutes(app, config, auth, profiles, conversations)
 
   // ------------------------------------------------------------- sessions
 
@@ -230,18 +91,8 @@ export function registerSessionRoutes(
     const limit = req.query.limit ? Number(req.query.limit) : 50
     const archived = req.query.archived === 'true'
     const includeBots = req.query.includeBots === 'true'
-    // Passed through to the provider as-is (bar the length cut): what a search
-    // matches is the backend's business, and the two differ — Codex forwards it
-    // to the app-server as a title filter, Claude matches in memory. Neither
-    // searches transcripts, which is why the client must not promise that.
     const search = req.query.search?.slice(0, MAX_SEARCH_LENGTH)
 
-    // `provider=all` is the list screen's "my coding agents" view: every
-    // provider, merged and sorted as one list, because a page called "my
-    // sessions" that hides half of them is a bug. Merging here rather than in
-    // the browser is also what lets that screen fire its request immediately:
-    // fanning out client-side required naming the providers first, and naming
-    // them meant waiting for /api/providers to finish probing.
     if (req.query.provider === ALL_PROVIDERS) {
       const lists = await Promise.all(
         registry.list().map((provider) =>
@@ -251,8 +102,6 @@ export function registerSessionRoutes(
             `listSessions(${provider.id})`,
           )
             .then((data) => {
-              // Where the routing index learns these sessions, exactly as the
-              // single-provider path below does.
               for (const session of data) registry.bind(provider.id, session.id)
               return data
             })
@@ -272,11 +121,6 @@ export function registerSessionRoutes(
       }
     }
 
-    // A named provider, or the default one — **not** every provider merged.
-    // Measured: without `provider` this returns 38 Codex sessions and silently
-    // omits the 33 Claude ones, which is the pre-Claude contract kept intact
-    // (Codex is registered first, so `default` is still Codex). Callers that
-    // want them all ask for `provider=all` explicitly.
     const provider = registry.get(req.query.provider ?? '') ?? registry.default
     if (!provider) return { data: [] }
     const data = await provider
@@ -291,9 +135,6 @@ export function registerSessionRoutes(
         req.log.warn({ err: error, provider: provider.id }, 'listing native sessions failed')
         return []
       })
-    // This is where the routing index gets populated for the common case: a
-    // client lists sessions and then opens one by id, without ever naming the
-    // provider again.
     for (const session of data) registry.bind(provider.id, session.id)
     const merged =
       conversations?.mergeList(data, { ...req.query, provider: provider.id, limit, search, archived }) ?? data
@@ -343,15 +184,8 @@ export function registerSessionRoutes(
     Params: { id: string }
     Querystring: { limit?: string; cursor?: string; items?: string }
   }>('/api/sessions/:id', auth, async (req, reply) => {
-    // Clamped rather than passed through: Claude's page size decides how much
-    // of a possibly 200 MB JSONL the tail reader has to scan, and `limit` is
-    // a query parameter a phone (or anything else) can set freely.
     const requested = Number(req.query.limit)
-    // Floored as well as capped: a fractional limit would reach the app-server
-    // RPC and the tail reader's prompt arithmetic as-is.
     const limit = Number.isFinite(requested) && requested > 0 ? Math.max(1, Math.min(Math.floor(requested), 200)) : 60
-    // Old web clients omit items when reconnecting. Keep those snapshots
-    // bounded too, without changing the explicit turn-limit API.
     const requestedItems = Number(req.query.items)
     const targetItems =
       Number.isFinite(requestedItems) && requestedItems >= 1
@@ -360,10 +194,6 @@ export function registerSessionRoutes(
           ? DEFAULT_PAGE_ITEMS
           : undefined
     const page = {
-      // 60 when the caller does not choose: a session that ran all day is
-      // exactly the one worth reopening, and everything older is reachable
-      // via `nextCursor` / `hasMore`. The web client asks for an item budget
-      // instead, because one turn can be one card or several hundred.
       limit,
       ...(targetItems ? { targetItems } : {}),
       ...(req.query.cursor ? { cursor: req.query.cursor } : {}),
@@ -398,12 +228,6 @@ export function registerSessionRoutes(
     if (conversations?.isChild(req.params.id)) return reply.code(404).send({ error: 'session not found' })
     const provider = await registry.forSession(req.params.id)
     if (!provider) return reply.code(503).send({ error: 'no provider available' })
-    // A pin that silently does nothing is worse than a button that is not
-    // offered, so a provider without one is answered honestly instead of with
-    // the `{ ok: true }` below. Both of today's implement it; this is for the
-    // provider that does not exist yet. The `archiveSession` guard above keeps
-    // its old shape on purpose — it predates this and is only a future-proofing
-    // no-op, not a claim the pin makes.
     if (typeof req.body?.pinned === 'boolean' && !provider.pinSession) {
       return reply.code(501).send({ error: 'session_pin_not_supported' })
     }
@@ -449,6 +273,7 @@ export function registerSessionRoutes(
       app.log.warn({ err }, 'Could not remove deleted session unread state')
     }
   }
+
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', auth, async (req, reply) => {
     if (conversations?.get(req.params.id)) {
       conversations.remove(req.params.id)

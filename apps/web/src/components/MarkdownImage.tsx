@@ -1,13 +1,12 @@
-import { createContext, useContext, useEffect, useState } from 'react'
-import type { MarkdownProps } from './Markdown'
+import { useContext, useEffect, useState } from 'react'
+import { ImageScope, InsideLink } from './markdownShared'
 import { parseFileRef } from '../lib/fileLink'
 import { isImageFile, isSvgImage } from '../lib/fileImage'
 import { useRunnerId } from '../lib/runnerScope'
 import { mediaUrl } from '../lib/runtime'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 
-export const ImageScope = createContext<Omit<MarkdownProps, 'text'>>({})
-export const InsideLink = createContext(false)
+export { ImageScope, InsideLink }
 
 type ImageProps = { src?: string; alt?: string; title?: string }
 

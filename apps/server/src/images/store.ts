@@ -50,6 +50,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AgentInput } from '@aiveos/protocol'
+import { MAX_IMAGES_PER_MESSAGE } from '@aiveos/protocol/constants'
 
 /** Extension (and therefore the token's suffix) for each mime we accept. */
 const EXTENSIONS: Record<string, { ext: string; mime: string }> = {
@@ -89,7 +90,7 @@ const KNOWN_TOKEN_TTL_MS = 60_000
  * the agent intact and only lost its pictures when it was read back. See
  * `capImages`.
  */
-export const MAX_PER_MESSAGE = 8
+export const MAX_PER_MESSAGE = MAX_IMAGES_PER_MESSAGE
 
 /**
  * Drop images beyond `MAX_PER_MESSAGE` from one outgoing message.

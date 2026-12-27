@@ -1,54 +1,24 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentType, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RunnerInfo } from '@aiveos/protocol'
 import { useStore } from 'zustand'
-import {
-  Check,
-  ChevronDown,
-  CornerDownRight,
-  FolderOpen,
-  Link2,
-  Maximize2,
-  Minimize2,
-  Pin,
-  Plus,
-  X,
-} from 'lucide-react'
 import { TERMINAL_MAX, TERMINAL_MIN, useWorkbenchStore, useWorkbenchStoreApi } from '../../lib/workbench'
-import { filePathKey } from '../../lib/fileLink'
 import { getRunnerWorkspaceStore } from '../../lib/workspace'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
 import { terminalSessionKey } from '../../lib/terminalSession'
 import { getRunnerApi } from '../../lib/api'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
-import type { TerminalPageProps } from '../../pages/Terminal'
+import type { TerminalPageProps, TerminalStatus } from '../../lib/pageContracts'
 import DirectoryPickerSheet from '../DirectoryPickerSheet'
-
-const TerminalPage = lazy(() => import('../../pages/Terminal'))
-type TerminalStatus = Parameters<NonNullable<TerminalPageProps['onStatusChange']>>[0]
-type TerminalMeta = { status: TerminalStatus; label: string; shell: string; pid?: number }
-type TerminalScope = { runnerId: string; cwd: string }
-
-const toolbarButton =
-  'flex h-6 shrink-0 items-center justify-center gap-1 rounded px-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground'
-
-function directoryName(cwd: string) {
-  return cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd || '工作区'
-}
-
-function shellName(shell: string) {
-  return (
-    shell
-      .split(/[\\/]/)
-      .pop()
-      ?.replace(/\.exe$/i, '') || 'Shell'
-  )
-}
-
-function terminalScopeKey(runnerId: string, cwd: string) {
-  return JSON.stringify([runnerId, filePathKey(cwd)])
-}
+import {
+  directoryName,
+  TERMINAL_TOOLBAR_BUTTON,
+  type TerminalMeta,
+  type TerminalScope,
+  terminalScopeKey,
+} from './terminal/terminalUtils'
+import { TerminalToolbar } from './terminal/TerminalToolbar'
 
 const TerminalPane = memo(function TerminalPane({
+  TerminalPage,
   id,
   runnerId,
   online,
@@ -58,6 +28,7 @@ const TerminalPane = memo(function TerminalPane({
   initialShell,
   onStatusChange,
 }: {
+  TerminalPage: ComponentType<TerminalPageProps>
   id: string
   runnerId: string
   online: boolean
@@ -94,11 +65,13 @@ const TerminalPane = memo(function TerminalPane({
 })
 
 export default function TerminalDrawer({
+  TerminalPage,
   contextCwd,
   contextRunnerId,
   contextPending = false,
   runners,
 }: {
+  TerminalPage: ComponentType<TerminalPageProps>
   contextCwd?: string
   contextRunnerId?: string
   contextPending?: boolean
@@ -167,7 +140,7 @@ export default function TerminalDrawer({
   const runnerName = (id: string) => runnerInfo.get(id)?.name ?? id
   const scopeOnline = runnerInfo.get(scopeRunnerId)?.online ?? !runners
 
-  const [statusMap, setStatusMap] = useState<Record<string, TerminalMeta>>({})
+  const [statusMap, setStatusMap] = useState<Record<string, TerminalMeta<TerminalStatus>>>({})
   const [availableShells, setAvailableShells] = useState<{ runnerId: string; shells: string[] }>()
   const shells = scopeOnline && availableShells?.runnerId === scopeRunnerId ? availableShells.shells : []
   const [editing, setEditing] = useState<{ id: string; title: string } | null>(null)
@@ -320,232 +293,38 @@ export default function TerminalDrawer({
         />
       )}
 
-      <div
-        role="toolbar"
-        className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border bg-[var(--workbench-toolbar)] px-2"
-        aria-label="终端工具栏"
-      >
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className={`${toolbarButton} max-w-36 font-medium text-foreground/85`}
-              title={showRunner ? `${runnerName(scopeRunnerId)} · ${scopeCwd || '工作区'}` : scopeCwd}
-              aria-label="终端工作区"
-            >
-              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
-              <span className="truncate">
-                {showRunner ? `${runnerName(scopeRunnerId)} · ` : ''}
-                {directoryName(scopeCwd)}
-              </span>
-              <ChevronDown className="size-3 shrink-0 opacity-65" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="start" className="max-w-[min(420px,90vw)]">
-            <DropdownMenuItem disabled={!scopeOnline} onSelect={() => setPickingDirectory(true)}>
-              <FolderOpen className="size-4" />
-              选择目录…
-            </DropdownMenuItem>
-            {[...scopes].map(([key, scope]) => (
-              <DropdownMenuItem key={key} onSelect={() => selectScope(scope)} title={scope.cwd}>
-                <FolderOpen className="size-4" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs">
-                    {showRunner ? `${runnerName(scope.runnerId)} · ` : ''}
-                    {directoryName(scope.cwd)}
-                  </div>
-                  <div className="truncate font-mono text-[10px] text-muted-foreground">{scope.cwd}</div>
-                </div>
-                {key === scopeKey && <Check className="size-3.5" />}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
-        <div role="tablist" aria-label="终端标签" className="scroll-x flex min-w-0 items-center gap-0.5">
-          {scopedTerminals.map((term, index) => {
-            const active = term.id === activeTerminalId
-            const meta = statusMap[term.id]
-            const shell = meta?.shell || term.shell || shells[0] || ''
-            const title = term.customTitle || `${shellName(shell)} #${term.id.replace(/^term-/, '')}`
-            const tooltip = [
-              showRunner && runnerName(scopeRunnerId),
-              shellName(shell),
-              term.cwd || scopeCwd,
-              meta?.pid && `PID ${meta.pid}`,
-              meta?.label,
-            ]
-              .filter(Boolean)
-              .join(' · ')
-            return (
-              <div
-                key={term.id}
-                role="tab"
-                aria-selected={active}
-                aria-label={title}
-                title={tooltip}
-                tabIndex={active ? 0 : -1}
-                onClick={() => setActiveTerminal(term.id)}
-                onDoubleClick={() => setEditing({ id: term.id, title })}
-                onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return
-                  const targetIndex = {
-                    ArrowLeft: (index + scopedTerminals.length - 1) % scopedTerminals.length,
-                    ArrowRight: (index + 1) % scopedTerminals.length,
-                    Home: 0,
-                    End: scopedTerminals.length - 1,
-                  }[e.key]
-                  if (targetIndex !== undefined) {
-                    e.preventDefault()
-                    setActiveTerminal(scopedTerminals[targetIndex].id)
-                    e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')[targetIndex]?.focus()
-                  } else if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    setActiveTerminal(term.id)
-                  } else if (e.key === 'F2') {
-                    e.preventDefault()
-                    setEditing({ id: term.id, title })
-                  }
-                }}
-                className={`group flex h-6 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded px-2 text-xs transition-colors ${
-                  active
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
-                }`}
-              >
-                {meta?.status === 'error' && (
-                  <span className="size-1.5 shrink-0 rounded-full bg-destructive" title="终端连接异常" />
-                )}
-                {editing?.id === term.id ? (
-                  <input
-                    ref={(input) => input?.focus()}
-                    aria-label="终端名称"
-                    className="w-24 min-w-0 rounded bg-background px-1 outline-none ring-1 ring-ring/40"
-                    value={editing.title}
-                    maxLength={64}
-                    onFocus={(event) => event.currentTarget.select()}
-                    onChange={(event) => setEditing({ id: term.id, title: event.target.value })}
-                    onClick={(event) => event.stopPropagation()}
-                    onBlur={() => {
-                      renameTerminal(term.id, editing.title)
-                      setEditing(null)
-                    }}
-                    onKeyDown={(event) => {
-                      event.stopPropagation()
-                      if (event.key === 'Enter') event.currentTarget.blur()
-                      if (event.key === 'Escape') setEditing(null)
-                    }}
-                  />
-                ) : (
-                  <span className="max-w-32 truncate">{title}</span>
-                )}
-                <button
-                  type="button"
-                  aria-label={`关闭 ${title}`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    removeTerminal(term.id)
-                  }}
-                  tabIndex={active ? 0 : -1}
-                  className={`flex size-4 items-center justify-center rounded text-muted-foreground hover:bg-raised hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 ${active ? 'opacity-100' : 'opacity-0'}`}
-                >
-                  <X className="size-3" strokeWidth={1.7} />
-                </button>
-              </div>
-            )
-          })}
-        </div>
-        <div className="flex shrink-0 items-center">
-          <button
-            type="button"
-            className={toolbarButton}
-            onClick={() => addTerminal(scopeCwd || undefined, undefined, scopeRunnerId)}
-            title="新建终端"
-            aria-label="新建终端"
-          >
-            <Plus className="size-4" strokeWidth={1.6} />
-          </button>
-          {shells.length > 1 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="flex h-6 items-center rounded px-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                  title="选择 Shell"
-                  aria-label="选择 Shell"
-                >
-                  <ChevronDown className="size-3" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="end">
-                {shells.map((shell, index) => (
-                  <DropdownMenuItem
-                    key={shell}
-                    onSelect={() => addTerminal(scopeCwd || undefined, shell, scopeRunnerId)}
-                    title={shell}
-                  >
-                    <span>{shellName(shell)}</span>
-                    {index === 0 && <span className="ml-auto text-xs text-muted-foreground">默认</span>}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-        <div className="min-w-0 flex-1" />
-        {!followPane && differentDirectory && !fixedMismatch && (
-          <button
-            type="button"
-            onClick={() => openTerminalFor(focusedCwd, focusedRunnerId)}
-            title={`切换至 ${showRunner ? `${runnerName(focusedRunnerId)} · ` : ''}${focusedCwd}`}
-            className={`${toolbarButton} max-w-32 bg-secondary/40`}
-          >
-            <CornerDownRight className="size-3.5 shrink-0" strokeWidth={1.6} />
-            <span className="truncate">
-              切至 {showRunner ? `${runnerName(focusedRunnerId)} · ` : ''}
-              {directoryName(focusedCwd)}
-            </span>
-          </button>
-        )}
-        <button
-          type="button"
-          aria-pressed={followPane}
-          aria-label="跟随分屏"
-          onClick={() => setFollowPane(!followPane)}
-          title={followPane ? '跟随分屏（点击固定）' : '固定终端目录（点击跟随）'}
-          className={`${toolbarButton} ${followPane ? 'text-[var(--workbench-focus)]' : ''}`}
-        >
-          {followPane ? (
-            <Link2 className="size-3.5" strokeWidth={1.7} />
-          ) : (
-            <Pin className="size-3.5" strokeWidth={1.6} />
-          )}
-          <span>{followPane ? '跟随' : '固定'}</span>
-        </button>
-        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={toggleTerminalMaximized}
-          title={terminalMaximized ? '还原终端高度' : '最大化终端'}
-          aria-label={terminalMaximized ? '还原终端高度' : '最大化终端'}
-          className={toolbarButton}
-        >
-          {terminalMaximized ? (
-            <Minimize2 className="size-3.5" strokeWidth={1.5} />
-          ) : (
-            <Maximize2 className="size-3.5" strokeWidth={1.5} />
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTerminalOpen(false)}
-          title="收起终端"
-          aria-label="收起终端"
-          className={toolbarButton}
-        >
-          <ChevronDown className="size-4" strokeWidth={1.5} />
-        </button>
-      </div>
+      <TerminalToolbar
+        scopeRunnerId={scopeRunnerId}
+        scopeCwd={scopeCwd}
+        scopeKey={scopeKey}
+        scopeOnline={scopeOnline}
+        showRunner={showRunner}
+        runnerName={runnerName}
+        scopes={scopes}
+        scopedTerminals={scopedTerminals}
+        activeTerminalId={activeTerminalId}
+        statusMap={statusMap}
+        shells={shells}
+        editing={editing}
+        followPane={followPane}
+        differentDirectory={differentDirectory}
+        fixedMismatch={fixedMismatch}
+        focusedCwd={focusedCwd}
+        focusedRunnerId={focusedRunnerId}
+        terminalMaximized={terminalMaximized}
+        onSetPickingDirectory={setPickingDirectory}
+        onSelectScope={selectScope}
+        onSetActiveTerminal={setActiveTerminal}
+        onSetEditing={setEditing}
+        onRenameTerminal={renameTerminal}
+        onRemoveTerminal={removeTerminal}
+        onAddTerminal={addTerminal}
+        onOpenTerminalFor={openTerminalFor}
+        onSetFollowPane={setFollowPane}
+        onToggleMaximized={toggleTerminalMaximized}
+        onCloseDrawer={() => setTerminalOpen(false)}
+      />
+
       {pickingDirectory && (
         <RunnerScopeContext.Provider value={scopeRunnerId}>
           <DirectoryPickerSheet
@@ -569,13 +348,17 @@ export default function TerminalDrawer({
           {focusedCwd && (
             <button
               type="button"
-              className={`${toolbarButton} text-foreground`}
+              className={`${TERMINAL_TOOLBAR_BUTTON} text-foreground`}
               onClick={() => openTerminalFor(focusedCwd, focusedRunnerId)}
             >
               切换到当前会话的终端
             </button>
           )}
-          <button type="button" className={toolbarButton} onClick={() => setConfirmedFixedContext(fixedContext)}>
+          <button
+            type="button"
+            className={TERMINAL_TOOLBAR_BUTTON}
+            onClick={() => setConfirmedFixedContext(fixedContext)}
+          >
             继续使用固定终端
           </button>
         </div>
@@ -603,6 +386,7 @@ export default function TerminalDrawer({
               return (
                 <TerminalPane
                   key={JSON.stringify([runnerId, term.id])}
+                  TerminalPage={TerminalPage}
                   id={term.id}
                   runnerId={runnerId}
                   online={runnerInfo.get(runnerId)?.online ?? !runners}

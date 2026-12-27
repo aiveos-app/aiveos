@@ -1,6 +1,5 @@
-import type { ModelInfo, ProviderStatus } from '@aiveos/protocol'
 import { cn } from 'cn'
-import { Check, ChevronDown, Grid2X2, LoaderCircle, RefreshCw, Search, Star } from 'lucide-react'
+import { ChevronDown, Search } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { runnerStorageKey } from '../lib/runner'
@@ -9,32 +8,31 @@ import { useRunnerId } from '../lib/runnerScope'
 import AccountQuotaButton from './AccountQuotaButton'
 import ProviderIcon from './ProviderIcon'
 import { Button } from './ui/button'
+import {
+  buildModelSections,
+  type ComposerModelCatalog,
+  type ComposerModelGroup,
+  DEFAULT_MODEL,
+  effortDisplayName,
+  MAX_RECENT_MODELS,
+  type ModelChoice,
+  type ModelPickerPanel,
+  type Preferences,
+  matches,
+  modelDisplayName,
+  modelKey,
+  normalize,
+  readPreferences,
+  usable,
+} from './composer/modelPickerUtils'
+import {
+  CatalogueStatus,
+  ModelChoiceRow,
+  ModelPickerAgentNav,
+  ModelPickerEffortBar,
+} from './composer/ModelPickerSubcomponents'
 
-const EFFORT_LABELS: Record<string, string> = {
-  default: '默认',
-  none: '无',
-  minimal: '极低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
-  max: '最大',
-  ultra: '超高',
-  persistent: '持续推理',
-}
-
-export const effortDisplayName = (value: string) => (value ? (EFFORT_LABELS[value] ?? value) : '自动')
-
-export type ComposerModelCatalog = {
-  models: ModelInfo[]
-  status?: 'loading' | 'unavailable'
-  error?: string
-}
-
-export type ComposerModelGroup = Pick<ProviderStatus, 'id' | 'displayName' | 'available' | 'authenticated' | 'detail'> &
-  ComposerModelCatalog
-
-export type ModelPickerPanel = 'model' | 'quota'
+export { effortDisplayName, type ComposerModelCatalog, type ComposerModelGroup, type ModelPickerPanel }
 
 interface Props {
   provider: string
@@ -49,207 +47,6 @@ interface Props {
   onModelChange: (provider: string, model: string) => void
   onEffortChange: (effort: string) => void
   onRetryModels?: () => void
-}
-
-interface ModelChoice {
-  key: string
-  agent: ComposerModelGroup
-  model: string
-  name: string
-}
-
-type Preferences = { recent: string[]; favorites: string[] }
-
-const EMPTY_PREFERENCES: Preferences = { recent: [], favorites: [] }
-const MAX_RECENT_MODELS = 3
-const DEFAULT_MODEL: ModelInfo = { id: '', displayName: '默认模型' }
-const usable = (group: ComposerModelGroup) => group.available && group.authenticated !== false
-const modelKey = (agent: string, model: string) => JSON.stringify([agent, model])
-const normalize = (text: string) =>
-  text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s._/-]/g, '')
-
-function matches(text: string, query: string) {
-  let index = 0
-  for (const char of normalize(text)) {
-    if (char === query[index]) index++
-  }
-  return index === query.length
-}
-
-function modelDisplayName(model: ModelInfo, models: ModelInfo[]) {
-  const name = model.displayName || model.id
-  return models.some((other) => other.id !== model.id && (other.displayName || other.id) === name)
-    ? `${name} · ${model.id}`
-    : name
-}
-
-function readPreferences(key: string, fallback = EMPTY_PREFERENCES): Preferences {
-  try {
-    const stored = globalThis.localStorage?.getItem(key)
-    if (stored) {
-      const parsed: Partial<Preferences> | null = JSON.parse(stored)
-      return {
-        recent: Array.isArray(parsed?.recent) ? parsed.recent.filter((key) => typeof key === 'string') : [],
-        favorites: Array.isArray(parsed?.favorites) ? parsed.favorites.filter((key) => typeof key === 'string') : [],
-      }
-    }
-  } catch {
-    // The open picker can still keep preferences if browser storage is disabled.
-  }
-  return fallback
-}
-
-function PersistentEffort({ selected, select }: { selected: boolean; select: () => void }) {
-  const timer = useRef<number | undefined>(undefined)
-  const held = useRef(false)
-  const [hint, setHint] = useState(false)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  function release() {
-    window.clearTimeout(timer.current)
-    setHint(false)
-  }
-  return (
-    <button
-      type="button"
-      aria-label={EFFORT_LABELS.persistent}
-      aria-pressed={selected}
-      className="group relative min-h-10 flex-1 select-none rounded-md px-1 text-xl leading-none text-muted-foreground hover:bg-background/60 aria-pressed:bg-success/15 aria-pressed:text-success min-[601px]:min-h-8"
-      onPointerDown={(event) => {
-        held.current = false
-        if (event.pointerType !== 'touch') return
-        timer.current = window.setTimeout(() => {
-          held.current = true
-          setHint(true)
-        }, 450)
-      }}
-      onPointerUp={release}
-      onPointerCancel={release}
-      onContextMenu={(event) => event.preventDefault()}
-      onClick={(event) => {
-        if (!held.current || event.detail === 0) select()
-      }}
-    >
-      ∞
-      <span
-        role="tooltip"
-        className={cn(
-          'pointer-events-none absolute right-0 bottom-full z-10 mb-1 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-sm',
-          !hint && 'invisible group-hover:visible group-focus-visible:visible',
-        )}
-      >
-        {EFFORT_LABELS.persistent}
-      </span>
-    </button>
-  )
-}
-
-function EffortOptions({
-  options,
-  value,
-  focusSelection,
-  onChange,
-}: {
-  options: string[]
-  value: string
-  focusSelection: boolean
-  onChange: (value: string) => void
-}) {
-  const group = useRef<HTMLFieldSetElement>(null)
-  useEffect(() => {
-    if (focusSelection)
-      group.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true })
-  }, [focusSelection])
-
-  function moveFocus(event: KeyboardEvent<HTMLFieldSetElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
-    if (!(event.target instanceof HTMLButtonElement)) return
-    const buttons = [...event.currentTarget.querySelectorAll('button')]
-    const index = buttons.indexOf(event.target)
-    if (index < 0) return
-    event.preventDefault()
-    const offset = event.key === 'ArrowLeft' ? -1 : 1
-    buttons[(index + offset + buttons.length) % buttons.length].focus()
-  }
-
-  return (
-    <fieldset
-      ref={group}
-      aria-label="思考强度"
-      onKeyDown={moveFocus}
-      className="flex min-w-0 flex-1 flex-wrap gap-0.5 rounded-lg bg-muted/70 p-0.5 [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-ring"
-    >
-      {['', ...options].map((option) =>
-        option === 'persistent' ? (
-          <PersistentEffort key={option} selected={value === option} select={() => onChange(option)} />
-        ) : (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={value === option}
-            onClick={() => onChange(option)}
-            className="min-h-10 flex-1 whitespace-nowrap rounded-md px-0.5 text-xs text-muted-foreground hover:bg-background/60 aria-pressed:bg-success/15 aria-pressed:font-medium aria-pressed:text-success min-[601px]:min-h-8 min-[601px]:px-1.5"
-          >
-            {effortDisplayName(option)}
-          </button>
-        ),
-      )}
-    </fieldset>
-  )
-}
-
-function CatalogueStatus({
-  group,
-  showAgent,
-  onRetry,
-}: {
-  group: ComposerModelGroup
-  showAgent: boolean
-  onRetry?: () => void
-}) {
-  const message = showAgent ? `${group.displayName} · ` : ''
-  if (!usable(group)) {
-    return (
-      <p className="break-words px-2.5 py-2 text-xs text-muted-foreground">
-        {message}
-        {group.detail || (group.available ? '尚未登录' : '当前执行机不可用')}
-      </p>
-    )
-  }
-  if (group.status === 'loading') {
-    return (
-      <div role="status" className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted-foreground">
-        <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
-        {message}正在加载模型
-      </div>
-    )
-  }
-  if (group.status === 'unavailable') {
-    return (
-      <div className="px-2.5 py-2 text-xs text-muted-foreground">
-        <p role="status" className="break-words">
-          {message}
-          {group.error ?? '模型列表暂不可用'}
-        </p>
-        {onRetry && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="-ml-2 mt-1.5 min-h-10 justify-start gap-2 px-2 min-[601px]:min-h-8"
-            aria-label={`重新获取 ${group.displayName} 模型`}
-            onClick={onRetry}
-          >
-            <RefreshCw aria-hidden="true" className="size-3.5" />
-            重新获取模型
-          </Button>
-        )}
-      </div>
-    )
-  }
-  return null
 }
 
 export default function ComposerModelPicker({
@@ -312,7 +109,6 @@ export default function ComposerModelPicker({
   }, [inspectionModel, runner, visible, finishedInspection])
 
   useEffect(() => {
-    // AGY may only confirm that there are no levels after selecting a model.
     if (choosingEffort && selected?.efforts?.length === 0) onPanelChange('model', false)
   }, [choosingEffort, selected?.efforts?.length, onPanelChange])
 
@@ -335,38 +131,13 @@ export default function ComposerModelPicker({
 
   const filter = groups.find((group) => group.id === scope)
   const search = normalize(query)
-  const matching = choices.filter(
-    (choice) =>
-      (!filter || choice.agent.id === filter.id) &&
-      (!search ||
-        matches(`${choice.name} ${choice.agent.displayName}`, search) ||
-        matches(`${choice.agent.displayName} ${choice.model} ${choice.name}`, search)),
-  )
-  const sections: { label: string; choices: ModelChoice[] }[] = []
-  if (search || filter) {
-    sections.push({ label: search ? '搜索结果' : (filter?.displayName ?? ''), choices: matching })
-  } else {
-    const remaining = new Map(matching.map((choice) => [choice.key, choice]))
-    // Keep rows in place while the user is choosing an effort.
-    const recent = recentAtOpen.filter((key) => remaining.has(key))
-    for (const [label, keys] of [
-      ['最近使用', recent],
-      ['收藏', preferences.favorites],
-    ] as const) {
-      const rows: ModelChoice[] = []
-      for (const key of keys) {
-        const choice = remaining.get(key)
-        if (choice) rows.push(choice)
-        remaining.delete(key)
-      }
-      if (rows.length) sections.push({ label, choices: rows })
-    }
-    const otherChoices = [...remaining.values()]
-    sections.push({
-      label: sections.length ? '其他模型' : '全部模型',
-      choices: [...otherChoices.filter(({ model }) => model), ...otherChoices.filter(({ model }) => !model)],
-    })
-  }
+  const sections = buildModelSections({
+    choices,
+    filter,
+    search,
+    recentAtOpen,
+    favorites: preferences.favorites,
+  })
 
   const visibleChoices = sections.flatMap((section) => section.choices)
   const statusGroups = groups.filter((group) => {
@@ -394,9 +165,9 @@ export default function ComposerModelPicker({
   }
 
   function choose(choice: ModelChoice) {
-    updatePreferences((current) => ({
-      ...current,
-      recent: [choice.key, ...current.recent.filter((key) => key !== choice.key)].slice(0, MAX_RECENT_MODELS),
+    updatePreferences((cur) => ({
+      ...cur,
+      recent: [choice.key, ...cur.recent.filter((key) => key !== choice.key)].slice(0, MAX_RECENT_MODELS),
     }))
     if (choice.key !== selectedKey || !choice.model) onModelChange(choice.agent.id, choice.model)
     const target = choice.agent.models.find((item) => item.id === choice.model)
@@ -418,11 +189,11 @@ export default function ComposerModelPicker({
   }
 
   function favorite(choice: ModelChoice) {
-    updatePreferences((current) => ({
-      ...current,
-      favorites: current.favorites.includes(choice.key)
-        ? current.favorites.filter((key) => key !== choice.key)
-        : [choice.key, ...current.favorites],
+    updatePreferences((cur) => ({
+      ...cur,
+      favorites: cur.favorites.includes(choice.key)
+        ? cur.favorites.filter((key) => key !== choice.key)
+        : [choice.key, ...cur.favorites],
     }))
   }
 
@@ -496,7 +267,6 @@ export default function ComposerModelPicker({
             collisionPadding={8}
             onOpenAutoFocus={(event) => {
               event.preventDefault()
-              // A chat may have stayed open for longer than the model TTL.
               for (const group of groups) {
                 if (usable(group) && group.models.length) void readModels(runner, group.id).catch(() => undefined)
               }
@@ -577,31 +347,13 @@ export default function ComposerModelPicker({
 
             <div className={cn('flex min-h-0', hasAgentFilters && 'h-[22rem] min-[601px]:h-[25.25rem]')}>
               {hasAgentFilters && (
-                <nav
-                  id={filterId}
-                  aria-label="按 Agent 筛选"
-                  className={cn(
-                    'scroll-y min-h-0 w-full gap-1 overflow-auto p-1.5 min-[601px]:block min-[601px]:w-[10.25rem] min-[601px]:shrink-0 min-[601px]:border-r min-[601px]:border-border min-[601px]:bg-background/45',
-                    showAgents ? 'grid auto-rows-min grid-cols-2' : 'hidden',
-                  )}
-                >
-                  {filters.map(({ id, name, count }) => (
-                    <button
-                      key={id ?? 'all'}
-                      type="button"
-                      aria-pressed={id === (filter?.id ?? null)}
-                      onClick={() => filterBy(id)}
-                      className={cn(
-                        'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-muted-foreground hover:bg-accent aria-pressed:bg-success/10 aria-pressed:font-medium aria-pressed:text-success min-[601px]:min-h-9',
-                        id === null && 'col-span-2 min-[601px]:mb-1',
-                      )}
-                    >
-                      {id ? <ProviderIcon provider={id} /> : <Grid2X2 aria-hidden="true" className="size-4 shrink-0" />}
-                      <span className="min-w-0 flex-1 truncate">{name}</span>
-                      <span className="text-[11px] tabular-nums text-muted-foreground">{count}</span>
-                    </button>
-                  ))}
-                </nav>
+                <ModelPickerAgentNav
+                  filterId={filterId}
+                  showAgents={showAgents}
+                  filters={filters}
+                  activeFilterId={filter?.id ?? null}
+                  onSelect={filterBy}
+                />
               )}
 
               <section
@@ -621,58 +373,19 @@ export default function ComposerModelPicker({
                             {section.label}
                           </h3>
                         )}
-                        {section.choices.map((choice) => {
-                          const selected = choice.key === selectedKey
-                          const active = choice.key === highlighted
-                          const starred = preferences.favorites.includes(choice.key)
-                          const name = `${choice.agent.displayName} · ${choice.name}`
-                          return (
-                            <div
-                              key={choice.key}
-                              ref={active ? highlightedRef : undefined}
-                              className={cn(
-                                'group/choice flex min-w-0 items-center rounded-lg pr-1.5',
-                                selected ? 'bg-success/10 text-success' : 'hover:bg-accent',
-                                active && 'outline -outline-offset-1 outline-ring',
-                              )}
-                            >
-                              <button
-                                type="button"
-                                aria-label={name}
-                                aria-pressed={selected}
-                                title={name}
-                                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left text-[13px] min-[601px]:min-h-9"
-                                onClick={() => choose(choice)}
-                              >
-                                <ProviderIcon provider={choice.agent.id} />
-                                <span className="min-w-0 flex-1 truncate">{choice.name}</span>
-                                {hasAgentFilters && (
-                                  <span className="max-w-24 shrink-0 truncate text-[11px] text-muted-foreground">
-                                    {choice.agent.displayName}
-                                  </span>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`${starred ? '取消收藏' : '收藏'} ${name}`}
-                                aria-pressed={starred}
-                                title={starred ? '取消收藏' : '收藏'}
-                                className={cn(
-                                  'grid h-11 w-8 shrink-0 place-items-center rounded-md hover:bg-background/50 focus-visible:opacity-100 min-[601px]:size-8',
-                                  starred
-                                    ? 'text-warning'
-                                    : 'text-muted-foreground [@media(pointer:fine)]:opacity-0 group-hover/choice:opacity-100 group-focus-within/choice:opacity-100',
-                                )}
-                                onClick={() => favorite(choice)}
-                              >
-                                <Star aria-hidden="true" className={cn('size-4', starred && 'fill-current')} />
-                              </button>
-                              <span aria-hidden="true" className="grid w-5 shrink-0 place-items-center">
-                                {selected && <Check className="size-4" />}
-                              </span>
-                            </div>
-                          )
-                        })}
+                        {section.choices.map((choice) => (
+                          <ModelChoiceRow
+                            key={choice.key}
+                            choice={choice}
+                            selected={choice.key === selectedKey}
+                            active={choice.key === highlighted}
+                            starred={preferences.favorites.includes(choice.key)}
+                            hasAgentFilters={hasAgentFilters}
+                            highlightedRef={highlightedRef}
+                            onChoose={() => choose(choice)}
+                            onFavorite={() => favorite(choice)}
+                          />
+                        ))}
                       </section>
                     ),
                 )}
@@ -701,59 +414,17 @@ export default function ComposerModelPicker({
             </div>
 
             {(efforts.length > 0 || (choosingEffort && inspectionModel)) && (
-              <div
-                className={cn(
-                  'shrink-0 border-t border-border p-2.5 min-[601px]:px-3.5',
-                  choosingEffort ? 'space-y-2' : 'flex items-center gap-2 min-[601px]:gap-3.5',
-                )}
-              >
-                {choosingEffort ? (
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="shrink-0 font-medium">选择思考强度</span>
-                    <span className="ml-auto min-w-0 truncate text-muted-foreground">{label}</span>
-                  </div>
-                ) : (
-                  <span className="shrink-0 text-xs">思考强度</span>
-                )}
-                {efforts.length ? (
-                  <EffortOptions
-                    key={selectedKey}
-                    options={efforts}
-                    value={activeEffort}
-                    focusSelection={choosingEffort}
-                    onChange={chooseEffort}
-                  />
-                ) : (
-                  <div role="status" className="flex min-h-10 items-center gap-2 text-xs text-muted-foreground">
-                    {finishedInspection !== inspectionModel ? (
-                      <>
-                        <LoaderCircle className="size-4 motion-safe:animate-spin" />
-                        正在读取思考强度…
-                      </>
-                    ) : (
-                      <>
-                        暂时无法读取思考强度
-                        <button
-                          type="button"
-                          className="min-h-10 shrink-0 px-1 text-foreground underline underline-offset-2"
-                          onClick={() => setFinishedInspection(undefined)}
-                        >
-                          重试
-                        </button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          className="ml-auto shrink-0"
-                          onClick={() => chooseEffort('')}
-                        >
-                          使用自动
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+              <ModelPickerEffortBar
+                selectedKey={selectedKey}
+                label={label}
+                efforts={efforts}
+                activeEffort={activeEffort}
+                choosingEffort={choosingEffort}
+                inspectionModel={inspectionModel}
+                finishedInspection={finishedInspection}
+                onChooseEffort={chooseEffort}
+                onRetryInspection={() => setFinishedInspection(undefined)}
+              />
             )}
             <footer className="hidden shrink-0 gap-3 border-t border-border px-3.5 py-2 text-[11px] text-muted-foreground min-[601px]:flex [@media(max-height:550px)]:hidden">
               <span>{choosingEffort ? '← → 切换强度' : '↑ ↓ 选择'}</span>

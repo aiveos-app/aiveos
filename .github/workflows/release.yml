@@ -71,6 +71,7 @@ jobs:
       - name: Verify source
         run: |
           npm run lint
+          npm run check:arch
           npm run typecheck
           npm run test:deploy
 

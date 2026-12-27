@@ -25,17 +25,9 @@ import { isFileTransferPath } from '../files/transfer.js'
 import { acceptUploadChannels } from '../files/uploadPeer.js'
 import { bindUploadBridge, forwardUploadChunk } from './uploadTunnel.js'
 import { WorkbenchPeers } from './workbenchPeers.js'
+import type { BridgeOptions } from './bridgeTypes.js'
 
-export interface BridgeOptions {
-  hubUrl: string
-  runnerId: string
-  token: string
-  localUrl: string
-  serviceToken: string
-  /** Explicit trust anchors replace the connection's default public CA list. */
-  ca?: Buffer
-  onStatus?: (status: string) => void
-}
+export type { BridgeOptions }
 
 /** LAN deployments may use plain WS; both transports use the same runner authentication. */
 export function parseHubUrl(value: string): URL {

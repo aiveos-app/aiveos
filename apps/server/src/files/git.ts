@@ -1,156 +1,31 @@
-import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type {
-  GitBranchesResponse,
-  GitCommitResult,
-  GitFileStatus,
-  GitStatusResponse,
-  GitWorktree,
-  GitWorktreesResponse,
-} from '@aiveos/protocol'
-import { resolveInside, WorkspaceError } from './workspace.js'
+import type { GitCommitResult, GitFileStatus, GitStatusResponse } from '@aiveos/protocol'
+import {
+  execGit,
+  GIT_PUSH_TIMEOUT_MS,
+  GIT_TIMEOUT_MS,
+  normalizeRepoRelPaths,
+  parseBranchHeader,
+  resolveRepoRoot,
+  stagedRevision,
+  withRepoSlot,
+} from './gitExec.js'
+import { resolveInside, WorkspaceError } from './pathGuard.js'
 
-const MAX_GIT_BUFFER = 4 * 1024 * 1024
+export { resolveRepoRoot } from './gitExec.js'
+export {
+  gitBranches,
+  gitCheckout,
+  gitCreateWorktree,
+  gitRemoveWorktree,
+  gitWorktrees,
+  gitWorktreeTarget,
+} from './gitWorktrees.js'
+
 const MAX_UNTRACKED_DIFF_BYTES = 256 * 1024
 const MAX_UNTRACKED_TOTAL_BYTES = 512 * 1024
-const GIT_TIMEOUT_MS = 30_000
-const GIT_PUSH_TIMEOUT_MS = 60_000
-const MAX_CONCURRENT_GIT_PER_REPO = 6
-
-const repoSemaphores = new Map<string, { active: number; queue: Array<() => void> }>()
-
-function repoSemaphoreKey(cwd: string): string {
-  const resolved = path.resolve(cwd)
-  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved
-}
-
-async function withRepoSlot<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
-  const key = repoSemaphoreKey(cwd)
-  let slot = repoSemaphores.get(key)
-  if (!slot) {
-    slot = { active: 0, queue: [] }
-    repoSemaphores.set(key, slot)
-  }
-  if (slot.active >= MAX_CONCURRENT_GIT_PER_REPO) {
-    await new Promise<void>((resolve) => slot.queue.push(resolve))
-  }
-  slot.active++
-  try {
-    return await fn()
-  } finally {
-    slot.active--
-    const next = slot.queue.shift()
-    if (next) {
-      next()
-    } else if (slot.active === 0) {
-      repoSemaphores.delete(key)
-    }
-  }
-}
-
-function execGit(args: string[], cwd: string, timeout = GIT_TIMEOUT_MS): Promise<string> {
-  return withRepoSlot(
-    cwd,
-    () =>
-      new Promise((resolve, reject) => {
-        execFile(
-          'git',
-          args,
-          { cwd, maxBuffer: MAX_GIT_BUFFER, encoding: 'utf8', timeout, windowsHide: true },
-          (err, stdout, stderr) => {
-            if (!err) return resolve(stdout)
-            if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-              return reject(new WorkspaceError('git is not installed on this machine', 501))
-            }
-            const message = (stderr || err.message || 'git command failed').trim()
-            reject(new WorkspaceError(message, 400))
-          },
-        )
-      }),
-  )
-}
-
-async function resolveDirectoryForGit(roots: string[], root: string): Promise<string> {
-  const target = resolveInside(roots, root)
-  let cwd = target
-  while (!(await fs.stat(cwd).catch(() => null))?.isDirectory()) {
-    const parent = path.dirname(cwd)
-    if (parent === cwd) throw new WorkspaceError('directory does not exist', 404)
-    cwd = resolveInside(roots, parent)
-  }
-  return cwd
-}
-
-export async function resolveRepoRoot(roots: string[], root: string): Promise<string> {
-  const cwd = await resolveDirectoryForGit(roots, root)
-  try {
-    // Combine both checks into a single git spawn, deriving repoRoot from the
-    // already-validated `cwd` via `--show-prefix` so Windows 8.3 short paths
-    // and macOS /var -> /private/var symlinks keep the exact prefix of `roots`.
-    const raw = await execGit(['rev-parse', '--is-inside-work-tree', '--show-prefix'], cwd)
-    const lines = raw.split(/\r?\n/)
-    const inside = (lines[0] ?? '').trim()
-    if (inside !== 'true') throw new WorkspaceError('当前路径不在 Git 工作树中。', 400, 'not_git_repository')
-    const prefix = (lines[1] ?? '').trim().replace(/\/+$/, '')
-    let candidate = cwd
-    if (prefix) {
-      const depth = prefix.split('/').filter(Boolean).length
-      for (let i = 0; i < depth; i++) candidate = path.dirname(candidate)
-    }
-    return resolveInside(roots, candidate)
-  } catch (error) {
-    if (error instanceof WorkspaceError && error.code === 'not_git_repository') throw error
-    if (error instanceof WorkspaceError && /not a git repository/i.test(error.message)) {
-      throw new WorkspaceError('当前路径不在 Git 工作树中。', 400, 'not_git_repository')
-    }
-    throw error
-  }
-}
-
-function parseBranchHeader(header: string): {
-  branch: string | null
-  upstream: string | null
-  ahead: number
-  behind: number
-} {
-  // Format: "## main...origin/main [ahead 1, behind 2]" or "## No commits yet on main" or "## HEAD (no branch)"
-  const rest = header.replace(/^##\s*/, '').trim()
-  if (rest.startsWith('No commits yet on ')) {
-    return { branch: rest.slice('No commits yet on '.length).trim() || null, upstream: null, ahead: 0, behind: 0 }
-  }
-  if (rest.startsWith('HEAD (no branch)')) {
-    return { branch: null, upstream: null, ahead: 0, behind: 0 }
-  }
-  let ahead = 0
-  let behind = 0
-  let branchPart = rest
-  const bracketIdx = rest.lastIndexOf(' [')
-  if (bracketIdx !== -1 && rest.endsWith(']')) {
-    const meta = rest.slice(bracketIdx + 2, -1)
-    branchPart = rest.slice(0, bracketIdx)
-    const aheadMatch = meta.match(/ahead (\d+)/)
-    const behindMatch = meta.match(/behind (\d+)/)
-    if (aheadMatch) ahead = Number(aheadMatch[1])
-    if (behindMatch) behind = Number(behindMatch[1])
-  }
-  const dotsIdx = branchPart.indexOf('...')
-  if (dotsIdx !== -1) {
-    return {
-      branch: branchPart.slice(0, dotsIdx) || null,
-      upstream: branchPart.slice(dotsIdx + 3) || null,
-      ahead,
-      behind,
-    }
-  }
-  return { branch: branchPart || null, upstream: null, ahead, behind }
-}
-
-async function stagedRevision(repo: string) {
-  const raw = await execGit(['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z'], repo)
-  return createHash('sha256').update(raw).digest('hex')
-}
 
 async function gitStatusForRepo(repoRoot: string): Promise<GitStatusResponse> {
   const raw = await execGit(['status', '--porcelain=v1', '-b', '-uall', '-z'], repoRoot)
@@ -324,18 +199,6 @@ export async function gitDiffSnapshot(roots: string[], root: string, opts: DiffO
   return gitDiffSnapshotForRepo(roots, repoRoot, root, opts)
 }
 
-function normalizeRepoRelPaths(roots: string[], repoRoot: string, paths: string[]): string[] {
-  const out: string[] = []
-  for (const p of paths) {
-    const abs = resolveInside(roots, p, repoRoot)
-    const rel = path.relative(repoRoot, abs).split(path.sep).join('/')
-    if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel))
-      throw new WorkspaceError('path is outside repository', 403)
-    out.push(rel)
-  }
-  return out
-}
-
 export async function gitStage(roots: string[], root: string, paths?: string[], all?: boolean): Promise<void> {
   const repoRoot = await resolveRepoRoot(roots, root)
   if (!all && !paths?.length) throw new WorkspaceError('请选择要暂存的文件', 400)
@@ -418,80 +281,6 @@ export async function gitPush(roots: string[], root: string): Promise<{ ok: true
   return { ok: true, output: output.trim() || '推送成功' }
 }
 
-const BRANCH_NAME_RE = /^(?!-)(?!.*\.\.)(?!.*[~^:?*[\]\\@{])[^\s/]+(?:\/[^\s/]+)*$/
-
-async function gitBranchesForRepo(repoRoot: string): Promise<GitBranchesResponse> {
-  const raw = await execGit(['branch', '--format=%(HEAD)\t%(refname:short)'], repoRoot)
-  let current: string | null = null
-  const branches: string[] = []
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.trim()) continue
-    const [head, name] = line.split('\t')
-    if (!name) continue
-    branches.push(name)
-    if (head === '*') current = name
-  }
-  return { current, branches }
-}
-
-export async function gitBranches(roots: string[], root: string): Promise<GitBranchesResponse> {
-  const repoRoot = await resolveRepoRoot(roots, root)
-  return gitBranchesForRepo(repoRoot)
-}
-
-export async function gitCheckout(roots: string[], root: string, branch: string, create?: boolean): Promise<void> {
-  const name = branch.trim()
-  if (!name || !BRANCH_NAME_RE.test(name)) throw new WorkspaceError('无效的分支名称。', 400)
-  const repoRoot = await resolveRepoRoot(roots, root)
-  await execGit(create ? ['checkout', '-b', name] : ['checkout', name], repoRoot)
-}
-
-async function gitWorktreesForRepo(repoRoot: string): Promise<GitWorktreesResponse> {
-  const raw = await execGit(['worktree', 'list', '--porcelain'], repoRoot)
-  const worktrees: GitWorktree[] = []
-  let current: Partial<GitWorktree> | null = null
-
-  const flush = () => {
-    if (current?.path) {
-      worktrees.push({
-        path: current.path,
-        head: current.head ?? '',
-        branch: current.branch ?? null,
-        detached: Boolean(current.detached),
-        bare: Boolean(current.bare),
-        main: worktrees.length === 0,
-      })
-    }
-    current = null
-  }
-
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.trim()) {
-      flush()
-      continue
-    }
-    if (line.startsWith('worktree ')) {
-      flush()
-      current = { path: line.slice('worktree '.length).trim() }
-    } else if (current) {
-      if (line.startsWith('HEAD ')) current.head = line.slice('HEAD '.length).trim()
-      else if (line.startsWith('branch ')) {
-        const ref = line.slice('branch '.length).trim()
-        current.branch = ref.replace(/^refs\/heads\//, '')
-      } else if (line === 'detached') current.detached = true
-      else if (line === 'bare') current.bare = true
-    }
-  }
-  flush()
-
-  return { repoRoot, worktrees }
-}
-
-export async function gitWorktrees(roots: string[], root: string): Promise<GitWorktreesResponse> {
-  const repoRoot = await resolveRepoRoot(roots, root)
-  return gitWorktreesForRepo(repoRoot)
-}
-
 /** Apply only a hunk regenerated from the current working tree, never a client-supplied patch. */
 export async function gitStageHunk(roots: string[], root: string, file: string, expected: string) {
   const repo = await resolveRepoRoot(roots, root)
@@ -528,82 +317,4 @@ export async function gitStageHunk(roots: string[], root: string, file: string, 
         child.stdin?.end(header + matches[0])
       }),
   )
-}
-
-export async function gitWorktreeTarget(roots: string[], root: string, branchName: string, customPath?: string) {
-  const branch = branchName.trim()
-  if (!branch || !BRANCH_NAME_RE.test(branch)) throw new WorkspaceError('无效的分支名称。', 400)
-  const repoRoot = await resolveRepoRoot(roots, root)
-  const slug = branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt'
-  const candidate = customPath?.trim() || path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-${slug}`)
-  let targetPath: string
-  try {
-    targetPath = resolveInside(roots, candidate, path.dirname(repoRoot))
-  } catch (err) {
-    if (err instanceof WorkspaceError && err.status === 403)
-      throw new WorkspaceError('目标目录超出授权范围，请指定工作区内尚不存在的目录。', 403)
-    throw err
-  }
-  if (
-    await fs.lstat(targetPath).catch((err) => {
-      if (err.code === 'ENOENT') return null
-      throw new WorkspaceError('无法检查目标工作树目录，请检查文件权限。', 403)
-    })
-  )
-    throw new WorkspaceError('目标工作树目录已存在，请选择新目录。', 409)
-  return { repoRoot, targetPath }
-}
-
-export async function gitCreateWorktree(
-  roots: string[],
-  root: string,
-  opts: { branch: string; path?: string; baseBranch?: string; createBranch?: boolean },
-): Promise<GitWorktree> {
-  const branch = opts.branch.trim()
-  const { repoRoot, targetPath } = await gitWorktreeTarget(roots, root, branch, opts.path)
-  const baseBranch = opts.baseBranch?.trim()
-  if (baseBranch && !BRANCH_NAME_RE.test(baseBranch)) throw new WorkspaceError('无效的基准分支名称。', 400)
-
-  const branches = await gitBranchesForRepo(repoRoot)
-  const shouldCreate = opts.createBranch ?? !branches.branches.includes(branch)
-  const args = ['worktree', 'add']
-  if (shouldCreate) {
-    args.push('-b', branch, targetPath)
-    if (baseBranch) args.push(baseBranch)
-  } else {
-    args.push(targetPath, branch)
-  }
-  await execGit(args, repoRoot)
-  const listed = await gitWorktreesForRepo(repoRoot)
-  const normalizedTarget = path.resolve(targetPath).toLowerCase()
-  const found = listed.worktrees.find((w) => path.resolve(w.path).toLowerCase() === normalizedTarget)
-  return (
-    found ?? {
-      path: targetPath,
-      head: '',
-      branch,
-      detached: false,
-      bare: false,
-      main: false,
-    }
-  )
-}
-
-export async function gitRemoveWorktree(
-  roots: string[],
-  root: string,
-  worktreePath: string,
-  force?: boolean,
-): Promise<void> {
-  const repoRoot = await resolveRepoRoot(roots, root)
-  const targetPath = resolveInside(roots, worktreePath)
-  const listed = await gitWorktreesForRepo(repoRoot)
-  const mainWt = listed.worktrees.find((w) => w.main)
-  if (mainWt && path.resolve(mainWt.path).toLowerCase() === path.resolve(targetPath).toLowerCase()) {
-    throw new WorkspaceError('不能删除主工作树。', 400)
-  }
-  const args = ['worktree', 'remove']
-  if (force) args.push('--force')
-  args.push(targetPath)
-  await execGit(args, repoRoot)
 }

@@ -1,117 +1,26 @@
+import type { AgentItem } from '@aiveos/protocol'
 import { createStore, useStore } from 'zustand'
-import type {
-  AgentEvent,
-  AgentItem,
-  ConversationAgent,
-  PlanStep,
-  SessionStatus,
-  TurnStatus,
-  Usage,
-} from '@aiveos/protocol'
-import { createTurnIndex } from './turnIndex'
 import { runnerId } from './runner'
 import { useRunnerId } from './runnerScope'
+import { applyChatEvent } from './store/applyEvent'
+import {
+  dedupePrependedItems,
+  hasContent,
+  itemKey,
+  MAX_STREAM_CHARS,
+  mergeResyncedItems,
+  withStreamedFallback as applyStreamedFallback,
+} from './store/transcript'
+import type { ChatState, LiveTurn, Stream, TurnTime } from './store/types'
+import { createTurnIndex } from './turnIndex'
 
-export interface Stream {
-  text: string
-  channel: 'text' | 'reasoning' | 'commandOutput'
-  /** Set once any non-whitespace char arrives so selectors avoid scanning 200 KB strings. */
-  hasText: boolean
-}
-
-/**
- * When a turn ended, for the clock beside the download action.
- *
- * Only the end lives here. A user message's time belongs to the message
- * itself (`message.at`), because an interjection or a queued push is sent long
- * after the turn began; nothing may borrow the turn's start. Absent means the
- * screen shows no time rather than a guessed one.
- */
-export interface TurnTime {
-  completedAt?: number
-}
-
-interface ChatState {
-  threadId: string | null
-  /** Ordered items. Replaced only when membership or content changes. */
-  items: AgentItem[]
-  /** Live delta buffers keyed by item id. Replaced on each animation frame. */
-  streams: Record<string, Stream>
-  status: SessionStatus
-  turnId: string | null
-  turnStatus: TurnStatus | null
-  retryNotice: Extract<AgentEvent, { kind: 'error' }> | null
-  plan: PlanStep[]
-  diff: string
-  /**
-   * The newest usage report for this session, or null before one arrives.
-   *
-   * Latest-only, not accumulated: the providers report different things (see
-   * `Usage` in the protocol) and adding them up here would mean inventing a
-   * number neither backend stands behind. It is also why `reset` clears it —
-   * a session's context figure belongs to that session.
-   */
-  usage: Usage | null
-  /**
-   * The backend's slash commands for this session, or empty for a backend that
-   * has none (Codex) or a session that has not run its first turn yet (Claude).
-   *
-   * Empty means "no menu", never "still loading": the composer must not show a
-   * spinner or an error for it, only nothing.
-   */
-  commands: string[]
-  /**
-   * When each turn ended, keyed by turn id.
-   *
-   * Its own map rather than a field on the items: the transcript flattens turns
-   * away, and the end belongs to the group — the actions row under the turn.
-   */
-  turnTimes: Record<string, TurnTime>
-  turnTargets: Record<string, ConversationAgent>
-  /** Bumped when `streams` changed, so effects can react without deep compare. */
-  streamVersion: number
-
-  reset: (threadId: string) => void
-  setVisible: (visible: boolean) => void
-  indexTurns: (
-    threadId: string,
-    turns: { id: string; items: { id: string }[]; provider?: string; model?: string | null }[],
-  ) => void
-  turnIdOfItem: (itemId: string) => string | undefined
-  applyEvent: (event: AgentEvent) => void
-  loadTranscript: (threadId: string, items: AgentItem[], live?: LiveTurn) => void
-  mergeTurnTimes: (threadId: string, turns: { id: string; completedAt?: number | null }[]) => void
-  prependTranscriptItems: (threadId: string, items: AgentItem[]) => number
-  resyncTranscript: (threadId: string, items: AgentItem[], live?: LiveTurn, obsolete?: ReadonlySet<string>) => void
-}
+export type { Stream, TurnTime }
 
 // ---------------------------------------------------------------- buffers
 //
 // Deltas arrive many times per second. Writing each one straight into the
 // store would re-render the transcript per token and lock up a phone on long
 // output, so they accumulate here and are flushed at most once per frame.
-
-const MAX_STREAM_CHARS = 200_000
-
-type LiveTurn = { turnId: string | null; turnStatus: TurnStatus | null }
-
-function itemKey(item: AgentItem): string {
-  return item.id
-}
-
-/** Whether an item carries anything a reader would see. */
-function hasContent(item: AgentItem): boolean {
-  switch (item.kind) {
-    case 'message':
-      return item.text.length > 0
-    case 'command':
-      return item.output.length > 0 || item.command.length > 0
-    case 'reasoning':
-      return [...item.summary, ...item.content].some((part) => part.trim().length > 0)
-    default:
-      return true
-  }
-}
 
 export function createChatStore(initialThreadId: string | null = null) {
   return createStore<ChatState>((set, get) => {
@@ -161,37 +70,19 @@ export function createChatStore(initialThreadId: string | null = null) {
       })
     }
 
-    /**
-     * The completed item is authoritative, but it is not always *complete*: codex
-     * has been observed completing a command with `exitCode: 0` and an empty
-     * `aggregatedOutput` — the output only ever existed as deltas. Discarding the
-     * buffer in that case loses the only copy of the text, so fold it in instead.
-     * Only consulted when the item itself carries nothing.
-     */
     function withStreamedFallback(item: AgentItem): AgentItem {
-      const buffered = workingStreams.get(item.id)?.text
-      if (!buffered) return item
-      switch (item.kind) {
-        case 'message':
-          return item.text ? item : { ...item, text: buffered }
-        case 'command':
-          return item.output ? item : { ...item, output: buffered }
-        case 'reasoning': {
-          const hasText = [...item.summary, ...item.content].some((part) => part.trim().length > 0)
-          return hasText ? item : { ...item, content: [buffered] }
-        }
-        default:
-          return item
-      }
+      return applyStreamedFallback(item, workingStreams)
     }
 
-    function materializeStreamedItems(): void {
-      if (!workingStreams.size) return
-      workingItems = workingItems.map((item) => {
-        const completed = withStreamedFallback(item)
-        if (completed !== item) itemsDirty = true
-        return completed
-      })
+    function materializeAndClearStreams(): void {
+      if (workingStreams.size) {
+        workingItems = workingItems.map((item) => {
+          const completed = withStreamedFallback(item)
+          if (completed !== item) itemsDirty = true
+          return completed
+        })
+      }
+      workingStreams.clear()
     }
 
     function streamsToRecord(): Record<string, Stream> {
@@ -303,16 +194,7 @@ export function createChatStore(initialThreadId: string | null = null) {
      */
     function prependTranscriptItems(threadId: string, items: AgentItem[]): number {
       if (get().threadId !== threadId) return 0
-      const known = new Set(workingItems.map(itemKey))
-      const fresh: AgentItem[] = []
-      for (const item of items) {
-        const key = itemKey(item)
-        // Dedupe the incoming page against itself too, not just the transcript:
-        // adding each key to `known` as it is accepted makes the invariant local.
-        if (known.has(key)) continue
-        known.add(key)
-        fresh.push(item)
-      }
+      const fresh = dedupePrependedItems(workingItems, items)
       if (fresh.length === 0) return 0
       workingItems = [...fresh, ...workingItems]
       rebuildItemIndex()
@@ -324,45 +206,15 @@ export function createChatStore(initialThreadId: string | null = null) {
     /**
      * Merge a fresh transcript snapshot into the transcript already on screen,
      * after the socket came back.
-     *
-     * This is not `loadTranscript` and must not become it. The socket replays
-     * subscriptions and the providers replay *live* status, but an item that
-     * finished while the phone was away was only ever carried by the delta stream,
-     * which is gone — the transcript is the only place it survives. So the snapshot
-     * is needed. A fresh load would discard the in-flight text and delta buffers
-     * on a phone that merely locked its screen.
-     *
-     * The two halves of the merge:
-     *
-     *  - Items the snapshot does not mention are kept. They came from live events
-     *    issued after the snapshot was cut, so dropping them would delete the tail
-     *    of the turn.
-     *  - A buffer is the only copy of text for an item that is still streaming, so
-     *    it survives — except where the snapshot already carries that item's text,
-     *    in which case the buffer is a stale prefix of it and would render twice.
-     *
-     * The merge is positional, not "snapshot first, leftovers after": once older
-     * pages have been loaded, most items on screen are not in the snapshot at all
-     * — they are older, and appending them would move half the conversation below
-     * the newest turn. Items the snapshot knows are replaced in place; only items
-     * it alone carries are appended, and those are the new tail.
      */
     function resyncTranscript(
       threadId: string,
       items: AgentItem[],
       live?: LiveTurn,
-      // No overlap after a long disconnect: restart the history window at the new
-      // page so its cursor can reach the gap. Keep events that arrived during the read.
       obsolete?: ReadonlySet<string>,
     ): void {
       if (get().threadId !== threadId) return
-      const snapshot = new Map(items.map((item) => [itemKey(item), item]))
-      const merged = obsolete
-        ? [...items, ...workingItems.filter((item) => !obsolete.has(itemKey(item)) && !snapshot.has(itemKey(item)))]
-        : workingItems.map((item) => snapshot.get(itemKey(item)) ?? item)
-      const present = new Set(merged.map(itemKey))
-      for (const item of items) if (!present.has(itemKey(item))) merged.push(item)
-      workingItems = merged
+      workingItems = mergeResyncedItems(workingItems, items, obsolete)
       rebuildItemIndex()
       itemsDirty = false
 
@@ -378,6 +230,21 @@ export function createChatStore(initialThreadId: string | null = null) {
         turnId: live?.turnId ?? null,
         turnStatus: live?.turnStatus ?? null,
       }))
+    }
+
+    const eventContext = {
+      get,
+      set: (partial: Partial<ChatState>) => set(partial),
+      indexItem: turnIndex.indexItem,
+      turnErrorIds,
+      appendDelta,
+      upsertItem,
+      withStreamedFallback,
+      deleteStream: (itemId: string) => {
+        workingStreams.delete(itemId)
+      },
+      materializeAndClearStreams,
+      scheduleFlush,
     }
 
     return {
@@ -446,146 +313,7 @@ export function createChatStore(initialThreadId: string | null = null) {
         }
       },
       turnIdOfItem: turnIndex.turnIdOfItem,
-
-      applyEvent(event) {
-        // Ignore events for a thread we are not showing.
-        const currentThread = get().threadId
-        if (!currentThread || ('threadId' in event && event.threadId && event.threadId !== currentThread)) {
-          return
-        }
-
-        switch (event.kind) {
-          case 'delta':
-            if (get().retryNotice) set({ retryNotice: null })
-            appendDelta(event.itemId, event.channel, event.text)
-            scheduleFlush(true)
-            return
-
-          case 'item.started':
-          case 'item.updated':
-          case 'item.completed': {
-            turnIndex.indexItem(event.item.id, event.turnId)
-            if (event.item.kind === 'error') turnErrorIds.set(event.turnId, event.item.id)
-            upsertItem(event.kind === 'item.completed' ? withStreamedFallback(event.item) : event.item)
-            if (event.kind === 'item.completed') {
-              // The completed item is authoritative — drop any accumulated
-              // deltas so we cannot drift from the server's final text. Anything
-              // it left empty has already been folded in above.
-              workingStreams.delete(event.item.id)
-            }
-            scheduleFlush()
-            return
-          }
-
-          case 'turn.started':
-            set({
-              turnId: event.turnId,
-              turnStatus: 'inProgress',
-              diff: '',
-              retryNotice: null,
-              ...(event.provider && {
-                turnTargets: {
-                  ...get().turnTargets,
-                  [event.turnId]: { provider: event.provider, model: event.model },
-                },
-              }),
-            })
-            return
-
-          case 'conversation.agentChanged':
-            set({ commands: [], plan: [], diff: '', usage: null, retryNotice: null })
-            return
-
-          case 'turn.completed': {
-            const state = get()
-            if (event.status === 'failed' || event.error) {
-              const message = event.error?.message || '代理执行失败，未返回具体原因。'
-              if (!turnErrorIds.has(event.turnId)) {
-                const id = `turn-error:${event.turnId}`
-                turnErrorIds.set(event.turnId, id)
-                turnIndex.indexItem(id, event.turnId)
-                upsertItem({ kind: 'error', id, message })
-              }
-            }
-            const focused = state.turnId === null || state.turnId === event.turnId
-            const activeStatus =
-              state.status === 'working' || state.status === 'waitingApproval' || state.status === 'waitingInput'
-            set({
-              ...(focused
-                ? {
-                    retryNotice: null,
-                    turnId: event.turnId,
-                    turnStatus: event.status,
-                    ...(event.status !== 'inProgress' && activeStatus
-                      ? { status: event.status === 'failed' ? 'error' : 'idle' }
-                      : {}),
-                  }
-                : {}),
-              ...(event.status === 'inProgress'
-                ? {}
-                : {
-                    // The backend's own end time when it reports one (Codex), the
-                    // moment this screen learned the turn was over otherwise. A
-                    // later transcript read replaces it with the backend's value
-                    // in either case.
-                    turnTimes: {
-                      ...state.turnTimes,
-                      [event.turnId]: { ...state.turnTimes[event.turnId], completedAt: event.at ?? Date.now() },
-                    },
-                  }),
-            })
-            if (focused && event.status !== 'inProgress') {
-              // A few app-server/model combinations finish the turn without a
-              // useful item.completed payload. Preserve the last streamed text
-              // in the already-started item before clearing its buffer.
-              materializeStreamedItems()
-              workingStreams.clear()
-              scheduleFlush()
-            }
-            return
-          }
-
-          case 'session.status':
-            set({ status: event.status })
-            return
-
-          case 'plan.updated':
-            if (get().turnId && get().turnId !== event.turnId) return
-            set({ plan: event.plan })
-            return
-
-          case 'diff.updated':
-            if (get().turnId && get().turnId !== event.turnId) return
-            set({ diff: event.diff })
-            return
-
-          // Was falling through to `default` and being dropped, which is why the
-          // token counts the providers have been sending all along were invisible.
-          case 'usage.updated':
-            set({ usage: event.usage })
-            return
-
-          case 'commands.updated':
-            set({ commands: event.commands })
-            return
-
-          case 'error':
-            if (event.willRetry) {
-              set({ retryNotice: event })
-            } else {
-              const turnId = event.turnId ?? get().turnId ?? 'session'
-              const id = `turn-error:${turnId}`
-              turnErrorIds.set(turnId, id)
-              upsertItem({ kind: 'error', id, message: event.message })
-              set({ status: 'error', retryNotice: null })
-              scheduleFlush()
-            }
-            return
-
-          default:
-            return
-        }
-      },
+      applyEvent: (event) => applyChatEvent(eventContext, event),
       loadTranscript,
       mergeTurnTimes,
       prependTranscriptItems,

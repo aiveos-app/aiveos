@@ -10,10 +10,10 @@
 
 // ------------------------------------------------------------------ basics
 
-import type { ApprovalPolicy, SandboxMode } from './api.js'
+import type { ApprovalPolicy, ProviderId, SandboxMode } from './primitives.js'
 import type { ConversationAgent, ConversationOperationSummary } from './conversations.js'
 
-export type ProviderId = string // 'codex' | 'claude' | ...
+export type { ProviderId } from './primitives.js'
 
 export type SessionStatus = 'idle' | 'working' | 'waitingApproval' | 'waitingInput' | 'error'
 

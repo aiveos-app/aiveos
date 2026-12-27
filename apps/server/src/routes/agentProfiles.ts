@@ -15,7 +15,7 @@ import {
   type AgentProfileStore,
 } from '../agents/profiles.js'
 import { isAgentRuntimeId } from '../agents/manifest.js'
-import { geminiModelsUrl } from '../antigravity/modelGateway.js'
+import { geminiModelsUrl } from '../agents/providerFacades.js'
 import { requireAuth } from './guards.js'
 import type { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { AGENT_IDS } from '../agents/manifest.js'

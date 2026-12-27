@@ -50,6 +50,9 @@ jobs:
       - name: Lint and format check
         run: npm run lint
 
+      - name: Architecture check
+        run: npm run check:arch
+
       - name: Typecheck
         run: npm run typecheck
 

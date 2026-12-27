@@ -9,7 +9,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { tokenHash, validateRunners, type RunnerSpec } from './hubApp.js'
+import { tokenHash, validateRunners, type RunnerSpec } from './runnerAuth.js'
 
 const MAX_RUNNERS = 200
 const MAX_NAME = 100

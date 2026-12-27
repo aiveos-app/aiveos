@@ -12,7 +12,7 @@ import type {
 } from '@aiveos/protocol'
 import type { Config } from '../config.js'
 import { CodexGlobalStore, codexGlobalFailure } from '../agents/codexGlobal.js'
-import type { CodexExtensions } from '../codex/extensions.js'
+import type { CodexExtensions } from '../agents/providerFacades.js'
 import { requireAuth } from './guards.js'
 
 interface Documents {

@@ -1,373 +1,77 @@
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { parse, type ParseError } from 'jsonc-parser'
 import { getStaticTOMLValue, parseTOML } from 'toml-eslint-parser'
-import { isMap, parseDocument } from 'yaml'
 import type {
   AgentGlobalCatalog,
   CodexGlobalCatalog,
-  CodexGlobalCategory,
   CodexGlobalDocument,
   CodexGlobalEntry,
   GlobalSettingsAgent,
 } from '@aiveos/protocol'
 import { applyEol, detectEol, toLf } from '../files/eol.js'
-import { resolveInside, WorkspaceError } from '../files/workspace.js'
-import { opencodeConfigPaths } from '../opencode/configPaths.js'
+import { resolveInside } from '../files/workspace.js'
+import { readClaudeMemoryRoots, readClaudeSettings, resolveAgentGlobalRoots } from './codexGlobalRoots.js'
+import {
+  antigravityHooks,
+  CodexGlobalError,
+  codexGlobalFailure,
+  MAX_BYTES,
+  MAX_ENTRIES,
+  OPENCODE_HOOKS_FILE,
+  OPENCODE_PLUGIN_SOURCE,
+  parseCodexSettingsJson,
+  revision,
+  SKIP,
+  TEXT_FILE,
+  validateCodexHooks,
+  validateSkill,
+  writeGlobalFile,
+  type GlobalRoot,
+  type GlobalSkillLocation,
+  type GlobalStoreOptions,
+} from './codexGlobalValidation.js'
 
-const MAX_BYTES = 512 * 1024
-const MAX_ENTRIES = 1000
-const TEXT_FILE = /\.(?:md|markdown|txt|json|ya?ml|toml|py|sh|ps1|[cm]?js|tsx?|css|html|csv)$/i
-const SKIP = new Set(['.git', 'node_modules', '__pycache__'])
-const revision = (bytes: Buffer | null) =>
-  crypto
-    .createHash('sha256')
-    .update(bytes === null ? 'missing:' : 'file:')
-    .update(bytes ?? '')
-    .digest('hex')
-
-function validateSkill(text: string, agent: GlobalSettingsAgent): void {
-  const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
-  const optional = agent === 'claude' || agent === 'opencode'
-  if (optional && !header && !/^\uFEFF?---\r?\n/.test(text)) return
-  const document = header ? parseDocument(header[1]) : null
-  if (!document || document.errors.length || !isMap(document.contents))
-    throw new CodexGlobalError('codex_global_invalid_skill')
-  for (const key of ['name', 'description']) {
-    const value: unknown = document.get(key)
-    if (optional && value === undefined) continue
-    if (typeof value !== 'string' || !value.trim()) throw new CodexGlobalError('codex_global_invalid_skill')
-  }
+export {
+  antigravityHooks,
+  CodexGlobalError,
+  codexGlobalFailure,
+  parseCodexSettingsJson,
+  validateCodexHooks,
+  writeGlobalFile,
+  type GlobalSkillLocation,
 }
-
-export class CodexGlobalError extends Error {
-  constructor(
-    readonly code: string,
-    readonly status = 400,
-  ) {
-    super(code)
-  }
-}
-
-const HOOK_EVENTS = new Set([
-  'PreModelRequest',
-  'PostModelRequest',
-  'PreToolUse',
-  'PermissionRequest',
-  'PostToolUse',
-  'PreCompact',
-  'PostCompact',
-  'SessionStart',
-  'SessionEnd',
-  'UserPromptSubmit',
-  'SubagentStart',
-  'SubagentStop',
-  'Stop',
-  'Interrupt',
-])
-
-export function parseCodexSettingsJson(text: unknown): Record<string, unknown> {
-  if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_BYTES)
-    throw new CodexGlobalError('codex_global_invalid_text')
-  try {
-    const result: unknown = JSON.parse(text.replace(/^\uFEFF/, ''))
-    if (result && typeof result === 'object' && !Array.isArray(result)) return result as Record<string, unknown>
-  } catch {
-    // The editor keeps the draft on invalid JSON.
-  }
-  throw new CodexGlobalError('codex_global_invalid_json')
-}
-
-export function validateCodexHooks(definitions: unknown): void {
-  if (!definitions || typeof definitions !== 'object' || Array.isArray(definitions))
-    throw new CodexGlobalError('codex_global_invalid_hooks')
-  for (const [event, groups] of Object.entries(definitions)) {
-    if (!HOOK_EVENTS.has(event) || !Array.isArray(groups)) throw new CodexGlobalError('codex_global_invalid_hooks')
-    for (const group of groups) {
-      if (!group || !Array.isArray(group.hooks) || (group.matcher != null && typeof group.matcher !== 'string'))
-        throw new CodexGlobalError('codex_global_invalid_hooks')
-      for (const hook of group.hooks) {
-        if (
-          (hook?.type === 'command' && typeof hook.command === 'string' && hook.command.trim()) ||
-          (hook?.type === 'mcp_tool' && typeof hook.server === 'string' && typeof hook.tool === 'string') ||
-          hook?.type === 'agent' ||
-          hook?.type === 'prompt'
-        )
-          continue
-        throw new CodexGlobalError('codex_global_invalid_hooks')
-      }
-    }
-  }
-}
-
-const AGY_TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse'])
-const AGY_EVENTS = new Set(['SessionStart', 'PreInvocation', 'PostInvocation', 'Stop', ...AGY_TOOL_EVENTS])
-
-export function antigravityHooks(text: string) {
-  const definitions = parseCodexSettingsJson(text)
-  const hooks: { group: string; event: string; command: string; matcher: string | null; enabled: boolean }[] = []
-  const invalid = () => new CodexGlobalError('codex_global_invalid_hooks')
-  for (const [group, value] of Object.entries(definitions)) {
-    if (group === '$schema' && typeof value === 'string') continue
-    if (!group.trim() || !value || typeof value !== 'object' || Array.isArray(value)) throw invalid()
-    const definition = value as Record<string, unknown>
-    if (definition.enabled !== undefined && typeof definition.enabled !== 'boolean') throw invalid()
-    for (const [event, entries] of Object.entries(definition)) {
-      if (event === 'enabled') continue
-      if (!AGY_EVENTS.has(event) || !Array.isArray(entries)) throw invalid()
-      const groups = AGY_TOOL_EVENTS.has(event) ? entries : [{ hooks: entries }]
-      for (const match of groups) {
-        if (!Array.isArray(match?.hooks) || (match.matcher !== undefined && typeof match.matcher !== 'string'))
-          throw invalid()
-        for (const handler of match.hooks) {
-          if (
-            (handler?.type !== undefined && handler.type !== 'command') ||
-            typeof handler?.command !== 'string' ||
-            !handler.command.trim() ||
-            (handler.timeout !== undefined && (!Number.isInteger(handler.timeout) || handler.timeout < 1))
-          )
-            throw invalid()
-          hooks.push({
-            group,
-            event,
-            command: handler.command,
-            matcher: match.matcher ?? null,
-            enabled: definition.enabled !== false,
-          })
-        }
-      }
-    }
-  }
-  return { definitions, hooks }
-}
-
-interface Root {
-  key: string
-  directory: string
-  category: CodexGlobalCategory
-  label: string
-  within?: string
-  names?: readonly string[]
-  scanDepth?: number
-  /** Secondary compatible locations: only list and open when the file already exists. */
-  existingOnly?: boolean
-}
-
-export interface GlobalSkillLocation {
-  path: string
-  name: string
-  scope: string
-}
-
-type StoreOptions = { home?: string; env?: NodeJS.ProcessEnv; skills?: () => Promise<GlobalSkillLocation[]> }
-const AGY_RULES = ['AGENTS.md', 'GEMINI.md']
-const OPENCODE_HOOKS_FILE = 'aiveos-hooks.js'
-const OPENCODE_PLUGIN_SOURCE = /^(?:[^/]+\.(?:js|ts)|[^/]+\/(?:server|index)\.(?:js|tsx?))$/
 
 /** Only the agent's selected documents belong to the settings browser. */
 class GlobalDocumentStore {
   readonly directory: string
   readonly #home: string
-  readonly #env: NodeJS.ProcessEnv
-  readonly #roots: Root[]
+  readonly #roots: GlobalRoot[]
   readonly #skillLocations?: () => Promise<GlobalSkillLocation[]>
 
   constructor(
     private readonly agent: GlobalSettingsAgent,
-    options: StoreOptions,
+    options: GlobalStoreOptions,
   ) {
     this.#home = options.home ?? os.homedir()
-    this.#env = options.env ?? process.env
+    const env = options.env ?? process.env
     this.#skillLocations = options.skills
-    if (agent === 'opencode') {
-      this.directory = opencodeConfigPaths(this.#home, this.#env).directory
-      this.#roots = [
-        { key: 'rules', directory: this.directory, category: 'rules', label: 'OpenCode 规则', names: ['AGENTS.md'] },
-        {
-          key: 'plugin-hooks',
-          directory: path.join(this.directory, 'plugins'),
-          category: 'hooks',
-          label: '本地插件',
-          within: this.directory,
-          scanDepth: 1,
-        },
-        ...[
-          ['user-skills', this.directory, 'skills', 'OpenCode 技能'],
-          ['legacy-skills', this.directory, 'skill', 'OpenCode 技能 · skill'],
-          ['shared-skills', this.#home, '.agents/skills', '共享技能 · .agents'],
-          ...(/^(?:true|1)$/i.test(this.#env.OPENCODE_DISABLE_CLAUDE_CODE ?? '')
-            ? []
-            : [['claude-skills', this.#home, '.claude/skills', '共享技能 · .claude']]),
-        ].map(
-          ([key, within, subdir, label]): Root => ({
-            key,
-            directory: path.join(within, subdir),
-            label,
-            category: 'skills',
-            within,
-            scanDepth: 6,
-          }),
-        ),
-      ]
-      return
-    }
-    if (agent === 'antigravity') {
-      const gemini = path.resolve(this.#home, '.gemini')
-      this.directory = path.join(gemini, 'config')
-      this.#roots = [
-        { key: 'rules', directory: gemini, category: 'rules', label: '个人规则（~/.gemini）', names: AGY_RULES },
-        {
-          key: 'config-rules',
-          directory: this.directory,
-          category: 'rules',
-          label: '个人规则（~/.gemini/config）',
-          names: AGY_RULES,
-          within: gemini,
-          existingOnly: true,
-        },
-        {
-          key: 'user-rules',
-          directory: path.join(this.directory, 'rules'),
-          category: 'rules',
-          label: '规则目录（~/.gemini/config/rules）',
-          within: gemini,
-          scanDepth: 0,
-        },
-        {
-          key: 'hooks',
-          directory: this.directory,
-          category: 'hooks',
-          label: '个人 Hooks',
-          names: ['hooks.json'],
-          within: gemini,
-        },
-        ...[
-          ['user-skills', 'config/skills', '共享技能'],
-          ['cli-skills', 'antigravity-cli/skills', 'CLI 技能'],
-          ['legacy-skills', 'skills', 'CLI 技能 · .gemini'],
-        ].map(
-          ([key, subdir, label]): Root => ({
-            key,
-            directory: path.join(gemini, subdir),
-            label,
-            category: 'skills',
-            within: gemini,
-            scanDepth: 1,
-          }),
-        ),
-      ]
-      return
-    }
-    this.directory = path.resolve(
-      (agent === 'claude' ? this.#env.CLAUDE_CONFIG_DIR : this.#env.CODEX_HOME) || path.join(this.#home, '.' + agent),
-    )
-    if (agent === 'claude') {
-      this.#roots = [
-        { key: 'rules', directory: this.directory, category: 'rules', label: '用户规则', names: ['CLAUDE.md'] },
-        {
-          key: 'user-rules',
-          directory: path.join(this.directory, 'rules'),
-          category: 'rules',
-          label: '用户规则',
-          within: this.directory,
-        },
-        {
-          key: 'user-skills',
-          directory: path.join(this.directory, 'skills'),
-          category: 'skills',
-          label: '用户技能',
-          within: this.directory,
-        },
-        {
-          key: 'plugins',
-          directory: path.join(this.directory, 'plugins', 'cache'),
-          category: 'skills',
-          label: '插件技能',
-          within: this.directory,
-        },
-      ]
-      return
-    }
-    this.#roots = [
-      {
-        key: 'rules',
-        directory: this.directory,
-        category: 'rules',
-        label: '全局规则',
-        names: ['AGENTS.md', 'AGENTS.override.md'],
-      },
-      { key: 'hooks', directory: this.directory, category: 'hooks', label: '全局 Hooks', names: ['hooks.json'] },
-      { key: 'skills', directory: path.join(this.directory, 'skills'), category: 'skills', label: 'Codex 技能' },
-      {
-        key: 'user-skills',
-        directory: path.join(this.#home, '.agents', 'skills'),
-        category: 'skills',
-        label: '用户技能',
-      },
-      {
-        key: 'plugins',
-        directory: path.join(this.directory, 'plugins', 'cache'),
-        category: 'skills',
-        label: '插件技能',
-      },
-      { key: 'memory', directory: path.join(this.directory, 'memories'), category: 'memory', label: '记忆 v1' },
-      { key: 'memory-v2', directory: path.join(this.directory, 'memories_v2'), category: 'memory', label: '记忆 v2' },
-    ]
+    const resolved = resolveAgentGlobalRoots(agent, this.#home, env)
+    this.directory = resolved.directory
+    this.#roots = resolved.roots
   }
 
-  #claudeSettings(): { autoMemoryDirectory?: unknown; autoMemoryEnabled?: unknown } {
-    const file = resolveInside([this.directory], path.join(this.directory, 'settings.json'))
-    if (!fs.existsSync(file)) return {}
-    const errors: ParseError[] = []
-    const value: unknown = parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), errors, {
-      allowTrailingComma: true,
-    })
-    if (errors.length || !value || typeof value !== 'object' || Array.isArray(value))
-      throw new Error('invalid Claude settings')
-    return value
-  }
-
-  #claudeMemoryRoots(): Root[] {
-    const { autoMemoryDirectory } = this.#claudeSettings()
-    if (typeof autoMemoryDirectory === 'string') {
-      const expanded = /^[~][\\/]/.test(autoMemoryDirectory)
-        ? path.resolve(this.#home, autoMemoryDirectory.slice(2))
-        : autoMemoryDirectory
-      if (path.isAbsolute(expanded)) {
-        return [
-          { key: 'memory-custom', directory: path.resolve(expanded), category: 'memory', label: '自定义记忆目录' },
-        ]
-      }
-    }
-    const projects = resolveInside([this.directory], path.join(this.directory, 'projects'))
-    if (!fs.existsSync(projects)) return []
-    return fs
-      .readdirSync(projects, { withFileTypes: true })
-      .filter((project) => project.isDirectory() && !project.name.startsWith('.'))
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, MAX_ENTRIES)
-      .map(({ name }) => ({
-        key: 'memory-project:' + name,
-        directory: path.join(projects, name, 'memory'),
-        category: 'memory',
-        label: '项目记忆 · ' + name,
-        within: this.directory,
-      }))
-  }
-
-  #root(key: string): Root {
+  #root(key: string): GlobalRoot {
     const root =
       this.#roots.find((candidate) => candidate.key === key) ??
       (this.agent === 'claude' && (key === 'memory-custom' || key.startsWith('memory-project:'))
-        ? this.#claudeMemoryRoots().find((candidate) => candidate.key === key)
+        ? readClaudeMemoryRoots(this.directory, this.#home).find((candidate) => candidate.key === key)
         : undefined)
     if (!root) throw new CodexGlobalError('codex_global_invalid_path', 403)
     return root
   }
 
-  #decode(id: string): { root: Root; file: string; relative: string } {
+  #decode(id: string): { root: GlobalRoot; file: string; relative: string } {
     let value: unknown
     try {
       if (typeof id !== 'string' || id.length > 4096 || !/^[\w-]+$/.test(id)) throw new Error('id')
@@ -390,7 +94,7 @@ class GlobalDocumentStore {
     return this.#resolve(root, relative)
   }
 
-  #resolve(root: Root, relative: string) {
+  #resolve(root: GlobalRoot, relative: string) {
     const segments = relative.split('/')
     if (
       (root.names && !root.names.includes(relative)) ||
@@ -412,11 +116,11 @@ class GlobalDocumentStore {
     return { root, file, relative }
   }
 
-  #flatSkill(root: Root, file: string): boolean {
+  #flatSkill(root: GlobalRoot, file: string): boolean {
     return this.agent === 'opencode' && path.dirname(file) === root.directory && path.extname(file) === '.md'
   }
 
-  #skillDirectory(root: Root, file: string): string | null {
+  #skillDirectory(root: GlobalRoot, file: string): string | null {
     let current = path.dirname(file)
     while (
       current !== root.directory &&
@@ -436,7 +140,7 @@ class GlobalDocumentStore {
     return null
   }
 
-  #entry(root: Root, file: string, title?: string): CodexGlobalEntry {
+  #entry(root: GlobalRoot, file: string, title?: string): CodexGlobalEntry {
     if (root.within) resolveInside([root.within], root.directory)
     resolveInside([root.directory], file)
     const relativePath = path.relative(root.directory, file).split(path.sep).join('/')
@@ -461,7 +165,7 @@ class GlobalDocumentStore {
   }
 
   #walk(
-    root: Root,
+    root: GlobalRoot,
     directory = root.directory,
     depth = 0,
     results: string[] = [],
@@ -520,7 +224,7 @@ class GlobalDocumentStore {
     )
     if (this.agent === 'claude') {
       try {
-        roots.push(...this.#claudeMemoryRoots())
+        roots.push(...readClaudeMemoryRoots(this.directory, this.#home))
       } catch {
         warnings.push('无法读取 Claude Code 的项目记忆目录。')
       }
@@ -588,7 +292,7 @@ class GlobalDocumentStore {
     let memoryEnabled: boolean | null = null
     try {
       if (this.agent === 'claude') {
-        const { autoMemoryEnabled } = this.#claudeSettings()
+        const { autoMemoryEnabled } = readClaudeSettings(this.directory)
         if (typeof autoMemoryEnabled === 'boolean') memoryEnabled = autoMemoryEnabled
       } else if (this.agent === 'codex') {
         const file = path.join(this.directory, 'config.toml')
@@ -660,7 +364,7 @@ class GlobalDocumentStore {
     const bytes = current.entry.exists ? fs.readFileSync(file) : null
     const body = Buffer.from(applyEol(toLf(text), bytes ? detectEol(bytes) : '\n'), 'utf8')
     if (body.length > MAX_BYTES) throw new CodexGlobalError('codex_global_too_large', 413)
-    this.#write(root, file, body)
+    writeGlobalFile(root.directory, file, body)
     return this.read(id)
   }
 
@@ -683,31 +387,13 @@ class GlobalDocumentStore {
         throw new CodexGlobalError('codex_global_skill_exists', 409)
       throw error
     }
-    this.#write(root, file, Buffer.from(toLf(text), 'utf8'))
+    writeGlobalFile(root.directory, file, Buffer.from(toLf(text), 'utf8'))
     return this.read(this.#entry(root, file).id)
-  }
-
-  #write(root: Root, file: string, bytes: Buffer): void {
-    writeGlobalFile(root.directory, file, bytes)
-  }
-}
-
-export function writeGlobalFile(directory: string, file: string, bytes: Buffer): void {
-  resolveInside([directory], file)
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  resolveInside([directory], file)
-  const temporary = path.join(path.dirname(file), `.aiveos-${crypto.randomBytes(12).toString('hex')}.tmp`)
-  try {
-    const mode = fs.existsSync(file) ? fs.statSync(file).mode : 0o600
-    fs.writeFileSync(temporary, bytes, { flag: 'wx', mode })
-    fs.renameSync(temporary, file)
-  } finally {
-    fs.rmSync(temporary, { force: true })
   }
 }
 
 export class CodexGlobalStore extends GlobalDocumentStore {
-  constructor(options: StoreOptions = {}) {
+  constructor(options: GlobalStoreOptions = {}) {
     super('codex', options)
   }
 
@@ -721,7 +407,7 @@ export class CodexGlobalStore extends GlobalDocumentStore {
 }
 
 export class ClaudeGlobalStore extends GlobalDocumentStore {
-  constructor(options: StoreOptions = {}) {
+  constructor(options: GlobalStoreOptions = {}) {
     super('claude', options)
   }
 
@@ -731,7 +417,7 @@ export class ClaudeGlobalStore extends GlobalDocumentStore {
 }
 
 export class OpencodeGlobalStore extends GlobalDocumentStore {
-  constructor(options: StoreOptions = {}) {
+  constructor(options: GlobalStoreOptions = {}) {
     super('opencode', options)
   }
 
@@ -741,17 +427,11 @@ export class OpencodeGlobalStore extends GlobalDocumentStore {
 }
 
 export class AntigravityGlobalStore extends GlobalDocumentStore {
-  constructor(options: StoreOptions = {}) {
+  constructor(options: GlobalStoreOptions = {}) {
     super('antigravity', options)
   }
 
   override async catalog(): Promise<AgentGlobalCatalog> {
     return { configDir: this.directory, ...(await super.catalog()) }
   }
-}
-
-export function codexGlobalFailure(error: unknown): { status: number; code: string } {
-  if (error instanceof CodexGlobalError) return { status: error.status, code: error.code }
-  if (error instanceof WorkspaceError) return { status: error.status, code: 'codex_global_invalid_path' }
-  return { status: 500, code: 'codex_global_io_error' }
 }

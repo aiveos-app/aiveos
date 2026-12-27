@@ -6,7 +6,9 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.151` / `web 0.1.264`。
+当前 workspace 版本：`server 0.1.152` / `web 0.1.265`。
+
+- 全栈性能与架构优化：后端接入零依赖 Brotli/Gzip 压缩与静态资源 `immutable` 强缓存、优化 SQLite WAL/索引并消除逐 Token 全量读库与 N+1 查询、修复 OpenCode 流式放大 / Claude 内存泄漏与双 CLI 冷启动 / 终端 PTY 缓冲计数与探活、加固登录限流与文件正则 ReDoS 防护、加速 Windows 文件/Git 操作并精简 Docker 镜像；前端重构 Vite 分包（入口包减重 67%）、移除静态 `yaml` 并将代码高亮迁入共享 Worker、消除流式 Markdown 60fps DOM 重建与登录二维码轮询 Bug、收敛高频状态订阅与按需懒加载。
 
 - 新增服务端持久化与跨设备实时同步的未读消息红点：覆盖普通会话列表、Bot 列表、桌面分屏标签页与移动端底部导航，支持手动标记未读/已读及一键清除未读。
 

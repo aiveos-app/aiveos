@@ -167,7 +167,12 @@ export async function checkNotifications(browser, origin) {
 
     // 3) turn.completed triggers notification, and clicking it opens that chat tab!
     sendEvent(buildSocket, { kind: 'turn.started', threadId: buildThread, turnId: 'turn-done-1' })
-    sendEvent(buildSocket, { kind: 'turn.completed', threadId: buildThread, turnId: 'turn-done-1', status: 'completed' })
+    sendEvent(buildSocket, {
+      kind: 'turn.completed',
+      threadId: buildThread,
+      turnId: 'turn-done-1',
+      status: 'completed',
+    })
     await page.waitForFunction(() => window.__notifyTest.records.some((r) => r.title.includes('任务完成')))
     const countBeforeClick = await page.evaluate(() => window.__notifyTest.records.length)
 

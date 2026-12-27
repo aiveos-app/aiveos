@@ -25,6 +25,6 @@
 - **安全默认**：未知权限默认收紧、外部输入严格校验、凭证与文件写入遵循原子落盘与并发冲突保护。
 
 ## 5. 交付门禁
-- **必跑检查**：`npx biome check <改动文件>` → `npm run check:arch` → `npm run typecheck` → `npm test`（动 UI 补跑 `npm run test:workbench-browser --workspace=@aiveos/web`；改动前后端同步按需执行 `npm run build:all`）。
+- **必跑检查**：`npm run lint` → `npm run check:arch` → `npm run typecheck` → `npm test`（动 UI 补跑 `npm run test:workbench-browser --workspace=@aiveos/web`；改动前后端按需执行 `npm run build:all`）。
 - **版本规则**：改前端抬 `apps/web/package.json`，改后端抬 `apps/server/package.json`，改 `packages/protocol` 两处均抬；仅改文档不抬（CI 依赖版本号变更触发）。
 - **代码洁净**：不新增 Biome 警告；禁用 `@ts-ignore`/`eslint-disable`；临时脚本放 `.ai/scratch/` 用后清理。

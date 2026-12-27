@@ -16,6 +16,7 @@ import { checkLegacyBoot, checkWorkbenchRecording } from './smoke-workbench/lega
 import { runMainSessionFlows } from './smoke-workbench/main-sessions.mjs'
 import { runMainWorkspaceFlows } from './smoke-workbench/main-workspace.mjs'
 import { checkMemoryExperienceFilters } from './smoke-workbench/memory-filters.mjs'
+import { checkNotifications } from './smoke-workbench/notifications.mjs'
 import { routeHttp, routeSocket } from './smoke-workbench/routes.mjs'
 import { checkRunnerUpdates } from './smoke-workbench/runner-updates.mjs'
 import { checkSettings } from './smoke-workbench/settings.mjs'
@@ -72,6 +73,7 @@ try {
   await context.close()
   await checkInspectorSessionActivity(browser, origin)
   await checkSessionFavorites(browser, origin)
+  await checkNotifications(browser, origin)
   await checkSettings(browser, origin)
   await checkRunnerUpdates(browser, origin, 1440)
   await checkRunnerUpdates(browser, origin, 390)

@@ -39,6 +39,26 @@ export async function routeHttp(route, mode = 'multi', settings) {
   if (pathname === '/api/auth/me') return route.fulfill({ json: { authenticated: true } })
   if (pathname === '/api/auth/sessions') return route.fulfill({ json: { data: [] } })
   if (pathname === '/api/auth/logout-all' && settings) return route.fulfill({ json: { ok: true } })
+  if (pathname === '/api/push/config') {
+    return route.fulfill({
+      json: {
+        supported: true,
+        publicKey: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+        subscriptionCount: settings?.pushSubs?.size ?? 0,
+      },
+    })
+  }
+  if (pathname === '/api/push/subscribe') {
+    if (settings) settings.pushSubs ??= new Set()
+    const body = route.request().postDataJSON() ?? {}
+    if (route.request().method() === 'POST' && body.endpoint) settings?.pushSubs?.add(body.endpoint)
+    if (route.request().method() === 'DELETE' && body.endpoint) settings?.pushSubs?.delete(body.endpoint)
+    return route.fulfill({ json: { ok: true, count: settings?.pushSubs?.size ?? 0 } })
+  }
+  if (pathname === '/api/push/test') {
+    const count = settings?.pushSubs?.size ?? 0
+    return route.fulfill({ json: { ok: true, sent: count, failed: 0, removed: 0 } })
+  }
   if (pathname === '/api/runners') {
     if (settings && route.request().method() === 'POST') {
       const { name } = route.request().postDataJSON()

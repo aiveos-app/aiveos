@@ -34,6 +34,7 @@ export class RunnerTunnel {
     readonly socket: WebSocket,
     readonly workbenchP2p = false,
     private readonly onWorkbenchPeerClose?: (id: string) => void,
+    private readonly onNotify?: (payload: string) => void,
   ) {
     socket.on('message', (raw) => {
       try {
@@ -154,6 +155,10 @@ export class RunnerTunnel {
   }
 
   private receive(frame: Frame): void {
+    if (frame.type === 'notify') {
+      this.onNotify?.(frame.payload)
+      return
+    }
     if (frame.type === 'response' || frame.type === 'failure') {
       const pending = this.pending.get(frame.id)
       if (pending) {

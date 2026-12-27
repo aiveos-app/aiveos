@@ -24,6 +24,7 @@ export interface HubManagementDeps {
   workbenchPeers: Map<string, HubWorkbenchPeer>
   closeWorkbenchPeers: (match: (peer: HubWorkbenchPeer) => boolean) => void
   hubBotTransport: HubTunnelTransport
+  onRunnerNotify?: (runnerId: string, runnerName: string, rawPayload: string) => void
 }
 
 export function registerHubManagementRoutes(app: FastifyInstance, deps: HubManagementDeps): void {
@@ -38,6 +39,7 @@ export function registerHubManagementRoutes(app: FastifyInstance, deps: HubManag
     workbenchPeers,
     closeWorkbenchPeers,
     hubBotTransport,
+    onRunnerNotify,
   } = deps
 
   app.get('/api/hub', (_req, reply) => {
@@ -223,9 +225,14 @@ export function registerHubManagementRoutes(app: FastifyInstance, deps: HubManag
         }
         if (uploading) entry.uploads = new RunnerUploadTunnel(socket)
         else {
-          const tunnel = new RunnerTunnel(socket, req.headers[WORKBENCH_P2P_HEADER] === '1', (id) => {
-            if (workbenchPeers.get(id)?.tunnel === tunnel) workbenchPeers.delete(id)
-          })
+          const tunnel = new RunnerTunnel(
+            socket,
+            req.headers[WORKBENCH_P2P_HEADER] === '1',
+            (id) => {
+              if (workbenchPeers.get(id)?.tunnel === tunnel) workbenchPeers.delete(id)
+            },
+            (payload) => onRunnerNotify?.(entry.spec.id, entry.spec.name, payload),
+          )
           entry.tunnel = tunnel
           entry.reconnect.finish(tunnel)
           hubBotTransport.onRunnerConnected(entry.spec.id)

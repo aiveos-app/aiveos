@@ -16,6 +16,9 @@ import { registerAuthRoutes } from './routes/auth.js'
 import { registerDeviceRoutes } from './routes/devices.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerPreviewGateway } from './routes/previewGateway.js'
+import { registerWebPushRoutes } from './routes/webPush.js'
+import { subscribeRunnerNotify } from './push/runnerNotifyBus.js'
+import { WebPushService } from './push/webPushService.js'
 
 const config = loadConfig()
 const botGrantStore = new BotGrantStore(config.stateDir)
@@ -67,11 +70,19 @@ const providers = await bootstrapProviders(app, config, {
 const { memoryRunner, lessonRecall } = bootstrapMemory(app, config, serviceToken)
 
 registerHealthRoutes(app, config)
+const webPush = serviceToken ? undefined : new WebPushService(config.stateDir)
+const unsubscribePush = webPush
+  ? subscribeRunnerNotify((payload) => {
+      void webPush.notify(payload)
+    })
+  : undefined
+if (unsubscribePush) app.addHook('onClose', async () => unsubscribePush())
 const revokePreview = serviceToken ? undefined : registerPreviewGateway(app, config)
 const socketTracker = serviceToken ? undefined : new SocketSessionTracker()
 socketTracker?.startSweep(config)
 registerAuthRoutes(app, config, (session, all) => {
   revokePreview?.(session, all)
+  if (all) webPush?.clearAll()
   if (!socketTracker) return
   if (all) {
     socketTracker.revokeAll()
@@ -82,7 +93,10 @@ registerAuthRoutes(app, config, (session, all) => {
     return Boolean(verifySession(config, token))
   })
 })
-if (!serviceToken) registerDeviceRoutes(app, config)
+if (!serviceToken) {
+  registerDeviceRoutes(app, config)
+  if (webPush) registerWebPushRoutes(app, config, webPush)
+}
 
 conversations = bootstrapRuntimeRoutes(app, {
   config,

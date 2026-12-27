@@ -1,4 +1,5 @@
-import { type ComponentType, lazy, Suspense, useMemo, useRef, useState } from 'react'
+import { type ComponentType, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { setNotificationFocusResolver, subscribeNotificationNavigate } from '../../lib/notifications'
 import type { SettingsRunnerTarget, TerminalPageProps } from '../../lib/pageContracts'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { workbenchNamespace, type WorkbenchRunnerSnapshot } from '../../lib/runtime'
@@ -142,6 +143,25 @@ function WorkbenchShell({
   })
 
   const activeSessions = useMemo(() => layout.sessions.filter((session) => !session.archived), [layout.sessions])
+
+  useEffect(() => {
+    setNotificationFocusResolver(() => {
+      const tab = layout.activeTab
+      if (tab?.kind !== 'chat') return null
+      return { runnerId: tab.runnerId ?? layout.focusRunnerId, threadId: tab.threadId }
+    })
+    return () => setNotificationFocusResolver(null)
+  }, [layout.activeTab, layout.focusRunnerId])
+
+  useEffect(() => {
+    return subscribeNotificationNavigate((target) => {
+      if (!target.threadId) return
+      openChatTab({
+        threadId: target.threadId,
+        runnerId: target.runnerId || layout.primaryRunner || undefined,
+      })
+    })
+  }, [layout.primaryRunner, openChatTab])
 
   return (
     <div

@@ -13,6 +13,7 @@ import type {
   SessionFavoriteInput,
 } from '@aiveos/protocol'
 import { receiveApprovals } from './approvals'
+import { receiveNotificationEvent } from './notifications'
 import { runnerId } from './runner'
 import { runnerReady } from './runnerReads'
 import { useRunnerId } from './runnerScope'
@@ -182,6 +183,7 @@ class AgentSocket {
           break
         case 'event':
           receiveSessionStatusEvent(this.scope, msg.event)
+          receiveNotificationEvent(this.scope, msg.event)
           if (msg.event.kind === 'thread.title' && msg.event.title !== null)
             notifySessionRenamed(this.scope, msg.event.threadId, msg.event.title)
           workbenchRuntime().onGlobalEvent?.(this.scope, msg.event)

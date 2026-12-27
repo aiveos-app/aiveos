@@ -1,5 +1,16 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Bot, Brain, CircleArrowUp, FolderOpen, Info, Monitor, PanelsTopLeft, Server, ShieldCheck } from 'lucide-react'
+import {
+  Bell,
+  Bot,
+  Brain,
+  CircleArrowUp,
+  FolderOpen,
+  Info,
+  Monitor,
+  PanelsTopLeft,
+  Server,
+  ShieldCheck,
+} from 'lucide-react'
 import { Tabs } from 'radix-ui'
 
 export const settingsSections = {
@@ -9,6 +20,7 @@ export const settingsSections = {
   memory: { label: '记忆中心', icon: Brain },
   runners: { label: '执行机器', icon: Monitor },
   updates: { label: '更新', icon: CircleArrowUp },
+  notifications: { label: '通知', icon: Bell },
   system: { label: '系统', icon: Server },
   security: { label: '安全', icon: ShieldCheck },
   about: { label: '关于', icon: Info },

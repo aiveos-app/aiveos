@@ -13,6 +13,7 @@ import { routeTitle, useDocumentTitle } from './lib/title'
 import { useIsDesktop } from './lib/viewport'
 import { updateSessionListsStatus } from './lib/sessionLists'
 import { preferredRunner, publishRunnerSnapshot, readRunnerSnapshot, useRunnerSnapshot } from './lib/runnerSnapshot'
+import { setNotificationFocusResolver, subscribeNotificationNavigate } from './lib/notifications'
 import MobilePages from './pages/MobilePages'
 
 // Lazy-load pages so desktop never downloads mobile Sessions and neither
@@ -156,6 +157,29 @@ export default function App() {
       cancelled = true
     }
   }, [bootAttempt, logout, preferUnifiedWorkbench, verifySession])
+
+  useEffect(() => {
+    if (auth !== 'authed' || isDesktop) return
+    setNotificationFocusResolver(() => {
+      const match = /^\/chat\/([^/]+)$/.exec(routePath)
+      if (!match) return null
+      return { runnerId: runnerId || undefined, threadId: decodeURIComponent(match[1]) }
+    })
+    return () => setNotificationFocusResolver(null)
+  }, [auth, isDesktop, routePath, runnerId])
+
+  useEffect(() => {
+    if (auth !== 'authed' || isDesktop) return
+    return subscribeNotificationNavigate((target) => {
+      if (!target.threadId) return
+      const targetRunner = target.runnerId
+      if (targetRunner && runnerId && targetRunner !== runnerId) {
+        navigateTopLevel(`/r/${encodeURIComponent(targetRunner)}/chat/${encodeURIComponent(target.threadId)}`)
+        return
+      }
+      navigate(`/chat/${encodeURIComponent(target.threadId)}`)
+    })
+  }, [auth, isDesktop, navigate, navigateTopLevel, runnerId])
 
   useEffect(() => {
     if (auth !== 'authed' || !usesScopedWorkbench) return

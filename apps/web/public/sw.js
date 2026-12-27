@@ -85,3 +85,59 @@ self.addEventListener('fetch', (event) => {
       ),
   )
 })
+
+self.addEventListener('push', (event) => {
+  let payload = null
+  try {
+    payload = event.data ? event.data.json() : null
+  } catch {
+    payload = { title: 'AiveOS 通知', body: event.data ? event.data.text() : '' }
+  }
+  if (!payload || typeof payload !== 'object') return
+
+  if (payload.kind === 'dismiss' && payload.tag) {
+    event.waitUntil(
+      self.registration.getNotifications({ tag: payload.tag }).then((list) => {
+        for (const item of list) item.close()
+      }),
+    )
+    return
+  }
+
+  const title = payload.title || 'AiveOS 通知'
+  const options = {
+    body: payload.body || '',
+    tag: payload.tag || undefined,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    data: {
+      runnerId: payload.runnerId,
+      threadId: payload.threadId,
+      url: payload.url || '/',
+    },
+  }
+  event.waitUntil(self.registration.showNotification(title, options))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const data = event.notification.data || {}
+  const targetUrl = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/'
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ('focus' in client) {
+          client.postMessage({
+            type: 'aiveos:navigate',
+            runnerId: data.runnerId,
+            threadId: data.threadId,
+            url: targetUrl,
+          })
+          return client.focus()
+        }
+      }
+      return self.clients.openWindow(targetUrl)
+    }),
+  )
+})

@@ -37,6 +37,7 @@ export type Frame =
   | { type: 'data'; id: string; body: string; binary: boolean }
   | { type: 'close'; id: string }
   | { type: 'failure'; id: string; error: string }
+  | { type: 'notify'; id: string; payload: string }
 
 export function isBotPeerPath(value: string, ws = false): boolean {
   if (value.length > 16_384 || /[\\#\r\n\0]/.test(value)) return false
@@ -130,6 +131,9 @@ export function parseFrame(raw: RawData | string): Frame {
       return frame as Frame
     case 'failure':
       if (str('error')) return frame as Frame
+      break
+    case 'notify':
+      if (str('payload') && Buffer.byteLength(f.payload as string, 'utf8') <= 8192) return frame as Frame
       break
     case 'response':
       if (

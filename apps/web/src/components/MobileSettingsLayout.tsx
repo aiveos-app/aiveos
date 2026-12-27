@@ -8,7 +8,7 @@ const runnerSections: readonly SettingsSectionId[] = ['agents', 'workspace', 'me
 const groups: readonly { label: string; sections: readonly SettingsSectionId[] }[] = [
   { label: '执行机设置', sections: runnerSections },
   { label: '管理', sections: ['runners', 'updates'] },
-  { label: '应用', sections: ['workbench', 'security', 'about'] },
+  { label: '应用', sections: ['notifications', 'workbench', 'security', 'about'] },
 ]
 
 const descriptions: Record<SettingsSectionId, string> = {
@@ -17,6 +17,7 @@ const descriptions: Record<SettingsSectionId, string> = {
   memory: '记忆、技能与后台任务',
   runners: '添加执行机、管理令牌',
   updates: '检查版本与升级',
+  notifications: '桌面通知、提示音与 Web Push',
   system: '实时连接与构建信息',
   workbench: '界面与交互偏好',
   security: '连接保护与登录会话',

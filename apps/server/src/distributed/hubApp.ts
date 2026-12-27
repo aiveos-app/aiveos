@@ -3,7 +3,7 @@ import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
 import websocket from '@fastify/websocket'
 import fastifyStatic from '@fastify/static'
-import type { IssueBotGrantResponse, SessionStatus } from '@aiveos/protocol'
+import type { IssueBotGrantResponse, SessionStatus, WebPushNotificationPayload } from '@aiveos/protocol'
 import { verifySession } from '../auth/jwt.js'
 import { isNativeOrigin, registerNativeCors } from '../auth/requestAuth.js'
 import { BotStore } from '../bots/botStore.js'
@@ -21,6 +21,8 @@ import { requireAuth } from '../routes/guards.js'
 import { memoryClient, registerMemoryRoutes, registerRunnerMemory } from '../routes/memory.js'
 import { registerPreviewGateway } from '../routes/previewGateway.js'
 import { registerSystemRoutes } from '../routes/system.js'
+import { registerWebPushRoutes } from '../routes/webPush.js'
+import { WebPushService } from '../push/webPushService.js'
 import { registerHubManagementRoutes } from './hubManagementRoutes.js'
 import { registerHubRelayRoutes } from './hubRelayRoutes.js'
 import { ReconnectWindow } from './reconnectWindow.js'
@@ -157,9 +159,11 @@ export async function createHub(
     }
   }
 
+  const webPush = new WebPushService(config.stateDir)
   const revokePreview = registerPreviewGateway(app, config, (runner) => tunnelFor(runner))
   registerAuthRoutes(app, config, (session, all, revokedSid) => {
     revokePreview(session, all)
+    if (all) webPush.clearAll()
     const revokedMatch = (s: string | undefined) => {
       if (all) return true
       if (session && s === session) return true
@@ -170,6 +174,7 @@ export async function createHub(
     closeClientSockets((client) => revokedMatch(client.session))
   })
   registerDeviceRoutes(app, config)
+  registerWebPushRoutes(app, config, webPush)
   registerSystemRoutes(app, config)
 
   const startupMemory = memoryClient(app)
@@ -204,6 +209,32 @@ export async function createHub(
     workbenchPeers,
     closeWorkbenchPeers,
     hubBotTransport,
+    onRunnerNotify: (runnerId, runnerName, rawPayload) => {
+      try {
+        const parsed = JSON.parse(rawPayload) as WebPushNotificationPayload
+        if (!parsed || typeof parsed !== 'object' || typeof parsed.kind !== 'string' || typeof parsed.tag !== 'string')
+          return
+        const url = parsed.threadId
+          ? `/r/${encodeURIComponent(runnerId)}/chat/${encodeURIComponent(parsed.threadId)}`
+          : '/'
+        const title =
+          parsed.kind === 'dismiss'
+            ? ''
+            : runnerName && !parsed.title.includes(runnerName)
+              ? `[${runnerName}] ${parsed.title}`
+              : parsed.title
+        void webPush.notify({
+          ...parsed,
+          runnerId,
+          runnerName,
+          title,
+          tag: `aiveos:${runnerId}:${parsed.tag}`,
+          url,
+        })
+      } catch {
+        /* ignore malformed runner notification */
+      }
+    },
   })
 
   registerBotRoutes(app, config, {

@@ -26,6 +26,7 @@ import { acceptUploadChannels } from '../files/uploadPeer.js'
 import { bindUploadBridge, forwardUploadChunk } from './uploadTunnel.js'
 import { WorkbenchPeers } from './workbenchPeers.js'
 import type { BridgeOptions } from './bridgeTypes.js'
+import { encodeNotifyFramePayload, subscribeRunnerNotify } from '../push/runnerNotifyBus.js'
 
 export type { BridgeOptions }
 
@@ -84,6 +85,11 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
         else workbenchPeers.disconnected()
       })
       const send = (frame: Frame) => sendFrame(frame.type === 'close' ? (socket ?? channel) : channel, frame)
+      const unsubscribeNotify = subscribeRunnerNotify((payload) => {
+        const encoded = encodeNotifyFramePayload(payload)
+        send({ type: 'notify', id: encoded.id, payload: encoded.payload })
+      })
+      channel.on('close', unsubscribeNotify)
       const receive = bindExecutionBridge(
         { ...options, allowUploadPeer: true },
         {

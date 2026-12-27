@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
 import DesktopSettingsLayout, { type SettingsSectionId } from '../components/desktop/DesktopSettingsLayout'
 import MobileSettingsLayout from '../components/MobileSettingsLayout'
+import NotificationSettingsSection from '../components/NotificationSettingsSection'
 import RunnerConnectionStatus from '../components/RunnerConnectionStatus'
 import RunnerInstallSheet from '../components/RunnerInstallSheet'
 import Sheet, { SheetPresentation } from '../components/Sheet'
@@ -287,6 +288,10 @@ function RunnerSettings({
           onOpenMenu={runnerAdmin.openMenu}
         />
       )}
+
+      <Section section="notifications" enabled={showSection('notifications')}>
+        <NotificationSettingsSection embedded={embedded} />
+      </Section>
 
       <SystemInfoSection
         enabled={canUseRunner && showSection('system')}

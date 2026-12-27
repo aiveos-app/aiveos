@@ -17,6 +17,7 @@ import type { SessionUnread } from '../providers/sessionUnread.js'
 import type { ConversationService } from '../conversations/service.js'
 import type { BotPeerRuntime } from '../bots/peerRuntime.js'
 import type { FirstTurnLessons } from '../memory/lessons.js'
+import { emitRunnerNotify } from '../push/runnerNotifyBus.js'
 import { registry } from '../providers/registry.js'
 import type { AgentProvider } from '../providers/types.js'
 import { handleHubClientMessage, type HubApprovals, type HubClient } from './hubCommands.js'
@@ -61,6 +62,8 @@ export function registerHub(
   const clients = new Set<HubClient>()
   const activeSessions = new Set<string>()
   const runningThreads = new Set<string>()
+  const threadTitles = new Map<string, string>()
+  const turnStartTimes = new Map<string, number>()
   let startingTurns = 0
 
   /**
@@ -120,11 +123,61 @@ export function registerHub(
     }
   }
   const broadcast = (event: AgentEvent) => {
+    if (event.kind === 'thread.title' && event.title) {
+      threadTitles.set(event.threadId, event.title)
+    }
     if (event.kind === 'approval.requested') {
       approvals.pending.set(event.approval.requestId, event.approval)
+      const sessionTitle = threadTitles.get(event.approval.threadId)
+      const isInput = event.approval.type === 'userInput'
+      emitRunnerNotify({
+        kind: 'approval',
+        title: sessionTitle
+          ? `${sessionTitle} · ${isInput ? '等待回复' : '等待审批'}`
+          : isInput
+            ? '等待你的回复'
+            : '等待审批确认',
+        body:
+          event.approval.title || event.approval.reason || (isInput ? 'Agent 提出了问题等待回答' : '有操作需要你确认'),
+        tag: `aiveos:approval:${event.approval.requestId}`,
+        threadId: event.approval.threadId,
+        requestId: event.approval.requestId,
+        url: `/chat/${encodeURIComponent(event.approval.threadId)}`,
+        ts: Date.now(),
+      })
     } else if (event.kind === 'approval.resolved') {
       approvals.pending.delete(event.requestId)
       approvals.owner.delete(event.requestId)
+      emitRunnerNotify({
+        kind: 'dismiss',
+        title: '',
+        body: '',
+        tag: `aiveos:approval:${event.requestId}`,
+        threadId: event.threadId,
+        requestId: event.requestId,
+        ts: Date.now(),
+      })
+    } else if (event.kind === 'turn.started') {
+      turnStartTimes.set(event.threadId, Date.now())
+    } else if (event.kind === 'turn.completed' && (event.status === 'completed' || event.status === 'failed')) {
+      const startedAt = turnStartTimes.get(event.threadId)
+      turnStartTimes.delete(event.threadId)
+      const durationSec = startedAt ? Math.round((Date.now() - startedAt) / 1000) : undefined
+      const sessionTitle = threadTitles.get(event.threadId) || 'AiveOS 会话'
+      emitRunnerNotify({
+        kind: event.status === 'failed' ? 'failed' : 'completed',
+        title: event.status === 'failed' ? `${sessionTitle} · 执行出错` : `${sessionTitle} · 任务完成`,
+        body:
+          event.status === 'failed'
+            ? event.error?.message || '本轮任务执行失败，请查看详情。'
+            : durationSec && durationSec >= 2
+              ? `耗时 ${durationSec} 秒，点击查看结果。`
+              : '本轮任务已完成，点击查看结果。',
+        tag: `aiveos:turn:${event.threadId}:${event.turnId}`,
+        threadId: event.threadId,
+        url: `/chat/${encodeURIComponent(event.threadId)}`,
+        ts: Date.now(),
+      })
     }
     botRuntime?.onEvent(event)
     if (clients.size > 0) {

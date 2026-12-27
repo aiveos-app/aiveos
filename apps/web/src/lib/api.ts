@@ -20,6 +20,9 @@ import type {
   UpdateJob,
   UpdateSelection,
   UpdateStatus,
+  WebPushConfigResponse,
+  WebPushSubscriptionInput,
+  WebPushTestResponse,
 } from '@aiveos/protocol'
 import { createAgentsApi } from './apiClient/agents'
 import { createBotsApi } from './apiClient/bots'
@@ -97,6 +100,20 @@ function createRunnerApi(scope: string) {
         { method: 'DELETE', body: JSON.stringify({ token }) },
         { hub: true },
       ),
+    webPushConfig: () => request<WebPushConfigResponse>('/api/push/config', undefined, { hub: true }),
+    subscribeWebPush: (body: WebPushSubscriptionInput) =>
+      request<{ ok: true; count: number }>(
+        '/api/push/subscribe',
+        { method: 'POST', body: JSON.stringify(body) },
+        { hub: true },
+      ),
+    unsubscribeWebPush: (endpoint: string) =>
+      request<{ ok: true; count: number }>(
+        '/api/push/subscribe',
+        { method: 'DELETE', body: JSON.stringify({ endpoint }) },
+        { hub: true },
+      ),
+    testWebPush: () => request<WebPushTestResponse>('/api/push/test', { method: 'POST' }, { hub: true }),
     authSessions: () => request<AuthSessionsResponse>('/api/auth/sessions', undefined, { hub: true }),
     revokeAuthSession: (id: string) =>
       request<{ ok: true; self?: boolean }>(

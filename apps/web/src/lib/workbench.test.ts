@@ -737,4 +737,47 @@ describe('multi-runner workbench', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('closes only the matching runner chat tab and preserves other panes and settings return state', () => {
+    const legacyStore = createWorkbenchStore()
+    const legacy = legacyStore.getState()
+    legacy.openChatTab({ threadId: 'first' })
+    legacy.openChatTab({ threadId: 'second' })
+    legacy.closeChatTab('missing')
+    expect(legacyStore.getState().tabs.map((tab) => tab.id)).toEqual(['chat:first', 'chat:second'])
+
+    legacy.closeChatTab('second')
+    expect(legacyStore.getState()).toMatchObject({
+      activeTabId: 'chat:first',
+      paneIds: ['chat:first'],
+    })
+
+    const unified = createWorkbenchStore('local')
+    const actions = unified.getState()
+    actions.openChatTab({ threadId: 'same', runnerId: 'local' })
+    actions.openChatTab({ threadId: 'same', runnerId: 'build' }, { split: true })
+    actions.openSettingsTab('local')
+
+    actions.closeChatTab('same', 'build')
+    expect(unified.getState()).toMatchObject({
+      activeTabId: settingsTabId('local'),
+      tabs: [
+        expect.objectContaining({ id: chatTabId('same', 'local') }),
+        expect.objectContaining({ id: settingsTabId('local') }),
+      ],
+      settingsReturn: expect.objectContaining({
+        paneIds: [chatTabId('same', 'local'), null],
+      }),
+    })
+
+    actions.closeTab(settingsTabId('local'))
+    expect(unified.getState().paneIds).toEqual([chatTabId('same', 'local'), null])
+
+    actions.closeChatTab('same', 'local')
+    expect(unified.getState()).toMatchObject({
+      tabs: [],
+      activeTabId: null,
+      paneIds: [null, null],
+    })
+  })
 })

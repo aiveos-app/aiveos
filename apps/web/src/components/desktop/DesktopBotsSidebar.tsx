@@ -176,6 +176,7 @@ export default function DesktopBotsSidebar({
   onSelectSessionId,
   onOpenBotChat,
   onSyncBotTab,
+  onCloseBotTab,
 }: {
   mobile?: boolean
   visible?: boolean
@@ -197,6 +198,7 @@ export default function DesktopBotsSidebar({
     runnerId?: string
   }) => void
   onSyncBotTab?: (chat: { sessionId: string; title: string; icon?: string; runnerId?: string }) => void
+  onCloseBotTab?: (chat: { sessionId: string; runnerId?: string }) => void
 }) {
   const isHosted = workbenchRuntime().transport?.handlesAllRequests === true
   const hasHubRunners = runners.length > 0 && !isHosted
@@ -810,6 +812,9 @@ export default function DesktopBotsSidebar({
         existingChats.map((chat) => getRunnerApi(botApiScope).deleteBotChat(targetBot.id, chat.sessionId, useHub)),
       )
       setBotChats((prev) => ({ ...prev, [targetBot.id]: [] }))
+      for (const chat of existingChats) {
+        onCloseBotTab?.({ sessionId: chat.sessionId, runnerId: runners.length ? chat.runnerId : undefined })
+      }
       const res = await getRunnerApi(botApiScope).startBotChat(
         targetBot.id,
         {
@@ -872,6 +877,7 @@ export default function DesktopBotsSidebar({
     if (!editingBot) return
     setError(null)
     try {
+      const existingChats = botChats[editingBot.id] ?? []
       if (isHosted) {
         await Promise.allSettled(
           editingBot.targets.map((target) => getRunnerApi(target.targetRunnerId).revokeBotGrant(target.grantId)),
@@ -879,6 +885,14 @@ export default function DesktopBotsSidebar({
       }
       await getRunnerApi(botApiScope).deleteBot(editingBot.id, useHub)
       setBots((prev) => prev.filter((b) => b.id !== editingBot.id))
+      setBotChats((prev) => {
+        const next = { ...prev }
+        delete next[editingBot.id]
+        return next
+      })
+      for (const chat of existingChats) {
+        onCloseBotTab?.({ sessionId: chat.sessionId, runnerId: runners.length ? chat.runnerId : undefined })
+      }
       closeDialog()
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除失败')

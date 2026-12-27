@@ -437,6 +437,7 @@ export interface WorkbenchState extends PersistedWorkbench {
   ) => void
   closeTab: (id: string) => void
   closeTabs: (ids: string[]) => void
+  closeChatTab: (threadId: string, runnerId?: string) => void
   closeAllTabs: (id: string) => void
   fileChanged: (path: string, replacement?: FileEntry, runnerId?: string, includeDescendants?: boolean) => void
   setActiveTab: (id: string) => void
@@ -869,6 +870,8 @@ function initializeWorkbench(
 
     closeTab: (id) => commit((state) => removeTabs(state, [id])),
     closeTabs: (ids) => commit((state) => removeTabs(state, ids)),
+    closeChatTab: (threadId, requested) =>
+      commit((state) => removeTabs(state, [chatTabId(threadId, scopeFor(requested))])),
 
     fileChanged: (filePath, replacement, requested, includeDescendants = false) =>
       commit((state) => {

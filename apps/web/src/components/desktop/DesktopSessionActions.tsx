@@ -107,8 +107,12 @@ export function DesktopSessionActionsProvider({
   isOnline,
   split,
   reveal,
+  onDeleted,
   children,
-}: Pick<Actions, 'canSplit' | 'container' | 'isOnline' | 'split' | 'reveal'> & { children: ReactNode }) {
+}: Pick<Actions, 'canSplit' | 'container' | 'isOnline' | 'split' | 'reveal'> & {
+  onDeleted?: (session: SessionSummary, scope: string) => void
+  children: ReactNode
+}) {
   const ns = workbenchNamespace()
   const storageKey = 'aiveos.workbench.favorites.v1.' + ns
   const migratedKey = 'aiveos.workbench.favorites.migrated.v1.' + ns
@@ -254,26 +258,30 @@ export function DesktopSessionActionsProvider({
     if (!pending.current.has(JSON.stringify([target.scope, target.session.id]))) setSelected({ target, mode })
   }, [])
 
-  const mutate = useCallback(async ({ scope, session }: SessionTarget, change: SessionMutation) => {
-    const key = JSON.stringify([scope, session.id])
-    if (pending.current.has(key)) return
-    pending.current.add(key)
-    const api = getRunnerApi(scope)
-    try {
-      if (change === null) {
-        await api.deleteSession(session.id).catch((err) => {
-          if (!(err instanceof ApiError && err.status === 404)) throw err
-        })
-      } else if ('pinned' in change) {
-        await api.pinSession(session.id, change.pinned)
-      } else {
-        await api.archiveSession(session.id, change.archived)
+  const mutate = useCallback(
+    async ({ scope, session }: SessionTarget, change: SessionMutation) => {
+      const key = JSON.stringify([scope, session.id])
+      if (pending.current.has(key)) return
+      pending.current.add(key)
+      const api = getRunnerApi(scope)
+      try {
+        if (change === null) {
+          await api.deleteSession(session.id).catch((err) => {
+            if (!(err instanceof ApiError && err.status === 404)) throw err
+          })
+          onDeleted?.(session, scope)
+        } else if ('pinned' in change) {
+          await api.pinSession(session.id, change.pinned)
+        } else {
+          await api.archiveSession(session.id, change.archived)
+        }
+        notifySessionMutated(scope, session, change)
+      } finally {
+        pending.current.delete(key)
       }
-      notifySessionMutated(scope, session, change)
-    } finally {
-      pending.current.delete(key)
-    }
-  }, [])
+    },
+    [onDeleted],
+  )
 
   const save = useCallback(
     (target: SessionTarget, change: NonNullable<SessionMutation>) => {

@@ -529,6 +529,7 @@ function WorkbenchShell({
   const removeRunnerSettings = useWorkbenchStore((s) => s.removeRunnerSettings)
   const closeTab = useWorkbenchStore((s) => s.closeTab)
   const closeTabs = useWorkbenchStore((s) => s.closeTabs)
+  const closeChatTab = useWorkbenchStore((s) => s.closeChatTab)
   const closePane = useWorkbenchStore((s) => s.closePane)
   const setActiveTab = useWorkbenchStore((s) => s.setActiveTab)
   const toggleSplit = useWorkbenchStore((s) => s.toggleSplit)
@@ -1084,6 +1085,11 @@ function WorkbenchShell({
     [focusRunnerId, initialRunners, openChatTab],
   )
 
+  const handleSessionDeleted = useCallback(
+    (session: SessionSummary, scope: string) => closeChatTab(session.id, initialRunners ? scope : undefined),
+    [closeChatTab, initialRunners],
+  )
+
   return (
     <div
       ref={setPortalContainer}
@@ -1099,6 +1105,7 @@ function WorkbenchShell({
           handleSelectSession(session, scope)
           revealSession(session.id, scope)
         }}
+        onDeleted={handleSessionDeleted}
       >
         <header className="grid h-[47px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(230px,410px)_minmax(0,1fr)] items-center gap-3 border-b border-border bg-[var(--workbench-toolbar)] px-3">
           <div className="flex min-w-0 items-center gap-2">
@@ -1366,6 +1373,7 @@ function WorkbenchShell({
                         runnerSnapshot ? chat.runnerId : undefined,
                       )
                     }
+                    onCloseBotTab={(chat) => closeChatTab(chat.sessionId, runnerSnapshot ? chat.runnerId : undefined)}
                     onSelectSessionId={(id, rId) => {
                       const matched = sessions.find(
                         (session) =>

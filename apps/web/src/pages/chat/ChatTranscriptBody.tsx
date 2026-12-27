@@ -8,15 +8,19 @@ import type {
   TurnStatus,
 } from '@aiveos/protocol'
 import { MessageCircleMore } from 'lucide-react'
-import type { MutableRefObject, RefObject } from 'react'
+import { lazy, Suspense, useCallback, useState, type MutableRefObject, type RefObject } from 'react'
 import ChatItemList from '../../components/ChatItemList'
 import { ThinkingIndicator } from '../../components/LoadingStates'
 import PlanCard from '../../components/PlanCard'
 import TurnReview from '../../components/TurnReview'
 import { conversationTargetLabel } from '../../lib/conversation'
 import type { FileRef } from '../../lib/fileLink'
+import { useRunnerId } from '../../lib/runnerScope'
 import type { ChatStore, TurnTime } from '../../lib/store'
+import { useWorkbenchStoreApi } from '../../lib/workbench'
 import type { OptimisticInput } from './types'
+
+const ArtifactReviewDialog = lazy(() => import('../../components/ArtifactReviewDialog'))
 
 export interface ChatTranscriptBodyProps {
   scrollRef: RefObject<HTMLDivElement | null>
@@ -99,6 +103,27 @@ export function ChatTranscriptBody({
   onLoadOlder,
   onScrollToBottom,
 }: ChatTranscriptBodyProps) {
+  const runnerId = useRunnerId()
+  const workbench = useWorkbenchStoreApi()
+  const [mobileArtifact, setMobileArtifact] = useState<{ id: string; title: string } | null>(null)
+
+  const handleOpenArtifact = useCallback(
+    (artifact: { id: string; title: string }) => {
+      if (!threadId) return
+      if (compact) {
+        workbench
+          .getState()
+          .openArtifactTab(
+            { threadId, artifactId: artifact.id, title: artifact.title, cwd: session?.cwd, runnerId },
+            { inSecondary: true },
+          )
+      } else {
+        setMobileArtifact(artifact)
+      }
+    },
+    [compact, runnerId, session?.cwd, threadId, workbench],
+  )
+
   return (
     <div className="relative min-h-0 flex-1">
       <div
@@ -151,6 +176,7 @@ export function ChatTranscriptBody({
             }
             activeTurnId={turnId}
             onOpenFile={onOpenFile}
+            onOpenArtifact={threadId ? handleOpenArtifact : undefined}
             onDownloadTurn={onDownloadTurn}
             onForkTurn={canForkFromTurn ? onForkTurn : undefined}
             forking={forking}
@@ -210,6 +236,7 @@ export function ChatTranscriptBody({
                 steps={plan}
                 compact
                 collapsible
+                onReview={threadId ? () => handleOpenArtifact({ id: 'plan:latest', title: '执行计划清单' }) : undefined}
               />
             </div>
           )}
@@ -252,6 +279,22 @@ export function ChatTranscriptBody({
             <path d="M19 14l-7 7-7-7M12 21V3" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
+      )}
+
+      {mobileArtifact && threadId && (
+        <Suspense fallback={null}>
+          <ArtifactReviewDialog
+            threadId={threadId}
+            artifactId={mobileArtifact.id}
+            runnerId={runnerId}
+            cwd={session?.cwd}
+            title={mobileArtifact.title}
+            items={items}
+            plan={plan}
+            onOpenFile={onOpenFile}
+            onClose={() => setMobileArtifact(null)}
+          />
+        </Suspense>
       )}
     </div>
   )

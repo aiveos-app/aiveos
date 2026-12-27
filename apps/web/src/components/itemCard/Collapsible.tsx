@@ -19,7 +19,9 @@ export function StatusDot({ status }: { status: ItemStatus }) {
  * Everything a message body needs beyond its text: the session cwd (what its
  * relative links are relative to) and where a file reference should open.
  */
-export type LinkContext = Pick<MarkdownProps, 'cwd' | 'onOpenFile'>
+export type LinkContext = Pick<MarkdownProps, 'cwd' | 'onOpenFile'> & {
+  onOpenArtifact?: (artifact: { id: string; title: string }) => void
+}
 
 export function Collapsible({
   title,

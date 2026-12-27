@@ -1,5 +1,7 @@
-import { Activity, AlertTriangle, Clock3, GitBranch, X } from 'lucide-react'
+import { useMemo } from 'react'
+import { Activity, AlertTriangle, Clock3, FileText, GitBranch, X } from 'lucide-react'
 import type { WorkbenchApproval, WorkbenchSession } from '../../lib/workbenchRunners'
+import { extractSessionArtifacts } from '../../lib/artifacts'
 import { useRunnerId } from '../../lib/runnerScope'
 import { useMountedChat } from '../../lib/store'
 import { useWorkbenchStore } from '../../lib/workbench'
@@ -36,10 +38,13 @@ export default function InspectorPane({
   const inspectorOpen = useWorkbenchStore((s) => s.inspectorOpen)
   const setInspectorOpen = useWorkbenchStore((s) => s.setInspectorOpen)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
+  const openArtifactTab = useWorkbenchStore((s) => s.openArtifactTab)
 
   const scope = useRunnerId()
   const diff = useMountedChat(threadId, (s) => s.diff)
   const plan = useMountedChat(threadId, (s) => s.plan)
+  const items = useMountedChat(threadId, (s) => s.items)
+  const artifacts = useMemo(() => extractSessionArtifacts(items, plan), [items, plan])
 
   if (!inspectorOpen) return null
 
@@ -185,7 +190,67 @@ export default function InspectorPane({
         </section>
 
         {/* Current Plan */}
-        {plan.length > 0 && <PlanCard steps={plan} compact />}
+        {plan.length > 0 && (
+          <PlanCard
+            steps={plan}
+            compact
+            onReview={
+              threadId
+                ? () =>
+                    openArtifactTab(
+                      {
+                        threadId,
+                        artifactId: artifacts[0]?.id ?? 'plan:latest',
+                        title: artifacts[0]?.title ?? '执行计划',
+                        cwd: diffRoot || undefined,
+                        runnerId: diffRunnerId ?? scope,
+                      },
+                      { inSecondary: true },
+                    )
+                : undefined
+            }
+          />
+        )}
+
+        {/* Session Artifacts */}
+        {threadId && artifacts.length > 0 && (
+          <section className="space-y-1.5" aria-label="方案与交付物">
+            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <FileText className="size-3.5 text-primary" strokeWidth={1.6} />
+                方案与交付物
+              </span>
+              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-foreground">
+                {artifacts.length}
+              </span>
+            </div>
+            <ul className="space-y-1">
+              {artifacts.map((art) => (
+                <li key={art.id}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openArtifactTab(
+                        {
+                          threadId,
+                          artifactId: art.id,
+                          title: art.title,
+                          cwd: diffRoot || undefined,
+                          runnerId: diffRunnerId ?? scope,
+                        },
+                        { inSecondary: true },
+                      )
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/50 px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-secondary"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{art.title}</span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground">v{art.latest.version}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {/* Workspace Diff Quick Action */}
         <section className="space-y-2">

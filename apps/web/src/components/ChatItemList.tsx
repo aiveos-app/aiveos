@@ -24,6 +24,7 @@ interface TranscriptAppearance {
   cwd?: string
   desktop?: boolean
   onOpenFile: (ref: FileRef) => void
+  onOpenArtifact?: (artifact: { id: string; title: string }) => void
 }
 
 const ChatItemList = memo(function ChatItemList({
@@ -36,6 +37,7 @@ const ChatItemList = memo(function ChatItemList({
   activeTurnId,
   desktop = false,
   onOpenFile,
+  onOpenArtifact,
   onDownloadTurn,
   onForkTurn,
   forking,
@@ -118,6 +120,7 @@ const ChatItemList = memo(function ChatItemList({
                   chatStore={chatStore}
                   cwd={cwd}
                   onOpenFile={onOpenFile}
+                  onOpenArtifact={onOpenArtifact}
                   desktop={desktop}
                   autoCollapse={prefs.autoCollapse}
                 />
@@ -172,6 +175,7 @@ const ChatItemList = memo(function ChatItemList({
     running,
     activeTurnId,
     onOpenFile,
+    onOpenArtifact,
     onDownloadTurn,
     onForkTurn,
     forking,
@@ -194,6 +198,7 @@ const TranscriptItem = memo(function TranscriptItem({
   desktop,
   autoCollapse,
   onOpenFile,
+  onOpenArtifact,
 }: { item: AgentItem; taskCalls?: ToolItem[]; autoCollapse: boolean } & TranscriptAppearance) {
   const stream = useStore(chatStore, (state) => state.streams[item.id])
   const reasoningStream = item.kind === 'reasoning' && stream?.channel === 'reasoning'
@@ -210,6 +215,7 @@ const TranscriptItem = memo(function TranscriptItem({
           sentAt={isUser ? (item.at ?? null) : null}
           cwd={cwd}
           onOpenFile={onOpenFile}
+          onOpenArtifact={onOpenArtifact}
           desktop={desktop}
           autoCollapse={autoCollapse}
         />

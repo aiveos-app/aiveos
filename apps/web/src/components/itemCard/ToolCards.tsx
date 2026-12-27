@@ -1,4 +1,5 @@
 import type { AgentItem, ItemStatus } from '@aiveos/protocol'
+import { FileText, MessageSquarePlus } from 'lucide-react'
 import CopyButton from '../CopyButton'
 import PlanCard from '../PlanCard'
 import { planUpdateSteps, taskRequest, taskResults, type ToolItem } from '../../lib/agyToolCards'
@@ -149,7 +150,13 @@ export function TaskManagementCard({
   )
 }
 
-export function PlanUpdateCard({ item, desktop, cwd, onOpenFile }: { item: ToolItem; desktop: boolean } & LinkContext) {
+export function PlanUpdateCard({
+  item,
+  desktop,
+  cwd,
+  onOpenFile,
+  onOpenArtifact,
+}: { item: ToolItem; desktop: boolean } & LinkContext) {
   const steps = planUpdateSteps(item.input)
   if (!steps.length) {
     return (
@@ -160,7 +167,13 @@ export function PlanUpdateCard({ item, desktop, cwd, onOpenFile }: { item: ToolI
   }
   return (
     <div className="space-y-1">
-      <PlanCard title="更新计划" steps={steps} cwd={cwd} onOpenFile={onOpenFile} />
+      <PlanCard
+        title="更新计划"
+        steps={steps}
+        cwd={cwd}
+        onOpenFile={onOpenFile}
+        onReview={onOpenArtifact ? () => onOpenArtifact({ id: 'plan:steps', title: '执行计划清单' }) : undefined}
+      />
       {(item.output || item.error || item.status === 'failed') && (
         <Collapsible title="计划更新结果" status={item.status} desktop={desktop}>
           {item.output && <ToolSection label="输出" text={item.output} />}
@@ -238,6 +251,7 @@ export function ToolItemCard({
   autoCollapse,
   cwd,
   onOpenFile,
+  onOpenArtifact,
 }: {
   item: ToolItem
   taskCalls?: ToolItem[]
@@ -247,7 +261,59 @@ export function ToolItemCard({
   if (item.name === 'manage_task')
     return <TaskManagementCard item={item} calls={taskCalls} desktop={desktop} autoCollapse={autoCollapse} />
   if (item.name === 'update_steps')
-    return <PlanUpdateCard item={item} desktop={desktop} cwd={cwd} onOpenFile={onOpenFile} />
+    return (
+      <PlanUpdateCard item={item} desktop={desktop} cwd={cwd} onOpenFile={onOpenFile} onOpenArtifact={onOpenArtifact} />
+    )
+  const rawInput =
+    item.input && typeof item.input === 'object' && !Array.isArray(item.input)
+      ? (item.input as Record<string, unknown>)
+      : null
+  const artifactMeta =
+    rawInput?.ArtifactMetadata && typeof rawInput.ArtifactMetadata === 'object'
+      ? (rawInput.ArtifactMetadata as Record<string, unknown>)
+      : null
+  const artifactPath =
+    typeof rawInput?.Path === 'string'
+      ? rawInput.Path
+      : typeof rawInput?.file_path === 'string'
+        ? rawInput.file_path
+        : typeof rawInput?.path === 'string'
+          ? rawInput.path
+          : undefined
+  const artifactContent =
+    typeof rawInput?.Content === 'string'
+      ? rawInput.Content
+      : typeof rawInput?.content === 'string'
+        ? rawInput.content
+        : undefined
+  if (artifactMeta && artifactContent && onOpenArtifact) {
+    const fallbackTitle = artifactPath
+      ? artifactPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '交付物'
+      : '交付物'
+    const headingMatch = /^#\s+(.+)$/m.exec(artifactContent)
+    const title = headingMatch ? headingMatch[1].trim().slice(0, 80) : fallbackTitle
+    const summary = typeof artifactMeta.Summary === 'string' ? artifactMeta.Summary.trim() : undefined
+    const artifactKey = artifactPath ? `artifact:${artifactPath.replace(/\\/g, '/')}` : `artifact:${item.id}`
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-card/65 px-3 py-2.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium text-foreground">{title}</div>
+            {summary && <div className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{summary}</div>}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onOpenArtifact({ id: artifactKey, title })}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/18"
+        >
+          <MessageSquarePlus aria-hidden="true" className="size-3.5" />
+          审阅批注
+        </button>
+      </div>
+    )
+  }
   const isRead = isReadTool(item)
   const read = isRead ? readFileInput(item.input) : null
   const hasOutput = Boolean(item.output?.trim() || item.error?.trim())

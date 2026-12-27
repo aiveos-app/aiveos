@@ -124,9 +124,11 @@ export function PaneContentMenu({
   const groups = [
     { name: 'Agent 会话', icon: Bot, items: tabs.filter((t) => t.kind === 'chat') },
     {
-      name: '文件、改动与预览',
+      name: '文件、改动、方案与预览',
       icon: FileCode2,
-      items: tabs.filter((t) => t.kind === 'file' || t.kind === 'diff' || t.kind === 'preview'),
+      items: tabs.filter(
+        (t) => t.kind === 'file' || t.kind === 'diff' || t.kind === 'preview' || t.kind === 'artifact',
+      ),
     },
   ]
   return (

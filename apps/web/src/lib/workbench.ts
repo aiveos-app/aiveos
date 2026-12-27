@@ -30,6 +30,7 @@ import {
 import { activateTerminal, closeTerminalState, createTerminal, openTerminalForState } from './workbench/terminals'
 import {
   type AgentPanePosition,
+  artifactTabId,
   chatTabId,
   diffTabId,
   fileTabId,
@@ -54,6 +55,7 @@ import {
 
 export {
   type AgentPanePosition,
+  artifactTabId,
   chatTabId,
   diffTabId,
   fileTabId,
@@ -168,6 +170,18 @@ function initializeWorkbench(
           opts,
         )
       }),
+    openArtifactTab: ({ threadId, artifactId, title, cwd, runnerId: requested }, opts) =>
+      commit((state) => {
+        const scope = scopeFor(requested)
+        const id = artifactTabId(threadId, artifactId, scope)
+        const resolvedTitle = title || '方案审阅'
+        return openOrFocusTab(
+          state,
+          { id, kind: 'artifact', runnerId: scope, threadId, artifactId, title: resolvedTitle, cwd },
+          opts,
+        )
+      }),
+
     openDiffTab: (diff, opts) =>
       commit((state) => {
         const path = diff?.path

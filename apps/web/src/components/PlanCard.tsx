@@ -1,5 +1,5 @@
 import type { PlanStep } from '@aiveos/protocol'
-import { Check, ChevronRight, CircleDashed, ListChecks, LoaderCircle } from 'lucide-react'
+import { Check, ChevronRight, CircleDashed, ListChecks, LoaderCircle, MessageSquarePlus } from 'lucide-react'
 import { parsePlanSteps } from '../lib/plan'
 import Markdown, { type MarkdownProps } from './Markdown'
 
@@ -9,6 +9,7 @@ type PlanCardProps = Pick<MarkdownProps, 'cwd' | 'onOpenFile'> & {
   text?: string
   collapsible?: boolean
   compact?: boolean
+  onReview?: () => void
 }
 
 /** Shared presentation for streamed plans and plan snapshots in the transcript. */
@@ -18,6 +19,7 @@ export default function PlanCard({
   text,
   collapsible = false,
   compact = false,
+  onReview,
   cwd,
   onOpenFile,
 }: PlanCardProps) {
@@ -45,6 +47,20 @@ export default function PlanCard({
           </span>
           {completed}/{total}
         </span>
+      )}
+      {onReview && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            onReview()
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/18"
+        >
+          <MessageSquarePlus aria-hidden="true" className="size-3" />
+          审阅批注
+        </button>
       )}
     </>
   )

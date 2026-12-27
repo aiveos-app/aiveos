@@ -26,6 +26,7 @@ const ItemCard = memo(function ItemCard({
   autoCollapse = false,
   cwd,
   onOpenFile,
+  onOpenArtifact,
 }: {
   item: AgentItem
   taskCalls?: ToolItem[]
@@ -191,7 +192,14 @@ const ItemCard = memo(function ItemCard({
       return <WebSearchCard item={item} desktop={desktop} autoCollapse={autoCollapse} />
 
     case 'plan':
-      return <PlanCard text={item.text} cwd={cwd} onOpenFile={onOpenFile} />
+      return (
+        <PlanCard
+          text={item.text}
+          cwd={cwd}
+          onOpenFile={onOpenFile}
+          onReview={onOpenArtifact ? () => onOpenArtifact({ id: 'plan:session', title: '执行计划' }) : undefined}
+        />
+      )
 
     // One line, not a card with a chevron: there is nothing behind it to open —
     // Codex sends no detail at all and Claude sends two numbers. What matters
@@ -283,6 +291,7 @@ const ItemCard = memo(function ItemCard({
           autoCollapse={autoCollapse}
           cwd={cwd}
           onOpenFile={onOpenFile}
+          onOpenArtifact={onOpenArtifact}
         />
       )
 

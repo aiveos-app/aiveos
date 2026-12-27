@@ -40,6 +40,14 @@ export type WorkbenchTab = { runnerId?: string } & (
     }
   | {
       id: string
+      kind: 'artifact'
+      threadId: string
+      artifactId: string
+      title: string
+      cwd?: string
+    }
+  | {
+      id: string
       kind: 'settings'
       title: string
     }
@@ -137,6 +145,10 @@ export interface WorkbenchState extends PersistedWorkbench {
     preview: { runnerId?: string; target?: string; cwd?: string; threadId?: string },
     opts?: OpenTabOptions,
   ) => void
+  openArtifactTab: (
+    artifact: { threadId: string; artifactId: string; title?: string; cwd?: string; runnerId?: string },
+    opts?: OpenTabOptions,
+  ) => void
   openDiffTab: (
     diff?: { git?: GitSelection; path?: string; title?: string; directory?: boolean; runnerId?: string },
     opts?: OpenTabOptions,
@@ -205,6 +217,8 @@ export function scopedTabId(id: string, scope?: string) {
 
 export const chatTabId = (threadId: string, scope?: string) => scopedTabId(`chat:${threadId}`, scope)
 export const fileTabId = (path: string, scope?: string) => scopedTabId(`file:${path}`, scope)
+export const artifactTabId = (threadId: string, artifactId: string, scope?: string) =>
+  scopedTabId(`artifact:${threadId}:${artifactId}`, scope)
 export const diffTabId = (path?: string, scope?: string, range?: string) =>
   scopedTabId(`diff:${range ? range + ':' : ''}${path ?? 'workspace'}`, scope)
 export const settingsTabId = (scope?: string) => (scope ? `settings:${scope}` : 'settings')

@@ -1,5 +1,5 @@
 import { memo, type RefObject } from 'react'
-import { FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
+import { FileCode2, FileImage, FileText, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { SessionStatus } from '@aiveos/protocol'
 import type { WorkbenchTab } from '../../lib/workbench'
@@ -50,6 +50,8 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
       )
     case 'preview':
       return <Globe className={cls} />
+    case 'artifact':
+      return <FileText className={cls} strokeWidth={1.6} />
     case 'diff':
       return <GitBranch className={cls} strokeWidth={1.5} />
     case 'settings':

@@ -19,6 +19,7 @@ import WorkbenchTabs from '../WorkbenchTabs'
 import { PaneFallback } from './WorkbenchChrome'
 
 const PreviewPane = lazy(() => import('../../PortPreviewSheet').then((mod) => ({ default: mod.PreviewPane })))
+const ArtifactPane = lazy(() => import('../../ArtifactPane'))
 
 export interface WorkbenchSettingsTarget {
   runners: readonly RunnerInfo[]
@@ -259,6 +260,16 @@ export const WorkbenchPane = memo(function WorkbenchPane({
               target={tab.target}
               cwd={tab.cwd}
               threadId={tab.threadId}
+            />
+          ) : tab.kind === 'artifact' ? (
+            <ArtifactPane
+              threadId={tab.threadId}
+              artifactId={tab.artifactId}
+              runnerId={runnerId}
+              cwd={tab.cwd}
+              fallbackTitle={tab.title}
+              desktop
+              onOpenFile={openChatFile}
             />
           ) : fixedView ? (
             <Files

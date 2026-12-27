@@ -237,6 +237,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
           echo "Resolving Gitee username..."
           gitee_user=$(curl -fsSL --http1.1 --connect-timeout 15 --max-time 30 --retry 2 "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); if (!d.login) process.exit(1); process.stdout.write(d.login)")
           echo "::add-mask::$gitee_user"
@@ -253,7 +254,7 @@ jobs:
                 -c http.postBuffer=524288000 \
                 -c http.lowSpeedLimit=1024 \
                 -c http.lowSpeedTime=60 \
-                -c "http.https://gitee.com/.extraheader=AUTHORIZATION: basic ${basic_auth}" \
+                -c "http.https://gitee.com/.extraheader=Authorization: Basic ${basic_auth}" \
                 push --progress "$remote_url" "$@"; then
                 return 0
               fi

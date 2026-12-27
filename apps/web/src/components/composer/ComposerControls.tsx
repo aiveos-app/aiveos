@@ -15,7 +15,7 @@ import type { FileFindEntry } from '@aiveos/protocol'
 import type { PreparedImage } from '../../lib/image'
 import { PERMISSIONS, type PermissionCard } from '../../lib/permission'
 import { speechSupported } from '../../lib/speech'
-import ComposerModelPicker, { type ComposerModelGroup } from '../ComposerModelPicker'
+import ComposerModelPicker, { type ComposerModelGroup, type ModelPickerPanel } from '../ComposerModelPicker'
 import { Button } from '../ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
@@ -187,8 +187,8 @@ export function ComposerToolbar({
   onToolsOpenChange: (open: boolean) => void
   onPickImage: () => void
   onToggleDictation: () => void
-  openSelect: 'permission' | 'model' | 'quota' | null
-  onOpenSelectChange: (next: 'permission' | 'model' | 'quota' | null) => void
+  openSelect: 'permission' | ModelPickerPanel | null
+  onOpenSelectChange: (next: 'permission' | ModelPickerPanel | null) => void
   permission?: PermissionCard
   onPermissionChange: (permission: PermissionCard) => void
   cards: PermissionCard[]
@@ -222,7 +222,7 @@ export function ComposerToolbar({
     <div
       className={
         desktop
-          ? 'flex flex-wrap items-center gap-1 border-t border-border/70 px-1.5 py-1'
+          ? '@container flex items-center gap-1 border-t border-border/70 px-1.5 py-1'
           : 'flex items-center gap-0.5'
       }
     >

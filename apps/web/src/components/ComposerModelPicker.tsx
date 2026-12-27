@@ -27,6 +27,7 @@ import {
 } from './composer/modelPickerUtils'
 import {
   CatalogueStatus,
+  DesktopEffortSelect,
   ModelChoiceRow,
   ModelPickerAgentNav,
   ModelPickerEffortBar,
@@ -434,6 +435,18 @@ export default function ComposerModelPicker({
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+
+      {desktop && efforts.length > 0 && (
+        <DesktopEffortSelect
+          efforts={efforts}
+          activeEffort={activeEffort}
+          visible={visible}
+          open={panel === 'effort'}
+          disabled={disabled}
+          onOpenChange={(open) => onPanelChange('effort', open)}
+          onChange={onEffortChange}
+        />
+      )}
 
       <AccountQuotaButton
         model={selected?.displayName || model}

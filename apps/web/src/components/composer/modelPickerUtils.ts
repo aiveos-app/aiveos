@@ -24,7 +24,7 @@ export type ComposerModelCatalog = {
 export type ComposerModelGroup = Pick<ProviderStatus, 'id' | 'displayName' | 'available' | 'authenticated' | 'detail'> &
   ComposerModelCatalog
 
-export type ModelPickerPanel = 'model' | 'quota'
+export type ModelPickerPanel = 'model' | 'effort' | 'quota'
 
 export interface ModelChoice {
   key: string

@@ -15,23 +15,6 @@ const Terminal = memo(lazy(() => import('./Terminal')))
 const Settings = lazy(() => import('./Settings'))
 
 const MAX_MOBILE_CHATS = 2
-const MOBILE_HOME_TAB_KEY = 'aiveos.mobileHomeTab'
-
-function readMobileHomeTab(): '/' | '/bots' {
-  try {
-    return globalThis.localStorage?.getItem(MOBILE_HOME_TAB_KEY) === '/bots' ? '/bots' : '/'
-  } catch {
-    return '/'
-  }
-}
-
-function saveMobileHomeTab(path: '/' | '/bots'): void {
-  try {
-    globalThis.localStorage?.setItem(MOBILE_HOME_TAB_KEY, path)
-  } catch {
-    // Locked-down WebViews may reject storage writes.
-  }
-}
 
 function MobileSessions({ visible }: { visible: boolean }) {
   // Keep monitoring running updates without re-rendering open chats on every poll.
@@ -59,17 +42,12 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
   const [filesVisited, setFilesVisited] = useState(pathname === '/files')
   const [lastSettingsSection, setLastSettingsSection] = useState(settingsSection)
   const lastListPathRef = useRef<'/' | '/bots'>(pathname === '/bots' ? '/bots' : '/')
-  const [restoreBotsHome, setRestoreBotsHome] = useState(() => pathname === '/' && readMobileHomeTab() === '/bots')
   const chatIds = [...new Set([...(threadId ? [threadId] : []), ...recentChats])].slice(0, MAX_MOBILE_CHATS)
   const exitChat = useCallback(() => navigateRef.current(lastListPathRef.current), [])
   const selectChat = useCallback(
     (session: SessionSummary) => navigateRef.current(`/chat/${encodeURIComponent(session.id)}`, { replace: true }),
     [],
   )
-
-  useEffect(() => {
-    if (restoreBotsHome && pathname !== '/') setRestoreBotsHome(false)
-  }, [pathname, restoreBotsHome])
 
   useEffect(() => {
     if (threadId)
@@ -93,7 +71,6 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
     if (pathname === '/settings') setLastSettingsSection(settingsSection)
   }, [pathname, settingsSection])
 
-  if (restoreBotsHome && pathname === '/') return <Navigate to="/bots" replace />
   if (!threadId && !['/', '/bots', '/files', '/terminal', '/settings'].includes(pathname))
     return <Navigate to="/" replace />
 
@@ -138,12 +115,7 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
       <Suspense fallback={null}>
         <MobilePreviewHost />
       </Suspense>
-      {!threadId && (
-        <BottomNav
-          settingsSection={pathname === '/settings' ? null : lastSettingsSection}
-          onSelectPrimaryTab={saveMobileHomeTab}
-        />
-      )}
+      {!threadId && <BottomNav settingsSection={pathname === '/settings' ? null : lastSettingsSection} />}
     </div>
   )
 }

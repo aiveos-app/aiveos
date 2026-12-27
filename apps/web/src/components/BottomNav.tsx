@@ -1,24 +1,18 @@
 import { NavLink } from 'react-router-dom'
-import { BrainCircuit, FolderOpen, MessagesSquare, Settings, Terminal } from 'lucide-react'
+import { BrainCircuit, FolderOpen, MessageCircleMore, Settings, Terminal } from 'lucide-react'
 import { useRunnerId } from '../lib/runnerScope'
 import { useRunnerUnreadSet } from '../lib/sessionUnread'
 import ConnectionBanner from './ConnectionBanner'
 
 const TABS = [
-  { to: '/bots', label: 'Bots', icon: BrainCircuit },
-  { to: '/', label: '会话', icon: MessagesSquare },
+  { to: '/', label: '会话', icon: MessageCircleMore },
   { to: '/files', label: '文件', icon: FolderOpen },
+  { to: '/bots', label: 'Bots', icon: BrainCircuit },
   { to: '/terminal', label: '终端', icon: Terminal },
   { to: '/settings', label: '设置', icon: Settings },
 ] as const
 
-export default function BottomNav({
-  settingsSection,
-  onSelectPrimaryTab,
-}: {
-  settingsSection: string | null
-  onSelectPrimaryTab?: (path: '/' | '/bots') => void
-}) {
+export default function BottomNav({ settingsSection }: { settingsSection: string | null }) {
   const settingsSearch = settingsSection ? `?${new URLSearchParams({ section: settingsSection })}` : ''
   const runnerId = useRunnerId()
   const hasUnread = useRunnerUnreadSet(runnerId).size > 0
@@ -31,9 +25,6 @@ export default function BottomNav({
             key={to}
             to={to === '/settings' ? { pathname: to, search: settingsSearch } : to}
             end={to === '/'}
-            onClick={() => {
-              if (to === '/' || to === '/bots') onSelectPrimaryTab?.(to)
-            }}
             className={({ isActive }) =>
               `tap relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
                 isActive ? 'font-semibold text-primary' : 'text-muted-foreground active:text-foreground/90'

@@ -1,9 +1,63 @@
 import { cn } from 'cn'
-import { Check, Grid2X2, LoaderCircle, RefreshCw, Star } from 'lucide-react'
+import { Brain, Check, Grid2X2, LoaderCircle, RefreshCw, Star } from 'lucide-react'
 import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 'react'
 import ProviderIcon from '../ProviderIcon'
 import { Button } from '../ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { type ComposerModelGroup, EFFORT_LABELS, effortDisplayName, type ModelChoice, usable } from './modelPickerUtils'
+
+const AUTO_EFFORT_VALUE = '__auto__'
+
+export function DesktopEffortSelect({
+  efforts,
+  activeEffort,
+  visible,
+  open,
+  disabled,
+  onOpenChange,
+  onChange,
+}: {
+  efforts: string[]
+  activeEffort: string
+  visible: boolean
+  open: boolean
+  disabled?: boolean
+  onOpenChange: (open: boolean) => void
+  onChange: (effort: string) => void
+}) {
+  const label = effortDisplayName(activeEffort)
+  return (
+    <div className="hidden shrink-0 @[420px]:flex">
+      <Select
+        open={visible && open}
+        onOpenChange={onOpenChange}
+        value={activeEffort || AUTO_EFFORT_VALUE}
+        onValueChange={(value) => onChange(value === AUTO_EFFORT_VALUE ? '' : value)}
+        disabled={disabled}
+      >
+        <SelectTrigger
+          aria-label={`思考强度 · ${label}`}
+          title={`思考强度：${label}`}
+          className={cn(
+            'h-7 w-fit gap-1 rounded-md border-0 bg-transparent px-1.5 text-xs font-medium shadow-none data-[size=default]:h-7 dark:bg-transparent dark:hover:bg-secondary [&>svg:last-child]:size-3',
+            activeEffort ? 'text-foreground' : 'text-muted-foreground',
+          )}
+        >
+          <Brain aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <SelectValue>{label}</SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper" side="top" align="start">
+          <SelectItem value={AUTO_EFFORT_VALUE}>{effortDisplayName('')}</SelectItem>
+          {efforts.map((option) => (
+            <SelectItem key={option} value={option}>
+              {effortDisplayName(option)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
 
 function PersistentEffort({ selected, select }: { selected: boolean; select: () => void }) {
   const timer = useRef<number | undefined>(undefined)

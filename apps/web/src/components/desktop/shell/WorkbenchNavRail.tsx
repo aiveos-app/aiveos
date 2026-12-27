@@ -3,7 +3,7 @@ import {
   Files as FilesIcon,
   GitBranch,
   Globe,
-  MessagesSquare,
+  MessageCircleMore,
   Settings as SettingsIcon,
   Star,
 } from 'lucide-react'
@@ -44,26 +44,11 @@ export function WorkbenchNavRail({
     >
       <div className="relative">
         <ChromeButton
-          label="Bots"
-          active={sidebarOpen && sidebarTab === 'bots'}
-          onClick={() => onSelectSidebarTab('bots')}
-        >
-          <BrainCircuit className="size-[18px]" strokeWidth={1.65} />
-        </ChromeButton>
-        {pendingApprovals > 0 && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-warning"
-          />
-        )}
-      </div>
-      <div className="relative">
-        <ChromeButton
           label="会话"
           active={sidebarOpen && sidebarTab === 'agents'}
           onClick={() => onSelectSidebarTab('agents')}
         >
-          <MessagesSquare className="size-[18px]" strokeWidth={1.65} />
+          <MessageCircleMore className="size-[18px]" strokeWidth={1.65} />
         </ChromeButton>
         {pendingApprovals > 0 ? (
           <span
@@ -80,6 +65,21 @@ export function WorkbenchNavRail({
       <ChromeButton label="文件" active={sidebarOpen && sidebarTab === 'files'} onClick={onShowFiles}>
         <FilesIcon className="size-[18px]" strokeWidth={1.65} />
       </ChromeButton>
+      <div className="relative">
+        <ChromeButton
+          label="Bots"
+          active={sidebarOpen && sidebarTab === 'bots'}
+          onClick={() => onSelectSidebarTab('bots')}
+        >
+          <BrainCircuit className="size-[18px]" strokeWidth={1.65} />
+        </ChromeButton>
+        {pendingApprovals > 0 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-warning"
+          />
+        )}
+      </div>
       <ChromeButton
         label="源代码管理"
         active={sidebarOpen && sidebarTab === 'git'}

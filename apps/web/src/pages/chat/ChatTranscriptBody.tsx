@@ -7,7 +7,7 @@ import type {
   SessionSummary,
   TurnStatus,
 } from '@aiveos/protocol'
-import { MessagesSquare } from 'lucide-react'
+import { MessageCircleMore } from 'lucide-react'
 import type { MutableRefObject, RefObject } from 'react'
 import ChatItemList from '../../components/ChatItemList'
 import { ThinkingIndicator } from '../../components/LoadingStates'
@@ -109,7 +109,7 @@ export function ChatTranscriptBody({
         <div className={embedded ? 'w-full min-w-0' : undefined}>
           {items.length === 0 && !inlineDispatchOperation && !loading && !embedded && !readOnly ? (
             <div className="mx-auto flex max-w-sm flex-col items-center gap-2 px-4 pt-[18dvh] text-center">
-              <MessagesSquare aria-hidden className="mb-2 size-8 text-muted-foreground" strokeWidth={1.5} />
+              <MessageCircleMore aria-hidden className="mb-2 size-8 text-muted-foreground" strokeWidth={1.5} />
               <h2 className="text-lg font-semibold">{isBotSession ? '开始与该 Bot 对话' : '想先处理什么任务？'}</h2>
               <p
                 className={`max-w-full text-sm leading-6 text-muted-foreground ${isBotSession ? 'break-words' : 'break-all'}`}

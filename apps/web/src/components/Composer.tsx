@@ -7,7 +7,7 @@ import { MAX_IMAGES, type PreparedImage } from '../lib/image'
 import { PERMISSIONS, type PermissionCard } from '../lib/permission'
 import { useRunnerId } from '../lib/runnerScope'
 import { chatDrafts } from '../lib/chatDrafts'
-import type { ComposerModelGroup } from './ComposerModelPicker'
+import type { ComposerModelGroup, ModelPickerPanel } from './ComposerModelPicker'
 import { ComposerReadOnly, DESKTOP_COMPOSER_FRAME, type ComposerReadOnlyConfig } from './composer/ComposerReadOnly'
 import {
   ComposerImageAttachments,
@@ -81,7 +81,7 @@ const Composer = memo(function Composer({
   const [cursor, setCursor] = useState(0)
   const [images, setImages] = useState<PreparedImage[]>(() => (draftId ? (chatDrafts.get(draftId)?.images ?? []) : []))
   const [toolsOpen, setToolsOpen] = useState(false)
-  const [openSelect, setOpenSelect] = useState<'permission' | 'model' | 'quota' | null>(null)
+  const [openSelect, setOpenSelect] = useState<'permission' | ModelPickerPanel | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
   const [mentionEntries, setMentionEntries] = useState<FileFindEntry[]>([])
   const [mentionIndex, setMentionIndex] = useState(0)

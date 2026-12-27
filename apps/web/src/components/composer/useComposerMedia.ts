@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { MAX_IMAGES, prepareImage, type PreparedImage } from '../../lib/image'
 import { startDictation, type Dictation } from '../../lib/speech'
+import type { ModelPickerPanel } from './modelPickerUtils'
 
 export function useComposerMedia({
   text,
@@ -17,7 +18,7 @@ export function useComposerMedia({
   setImages: Dispatch<SetStateAction<PreparedImage[]>>
   visible: boolean
   setToolsOpen: Dispatch<SetStateAction<boolean>>
-  setOpenSelect: Dispatch<SetStateAction<'permission' | 'model' | 'quota' | null>>
+  setOpenSelect: Dispatch<SetStateAction<'permission' | ModelPickerPanel | null>>
 }) {
   const [imageError, setImageError] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)

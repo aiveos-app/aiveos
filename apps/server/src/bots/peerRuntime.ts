@@ -16,7 +16,37 @@ export class BotPeerRuntime {
         event.approval.type === 'userInput' ? 'waitingInput' : 'waitingApproval',
       )
     } else if (event.kind === 'approval.resolved') {
+      const removed = this.#pendingApprovals.get(event.requestId)
       this.#pendingApprovals.delete(event.requestId)
+      const threadId = removed?.threadId ?? event.threadId
+      if (threadId) {
+        const remaining = this.pendingApprovalsForSession(threadId)
+        if (remaining.length > 0) {
+          this.#liveStatuses.set(
+            threadId,
+            remaining.some((a) => a.type === 'userInput') ? 'waitingInput' : 'waitingApproval',
+          )
+        } else {
+          const prev = this.#liveStatuses.get(threadId)
+          if (prev === 'waitingApproval' || prev === 'waitingInput') {
+            this.#liveStatuses.set(threadId, 'working')
+          }
+        }
+      }
+    } else if (event.kind === 'turn.completed' && event.status !== 'inProgress') {
+      for (const [requestId, approval] of this.#pendingApprovals) {
+        if (approval.threadId === event.threadId && approval.turnId === event.turnId) {
+          this.#pendingApprovals.delete(requestId)
+        }
+      }
+      const prev = this.#liveStatuses.get(event.threadId)
+      if (event.status === 'failed') {
+        this.#liveStatuses.set(event.threadId, 'error')
+      } else if (prev === 'working' || prev === 'waitingApproval' || prev === 'waitingInput') {
+        this.#liveStatuses.set(event.threadId, 'idle')
+      }
+    } else if (event.kind === 'error' && !event.willRetry && event.threadId) {
+      this.#liveStatuses.set(event.threadId, 'error')
     }
     for (const listener of this.#listeners) {
       try {
@@ -37,6 +67,10 @@ export class BotPeerRuntime {
   }
 
   liveStatus(sessionId: string): SessionStatus | undefined {
+    const pending = this.pendingApprovalsForSession(sessionId)
+    if (pending.length > 0) {
+      return pending.some((approval) => approval.type === 'userInput') ? 'waitingInput' : 'waitingApproval'
+    }
     return this.#liveStatuses.get(sessionId)
   }
 

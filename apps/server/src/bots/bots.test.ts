@@ -9,9 +9,11 @@ import type {
   AgentInput,
   BotPeerSendResponse,
   BotPeerTranscriptSummary,
+  BotSessionRecord,
   CreateBotChatResponse,
   CreateBotResponse,
   IssueBotGrantResponse,
+  SessionStatus,
   SessionSummary,
   Transcript,
 } from '@aiveos/protocol'
@@ -357,6 +359,14 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
       deleteBotSessionOnRunner: async (_runnerId, sessionId) => {
         await deleteIsolatedBotSession(grantStore, sessionId)
       },
+      getBotSessionStatusesOnRunner: async (_runnerId, sessionIds) => {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/bot-sessions/statuses',
+          payload: { sessionIds },
+        })
+        return res.json<{ statuses: Record<string, SessionStatus> }>().statuses
+      },
     })
     await app.ready()
   })
@@ -665,5 +675,56 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
       sandbox: 'danger-full-access',
       approvalPolicy: 'never',
     })
+  })
+
+  it('reports live Bot chat statuses through /api/bot-sessions/statuses and /api/bots/:id/chats', async () => {
+    const createdRes = await app.inject({
+      method: 'POST',
+      url: '/api/bots',
+      payload: { name: '状态监测 Bot' },
+    })
+    const { bot } = createdRes.json<CreateBotResponse>()
+    const chatRes = await app.inject({
+      method: 'POST',
+      url: `/api/bots/${bot.id}/chat`,
+      payload: { runnerId: 'runner-b', provider: 'bot-test-provider' },
+    })
+    expect(chatRes.statusCode).toBe(201)
+    const chat = chatRes.json<CreateBotChatResponse>()
+    expect(chat.botSession.status).toBe('idle')
+
+    const readStatus = async () => {
+      const res = await app.inject({ method: 'GET', url: `/api/bots/${bot.id}/chats` })
+      expect(res.statusCode).toBe(200)
+      return res.json<{ data: BotSessionRecord[] }>().data[0]?.status
+    }
+
+    expect(await readStatus()).toBe('idle')
+
+    botRuntime.onEvent({ kind: 'session.status', threadId: chat.session.id, status: 'working' })
+    expect(await readStatus()).toBe('working')
+
+    botRuntime.onEvent({
+      kind: 'approval.requested',
+      approval: {
+        requestId: 'req-bot-1',
+        threadId: chat.session.id,
+        turnId: 'turn-1',
+        itemId: 'item-1',
+        type: 'command',
+        title: 'npm test',
+        availableDecisions: ['accept', 'decline'],
+      },
+    })
+    expect(await readStatus()).toBe('waitingApproval')
+
+    botRuntime.onEvent({ kind: 'approval.resolved', threadId: chat.session.id, requestId: 'req-bot-1' })
+    expect(await readStatus()).toBe('working')
+
+    botRuntime.onEvent({ kind: 'turn.completed', threadId: chat.session.id, turnId: 'turn-1', status: 'failed' })
+    expect(await readStatus()).toBe('error')
+
+    botRuntime.onEvent({ kind: 'session.status', threadId: chat.session.id, status: 'idle' })
+    expect(await readStatus()).toBe('idle')
   })
 })

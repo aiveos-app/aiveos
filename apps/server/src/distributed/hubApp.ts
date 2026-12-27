@@ -11,6 +11,7 @@ import type {
   CreateRunnerRequest,
   IssueBotGrantResponse,
   RenameRunnerRequest,
+  SessionStatus,
   SetRunnerWorkbenchRequest,
 } from '@aiveos/protocol'
 import { FILE_UPLOAD_CHUNK_BYTES, FILE_UPLOAD_ID } from '@aiveos/protocol/file-upload'
@@ -514,6 +515,20 @@ export async function createHub(
     },
     deleteBotSessionOnRunner: async (targetRunnerId, sessionId) => {
       await tunnelFor(targetRunnerId).request('DELETE', `/api/bot-sessions/${encodeURIComponent(sessionId)}`)
+    },
+    getBotSessionStatusesOnRunner: async (targetRunnerId, sessionIds) => {
+      if (!sessionIds.length) return {}
+      try {
+        const encoded = Buffer.from(JSON.stringify({ sessionIds }), 'utf8').toString('base64')
+        const response = await tunnelFor(targetRunnerId).request('POST', '/api/bot-sessions/statuses', encoded)
+        if (response.status >= 400) return {}
+        const parsed = JSON.parse(Buffer.from(response.body, 'base64').toString('utf8')) as {
+          statuses?: Record<string, SessionStatus>
+        }
+        return parsed.statuses && typeof parsed.statuses === 'object' ? parsed.statuses : {}
+      } catch {
+        return {}
+      }
     },
   })
   registerMemoryRoutes(app, config, {

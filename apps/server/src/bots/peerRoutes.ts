@@ -15,6 +15,7 @@ import type {
   BotPeerTranscriptSummary,
   BotPeerTranscriptTurn,
   SandboxMode,
+  SessionStatus,
   SessionSummary,
   Transcript,
   UpsertBotGrantRequest,
@@ -295,6 +296,36 @@ export async function deleteIsolatedBotSession(grantStore: BotGrantStore, sessio
   }
 }
 
+export async function resolveBotSessionStatuses(
+  sessionIds: string[],
+  options: Pick<BotPeerRoutesOptions, 'botRuntime' | 'conversations'>,
+): Promise<Record<string, SessionStatus>> {
+  const { botRuntime, conversations } = options
+  const uniqueIds = [...new Set(sessionIds.filter((id) => typeof id === 'string' && id.trim().length > 0))].slice(
+    0,
+    200,
+  )
+  const entries = await Promise.all(
+    uniqueIds.map(async (sessionId): Promise<[string, SessionStatus] | undefined> => {
+      const live = botRuntime.liveStatus(sessionId)
+      if (live) return [sessionId, live]
+      const managed = conversations?.get(sessionId)
+      if (managed && !managed.deleted) return [sessionId, managed.summary.status]
+      const provider = registry.forThread(sessionId)
+      if (provider) {
+        const summary = await provider.getSession(sessionId).catch(() => null)
+        if (summary?.status) return [sessionId, summary.status]
+      }
+      return [sessionId, 'idle']
+    }),
+  )
+  const statuses: Record<string, SessionStatus> = {}
+  for (const entry of entries) {
+    if (entry) statuses[entry[0]] = entry[1]
+  }
+  return statuses
+}
+
 export function registerBotPeerRoutes(app: FastifyInstance, config: Config, options: BotPeerRoutesOptions): void {
   const { runnerId, grantStore, botRuntime, conversations, lessonRecall } = options
   const envGuard = Number(process.env.AIVEOS_BOT_HUMAN_GUARD_MS)
@@ -372,6 +403,13 @@ export function registerBotPeerRoutes(app: FastifyInstance, config: Config, opti
       if (status < 500) return sendError(reply, status, (error as Error).message)
       throw error
     }
+  })
+
+  app.post<{ Body: { sessionIds?: unknown } }>('/api/bot-sessions/statuses', auth, async (req, reply) => {
+    const raw = req.body?.sessionIds
+    const sessionIds = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
+    const statuses = await resolveBotSessionStatuses(sessionIds, { botRuntime, conversations })
+    return reply.header('cache-control', 'no-store').send({ statuses })
   })
 
   app.delete<{ Params: { sessionId: string } }>('/api/bot-sessions/:sessionId', auth, async (req, reply) => {

@@ -9,6 +9,7 @@ import type {
   IssueBotGrantResponse,
   ListBotsResponse,
   RotateBotTokenResponse,
+  SessionStatus,
   UpdateBotRequest,
   UpsertBotGrantRequest,
 } from '@aiveos/protocol'
@@ -50,6 +51,7 @@ export interface BotRoutesOptions {
     },
   ) => Promise<Omit<CreateBotChatResponse, 'runnerId'>>
   deleteBotSessionOnRunner?: (runnerId: string, sessionId: string) => Promise<void>
+  getBotSessionStatusesOnRunner?: (runnerId: string, sessionIds: string[]) => Promise<Record<string, SessionStatus>>
   mcpUrlForRunner?: (runnerId: string, mcpPath: string) => string
 }
 
@@ -212,9 +214,31 @@ export function registerBotRoutes(app: FastifyInstance, config: Config, options:
     return reply.header('cache-control', 'no-store').send({ data: mirror.getAttentionItems() })
   })
 
-  app.get<{ Params: { id: string } }>('/api/bots/:id/chats', auth, (req, reply) => {
+  app.get<{ Params: { id: string } }>('/api/bots/:id/chats', auth, async (req, reply) => {
     if (!botStore.getBot(req.params.id)) return sendError(reply, 404, 'bot_not_found')
-    return reply.header('cache-control', 'no-store').send({ data: botStore.listBotChats(req.params.id) })
+    const chats = botStore.listBotChats(req.params.id)
+    const getStatuses = options.getBotSessionStatusesOnRunner
+    if (!getStatuses || !chats.length) {
+      return reply.header('cache-control', 'no-store').send({ data: chats })
+    }
+    const idsByRunner = new Map<string, string[]>()
+    for (const chat of chats) {
+      const list = idsByRunner.get(chat.runnerId)
+      if (list) list.push(chat.sessionId)
+      else idsByRunner.set(chat.runnerId, [chat.sessionId])
+    }
+    const statusMaps = await Promise.all(
+      [...idsByRunner.entries()].map(async ([runnerId, sessionIds]) => {
+        const statuses = await getStatuses(runnerId, sessionIds).catch((): Record<string, SessionStatus> => ({}))
+        return [runnerId, statuses] as const
+      }),
+    )
+    const byRunner = new Map(statusMaps)
+    const enriched = chats.map((chat) => {
+      const status = byRunner.get(chat.runnerId)?.[chat.sessionId]
+      return status ? { ...chat, status } : chat
+    })
+    return reply.header('cache-control', 'no-store').send({ data: enriched })
   })
 
   app.post<{ Params: { id: string }; Body: Partial<CreateBotChatRequest> }>(
@@ -255,7 +279,7 @@ export function registerBotRoutes(app: FastifyInstance, config: Config, options:
         })
         const res: CreateBotChatResponse = {
           session: created.session,
-          botSession,
+          botSession: { ...botSession, status: created.session.status },
           runnerId: targetRunnerId,
         }
         return reply.header('cache-control', 'no-store').code(201).send(res)

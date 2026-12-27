@@ -19,6 +19,7 @@ import { openRunnerSocket, runnerWorkbenchSignal, workbenchRuntime, type RunnerS
 import { useRunnerId } from './runnerScope'
 import { receiveApprovals } from './approvals'
 import { notifySessionRenamed } from './sessionLists'
+import { receiveSessionStatusEvent } from './sessionStatus'
 
 export type ConnectionState = 'connecting' | 'open' | 'closed'
 
@@ -162,6 +163,7 @@ class AgentSocket {
           receiveFavorite(this.scope, msg.threadId, msg.favorite)
           break
         case 'event':
+          receiveSessionStatusEvent(this.scope, msg.event)
           if (msg.event.kind === 'thread.title' && msg.event.title !== null)
             notifySessionRenamed(this.scope, msg.event.threadId, msg.event.title)
           workbenchRuntime().onGlobalEvent?.(this.scope, msg.event)

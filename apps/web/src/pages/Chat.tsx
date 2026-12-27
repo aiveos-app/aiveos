@@ -17,6 +17,7 @@ import { ApiError, useRunnerApi } from '../lib/api'
 import { CommandOutcomeUnknownError, useRunnerSocket } from '../lib/ws'
 import { useApprovalStore } from '../lib/approvals'
 import { clearSessionLists, notifySessionCreated, onSessionRenamed } from '../lib/sessionLists'
+import { currentSessionStatusSeq, hydrateSessionStatuses } from '../lib/sessionStatus'
 import { createChatStore, registerChatStore } from '../lib/store'
 import {
   downloadMarkdown,
@@ -462,6 +463,7 @@ function ChatView({
     // backend only forwards live events for threads it has re-attached to.
     let viewingReadOnly = false
     let readOnlyError: ApiError | null = null
+    const statusSeqAtStart = currentSessionStatusSeq()
 
     Promise.resolve()
       .then(() => (cancelled ? undefined : api.openSession(threadId)))
@@ -504,6 +506,10 @@ function ChatView({
           turnStatus: open ? 'inProgress' : (transcript.turns.at(-1)?.status ?? null),
         })
         chatStore.setState({ status: transcript.session.status })
+        hydrateSessionStatuses(
+          [{ scope: runnerId, sessionId: transcript.session.id, status: transcript.session.status }],
+          statusSeqAtStart,
+        )
       })
       .catch((err) => {
         if (cancelled) return
@@ -673,6 +679,10 @@ function ChatView({
       )
       if (current) {
         chatStore.setState({ status: transcript.session.status })
+        hydrateSessionStatuses(
+          [{ scope: runnerId, sessionId: transcript.session.id, status: transcript.session.status }],
+          currentSessionStatusSeq(),
+        )
         setLoadedSession(transcript.session, renameAtStart)
         setOperations(transcript.operations ?? [])
       }
@@ -687,7 +697,7 @@ function ChatView({
         setOlderCursor(olderCursorRef.current)
       }
     },
-    [chatStore, setLoadedSession, threadId],
+    [chatStore, runnerId, setLoadedSession, threadId],
   )
 
   const refreshLatestTranscript = useCallback(

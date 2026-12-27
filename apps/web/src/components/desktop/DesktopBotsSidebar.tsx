@@ -23,10 +23,22 @@ import type {
   BotSummary,
   ProviderStatus,
   RunnerInfo,
+  SessionStatus,
 } from '@aiveos/protocol'
 import { getRunnerApi } from '../../lib/api'
 import { workbenchRuntime } from '../../lib/runtime'
-import type { WorkbenchApproval, WorkbenchSession } from '../../lib/workbenchRunners'
+import {
+  currentSessionStatusSeq,
+  hydrateSessionStatuses,
+  sessionStatusKey,
+  setLiveSessionStatus,
+  useLiveSessionStatuses,
+} from '../../lib/sessionStatus'
+import {
+  useWorkbenchRunnerConnections,
+  type WorkbenchApproval,
+  type WorkbenchSession,
+} from '../../lib/workbenchRunners'
 import { BotIcon, BotIconPicker, botBadgeClass, DEFAULT_BOT_ICON, randomBotIcon } from '../BotIcon'
 import { SessionListSkeleton } from '../LoadingStates'
 import ProviderIcon from '../ProviderIcon'
@@ -68,6 +80,47 @@ const SESSION_DOT: Record<string, string> = {
   waitingInput: 'bg-warning',
   error: 'bg-destructive',
   idle: 'bg-muted-foreground/45',
+}
+
+type BotRowStatus = SessionStatus | 'disabled' | 'offline'
+
+const BOT_STATUS_META: Record<
+  BotRowStatus,
+  { label: string; dotClass?: string; badgeClass?: string; pulse?: boolean }
+> = {
+  working: {
+    label: '运行中',
+    dotClass: 'bg-success motion-safe:animate-pulse',
+    badgeClass: 'text-success',
+    pulse: true,
+  },
+  waitingApproval: {
+    label: '待审批',
+    dotClass: 'bg-warning',
+    badgeClass: 'text-warning',
+  },
+  waitingInput: {
+    label: '待输入',
+    dotClass: 'bg-warning',
+    badgeClass: 'text-warning',
+  },
+  error: {
+    label: '出错',
+    dotClass: 'bg-destructive',
+    badgeClass: 'text-destructive',
+  },
+  offline: {
+    label: '离线',
+    dotClass: 'bg-muted-foreground/50',
+    badgeClass: 'text-muted-foreground',
+  },
+  disabled: {
+    label: '已停用',
+    dotClass: 'bg-muted-foreground/45',
+  },
+  idle: {
+    label: '空闲',
+  },
 }
 
 const QUICK_RECENT_DAYS = [1, 3, 7] as const
@@ -135,6 +188,7 @@ export default function DesktopBotsSidebar({
     title: string
     provider: string
     cwd: string
+    status?: SessionStatus
     icon?: string
     runnerId?: string
   }) => void
@@ -192,12 +246,34 @@ export default function DesktopBotsSidebar({
   }, [defaultRunnerId, hostRunnerId])
 
   const hasRunners = runners.length > 0
+  const liveStatuses = useLiveSessionStatuses()
+  const chatScope = useCallback(
+    (chat: Pick<BotSessionRecord, 'runnerId'>) => (hasRunners ? chat.runnerId || defaultRunnerId : defaultRunnerId),
+    [defaultRunnerId, hasRunners],
+  )
+
+  const liveChatRunnerScopes = useMemo(() => {
+    if (!visible) return []
+    const scopes = new Set<string>()
+    for (const list of Object.values(botChats)) {
+      for (const chat of list) {
+        const scope = chatScope(chat)
+        if (!hasRunners || runners.some((r) => r.id === scope && r.online)) {
+          scopes.add(scope)
+        }
+      }
+    }
+    return [...scopes].sort()
+  }, [botChats, chatScope, hasRunners, runners, visible])
+  useWorkbenchRunnerConnections(liveChatRunnerScopes)
+
   const loadBotChats = useCallback(
     async (list: BotSummary[]) => {
       if (!list.length) {
         setBotChats({})
         return
       }
+      const statusSeqAtStart = currentSessionStatusSeq()
       const entries = await Promise.all(
         list.map(async (bot) => {
           try {
@@ -210,6 +286,15 @@ export default function DesktopBotsSidebar({
       )
       const map = Object.fromEntries(entries)
       setBotChats(map)
+      const hydrated: { scope: string; sessionId: string; status: SessionStatus }[] = []
+      for (const chats of Object.values(map)) {
+        for (const chat of chats) {
+          if (chat.status) {
+            hydrated.push({ scope: chatScope(chat), sessionId: chat.sessionId, status: chat.status })
+          }
+        }
+      }
+      hydrateSessionStatuses(hydrated, statusSeqAtStart)
       const syncTab = onSyncBotTabRef.current
       if (syncTab) {
         for (const bot of list) {
@@ -224,7 +309,7 @@ export default function DesktopBotsSidebar({
         }
       }
     },
-    [botApiScope, hasRunners, useHub],
+    [botApiScope, chatScope, hasRunners, useHub],
   )
 
   const refresh = useCallback(async () => {
@@ -288,6 +373,41 @@ export default function DesktopBotsSidebar({
     [bots, editingBotId],
   )
 
+  const resolveBotStatus = useCallback(
+    (bot: BotSummary, primaryChat?: BotSessionRecord): BotRowStatus => {
+      if (!bot.enabled) return 'disabled'
+      if (primaryChat) {
+        const scope = chatScope(primaryChat)
+        if (hasRunners) {
+          const hostRunner = runners.find((r) => r.id === scope)
+          if (hostRunner && !hostRunner.online) return 'offline'
+        }
+        const pendingForChat = approvals.filter(
+          (item) => item.runnerId === scope && item.approval.threadId === primaryChat.sessionId,
+        )
+        if (pendingForChat.length > 0) {
+          return pendingForChat.some((item) => item.approval.type === 'userInput') ? 'waitingInput' : 'waitingApproval'
+        }
+        const live = liveStatuses[sessionStatusKey(scope, primaryChat.sessionId)]?.status
+        if (live) return live
+        return primaryChat.status ?? 'idle'
+      }
+      if (hasRunners && onlineRunners.length === 0) return 'offline'
+      return 'idle'
+    },
+    [approvals, chatScope, hasRunners, liveStatuses, onlineRunners.length, runners],
+  )
+
+  const botChatLookup = useMemo(() => {
+    const map = new Map<string, { bot: BotSummary; chat: BotSessionRecord }>()
+    for (const bot of bots) {
+      for (const chat of botChats[bot.id] ?? []) {
+        map.set(sessionStatusKey(chatScope(chat), chat.sessionId), { bot, chat })
+      }
+    }
+    return map
+  }, [botChats, bots, chatScope])
+
   // Merge live workbench approvals/errors with Bot 0-token mirror attention items
   const attentionItems = useMemo(() => {
     const map = new Map<string, BotAttentionItem>()
@@ -297,16 +417,18 @@ export default function DesktopBotsSidebar({
       const key = `approval:${runnerId}:${approval.requestId}`
       if (map.has(key)) continue
       const match = sessions.find((s) => s.id === approval.threadId && (s.runnerId ?? defaultRunnerId) === runnerId)
+      const matchedBotChat = match ? undefined : botChatLookup.get(sessionStatusKey(runnerId, approval.threadId))
       map.set(key, {
         id: key,
+        ...(matchedBotChat ? { botId: matchedBotChat.bot.id, botName: matchedBotChat.bot.name } : {}),
         runnerId,
         runnerName: runnerName(runnerId) || runnerId,
         sessionId: approval.threadId,
-        title: match?.title || approval.title || '待审批会话',
-        provider: match?.provider,
+        title: match?.title || matchedBotChat?.bot.name || approval.title || '待审批会话',
+        provider: match?.provider ?? matchedBotChat?.chat.provider,
         kind: approval.type === 'userInput' ? 'waiting_input' : 'approval',
         reason: approval.reason || approval.detail || '等待确认',
-        updatedAt: match?.updatedAt ?? Date.now(),
+        updatedAt: match?.updatedAt ?? matchedBotChat?.chat.updatedAt ?? Date.now(),
         approvalRequestId: approval.requestId,
       })
     }
@@ -337,7 +459,7 @@ export default function DesktopBotsSidebar({
       completed: 4,
     }
     return [...map.values()].sort((a, b) => priority[a.kind] - priority[b.kind] || b.updatedAt - a.updatedAt)
-  }, [approvals, botAttention, defaultRunnerId, runnerName, sessions])
+  }, [approvals, botAttention, botChatLookup, defaultRunnerId, runnerName, sessions])
 
   const buildMcpUrl = (pathValue: string) => {
     if (isHosted) return `http://127.0.0.1:5901${pathValue}`
@@ -351,11 +473,14 @@ export default function DesktopBotsSidebar({
   const openOrCreateBotSession = async (bot: BotSummary, preferredProvider?: string) => {
     const existing = botChats[bot.id]?.[0]
     if (existing) {
+      const resolved = resolveBotStatus(bot, existing)
+      const sessionStatus = resolved === 'disabled' || resolved === 'offline' ? undefined : resolved
       onOpenBotChat({
         sessionId: existing.sessionId,
         title: bot.name,
         provider: existing.provider,
         cwd: existing.cwd,
+        status: sessionStatus,
         icon: bot.icon,
         runnerId: runners.length ? existing.runnerId : undefined,
       })
@@ -376,12 +501,15 @@ export default function DesktopBotsSidebar({
         },
         useHub,
       )
-      setBotChats((prev) => ({ ...prev, [bot.id]: [res.botSession] }))
+      const createdRecord: BotSessionRecord = { ...res.botSession, status: res.session.status }
+      setBotChats((prev) => ({ ...prev, [bot.id]: [createdRecord] }))
+      setLiveSessionStatus(chatScope(createdRecord), res.session.id, res.session.status)
       onOpenBotChat({
         sessionId: res.session.id,
         title: bot.name,
         provider: res.session.provider,
         cwd: res.session.cwd,
+        status: res.session.status,
         icon: bot.icon,
         runnerId: runners.length ? res.runnerId : undefined,
       })
@@ -670,13 +798,16 @@ export default function DesktopBotsSidebar({
         },
         useHub,
       )
-      setBotChats((prev) => ({ ...prev, [targetBot.id]: [res.botSession] }))
+      const createdRecord: BotSessionRecord = { ...res.botSession, status: res.session.status }
+      setBotChats((prev) => ({ ...prev, [targetBot.id]: [createdRecord] }))
+      setLiveSessionStatus(chatScope(createdRecord), res.session.id, res.session.status)
       if (editingBot?.id === targetBot.id) closeDialog()
       onOpenBotChat({
         sessionId: res.session.id,
         title: targetBot.name,
         provider: res.session.provider,
         cwd: res.session.cwd,
+        status: res.session.status,
         icon: targetBot.icon,
         runnerId: runners.length ? res.runnerId : undefined,
       })
@@ -816,7 +947,13 @@ export default function DesktopBotsSidebar({
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      if (item.sessionId) onSelectSessionId(item.sessionId, item.runnerId)
+                      if (!item.sessionId) return
+                      const matchedBotChat = botChatLookup.get(sessionStatusKey(item.runnerId, item.sessionId))
+                      if (matchedBotChat) {
+                        void openOrCreateBotSession(matchedBotChat.bot)
+                        return
+                      }
+                      onSelectSessionId(item.sessionId, item.runnerId)
                     }}
                     className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary/60"
                   >
@@ -867,6 +1004,8 @@ export default function DesktopBotsSidebar({
               const primaryChat = botChats[bot.id]?.[0]
               const isActive = Boolean(primaryChat && activeThreadId && primaryChat.sessionId === activeThreadId)
               const isOpening = openingBotId === bot.id
+              const botStatus = resolveBotStatus(bot, primaryChat)
+              const statusMeta = BOT_STATUS_META[botStatus]
               return (
                 <ContextMenu.Root key={bot.id}>
                   <ContextMenu.Trigger asChild>
@@ -882,6 +1021,7 @@ export default function DesktopBotsSidebar({
                       <button
                         type="button"
                         disabled={isOpening}
+                        title={`${bot.name} · ${statusMeta.label}`}
                         onClick={() => void openOrCreateBotSession(bot)}
                         className={`flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:opacity-60 ${
                           mobile ? 'px-3 py-3' : 'px-2.5 py-2'
@@ -890,22 +1030,43 @@ export default function DesktopBotsSidebar({
                         <div
                           className={`relative flex shrink-0 items-center justify-center rounded-md ring-1 ${
                             mobile ? 'size-9' : 'size-7'
-                          } ${botBadgeClass(bot.icon)}`}
+                          } ${botBadgeClass(bot.icon)} ${bot.enabled ? '' : 'opacity-55'}`}
                         >
                           {isOpening ? (
                             <Loader2 className={`${mobile ? 'size-4' : 'size-3.5'} animate-spin text-primary`} />
                           ) : (
                             <BotIcon icon={bot.icon} className={mobile ? 'size-5' : 'size-4'} />
                           )}
-                          <span
-                            className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${
-                              bot.enabled ? 'bg-success' : 'bg-muted-foreground/50'
-                            }`}
-                          />
+                          {statusMeta.dotClass && (
+                            <span
+                              aria-hidden="true"
+                              className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background ${statusMeta.dotClass}`}
+                            />
+                          )}
+                          <span className="sr-only">{statusMeta.label}</span>
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className={`truncate font-medium text-foreground ${mobile ? 'text-sm' : 'text-xs'}`}>
-                            {bot.name}
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`min-w-0 truncate font-medium text-foreground ${mobile ? 'text-sm' : 'text-xs'}`}
+                            >
+                              {bot.name}
+                            </span>
+                            {statusMeta.badgeClass && (
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium ${
+                                  mobile ? 'text-[11px]' : 'text-[10px]'
+                                } ${statusMeta.badgeClass}`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`size-1.5 shrink-0 rounded-full bg-current ${
+                                    statusMeta.pulse ? 'motion-safe:animate-pulse' : ''
+                                  }`}
+                                />
+                                {statusMeta.label}
+                              </span>
+                            )}
                           </div>
                           <div className={`truncate text-muted-foreground ${mobile ? 'text-xs' : 'text-[10px]'}`}>
                             {summarizeBot(bot, runnerName)}

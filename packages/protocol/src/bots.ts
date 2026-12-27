@@ -239,6 +239,7 @@ export interface BotSessionRecord {
   provider: ProviderId
   title: string
   cwd: string
+  status?: SessionStatus
   createdAt: number
   updatedAt: number
 }

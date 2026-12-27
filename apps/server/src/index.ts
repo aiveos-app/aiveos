@@ -56,7 +56,12 @@ import { registerHub } from './ws/hub.js'
 import { registerTerminal } from './ws/terminal.js'
 import { BotGrantStore } from './bots/grantStore.js'
 import { BotPeerRuntime } from './bots/peerRuntime.js'
-import { createIsolatedBotSession, deleteIsolatedBotSession, registerBotPeerRoutes } from './bots/peerRoutes.js'
+import {
+  createIsolatedBotSession,
+  deleteIsolatedBotSession,
+  registerBotPeerRoutes,
+  resolveBotSessionStatuses,
+} from './bots/peerRoutes.js'
 import { isBotWorkspacePath } from './bots/workspace.js'
 import { BotStore } from './bots/botStore.js'
 import { BotLiveMirror } from './bots/mirror.js'
@@ -445,6 +450,10 @@ registerBotRoutes(app, config, {
   deleteBotSessionOnRunner: async (targetRunnerId, sessionId) => {
     if (targetRunnerId !== memoryRunner) return
     await deleteIsolatedBotSession(botGrantStore, sessionId)
+  },
+  getBotSessionStatusesOnRunner: async (targetRunnerId, sessionIds) => {
+    if (targetRunnerId !== memoryRunner) return {}
+    return resolveBotSessionStatuses(sessionIds, { botRuntime, conversations })
   },
 })
 app.addHook('onClose', async () => {

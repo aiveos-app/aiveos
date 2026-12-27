@@ -27,6 +27,7 @@ import {
 } from './lib/runnerSnapshot'
 import { clearProviderSnapshots } from './lib/providerSnapshot'
 import { clearApprovalStores } from './lib/approvals'
+import { clearSessionStatuses } from './lib/sessionStatus'
 import { clearCommitRequests } from './lib/commitSuggestion'
 import { clearPendingInserts } from './lib/composerBridge'
 import { clearPreviewHistory } from './lib/preview'
@@ -217,6 +218,7 @@ export default function App() {
     clearRunnerSnapshot()
     clearProviderSnapshots()
     clearApprovalStores()
+    clearSessionStatuses()
     clearChatDrafts()
     clearSessionFavorites()
     clearPendingInserts()

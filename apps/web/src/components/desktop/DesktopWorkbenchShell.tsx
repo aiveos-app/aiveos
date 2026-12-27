@@ -1255,6 +1255,7 @@ function WorkbenchShell({
                         title: chat.title,
                         provider: chat.provider,
                         cwd: chat.cwd,
+                        status: chat.status,
                         isBot: true,
                         botIcon: chat.icon,
                         runnerId: runnerSnapshot ? chat.runnerId : undefined,

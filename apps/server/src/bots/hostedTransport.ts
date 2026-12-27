@@ -9,6 +9,9 @@ import type {
   LocalBotTransport,
 } from './transport.js'
 
+const BASE_RECONNECT_MS = 5_000
+const MAX_RECONNECT_MS = 60_000
+
 interface PeerConnectionState {
   targetRunnerId: string
   channel?: HostedPeerChannel
@@ -111,6 +114,17 @@ export class HostedWebRtcBotTransport implements BotPeerTransport {
     let retryTimer: NodeJS.Timeout | undefined
     let activeStreamId: string | undefined
     let activeState: PeerConnectionState | undefined
+    let reconnectAttempt = 0
+
+    const scheduleReconnect = () => {
+      if (stopped) return
+      clearTimeout(retryTimer)
+      const baseDelay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * 2 ** Math.min(reconnectAttempt, 4))
+      reconnectAttempt++
+      const jitteredDelay = Math.round(baseDelay * (0.8 + Math.random() * 0.4))
+      retryTimer = setTimeout(connect, jitteredDelay)
+      retryTimer.unref?.()
+    }
 
     const connect = () => {
       if (stopped) return
@@ -126,6 +140,7 @@ export class HostedWebRtcBotTransport implements BotPeerTransport {
               try {
                 const msg = JSON.parse(raw.toString('utf8')) as { type?: string; event?: AgentEvent }
                 if (msg.type === 'ready') {
+                  reconnectAttempt = 0
                   callbacks.onState(true)
                   callbacks.onReady?.()
                 } else if (msg.type === 'event' && msg.event) {
@@ -139,16 +154,14 @@ export class HostedWebRtcBotTransport implements BotPeerTransport {
               if (activeStreamId === streamId) activeStreamId = undefined
               if (!stopped) {
                 callbacks.onState(false)
-                retryTimer = setTimeout(connect, 5_000)
-                retryTimer.unref?.()
+                scheduleReconnect()
               }
             },
           })
           if (!state.channel.send({ type: 'open', id: streamId, path: '/ws/bot-peer' })) {
             state.streams.delete(streamId)
             callbacks.onState(false)
-            retryTimer = setTimeout(connect, 5_000)
-            retryTimer.unref?.()
+            scheduleReconnect()
             return
           }
           state.channel.send({
@@ -161,8 +174,7 @@ export class HostedWebRtcBotTransport implements BotPeerTransport {
         .catch(() => {
           if (stopped) return
           callbacks.onState(false)
-          retryTimer = setTimeout(connect, 5_000)
-          retryTimer.unref?.()
+          scheduleReconnect()
         })
     }
 

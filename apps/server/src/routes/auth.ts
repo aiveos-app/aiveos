@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type {
   AuthSessionsResponse,
   LoginResponse,
@@ -10,7 +10,7 @@ import type {
   QrLoginPollResponse,
 } from '@aiveos/protocol'
 import type { Config } from '../config.js'
-import { bumpSessionVersion, verifyPin } from '../config.js'
+import { bumpSessionVersion, verifyPinAsync } from '../config.js'
 import { cookieOptions, COOKIE_NAME, signMediaTicket, signSession, verifySession } from '../auth/jwt.js'
 import { extractSessionToken } from '../auth/requestAuth.js'
 import {
@@ -28,6 +28,7 @@ const PAIRING_CODE_TTL_MS = 60_000
 const MAX_PAIRING_CODES = 20
 const QR_LOGIN_TTL_MS = 120_000
 const MAX_QR_LOGINS = 50
+const AUTH_BODY_LIMIT = 16 * 1024
 
 interface QrLoginEntry {
   secretHash: Buffer
@@ -79,41 +80,53 @@ export function registerAuthRoutes(
     qrLogins.clear()
   })
 
-  app.post<{ Body: { pin?: string; tokenMode?: boolean } }>('/api/auth/login', async (req, reply) => {
-    const wantsToken = req.headers['x-aiveos-auth'] === 'bearer' || req.body?.tokenMode === true
-    if (config.authDisabled) {
+  const rateLimitHook =
+    (target: RateLimiter, skip?: () => boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
+      if (skip?.()) return
+      const verdict = target.check(req.ip)
+      if (!verdict.allowed) {
+        reply.header('Cache-Control', 'no-store')
+        reply.header('Retry-After', Math.ceil(verdict.retryAfterMs / 1000))
+        return reply.code(429).send({ error: 'too many attempts, try again later' })
+      }
+    }
+
+  app.post<{ Body: { pin?: string; tokenMode?: boolean } }>(
+    '/api/auth/login',
+    {
+      bodyLimit: AUTH_BODY_LIMIT,
+      onRequest: rateLimitHook(limiter, () => config.authDisabled),
+    },
+    async (req, reply) => {
+      const wantsToken = req.headers['x-aiveos-auth'] === 'bearer' || req.body?.tokenMode === true
+      if (config.authDisabled) {
+        const { token, expiresAt, sid, via } = signSession(config, { via: 'pin' })
+        recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
+        reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
+        return (wantsToken ? { ok: true, expiresAt, token } : { ok: true, expiresAt }) satisfies LoginResponse
+      }
+
+      const key = req.ip
+      const pin = req.body?.pin
+      if (typeof pin !== 'string' || !config.pinHash) {
+        return reply.code(400).send({ error: 'pin is required' })
+      }
+
+      if (!(await verifyPinAsync(pin, config.pinHash))) {
+        req.log.warn({ ip: key }, 'failed login attempt')
+        return reply.code(401).send({ error: 'incorrect PIN' })
+      }
+
+      limiter.reset(key)
+      // Deliberately does NOT bump the session generation: several devices may
+      // stay signed in at once. Only a PIN change or "log out all devices"
+      // revokes existing tokens.
       const { token, expiresAt, sid, via } = signSession(config, { via: 'pin' })
       recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
       reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
       return (wantsToken ? { ok: true, expiresAt, token } : { ok: true, expiresAt }) satisfies LoginResponse
-    }
-
-    const key = req.ip
-    const verdict = limiter.check(key)
-    if (!verdict.allowed) {
-      reply.header('Retry-After', Math.ceil(verdict.retryAfterMs / 1000))
-      return reply.code(429).send({ error: 'too many attempts, try again later' })
-    }
-
-    const pin = req.body?.pin
-    if (typeof pin !== 'string' || !config.pinHash) {
-      return reply.code(400).send({ error: 'pin is required' })
-    }
-
-    if (!verifyPin(pin, config.pinHash)) {
-      req.log.warn({ ip: key }, 'failed login attempt')
-      return reply.code(401).send({ error: 'incorrect PIN' })
-    }
-
-    limiter.reset(key)
-    // Deliberately does NOT bump the session generation: several devices may
-    // stay signed in at once. Only a PIN change or "log out all devices"
-    // revokes existing tokens.
-    const { token, expiresAt, sid, via } = signSession(config, { via: 'pin' })
-    recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
-    reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
-    return (wantsToken ? { ok: true, expiresAt, token } : { ok: true, expiresAt }) satisfies LoginResponse
-  })
+    },
+  )
 
   app.post('/api/auth/logout', async (req, reply) => {
     const rawToken = extractSessionToken(req)
@@ -165,57 +178,61 @@ export function registerAuthRoutes(
   })
 
   // Exchanges a single-use pairing code for a normal session JWT (Bearer + cookie).
-  app.post<{ Body: { code?: string } }>('/api/auth/pairing-exchange', async (req, reply) => {
-    reply.header('Cache-Control', 'no-store')
-    const key = req.ip
-    const verdict = pairingLimiter.check(key)
-    if (!verdict.allowed) {
-      reply.header('Retry-After', Math.ceil(verdict.retryAfterMs / 1000))
-      return reply.code(429).send({ error: 'too many attempts, try again later' })
-    }
+  app.post<{ Body: { code?: string } }>(
+    '/api/auth/pairing-exchange',
+    {
+      bodyLimit: AUTH_BODY_LIMIT,
+      onRequest: rateLimitHook(pairingLimiter),
+    },
+    async (req, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const key = req.ip
 
-    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : ''
-    if (!code) return reply.code(400).send({ error: 'code is required' })
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim() : ''
+      if (!code) return reply.code(400).send({ error: 'code is required' })
 
-    const entry = pairingCodes.get(code)
-    // Consume unconditionally so a code can never be replayed.
-    pairingCodes.delete(code)
-    if (!entry || entry.expiresAt <= Date.now() || entry.version !== config.sessionVersion) {
-      return reply.code(401).send({ error: 'pairing_code_invalid' })
-    }
+      const entry = pairingCodes.get(code)
+      // Consume unconditionally so a code can never be replayed.
+      pairingCodes.delete(code)
+      if (!entry || entry.expiresAt <= Date.now() || entry.version !== config.sessionVersion) {
+        return reply.code(401).send({ error: 'pairing_code_invalid' })
+      }
 
-    pairingLimiter.reset(key)
-    const { token, expiresAt, sid, via } = signSession(config, { via: 'pairing' })
-    recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
-    reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
-    return { ok: true, expiresAt, token } satisfies LoginResponse
-  })
+      pairingLimiter.reset(key)
+      const { token, expiresAt, sid, via } = signSession(config, { via: 'pairing' })
+      recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
+      reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
+      return { ok: true, expiresAt, token } satisfies LoginResponse
+    },
+  )
 
   // Starts a reverse QR login challenge for TV / car / desktop browsers.
-  app.post('/api/auth/qr-login', async (req, reply) => {
-    reply.header('Cache-Control', 'no-store')
-    const verdict = qrCreateLimiter.check(req.ip)
-    if (!verdict.allowed) {
-      reply.header('Retry-After', Math.ceil(verdict.retryAfterMs / 1000))
-      return reply.code(429).send({ error: 'too many attempts, try again later' })
-    }
-    sweepPairingCodes()
-    while (qrLogins.size >= MAX_QR_LOGINS) {
-      const oldest = qrLogins.keys().next().value
-      if (!oldest) break
-      qrLogins.delete(oldest)
-    }
-    const id = crypto.randomBytes(16).toString('base64url')
-    const secret = crypto.randomBytes(24).toString('base64url')
-    const expiresAt = Date.now() + QR_LOGIN_TTL_MS
-    qrLogins.set(id, { secretHash: sha256(secret), expiresAt, status: 'pending' })
-    return { id, secret, expiresAt } satisfies QrLoginChallengeResponse
-  })
+  app.post(
+    '/api/auth/qr-login',
+    {
+      bodyLimit: AUTH_BODY_LIMIT,
+      onRequest: rateLimitHook(qrCreateLimiter),
+    },
+    async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      sweepPairingCodes()
+      while (qrLogins.size >= MAX_QR_LOGINS) {
+        const oldest = qrLogins.keys().next().value
+        if (!oldest) break
+        qrLogins.delete(oldest)
+      }
+      const id = crypto.randomBytes(16).toString('base64url')
+      const secret = crypto.randomBytes(24).toString('base64url')
+      const expiresAt = Date.now() + QR_LOGIN_TTL_MS
+      qrLogins.set(id, { secretHash: sha256(secret), expiresAt, status: 'pending' })
+      return { id, secret, expiresAt } satisfies QrLoginChallengeResponse
+    },
+  )
 
   // Called by an already-authenticated mobile app after scanning the QR login code.
   app.post<{ Body: { id?: string } }>(
     '/api/auth/qr-login/approve',
-    { preHandler: requireAuth(config) },
+    { bodyLimit: AUTH_BODY_LIMIT, preHandler: requireAuth(config) },
     async (req, reply) => {
       reply.header('Cache-Control', 'no-store')
       const claims = verifySession(config, extractSessionToken(req))
@@ -239,41 +256,46 @@ export function registerAuthRoutes(
   )
 
   // Polled by the waiting browser with its private secret to claim the httpOnly session cookie.
-  app.post<{ Body: { id?: string; secret?: string } }>('/api/auth/qr-login/poll', async (req, reply) => {
-    reply.header('Cache-Control', 'no-store')
-    const verdict = qrPollLimiter.check(req.ip)
-    if (!verdict.allowed) {
-      reply.header('Retry-After', Math.ceil(verdict.retryAfterMs / 1000))
-      return reply.code(429).send({ error: 'too many attempts, try again later' })
-    }
-    const id = typeof req.body?.id === 'string' ? req.body.id.trim() : ''
-    const secret = typeof req.body?.secret === 'string' ? req.body.secret : ''
-    if (!id || !secret) return reply.code(400).send({ error: 'id and secret are required' })
+  app.post<{ Body: { id?: string; secret?: string } }>(
+    '/api/auth/qr-login/poll',
+    {
+      bodyLimit: AUTH_BODY_LIMIT,
+      onRequest: rateLimitHook(qrPollLimiter),
+    },
+    async (req, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      const id = typeof req.body?.id === 'string' ? req.body.id.trim() : ''
+      const secret = typeof req.body?.secret === 'string' ? req.body.secret : ''
+      if (!id || !secret) return reply.code(400).send({ error: 'id and secret are required' })
 
-    const entry = qrLogins.get(id)
-    if (!entry || entry.expiresAt <= Date.now()) {
+      const entry = qrLogins.get(id)
+      if (!entry || entry.expiresAt <= Date.now()) {
+        qrLogins.delete(id)
+        return { status: 'expired' } satisfies QrLoginPollResponse
+      }
+
+      const candidateHash = sha256(secret)
+      if (
+        candidateHash.length !== entry.secretHash.length ||
+        !crypto.timingSafeEqual(candidateHash, entry.secretHash)
+      ) {
+        return reply.code(401).send({ error: 'invalid_qr_secret' })
+      }
+
+      if (entry.status === 'pending') {
+        return { status: 'pending' } satisfies QrLoginPollResponse
+      }
+
       qrLogins.delete(id)
-      return { status: 'expired' } satisfies QrLoginPollResponse
-    }
-
-    const candidateHash = sha256(secret)
-    if (candidateHash.length !== entry.secretHash.length || !crypto.timingSafeEqual(candidateHash, entry.secretHash)) {
-      return reply.code(401).send({ error: 'invalid_qr_secret' })
-    }
-
-    if (entry.status === 'pending') {
-      return { status: 'pending' } satisfies QrLoginPollResponse
-    }
-
-    qrLogins.delete(id)
-    if (entry.version !== config.sessionVersion) {
-      return { status: 'expired' } satisfies QrLoginPollResponse
-    }
-    const { token, expiresAt, sid, via } = signSession(config, { via: 'qr' })
-    recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
-    reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
-    return { status: 'approved', expiresAt } satisfies QrLoginPollResponse
-  })
+      if (entry.version !== config.sessionVersion) {
+        return { status: 'expired' } satisfies QrLoginPollResponse
+      }
+      const { token, expiresAt, sid, via } = signSession(config, { via: 'qr' })
+      recordSession(config, { id: sid, label: describeClientDevice(req.headers), via, ip: req.ip, expiresAt })
+      reply.setCookie(COOKIE_NAME, token, cookieOptions(config, config.sessionTtlMs))
+      return { status: 'approved', expiresAt } satisfies QrLoginPollResponse
+    },
+  )
 
   // Lists all active signed-in devices for individual revocation.
   app.get('/api/auth/sessions', { preHandler: requireAuth(config) }, async (req, reply) => {

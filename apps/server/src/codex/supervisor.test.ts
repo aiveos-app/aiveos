@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { AppServerSupervisor } from './supervisor.js'
 import type { AppServerRequest } from './AppServerClient.js'
 
-vi.mock('node:child_process', () => ({ spawn: vi.fn(), spawnSync: vi.fn() }))
+vi.mock('node:child_process', () => ({ spawn: vi.fn(), execFile: vi.fn() }))
 vi.mock('../agents/runtime.js', () => ({ resolveCodexBin: () => ({ cmd: 'test-codex', args: [] }) }))
 vi.mock('../agents/codexNativeProvider.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../agents/codexNativeProvider.js')>()),
@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe('Codex supervisor shutdown', () => {
-  it('kills the Windows launcher tree and cancels the old shutdown timer before restart', async () => {
+  it('kills the Windows launcher tree asynchronously and cancels the old shutdown timer before restart', async () => {
     vi.useFakeTimers()
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
@@ -41,27 +41,30 @@ describe('Codex supervisor shutdown', () => {
     vi.mocked(spawn)
       .mockReturnValueOnce(old as unknown as ReturnType<typeof spawn>)
       .mockReturnValueOnce(next as unknown as ReturnType<typeof spawn>)
-    vi.mocked(spawnSync).mockImplementation(() => {
+    vi.mocked(execFile).mockImplementation(((_file: unknown, _args: unknown, _opts: unknown, cb?: unknown) => {
       old.exitCode = 0
       old.emit('exit', 0, null)
-      return { status: 0 } as ReturnType<typeof spawnSync>
-    })
+      if (typeof cb === 'function') cb(null, '', '')
+      return {} as ReturnType<typeof execFile>
+    }) as typeof execFile)
     const supervisor = new AppServerSupervisor()
     await supervisor.start()
     await supervisor.restart()
-    expect(spawnSync).toHaveBeenCalledWith(
+    expect(execFile).toHaveBeenCalledWith(
       'taskkill',
       ['/PID', '12345', '/T', '/F'],
       expect.objectContaining({ windowsHide: true }),
+      expect.any(Function),
     )
     await vi.advanceTimersByTimeAsync(6000)
     expect(old.kill).not.toHaveBeenCalled()
     expect(next.kill).not.toHaveBeenCalled()
-    vi.mocked(spawnSync).mockImplementation(() => {
+    vi.mocked(execFile).mockImplementation(((_file: unknown, _args: unknown, _opts: unknown, cb?: unknown) => {
       next.exitCode = 0
       next.emit('exit', 0, null)
-      return { status: 0 } as ReturnType<typeof spawnSync>
-    })
+      if (typeof cb === 'function') cb(null, '', '')
+      return {} as ReturnType<typeof execFile>
+    }) as typeof execFile)
     await supervisor.stop()
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -72,7 +75,7 @@ describe('Codex supervisor shutdown', () => {
     await supervisor.restart()
     await supervisor.stop()
     expect(spawn).not.toHaveBeenCalled()
-    expect(spawnSync).not.toHaveBeenCalled()
+    expect(execFile).not.toHaveBeenCalled()
   })
 
   it('initializes only an ephemeral credential store and reauthenticates after respawning', async () => {

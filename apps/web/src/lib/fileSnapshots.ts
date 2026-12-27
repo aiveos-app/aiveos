@@ -3,6 +3,7 @@ import { ApiError, getRunnerApi } from './api'
 import { filePathKey, matchesFilePath } from './fileLink'
 import { runnerId as routeRunnerId } from './runner'
 import { useRunnerId } from './runnerScope'
+import { registerLogoutCleanup } from './runtime'
 import { parentPath } from './workspace'
 
 const MAX_FILES = 12
@@ -210,6 +211,8 @@ export function useRunnerFileSnapshots() {
 export function clearFileSnapshots() {
   for (const snapshots of snapshotsByRunner.values()) snapshots.clearFileSnapshots()
 }
+
+registerLogoutCleanup(clearFileSnapshots)
 
 export const {
   getFileSnapshot,

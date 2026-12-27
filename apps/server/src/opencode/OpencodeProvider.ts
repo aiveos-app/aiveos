@@ -143,6 +143,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   #opts: OpencodeProviderOptions
   #service: OpencodeService
   #client: OpencodeClient | null = null
+  #clientPassword: string | null = null
   #mapper: OpencodeEventMapper
   #prefs: SessionPrefsStore
   #images?: ImageStore
@@ -151,6 +152,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   #loopStarted = false
   #abort?: AbortController
   #eventsConnected = false
+  #connectWaiters = new Set<() => void>()
 
   #sessions = new Map<string, OpencodeSessionInfo>()
   #cwd = new Map<string, string>()
@@ -192,11 +194,9 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     })
     this.#service.on('exit', () => {
       this.#eventsConnected = false
-      this.#client = null
     })
     this.#service.on('restarted', () => {
       this.#eventsConnected = false
-      this.#client = null
       void this.#ensureService().catch((err) => this.#log(`reconnect failed: ${(err as Error).message}`))
     })
   }
@@ -219,6 +219,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     this.#stopped = true
     this.#abort?.abort()
     this.#abort = undefined
+    this.#releaseConnectWaiters()
     await Promise.all(Array.from(this.#lessonEntries, ([id, entry]) => this.#clearLessonEntry(id, entry)))
     await this.#service.stop()
     this.#eventsConnected = false
@@ -436,6 +437,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     await this.#modelsFetch?.catch(() => undefined)
     await this.#service.restart()
     this.#client = null
+    this.#clientPassword = null
     this.#models = []
     this.#modelsAt = 0
     await this.#ensureService()
@@ -798,8 +800,11 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
   async #ensureService(modelRequest?: { refresh: boolean }): Promise<void> {
     if (this.#stopped) throw new Error('opencode provider is stopped')
     const base = await this.#service.ensure()
-    if (!this.#client || this.#client.baseUrl !== base.replace(/\/+$/, '')) {
-      this.#client = new OpencodeClient({ baseUrl: base, password: this.#service.password ?? undefined })
+    const normalizedBase = base.replace(/\/+$/, '')
+    const password = this.#service.password ?? null
+    if (!this.#client || this.#client.baseUrl !== normalizedBase || this.#clientPassword !== password) {
+      this.#client = new OpencodeClient({ baseUrl: base, password: password ?? undefined })
+      this.#clientPassword = password
     }
     this.#startLoop()
     const models = this.#fetchModels(modelRequest?.refresh)
@@ -868,6 +873,7 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
           () => {
             this.#eventsConnected = true
             attempt = 0
+            this.#releaseConnectWaiters()
           },
         )
       } catch (err) {
@@ -876,7 +882,6 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
         this.#log(`event stream lost: ${(err as Error).message}`)
       }
       this.#eventsConnected = false
-      this.#client = null
       const delay = RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)] ?? 15_000
       attempt++
       await sleep(delay)
@@ -885,9 +890,22 @@ export class OpencodeProvider extends EventEmitter implements AgentProvider {
     }
   }
 
-  async #waitConnected(timeoutMs: number): Promise<void> {
-    const deadline = Date.now() + timeoutMs
-    while (!this.#eventsConnected && Date.now() < deadline) await sleep(50)
+  #releaseConnectWaiters(): void {
+    for (const resolve of [...this.#connectWaiters]) resolve()
+  }
+
+  #waitConnected(timeoutMs: number): Promise<void> {
+    if (this.#eventsConnected || this.#stopped) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        this.#connectWaiters.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, timeoutMs)
+      timer.unref?.()
+      this.#connectWaiters.add(done)
+    })
   }
 
   #onFrame(raw: unknown): void {

@@ -78,4 +78,54 @@ describe('splitFrontmatter', () => {
     expect(splitFrontmatter('----\na: b\n----')).toBeNull()
     expect(splitFrontmatter('\n---\na: b\n---')).toBeNull()
   })
+
+  it('handles folded scalars, chomping indicators, quotes, comments and nulls', () => {
+    const doc = splitFrontmatter(
+      [
+        '---',
+        '# leading comment',
+        "'single-key': 'it''s ok'",
+        'escaped: "line1\\nline2 \\"quoted\\" \\u0041"',
+        'folded: >-',
+        '  alpha',
+        '  beta',
+        'kept: |+',
+        '  one',
+        '',
+        'empty: null',
+        'tilde: ~',
+        'inline: value # trailing comment',
+        'list: []',
+        'zeroIndent:',
+        '- x',
+        '- y',
+        '---',
+        'body',
+      ].join('\n'),
+    )
+    expect(doc?.meta).toEqual([
+      { key: 'single-key', value: "it's ok" },
+      { key: 'escaped', value: 'line1\nline2 "quoted" A' },
+      { key: 'folded', value: 'alpha beta' },
+      { key: 'kept', value: 'one\n\n' },
+      { key: 'empty', value: '' },
+      { key: 'tilde', value: '' },
+      { key: 'inline', value: 'value' },
+      { key: 'list', value: [] },
+      { key: 'zeroIndent', value: ['x', 'y'] },
+    ])
+    expect(doc?.body).toBe('body')
+  })
+
+  it('preserves complex sequences and flow maps verbatim, and rejects unclosed flow maps or quotes', () => {
+    const complex = splitFrontmatter('---\nitems:\n  - name: a\n  - name: b\nmeta: {a: 1, b: 2}\n---\nbody')
+    expect(complex?.meta).toEqual([
+      { key: 'items', value: '- name: a\n- name: b' },
+      { key: 'meta', value: '{a: 1, b: 2}' },
+    ])
+
+    for (const raw of ["name: 'unclosed\nother: ok", 'meta: {a: 1\nname: demo']) {
+      expect(splitFrontmatter(`---\n${raw}\n---\nbody`)).toEqual({ meta: null, raw, body: 'body' })
+    }
+  })
 })

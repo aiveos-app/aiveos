@@ -31,5 +31,20 @@ describe('workspace file find & content search', () => {
     expect(searched.data[0].relativePath).toBe('src/hello.ts')
     expect(searched.data[0].line).toBe(1)
     expect(searched.data[0].text).toContain('Hello AiveOS')
+
+    const regexSearched = await searchWorkspaceContent([root], root, { query: 'Hello\\s+Aive\\w+', regex: true })
+    expect(regexSearched.data).toHaveLength(1)
+  })
+
+  it('rejects catastrophic ReDoS and overly long regex patterns with a 400 error', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aiveos-search-redos-'))
+    tempDirs.push(root)
+    await fs.writeFile(path.join(root, 'sample.txt'), 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa!\n', 'utf8')
+
+    for (const pattern of ['(a+)+$', '([a-z]+)*b', '(a{1,})+', 'a'.repeat(257)]) {
+      await expect(searchWorkspaceContent([root], root, { query: pattern, regex: true })).rejects.toMatchObject({
+        status: 400,
+      })
+    }
   })
 })

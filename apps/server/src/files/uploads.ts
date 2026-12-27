@@ -17,6 +17,7 @@ import {
 import { resolveDirectory, resolveInside, validateNewEntryName, WorkspaceError } from './workspace.js'
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+const HANDLE_IDLE_MS = 15_000
 
 function uploadError(code: string, status = 400) {
   return new WorkspaceError(code, status, code)
@@ -72,9 +73,17 @@ function checkPolicy(policy: unknown): asserts policy is FileUploadPolicy {
     throw uploadError('upload_invalid_policy')
 }
 
+interface CachedUploadHandle {
+  handle: fs.FileHandle
+  record: UploadRecord
+  offset: number
+  timer: NodeJS.Timeout
+}
+
 export class FileUploadStore {
   readonly #records: string
   readonly #locks = new Map<string, Promise<unknown>>()
+  readonly #handles = new Map<string, CachedUploadHandle>()
   #activeChunks = 0
 
   constructor(
@@ -82,6 +91,30 @@ export class FileUploadStore {
     private readonly roots: () => string[],
   ) {
     this.#records = path.join(stateDirectory, 'file-uploads')
+  }
+
+  async #closeHandle(id: string): Promise<void> {
+    const entry = this.#handles.get(id)
+    if (!entry) return
+    this.#handles.delete(id)
+    clearTimeout(entry.timer)
+    await entry.handle.close().catch(() => undefined)
+  }
+
+  #cacheHandle(id: string, handle: fs.FileHandle, record: UploadRecord, offset: number): void {
+    const scheduleClose = () => {
+      const timer = setTimeout(() => {
+        void this.#exclusive(id, () => this.#closeHandle(id)).catch(() => undefined)
+      }, HANDLE_IDLE_MS)
+      timer.unref?.()
+      return timer
+    }
+    this.#handles.set(id, { handle, record, offset, timer: scheduleClose() })
+  }
+
+  async close(): Promise<void> {
+    const ids = [...this.#handles.keys()]
+    await Promise.all(ids.map((id) => this.#closeHandle(id)))
   }
 
   #recordPath(id: string) {
@@ -270,6 +303,41 @@ export class FileUploadStore {
     this.#activeChunks += 1
     try {
       return await this.#exclusive(id, async () => {
+        const writeChunk = async (handle: fs.FileHandle) => {
+          let written = 0
+          while (written < bytes.length) {
+            const result = await handle.write(bytes, written, bytes.length - written, offset + written)
+            if (result.bytesWritten === 0) throw uploadError('upload_failed', 500)
+            written += result.bytesWritten
+          }
+        }
+
+        const cached = this.#handles.get(id)
+        if (cached && cached.offset === offset) {
+          if (bytes.length > cached.record.size - offset) throw uploadError('upload_invalid_chunk')
+          clearTimeout(cached.timer)
+          try {
+            await writeChunk(cached.handle)
+          } catch (error) {
+            await cached.handle.truncate(offset).catch(() => undefined)
+            await this.#closeHandle(id)
+            throw error
+          }
+          const nextOffset = offset + bytes.length
+          if (nextOffset >= cached.record.size) {
+            await this.#closeHandle(id)
+          } else {
+            cached.offset = nextOffset
+            cached.timer = setTimeout(() => {
+              void this.#exclusive(id, () => this.#closeHandle(id)).catch(() => undefined)
+            }, HANDLE_IDLE_MS)
+            cached.timer.unref?.()
+          }
+          return { state: 'pending', offset: nextOffset }
+        }
+
+        if (cached) await this.#closeHandle(id)
+
         const record = await this.#read(id)
         const status = await this.#snapshot(record)
         if (status.state === 'complete') return status
@@ -278,21 +346,22 @@ export class FileUploadStore {
         if (bytes.length > record.size - offset) throw uploadError('upload_invalid_chunk')
         const part = this.#part(record)
         await fs.mkdir(path.dirname(part), { recursive: true })
-        const handle = await this.#openPart(this.#part(record))
+        const handle = await this.#openPart(part)
+        let keepOpen = false
         try {
-          let written = 0
-          while (written < bytes.length) {
-            const result = await handle.write(bytes, written, bytes.length - written, offset + written)
-            if (result.bytesWritten === 0) throw uploadError('upload_failed', 500)
-            written += result.bytesWritten
+          await writeChunk(handle)
+          const nextOffset = offset + bytes.length
+          if (nextOffset < record.size) {
+            this.#cacheHandle(id, handle, record, nextOffset)
+            keepOpen = true
           }
+          return { state: 'pending', offset: nextOffset }
         } catch (error) {
           await handle.truncate(offset).catch(() => undefined)
           throw error
         } finally {
-          await handle.close()
+          if (!keepOpen) await handle.close()
         }
-        return { state: 'pending', offset: offset + bytes.length }
       })
     } finally {
       this.#activeChunks -= 1
@@ -302,6 +371,7 @@ export class FileUploadStore {
   complete(id: string, choice?: FileUploadPolicy): Promise<FileUploadStatus> {
     if (choice !== undefined) checkPolicy(choice)
     return this.#exclusive(id, async () => {
+      await this.#closeHandle(id)
       const record = await this.#read(id)
       const status = await this.#snapshot(record)
       if (status.state !== 'pending') return status
@@ -360,6 +430,7 @@ export class FileUploadStore {
 
   cancel(id: string): Promise<FileUploadStatus> {
     return this.#exclusive(id, async () => {
+      await this.#closeHandle(id)
       const record = await this.#read(id)
       const status = await this.#snapshot(record)
       return status.state === 'pending' ? this.#discard(record, 'cancelled') : status

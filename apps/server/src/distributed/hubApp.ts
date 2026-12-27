@@ -42,6 +42,7 @@ import {
   WORKBENCH_PEER_BODY_LIMIT,
   WORKBENCH_PEER_PATH,
 } from './wire.js'
+import { registerCompression, staticAssetHeaders } from '../http/compression.js'
 import { relayFileTransfer } from './fileTransfer.js'
 import type { HubHttpsOptions } from './tls.js'
 import type { RunnerStore } from './runnerStore.js'
@@ -102,11 +103,12 @@ export async function createHub(
   const app = Fastify({
     logger: config.logLevel === 'silent' ? false : true,
     trustProxy: config.trustProxy,
-    bodyLimit: MAX_BODY,
+    bodyLimit: 256 * 1024,
     ...(https ? { https } : {}),
   })
   await app.register(cookie)
   await app.register(websocket, { options: { maxPayload: MAX_FRAME } })
+  registerCompression(app)
   // Must be installed before `@fastify/static` is registered: a plugin
   // registered first leaves the root context on Fastify's default serializer,
   // and every error then loses its `{ error }` body (the client saw the raw
@@ -659,46 +661,51 @@ export async function createHub(
       },
     })
   }
-  app.route<{ Params: { runner: string; '*': string } }>({
-    method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    url: '/r/:runner/api/*',
-    ...auth,
-    handler: async (req, reply) => {
-      let path = stripTicketQuery(
-        `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`,
-      )
-      if (path.startsWith('/api/memory-source/') || path.startsWith('/api/bot-peer/') || !allowedPath(path))
-        return reply.code(404).send({ error: 'path_not_allowed' })
-      // Pass the Hub-scoped mount prefix to preview routes so HTML base/src/href and redirects stay scoped to this runner.
-      const previewMatch = path.match(/^\/api\/preview\/(\d{4,5})(?:\/|\?|$)/)
-      if (previewMatch) {
-        isolatePreview(reply)
-        const prefix = `/r/${req.params.runner}/api/preview/${previewMatch[1]}`
-        const sep = path.includes('?') ? '&' : '?'
-        path = `${path}${sep}__aiveos_prefix=${encodeURIComponent(prefix)}`
-      }
-      const body =
-        req.body === undefined
-          ? undefined
-          : Buffer.isBuffer(req.body)
-            ? req.body.toString('base64')
-            : typeof req.body === 'string'
-              ? Buffer.from(req.body).toString('base64')
-              : Buffer.from(JSON.stringify(req.body)).toString('base64')
-      const controller = req.method === 'GET' ? new AbortController() : undefined
-      if (controller)
-        reply.raw.once('close', () => {
-          if (!reply.raw.writableFinished) controller.abort()
-        })
-      const runner = req.params.runner
-      const response = controller
-        ? await readFromRunner(runner, path, controller.signal)
-        : await tunnelFor(runner).request(req.method, path, body)
-      for (const name of RESPONSE_HEADERS) if (response.headers[name]) reply.header(name, response.headers[name])
-      // Failures must never become permanent cached image misses.
-      if (response.status >= 400) reply.header('cache-control', 'no-store')
-      return reply.code(response.status).send(Buffer.from(response.body, 'base64'))
-    },
+  await app.register(async (proxy) => {
+    // Forward JSON request bodies as raw bytes without parse -> JSON.stringify round-trip.
+    proxy.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_req, body, done) => done(null, body))
+    proxy.route<{ Params: { runner: string; '*': string } }>({
+      method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      url: '/r/:runner/api/*',
+      bodyLimit: MAX_BODY,
+      ...auth,
+      handler: async (req, reply) => {
+        let path = stripTicketQuery(
+          `/api/${req.params['*']}${req.raw.url?.includes('?') ? req.raw.url.slice(req.raw.url.indexOf('?')) : ''}`,
+        )
+        if (path.startsWith('/api/memory-source/') || path.startsWith('/api/bot-peer/') || !allowedPath(path))
+          return reply.code(404).send({ error: 'path_not_allowed' })
+        // Pass the Hub-scoped mount prefix to preview routes so HTML base/src/href and redirects stay scoped to this runner.
+        const previewMatch = path.match(/^\/api\/preview\/(\d{4,5})(?:\/|\?|$)/)
+        if (previewMatch) {
+          isolatePreview(reply)
+          const prefix = `/r/${req.params.runner}/api/preview/${previewMatch[1]}`
+          const sep = path.includes('?') ? '&' : '?'
+          path = `${path}${sep}__aiveos_prefix=${encodeURIComponent(prefix)}`
+        }
+        const body =
+          req.body === undefined || (Buffer.isBuffer(req.body) && req.body.length === 0)
+            ? undefined
+            : Buffer.isBuffer(req.body)
+              ? req.body.toString('base64')
+              : typeof req.body === 'string'
+                ? Buffer.from(req.body).toString('base64')
+                : Buffer.from(JSON.stringify(req.body)).toString('base64')
+        const controller = req.method === 'GET' ? new AbortController() : undefined
+        if (controller)
+          reply.raw.once('close', () => {
+            if (!reply.raw.writableFinished) controller.abort()
+          })
+        const runner = req.params.runner
+        const response = controller
+          ? await readFromRunner(runner, path, controller.signal)
+          : await tunnelFor(runner).request(req.method, path, body)
+        for (const name of RESPONSE_HEADERS) if (response.headers[name]) reply.header(name, response.headers[name])
+        // Failures must never become permanent cached image misses.
+        if (response.status >= 400) reply.header('cache-control', 'no-store')
+        return reply.code(response.status).send(Buffer.from(response.body, 'base64'))
+      },
+    })
   })
   for (const endpoint of ['/r/:runner/ws', '/r/:runner/ws/terminal']) {
     app.get<{ Params: { runner: string } }>(endpoint, { websocket: true, ...auth }, (socket, req) => {
@@ -728,7 +735,7 @@ export async function createHub(
     }
   })
   if (fs.existsSync(config.webDist)) {
-    await app.register(fastifyStatic, { root: config.webDist, index: false })
+    await app.register(fastifyStatic, { root: config.webDist, index: false, setHeaders: staticAssetHeaders })
     app.get('/', (_req, reply) => reply.sendFile('index.html'))
     app.setNotFoundHandler((req, reply) => {
       if (

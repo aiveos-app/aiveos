@@ -26,6 +26,7 @@ export function registerUploadRoutes(app: FastifyInstance, config: Config): void
   app.addHook('onClose', async () => {
     clearInterval(interval)
     peers.close()
+    await store.close()
   })
   cleanup()
 

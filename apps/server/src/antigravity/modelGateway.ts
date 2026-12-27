@@ -21,7 +21,12 @@ export function acpModelId(model: string) {
   return `gemini-vm-${createHash('sha256').update(model).digest('hex')}`
 }
 
-export async function startModelGateway(profile: StoredAgentProfile, models: string[], generationBlocked = false) {
+export async function startModelGateway(
+  profile: StoredAgentProfile,
+  models: string[],
+  generationBlocked = false,
+  proxyEnv?: NodeJS.ProcessEnv,
+) {
   const byAcpId = new Map(
     models.flatMap((id) => {
       const alias = acpModelId(id)
@@ -41,7 +46,13 @@ export async function startModelGateway(profile: StoredAgentProfile, models: str
   })
   const token = randomBytes(32).toString('hex')
   const upstream = geminiModelsUrl(profile.baseUrl)
-  const dispatcher = new EnvHttpProxyAgent()
+  const mergedEnv = proxyEnv ? { ...process.env, ...proxyEnv } : process.env
+  const fallbackProxy = mergedEnv.all_proxy || mergedEnv.ALL_PROXY
+  const dispatcher = new EnvHttpProxyAgent({
+    httpProxy: mergedEnv.http_proxy || mergedEnv.HTTP_PROXY || fallbackProxy,
+    httpsProxy: mergedEnv.https_proxy || mergedEnv.HTTPS_PROXY || fallbackProxy,
+    noProxy: mergedEnv.no_proxy ?? mergedEnv.NO_PROXY,
+  })
   const server = createServer(async (req, res) => {
     if (req.headers['x-goog-api-key'] !== token) {
       res.writeHead(401).end()

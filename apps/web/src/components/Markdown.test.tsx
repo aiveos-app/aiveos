@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { RunnerScopeContext } from '../lib/runnerScope'
-import Markdown from './Markdown'
+import Markdown, { MARKDOWN_COMPONENTS, MarkdownLink, MarkdownParagraph } from './Markdown'
+import { splitStreamingMarkdown } from './StreamingBlock'
 
 /**
  * These render through the real react-markdown rather than asserting on the
@@ -126,5 +127,34 @@ describe('workspace Markdown images', () => {
     expect(linked).not.toContain('<button')
     expect(linked).not.toContain('md-actions')
     expect(render('![blocked](javascript:alert.png)')).not.toContain('javascript:')
+  })
+})
+
+describe('streaming stability', () => {
+  it('exposes stable top-level paragraph and link component references', () => {
+    expect(MARKDOWN_COMPONENTS.p).toBe(MarkdownParagraph)
+    expect(MARKDOWN_COMPONENTS.a).toBe(MarkdownLink)
+  })
+
+  it('splits completed markdown blocks from the active streaming tail without breaking open fences', () => {
+    const split = splitStreamingMarkdown('First paragraph\n\nSecond paragraph\n\nActive tail')
+    expect(split).toEqual({
+      stable: 'First paragraph\n\nSecond paragraph',
+      tail: 'Active tail',
+    })
+
+    // Never split inside an unclosed fenced code block
+    const openFence = 'Intro\n\n```ts\nconst a = 1\n\nconst b = 2'
+    expect(splitStreamingMarkdown(openFence)).toEqual({
+      stable: 'Intro',
+      tail: '```ts\nconst a = 1\n\nconst b = 2',
+    })
+
+    // Never split inside an unclosed YAML frontmatter block
+    const openFrontmatter = '---\nname: demo\n\ndesc: hello'
+    expect(splitStreamingMarkdown(openFrontmatter)).toEqual({
+      stable: '',
+      tail: openFrontmatter,
+    })
   })
 })

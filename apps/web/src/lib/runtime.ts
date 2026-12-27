@@ -87,6 +87,24 @@ export interface WorkbenchRuntime {
 
 let runtime: WorkbenchRuntime = {}
 let namespace = ''
+const logoutCleanups = new Set<() => void>()
+
+export function registerLogoutCleanup(fn: () => void): () => void {
+  logoutCleanups.add(fn)
+  return () => {
+    logoutCleanups.delete(fn)
+  }
+}
+
+export function runLogoutCleanups(): void {
+  for (const fn of logoutCleanups) {
+    try {
+      fn()
+    } catch {
+      // Logout cleanup must proceed across all registered modules.
+    }
+  }
+}
 const runnerRequests = new Map<string, AbortController>()
 let unavailableRunners = new Set<string>()
 let knownRunners = new Set<string>()

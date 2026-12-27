@@ -458,4 +458,26 @@ describe('visible provider failures', () => {
     expect(chatStore.getState().turnStatus).toBe('completed')
     expect(chatStore.getState().status).toBe('idle')
   })
+
+  it('tracks Stream.hasText incrementally and keeps item index map synced across operations', async () => {
+    loadTranscript(THREAD, [message('m2', 'two')])
+    prependTranscriptItems(THREAD, [message('m1', 'one')])
+    apply({ kind: 'item.updated', threadId: THREAD, turnId: TURN, item: message('m1', 'one updated') })
+    apply(delta('live', 'text', '   \n\t '))
+    await settled()
+
+    expect(chatStore.getState().items.map((i) => i.id)).toEqual(['m1', 'm2'])
+    expect(itemAt('m1')).toMatchObject({ text: 'one updated' })
+    expect(chatStore.getState().streams.live?.hasText).toBe(false)
+
+    apply(delta('live', 'text', 'hello'))
+    await settled()
+    expect(chatStore.getState().streams.live?.hasText).toBe(true)
+
+    resyncTranscript(THREAD, [message('m2', 'two synced'), message('m3', 'three')])
+    apply({ kind: 'item.updated', threadId: THREAD, turnId: TURN, item: message('m3', 'three updated') })
+    await settled()
+    expect(chatStore.getState().items.map((i) => i.id)).toEqual(['m1', 'm2', 'm3'])
+    expect(itemAt('m3')).toMatchObject({ text: 'three updated' })
+  })
 })

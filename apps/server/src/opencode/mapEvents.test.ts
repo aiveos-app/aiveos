@@ -395,4 +395,76 @@ describe('opencode event mapper', () => {
     expect(mapper.pending(`${PERMISSION_REQUEST_PREFIX}per_1`)).toBeUndefined()
     expect(events.filter((event) => event.kind === 'approval.resolved')).toHaveLength(1)
   })
+
+  it('emits only delta frames during text streaming while preserving accumulated text for replay', () => {
+    const { events, mapper, frame, inbox } = harness()
+    mapper.track('ses_1')
+    mapper.beginTurn('ses_1', inbox)
+    mapper.handle(frame('session.execution.started', { sessionID: 'ses_1' }))
+    mapper.handle(frame('session.text.started', { sessionID: 'ses_1', assistantMessageID: 'msg_a', ordinal: 0 }))
+    for (const chunk of ['he', 'll', 'o ', 'wo', 'rld']) {
+      mapper.handle(
+        frame('session.text.delta', { sessionID: 'ses_1', assistantMessageID: 'msg_a', ordinal: 0, delta: chunk }),
+      )
+    }
+
+    expect(events.filter((event) => event.kind === 'delta').map((event) => event.text)).toEqual([
+      'he',
+      'll',
+      'o ',
+      'wo',
+      'rld',
+    ])
+    expect(events.filter((event) => event.kind === 'item.updated')).toHaveLength(0)
+
+    // Reconnect replay still sees the accumulated text built so far.
+    events.length = 0
+    mapper.replayRunning('ses_1')
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: 'item.updated',
+        item: { kind: 'message', id: 'oc:text:msg_a:0', role: 'assistant', text: 'hello world' },
+      }),
+    )
+  })
+
+  it('throttles rapid tool input deltas and flushes final arguments on tool input end', () => {
+    const { events, mapper, frame, inbox } = harness()
+    mapper.track('ses_1')
+    mapper.beginTurn('ses_1', inbox)
+    mapper.handle(frame('session.execution.started', { sessionID: 'ses_1' }))
+    mapper.handle(
+      frame('session.tool.input.started', {
+        sessionID: 'ses_1',
+        assistantMessageID: 'msg_a',
+        id: 'call_stream',
+        name: 'read',
+      }),
+    )
+    events.length = 0
+    for (const chunk of ['{"pa', 'th":"', 'foo.', 'txt"}']) {
+      mapper.handle(
+        frame('session.tool.input.delta', {
+          sessionID: 'ses_1',
+          assistantMessageID: 'msg_a',
+          id: 'call_stream',
+          delta: chunk,
+        }),
+      )
+    }
+    // Only the first delta within the 100ms throttle window emits item.updated.
+    expect(events.filter((event) => event.kind === 'item.updated')).toHaveLength(1)
+
+    mapper.handle(
+      frame('session.tool.input.ended', {
+        sessionID: 'ses_1',
+        assistantMessageID: 'msg_a',
+        id: 'call_stream',
+      }),
+    )
+    const last = events.at(-1)
+    expect(last?.kind === 'item.updated' && last.item.kind === 'tool' ? last.item.input : null).toBe(
+      '{"path":"foo.txt"}',
+    )
+  })
 })

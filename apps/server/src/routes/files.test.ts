@@ -72,7 +72,20 @@ describe('file transfer and management', () => {
     const download = await app.inject({ url: '/api/files/download' + query })
     expect(download.statusCode).toBe(200)
     expect(download.headers['content-disposition']).toContain("attachment; filename*=UTF-8''")
+    expect(download.headers.etag).toBeTruthy()
     expect(download.rawPayload).toEqual(bytes)
+    const notModified = await app.inject({
+      url: '/api/files/download' + query,
+      headers: { 'if-none-match': String(download.headers.etag) },
+    })
+    expect(notModified.statusCode).toBe(304)
+    expect(notModified.rawPayload.length).toBe(0)
+    // Range requests must not return 304 even if If-None-Match matches
+    const rangedWithEtag = await app.inject({
+      url: '/api/files/video' + query,
+      headers: { range: 'bytes=0-1', 'if-none-match': String(download.headers.etag) },
+    })
+    expect(rangedWithEtag.statusCode).toBe(206)
     const invalid = await app.inject({ url: '/api/files/video' + query, headers: { range: 'bytes=99-' } })
     expect(invalid.statusCode).toBe(416)
     expect(invalid.headers['content-range']).toBe('bytes */6')
@@ -333,6 +346,15 @@ describe('GET /api/files/image', () => {
     expect(res.headers['content-type']).toBe('image/png')
     expect(res.headers['cache-control']).toBe('private, max-age=0')
     expect(res.headers['x-content-type-options']).toBe('nosniff')
+    expect(res.headers.etag).toBeTruthy()
+    const cached = await app.inject({
+      url: `/api/files/image?path=${encodeURIComponent(file)}`,
+      headers: { 'if-none-match': String(res.headers.etag) },
+    })
+    expect(cached.statusCode).toBe(304)
+    expect(cached.headers['cache-control']).toBe('private, max-age=0')
+    expect(cached.headers.etag).toBe(res.headers.etag)
+    expect(cached.rawPayload.length).toBe(0)
   })
 
   it('restricts image reads to supported formats and allowed workspaces', async () => {

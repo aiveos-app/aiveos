@@ -1,13 +1,13 @@
 import { SessionMark, SessionPalette } from '../SessionColors'
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileCode2, FileImage, FileVideo, GitBranch, Globe, Settings, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { SessionStatus } from '@aiveos/protocol'
 import type { WorkbenchTab } from '../../lib/workbench'
 import { isImageFile, isVideoFile } from '../../lib/fileImage'
 import { shortPath } from '../../lib/format'
-import { sessionStatusKey, useLiveSessionStatuses } from '../../lib/sessionStatus'
-import { useAllUnreadMap } from '../../lib/sessionUnread'
+import { useSessionStatus } from '../../lib/sessionStatus'
+import { useSessionUnread } from '../../lib/sessionUnread'
 import { getRunnerSocket } from '../../lib/ws'
 import { BotIcon, isBotChatTab } from '../BotIcon'
 import ProviderIcon from '../ProviderIcon'
@@ -55,6 +55,259 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
   }
 }
 
+const MENU_ITEM_CLASS =
+  'flex cursor-default select-none items-center rounded px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50'
+
+const WorkbenchTabItem = memo(function WorkbenchTabItem({
+  tab,
+  index,
+  tabs,
+  isActive,
+  isSecondary,
+  compact,
+  defaultScope,
+  contextPath,
+  contextRunner,
+  pathLabel,
+  runnerName,
+  activeRef,
+  menuContainer,
+  onSelect,
+  onClose,
+  onCloseTabs,
+  onRevealSession,
+  onRevealFile,
+  onCloseAll,
+  onClosePane,
+  onSplit,
+  onRevealActiveTab,
+  onSyncScroll,
+  onFocusSelectedTab,
+}: {
+  tab: WorkbenchTab
+  index: number
+  tabs: WorkbenchTab[]
+  isActive: boolean
+  isSecondary: boolean
+  compact: boolean
+  defaultScope: string
+  contextPath?: string
+  contextRunner?: string
+  pathLabel?: string
+  runnerName?: (id?: string) => string | undefined
+  activeRef?: RefObject<HTMLDivElement | null>
+  menuContainer: HTMLElement | null
+  onSelect: (id: string) => void
+  onClose: (id: string) => void
+  onCloseTabs: (ids: string[]) => void
+  onRevealSession: (threadId: string, runnerId?: string) => void
+  onRevealFile?: (path: string, runnerId?: string) => void
+  onCloseAll: (id: string) => void
+  onClosePane?: () => void
+  onSplit?: (id: string) => void
+  onRevealActiveTab: () => void
+  onSyncScroll: () => void
+  onFocusSelectedTab: () => void
+}) {
+  const tabScope = tab.runnerId ?? defaultScope
+  const chatThreadId = tab.kind === 'chat' ? tab.threadId : ''
+  const liveStatusRaw = useSessionStatus(tabScope, chatThreadId)
+  const liveStatus = tab.kind === 'chat' ? (liveStatusRaw ?? tab.status) : undefined
+  const isUnread = useSessionUnread(tabScope, chatThreadId)
+  const showInactiveUnread = isUnread && !isActive && !isSecondary
+
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>
+        <div
+          ref={isActive ? activeRef : undefined}
+          role="tab"
+          aria-selected={isActive}
+          tabIndex={isActive ? 0 : -1}
+          title={[
+            tab.title,
+            showInactiveUnread ? '未读' : undefined,
+            tab.runnerId && runnerName?.(tab.runnerId),
+            isActive && contextPath,
+          ]
+            .filter(Boolean)
+            .join('\n')}
+          onClick={() => {
+            onSelect(tab.id)
+            if (isActive) {
+              onRevealActiveTab()
+              onSyncScroll()
+            }
+          }}
+          onMouseDown={(e) => {
+            if (e.button === 1) {
+              e.preventDefault()
+              onClose(tab.id)
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.currentTarget !== e.target || e.altKey || e.ctrlKey || e.metaKey) return
+            const indexByKey: Record<string, number> = {
+              ArrowLeft: (index + tabs.length - 1) % tabs.length,
+              ArrowRight: (index + 1) % tabs.length,
+              Home: 0,
+              End: tabs.length - 1,
+            }
+            const next = indexByKey[e.key]
+            if (next !== undefined) {
+              e.preventDefault()
+              onSelect(tabs[next].id)
+              onFocusSelectedTab()
+            } else if (e.key === 'Delete') {
+              e.preventDefault()
+              onClose(tab.id)
+              onFocusSelectedTab()
+            } else if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              onSelect(tab.id)
+            }
+          }}
+          className={`workbench-tab group relative flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors select-none ${compact ? 'min-w-0 flex-1' : 'max-w-[260px] shrink-0'} ${
+            isActive
+              ? 'bg-[var(--workbench-selection)] font-medium text-foreground'
+              : isSecondary
+                ? 'bg-secondary/50 text-foreground/85 ring-1 ring-border/70'
+                : showInactiveUnread
+                  ? 'font-medium text-foreground/95 hover:bg-secondary/40'
+                  : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'
+          }`}
+        >
+          {tab.kind === 'chat' && <SessionMark id={tab.threadId} scope={tab.runnerId} edge="top" />}
+          <TabIcon tab={tab} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{tab.title}</span>
+            {isActive && (contextRunner || pathLabel) && (
+              <span
+                className="flex min-w-0 items-baseline gap-1 overflow-hidden text-[10px] leading-tight font-normal text-muted-foreground"
+                title={[contextRunner, contextPath].filter(Boolean).join(' · ')}
+              >
+                {contextRunner && (
+                  <span className="max-w-full shrink-0 truncate font-medium text-foreground/80">{contextRunner}</span>
+                )}
+                {pathLabel && (
+                  <span className="min-w-0 truncate font-mono">
+                    {contextRunner && <span aria-hidden="true">· </span>}
+                    {pathLabel}
+                  </span>
+                )}
+              </span>
+            )}
+          </span>
+          <TabStatusDot tab={tab} status={liveStatus} unread={showInactiveUnread} />
+          <button
+            type="button"
+            tabIndex={isActive ? 0 : -1}
+            aria-label={`关闭 ${tab.title}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onClose(tab.id)
+            }}
+            className={`ml-0.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-raised hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 ${isActive || isSecondary ? 'opacity-100' : 'opacity-0'}`}
+          >
+            <X className="size-3" strokeWidth={1.75} />
+          </button>
+        </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal container={menuContainer}>
+        <ContextMenu.Content
+          aria-label="标签页操作"
+          collisionPadding={8}
+          className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
+        >
+          {tab.kind === 'chat' && (
+            <>
+              <SessionPalette id={tab.threadId} scope={tab.runnerId} />
+              <ContextMenu.Item
+                className={MENU_ITEM_CLASS}
+                onSelect={() => {
+                  onSelect(tab.id)
+                  onRevealSession(tab.threadId, tab.runnerId)
+                }}
+              >
+                {isBotChatTab(tab) ? '在左侧定位 Bot' : '在左侧定位会话'}
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                className={MENU_ITEM_CLASS}
+                onSelect={() =>
+                  void getRunnerSocket(tabScope).setSessionUnread(tab.threadId, !isUnread, {
+                    manual: !isUnread,
+                  })
+                }
+              >
+                {isUnread ? '标为已读' : '标为未读'}
+              </ContextMenu.Item>
+              <ContextMenu.Separator className="my-1 h-px bg-border" />
+            </>
+          )}
+          {(tab.kind === 'file' || (tab.kind === 'diff' && tab.path)) && onRevealFile && (
+            <>
+              <ContextMenu.Item
+                className={MENU_ITEM_CLASS}
+                onSelect={() => {
+                  onSelect(tab.id)
+                  if (tab.path) onRevealFile(tab.path, tab.runnerId)
+                }}
+              >
+                在左侧资源管理器中定位
+              </ContextMenu.Item>
+              <ContextMenu.Separator className="my-1 h-px bg-border" />
+            </>
+          )}
+          <ContextMenu.Item className={MENU_ITEM_CLASS} onSelect={() => onClose(tab.id)}>
+            关闭标签页
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            className={MENU_ITEM_CLASS}
+            disabled={index === 0}
+            onSelect={() => onCloseTabs(tabs.slice(0, index).map((item) => item.id))}
+          >
+            关闭左侧标签页
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            className={MENU_ITEM_CLASS}
+            disabled={index === tabs.length - 1}
+            onSelect={() => onCloseTabs(tabs.slice(index + 1).map((item) => item.id))}
+          >
+            关闭右侧标签页
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            className={MENU_ITEM_CLASS}
+            disabled={tabs.length === 1}
+            onSelect={() => onCloseTabs(tabs.filter((item) => item.id !== tab.id).map((item) => item.id))}
+          >
+            关闭其他标签页
+          </ContextMenu.Item>
+          {tab.kind !== 'settings' && (
+            <>
+              {onSplit && !isActive && (
+                <ContextMenu.Item className={MENU_ITEM_CLASS} onSelect={() => onSplit(tab.id)}>
+                  在新分屏中打开
+                </ContextMenu.Item>
+              )}
+              <ContextMenu.Item className={MENU_ITEM_CLASS} onSelect={() => onCloseAll(tab.id)}>
+                {tab.kind === 'chat' ? '关闭全部 Agent 标签' : '关闭全部文件标签'}
+              </ContextMenu.Item>
+            </>
+          )}
+          {onClosePane && (
+            <>
+              <ContextMenu.Separator className="my-1 h-px bg-border" />
+              <ContextMenu.Item className={MENU_ITEM_CLASS} onSelect={onClosePane}>
+                收起此分屏
+              </ContextMenu.Item>
+            </>
+          )}
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  )
+})
+
 export default function WorkbenchTabs({
   tabs,
   paneIndex,
@@ -98,8 +351,6 @@ export default function WorkbenchTabs({
   runnerName?: (id?: string) => string | undefined
   menuContainer: HTMLElement | null
 }) {
-  const unreadMap = useAllUnreadMap()
-  const liveStatuses = useLiveSessionStatuses()
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
@@ -193,19 +444,17 @@ export default function WorkbenchTabs({
     syncScroll()
   }
 
-  function focusSelectedTab() {
+  const focusSelectedTab = useCallback(() => {
     requestAnimationFrame(() => {
       const tab = activeRef.current?.isConnected
         ? activeRef.current
         : document.querySelector<HTMLElement>('.workbench-pane[data-focused="true"] [role="tab"][aria-selected="true"]')
       tab?.focus({ preventScroll: true })
     })
-  }
+  }, [])
 
   const arrowClass =
     'grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-30'
-  const menuItemClass =
-    'flex cursor-default select-none items-center rounded px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50'
   const pathLabel =
     contextPath &&
     (/[\\/]bot-workspaces[\\/]/.test(contextPath)
@@ -239,209 +488,35 @@ export default function WorkbenchTabs({
           aria-label={label}
           className={`flex h-full shrink-0 items-center gap-1 px-1 ${compact ? 'w-full' : 'w-max'}`}
         >
-          {tabs.map((tab, index) => {
-            const isActive = tab.id === activeTabId
-            const isSecondary = tab.id === secondaryTabId
-            const tabScope = tab.runnerId ?? defaultScope
-            const liveStatus =
-              tab.kind === 'chat'
-                ? (liveStatuses[sessionStatusKey(tabScope, tab.threadId)]?.status ?? tab.status)
-                : undefined
-            const isUnread = Boolean(tab.kind === 'chat' && unreadMap.get(tabScope)?.has(tab.threadId))
-            const showInactiveUnread = isUnread && !isActive && !isSecondary
-            return (
-              <ContextMenu.Root key={tab.id}>
-                <ContextMenu.Trigger asChild>
-                  <div
-                    ref={isActive ? activeRef : undefined}
-                    role="tab"
-                    aria-selected={isActive}
-                    tabIndex={isActive ? 0 : -1}
-                    title={[
-                      tab.title,
-                      showInactiveUnread ? '未读' : undefined,
-                      tab.runnerId && runnerName?.(tab.runnerId),
-                      isActive && contextPath,
-                    ]
-                      .filter(Boolean)
-                      .join('\n')}
-                    onClick={() => {
-                      onSelect(tab.id)
-                      if (isActive) {
-                        revealActiveTab()
-                        syncScroll()
-                      }
-                    }}
-                    onMouseDown={(e) => {
-                      if (e.button === 1) {
-                        e.preventDefault()
-                        onClose(tab.id)
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.currentTarget !== e.target || e.altKey || e.ctrlKey || e.metaKey) return
-                      const indexByKey: Record<string, number> = {
-                        ArrowLeft: (index + tabs.length - 1) % tabs.length,
-                        ArrowRight: (index + 1) % tabs.length,
-                        Home: 0,
-                        End: tabs.length - 1,
-                      }
-                      const next = indexByKey[e.key]
-                      if (next !== undefined) {
-                        e.preventDefault()
-                        onSelect(tabs[next].id)
-                        focusSelectedTab()
-                      } else if (e.key === 'Delete') {
-                        e.preventDefault()
-                        onClose(tab.id)
-                        focusSelectedTab()
-                      } else if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        onSelect(tab.id)
-                      }
-                    }}
-                    className={`workbench-tab group relative flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors select-none ${compact ? 'min-w-0 flex-1' : 'max-w-[260px] shrink-0'} ${
-                      isActive
-                        ? 'bg-[var(--workbench-selection)] font-medium text-foreground'
-                        : isSecondary
-                          ? 'bg-secondary/50 text-foreground/85 ring-1 ring-border/70'
-                          : showInactiveUnread
-                            ? 'font-medium text-foreground/95 hover:bg-secondary/40'
-                            : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'
-                    }`}
-                  >
-                    {tab.kind === 'chat' && <SessionMark id={tab.threadId} scope={tab.runnerId} edge="top" />}
-                    <TabIcon tab={tab} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate">{tab.title}</span>
-                      {isActive && (contextRunner || pathLabel) && (
-                        <span
-                          className="flex min-w-0 items-baseline gap-1 overflow-hidden text-[10px] leading-tight font-normal text-muted-foreground"
-                          title={[contextRunner, contextPath].filter(Boolean).join(' · ')}
-                        >
-                          {contextRunner && (
-                            <span className="max-w-full shrink-0 truncate font-medium text-foreground/80">
-                              {contextRunner}
-                            </span>
-                          )}
-                          {pathLabel && (
-                            <span className="min-w-0 truncate font-mono">
-                              {contextRunner && <span aria-hidden="true">· </span>}
-                              {pathLabel}
-                            </span>
-                          )}
-                        </span>
-                      )}
-                    </span>
-                    <TabStatusDot tab={tab} status={liveStatus} unread={showInactiveUnread} />
-                    <button
-                      type="button"
-                      tabIndex={isActive ? 0 : -1}
-                      aria-label={`关闭 ${tab.title}`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onClose(tab.id)
-                      }}
-                      className={`ml-0.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-raised hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 ${isActive || isSecondary ? 'opacity-100' : 'opacity-0'}`}
-                    >
-                      <X className="size-3" strokeWidth={1.75} />
-                    </button>
-                  </div>
-                </ContextMenu.Trigger>
-                <ContextMenu.Portal container={menuContainer}>
-                  <ContextMenu.Content
-                    aria-label="标签页操作"
-                    collisionPadding={8}
-                    className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
-                  >
-                    {tab.kind === 'chat' && (
-                      <>
-                        <SessionPalette id={tab.threadId} scope={tab.runnerId} />
-                        <ContextMenu.Item
-                          className={menuItemClass}
-                          onSelect={() => {
-                            onSelect(tab.id)
-                            onRevealSession(tab.threadId, tab.runnerId)
-                          }}
-                        >
-                          {isBotChatTab(tab) ? '在左侧定位 Bot' : '在左侧定位会话'}
-                        </ContextMenu.Item>
-                        <ContextMenu.Item
-                          className={menuItemClass}
-                          onSelect={() =>
-                            void getRunnerSocket(tabScope).setSessionUnread(tab.threadId, !isUnread, {
-                              manual: !isUnread,
-                            })
-                          }
-                        >
-                          {isUnread ? '标为已读' : '标为未读'}
-                        </ContextMenu.Item>
-                        <ContextMenu.Separator className="my-1 h-px bg-border" />
-                      </>
-                    )}
-                    {(tab.kind === 'file' || (tab.kind === 'diff' && tab.path)) && onRevealFile && (
-                      <>
-                        <ContextMenu.Item
-                          className={menuItemClass}
-                          onSelect={() => {
-                            onSelect(tab.id)
-                            if (tab.path) onRevealFile(tab.path, tab.runnerId)
-                          }}
-                        >
-                          在左侧资源管理器中定位
-                        </ContextMenu.Item>
-                        <ContextMenu.Separator className="my-1 h-px bg-border" />
-                      </>
-                    )}
-                    <ContextMenu.Item className={menuItemClass} onSelect={() => onClose(tab.id)}>
-                      关闭标签页
-                    </ContextMenu.Item>
-                    <ContextMenu.Item
-                      className={menuItemClass}
-                      disabled={index === 0}
-                      onSelect={() => onCloseTabs(tabs.slice(0, index).map((item) => item.id))}
-                    >
-                      关闭左侧标签页
-                    </ContextMenu.Item>
-                    <ContextMenu.Item
-                      className={menuItemClass}
-                      disabled={index === tabs.length - 1}
-                      onSelect={() => onCloseTabs(tabs.slice(index + 1).map((item) => item.id))}
-                    >
-                      关闭右侧标签页
-                    </ContextMenu.Item>
-                    <ContextMenu.Item
-                      className={menuItemClass}
-                      disabled={tabs.length === 1}
-                      onSelect={() => onCloseTabs(tabs.filter((item) => item.id !== tab.id).map((item) => item.id))}
-                    >
-                      关闭其他标签页
-                    </ContextMenu.Item>
-                    {tab.kind !== 'settings' && (
-                      <>
-                        {onSplit && !isActive && (
-                          <ContextMenu.Item className={menuItemClass} onSelect={() => onSplit(tab.id)}>
-                            在新分屏中打开
-                          </ContextMenu.Item>
-                        )}
-                        <ContextMenu.Item className={menuItemClass} onSelect={() => onCloseAll(tab.id)}>
-                          {tab.kind === 'chat' ? '关闭全部 Agent 标签' : '关闭全部文件标签'}
-                        </ContextMenu.Item>
-                      </>
-                    )}
-                    {onClosePane && (
-                      <>
-                        <ContextMenu.Separator className="my-1 h-px bg-border" />
-                        <ContextMenu.Item className={menuItemClass} onSelect={onClosePane}>
-                          收起此分屏
-                        </ContextMenu.Item>
-                      </>
-                    )}
-                  </ContextMenu.Content>
-                </ContextMenu.Portal>
-              </ContextMenu.Root>
-            )
-          })}
+          {tabs.map((tab, index) => (
+            <WorkbenchTabItem
+              key={tab.id}
+              tab={tab}
+              index={index}
+              tabs={tabs}
+              isActive={tab.id === activeTabId}
+              isSecondary={tab.id === secondaryTabId}
+              compact={compact}
+              defaultScope={defaultScope}
+              contextPath={contextPath}
+              contextRunner={contextRunner}
+              pathLabel={pathLabel}
+              runnerName={runnerName}
+              activeRef={activeRef}
+              menuContainer={menuContainer}
+              onSelect={onSelect}
+              onClose={onClose}
+              onCloseTabs={onCloseTabs}
+              onRevealSession={onRevealSession}
+              onRevealFile={onRevealFile}
+              onCloseAll={onCloseAll}
+              onClosePane={onClosePane}
+              onSplit={onSplit}
+              onRevealActiveTab={revealActiveTab}
+              onSyncScroll={syncScroll}
+              onFocusSelectedTab={focusSelectedTab}
+            />
+          ))}
         </div>
         {!compact && onClosePane && (
           <ContextMenu.Root>
@@ -454,7 +529,7 @@ export default function WorkbenchTabs({
                 collisionPadding={8}
                 className="z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-foreground shadow-xl"
               >
-                <ContextMenu.Item className={menuItemClass} onSelect={onClosePane}>
+                <ContextMenu.Item className={MENU_ITEM_CLASS} onSelect={onClosePane}>
                   收起此分屏
                 </ContextMenu.Item>
               </ContextMenu.Content>

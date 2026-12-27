@@ -15,6 +15,8 @@ import { useRunnerId } from './runnerScope'
 export interface Stream {
   text: string
   channel: 'text' | 'reasoning' | 'commandOutput'
+  /** Set once any non-whitespace char arrives so selectors avoid scanning 200 KB strings. */
+  hasText: boolean
 }
 
 /**
@@ -115,6 +117,7 @@ export function createChatStore(initialThreadId: string | null = null) {
   return createStore<ChatState>((set, get) => {
     /** Mutable working copy — never handed to React directly. */
     let workingItems: AgentItem[] = []
+    const itemIndexMap = new Map<string, number>()
     const workingStreams = new Map<string, Stream>()
     const turnIndex = createTurnIndex()
     const turnErrorIds = new Map<string, string>()
@@ -123,24 +126,39 @@ export function createChatStore(initialThreadId: string | null = null) {
     let flushHandle: number | null = null
     let visible = true
 
-    /** Upsert by id, preserving insertion order. */
+    function rebuildItemIndex(): void {
+      itemIndexMap.clear()
+      for (let i = 0; i < workingItems.length; i++) {
+        itemIndexMap.set(itemKey(workingItems[i]), i)
+      }
+    }
+
+    /** Upsert by id in O(1), preserving insertion order. */
     function upsertItem(item: AgentItem): void {
       const key = itemKey(item)
-      const index = workingItems.findIndex((existing) => itemKey(existing) === key)
-      if (index === -1) workingItems.push(item)
-      else workingItems[index] = item
+      const index = itemIndexMap.get(key)
+      if (index === undefined) {
+        itemIndexMap.set(key, workingItems.length)
+        workingItems.push(item)
+      } else {
+        workingItems[index] = item
+      }
       itemsDirty = true
     }
 
     function appendDelta(itemId: string, channel: Stream['channel'], text: string): void {
       const existing = workingStreams.get(itemId)
       if (!existing) {
-        workingStreams.set(itemId, { text, channel })
+        workingStreams.set(itemId, { text, channel, hasText: text.trim().length > 0 })
         return
       }
       if (existing.text.length > MAX_STREAM_CHARS) return
       // Keep buffers immutable so a selector can skip unaffected rows.
-      workingStreams.set(itemId, { channel: existing.channel, text: existing.text + text })
+      workingStreams.set(itemId, {
+        channel: existing.channel,
+        text: existing.text + text,
+        hasText: existing.hasText || text.trim().length > 0,
+      })
     }
 
     /**
@@ -224,6 +242,7 @@ export function createChatStore(initialThreadId: string | null = null) {
     function loadTranscript(threadId: string, items: AgentItem[], live?: LiveTurn): void {
       if (threadId !== get().threadId) turnIndex.clear()
       workingItems = [...items]
+      rebuildItemIndex()
       itemsDirty = false
       workingStreams.clear()
       set({
@@ -296,6 +315,7 @@ export function createChatStore(initialThreadId: string | null = null) {
       }
       if (fresh.length === 0) return 0
       workingItems = [...fresh, ...workingItems]
+      rebuildItemIndex()
       itemsDirty = false
       set({ items: [...workingItems] })
       return fresh.length
@@ -343,6 +363,7 @@ export function createChatStore(initialThreadId: string | null = null) {
       const present = new Set(merged.map(itemKey))
       for (const item of items) if (!present.has(itemKey(item))) merged.push(item)
       workingItems = merged
+      rebuildItemIndex()
       itemsDirty = false
 
       for (const item of items) {
@@ -384,6 +405,7 @@ export function createChatStore(initialThreadId: string | null = null) {
         turnIndex.clear()
         turnErrorIds.clear()
         workingItems = []
+        itemIndexMap.clear()
         workingStreams.clear()
         itemsDirty = false
         dirty = false

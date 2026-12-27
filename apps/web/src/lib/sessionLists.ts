@@ -1,6 +1,7 @@
 import type { SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { api, getRunnerApi } from './api'
 import { runnerId } from './runner'
+import { registerLogoutCleanup } from './runtime'
 
 type SessionQuery = NonNullable<Parameters<typeof api.sessions>[0]>
 type SessionPatch = Partial<Pick<SessionSummary, 'status' | 'title'>>
@@ -160,3 +161,5 @@ export function clearSessionLists(scope?: string) {
   for (const [key, entry] of snapshots) if (entry.scope === scope) snapshots.delete(key)
   for (const [key, entry] of requests) if (entry.scope === scope) requests.delete(key)
 }
+
+registerLogoutCleanup(() => clearSessionLists())

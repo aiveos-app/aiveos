@@ -1,8 +1,10 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-let cached: string | null | undefined
+const MAX_PM2_OUTPUT_BYTES = 4 * 1024 * 1024
+
+let cached: Promise<string | null> | undefined
 
 function npmCliPath(): string | null {
   for (const candidate of [
@@ -14,6 +16,34 @@ function npmCliPath(): string | null {
   return null
 }
 
+async function resolvePm2Bin(): Promise<string | null> {
+  const explicit = process.env.AIVEOS_PM2_BIN?.trim()
+  if (explicit && fs.existsSync(explicit)) return explicit
+  try {
+    const cli = npmCliPath()
+    if (cli) {
+      const root = await new Promise<string | undefined>((resolve) => {
+        execFile(
+          process.execPath,
+          [cli, 'root', '-g'],
+          { encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 },
+          (err, stdout) => {
+            if (err) return resolve(undefined)
+            resolve(stdout.trim().split(/\r?\n/).pop())
+          },
+        )
+      })
+      if (root) {
+        const bin = path.join(root, 'pm2', 'bin', 'pm2')
+        if (fs.existsSync(bin)) return bin
+      }
+    }
+  } catch {
+    // Fall through to PATH below.
+  }
+  return process.platform === 'win32' ? null : 'pm2'
+}
+
 /**
  * Resolve PM2's JS entry rather than its `.cmd` shim.
  *
@@ -21,36 +51,8 @@ function npmCliPath(): string | null {
  * dependency of this package. `AIVEOS_PM2_BIN` is the escape hatch for
  * unusual global layouts.
  */
-export function pm2Bin(): string | null {
-  if (cached !== undefined) return cached
-  const explicit = process.env.AIVEOS_PM2_BIN?.trim()
-  if (explicit && fs.existsSync(explicit)) {
-    cached = explicit
-    return cached
-  }
-  try {
-    const cli = npmCliPath()
-    if (cli) {
-      const root = execFileSync(process.execPath, [cli, 'root', '-g'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      })
-        .trim()
-        .split(/\r?\n/)
-        .pop()
-      if (root) {
-        const bin = path.join(root, 'pm2', 'bin', 'pm2')
-        if (fs.existsSync(bin)) {
-          cached = bin
-          return cached
-        }
-      }
-    }
-  } catch {
-    // Fall through to PATH below.
-  }
-  cached = process.platform === 'win32' ? null : 'pm2'
+export function pm2Bin(): Promise<string | null> {
+  cached ??= resolvePm2Bin()
   return cached
 }
 
@@ -121,9 +123,9 @@ export function stripPm2Metadata(env: NodeJS.ProcessEnv): void {
   }
 }
 
-export function runPm2(args: string[], timeoutMs = 30_000): Promise<Pm2Result> {
-  const bin = pm2Bin()
-  if (!bin) return Promise.reject(new Error('pm2_not_found'))
+export async function runPm2(args: string[], timeoutMs = 30_000): Promise<Pm2Result> {
+  const bin = await pm2Bin()
+  if (!bin) throw new Error('pm2_not_found')
   // Starting an independent worker must not inherit the managed application's
   // name, script or process metadata. The worker loads its installation config
   // from disk, and PM2_HOME/PATH/proxy settings are retained.
@@ -140,13 +142,23 @@ export function runPm2(args: string[], timeoutMs = 30_000): Promise<Pm2Result> {
       bin === 'pm2'
         ? spawn('pm2', args, { windowsHide: true, env })
         : spawn(process.execPath, [bin, ...args], { windowsHide: true, env })
-    let stdout = ''
-    let stderr = ''
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    let stdoutBytes = 0
+    let stderrBytes = 0
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString()
+      if (stdoutBytes >= MAX_PM2_OUTPUT_BYTES) return
+      const remaining = MAX_PM2_OUTPUT_BYTES - stdoutBytes
+      const slice = chunk.length <= remaining ? chunk : chunk.subarray(0, remaining)
+      stdoutChunks.push(slice)
+      stdoutBytes += slice.length
     })
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString()
+      if (stderrBytes >= MAX_PM2_OUTPUT_BYTES) return
+      const remaining = MAX_PM2_OUTPUT_BYTES - stderrBytes
+      const slice = chunk.length <= remaining ? chunk : chunk.subarray(0, remaining)
+      stderrChunks.push(slice)
+      stderrBytes += slice.length
     })
     const timer = setTimeout(() => {
       child.kill()
@@ -158,7 +170,11 @@ export function runPm2(args: string[], timeoutMs = 30_000): Promise<Pm2Result> {
     })
     child.on('exit', (code) => {
       clearTimeout(timer)
-      resolve({ code, stdout, stderr })
+      resolve({
+        code,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
+      })
     })
   })
 }

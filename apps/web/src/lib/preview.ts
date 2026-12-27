@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import { registerLogoutCleanup } from './runtime'
 export interface PreviewSource {
   threadId?: string
   cwd?: string
@@ -56,11 +57,31 @@ export function previewPixelRatio(
     ? dpr
     : 1
 }
-export const recent = new Map<string, number[]>()
+const MAX_RECENT_PREVIEWS = 150
+
+class BoundedPreviewMap<K, V> extends Map<K, V> {
+  constructor(private readonly maxSize: number) {
+    super()
+  }
+
+  override set(key: K, value: V): this {
+    if (this.has(key)) this.delete(key)
+    super.set(key, value)
+    while (this.size > this.maxSize) {
+      const oldest = this.keys().next().value
+      if (oldest === undefined) break
+      this.delete(oldest)
+    }
+    return this
+  }
+}
+
+export const recent: Map<string, number[]> = new BoundedPreviewMap(MAX_RECENT_PREVIEWS)
 export function clearPreviewHistory() {
   suggestions.clear()
   recent.clear()
 }
+registerLogoutCleanup(clearPreviewHistory)
 const suggestions = new Map<string, number[]>()
 export function previewKey(runner: string, source: PreviewSource) {
   return JSON.stringify([runner, source.threadId ? 'thread' : 'cwd', source.threadId || source.cwd || ''])

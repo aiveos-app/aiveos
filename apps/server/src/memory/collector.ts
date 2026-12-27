@@ -25,6 +25,7 @@ const pendingLimit = 16
 const pendingItemLimit = 512
 const discoveryInterval = 60_000
 const captureLifetime = 6 * 60 * 60 * 1000
+const flushDebounceMs = 150
 
 function recordItem(capture: TurnCapture, item: AgentItem, observedAt?: number) {
   if (!sourceId.test(item.id)) return
@@ -64,6 +65,7 @@ export class MemoryCollector {
   private unsubscribe: (() => void)[]
   private active = new Map<string, Active>()
   private retrying = new Map<Active, PendingCapture>()
+  private pendingFlushes = new Map<Active, PendingCapture & { timer: NodeJS.Timeout }>()
   private retryTimer?: NodeJS.Timeout
   private pendingDiscovery = new Set<string>()
   private recentDiscovery = new Map<string, number>()
@@ -80,9 +82,23 @@ export class MemoryCollector {
   }
 
   async close() {
-    this.stopped = true
     for (const unsubscribe of this.unsubscribe) unsubscribe()
     clearTimeout(this.retryTimer)
+    const flushing: Promise<void>[] = []
+    for (const [state, pending] of this.pendingFlushes) {
+      clearTimeout(pending.timer)
+      if (this.enabled() && state.items.size) {
+        flushing.push(this.flush(pending.provider, pending.session, pending.turn, state))
+      }
+    }
+    this.pendingFlushes.clear()
+    if (flushing.length) {
+      await Promise.race([
+        Promise.allSettled(flushing),
+        new Promise<void>((resolve) => setTimeout(resolve, 250).unref()),
+      ])
+    }
+    this.stopped = true
     this.active.clear()
     this.retrying.clear()
     this.recentDiscovery.clear()
@@ -90,10 +106,29 @@ export class MemoryCollector {
     // before writing, so closing the optional subsystem cannot wait on them.
   }
 
+  private clearPendingFlush(state: Active) {
+    const pending = this.pendingFlushes.get(state)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pendingFlushes.delete(state)
+  }
+
+  private scheduleFlush(provider: AgentProvider, session: string, turn: string, state: Active) {
+    if (!state.items.size || state.flushing || this.retrying.has(state) || this.pendingFlushes.has(state)) return
+    const timer = setTimeout(() => {
+      this.pendingFlushes.delete(state)
+      if (!this.stopped && this.enabled()) void this.flush(provider, session, turn, state)
+    }, flushDebounceMs)
+    timer.unref()
+    this.pendingFlushes.set(state, { provider, session, turn, timer })
+  }
+
   private observe(provider: AgentProvider, event: AgentEvent) {
     if (this.stopped || !('turnId' in event) || !('threadId' in event)) return
     if (event.kind === 'turn.started' && sourceId.test(event.threadId)) this.discover(provider, event.threadId)
     if (!this.enabled()) {
+      for (const pending of this.pendingFlushes.values()) clearTimeout(pending.timer)
+      this.pendingFlushes.clear()
       this.active.clear()
       this.retrying.clear()
       return
@@ -116,6 +151,7 @@ export class MemoryCollector {
     const key = JSON.stringify([provider.id, event.threadId, event.turnId])
     let prior = this.active.get(key)
     if (prior && Date.now() - prior.seenAt > captureLifetime) {
+      this.clearPendingFlush(prior)
       this.active.delete(key)
       prior = undefined
     }
@@ -130,13 +166,14 @@ export class MemoryCollector {
         return
       }
       recordItem(state, event.item, Date.now())
-      void this.flush(provider, event.threadId, event.turnId, state)
+      this.scheduleFlush(provider, event.threadId, event.turnId, state)
       return
     }
     if (event.kind !== 'turn.completed' || event.status === 'inProgress') return
     const state = prior ?? this.begin(key)
     state.finished = true
     finishCapture(event.status, state, event.at ?? Date.now())
+    this.clearPendingFlush(state)
     void this.flush(provider, event.threadId, event.turnId, state)
   }
 
@@ -166,7 +203,11 @@ export class MemoryCollector {
 
   private begin(key: string) {
     const oldest = this.active.keys().next().value
-    if (this.active.size >= activeLimit && oldest !== undefined) this.active.delete(oldest)
+    if (this.active.size >= activeLimit && oldest !== undefined) {
+      const evicted = this.active.get(oldest)
+      if (evicted) this.clearPendingFlush(evicted)
+      this.active.delete(oldest)
+    }
     const state: Active = { seenAt: Date.now(), items: new Map(), flushing: false }
     this.active.set(key, state)
     return state

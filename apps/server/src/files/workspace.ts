@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import type { FileContent, FileEntry } from '@aiveos/protocol'
 import { FILE_UPLOAD_PART_NAME } from '@aiveos/protocol/file-upload'
 import { applyEol, detectEol, toLf } from './eol.js'
+import { matchesIfNoneMatch } from './transfer.js'
 
 export class WorkspaceError extends Error {
   constructor(
@@ -30,13 +31,47 @@ export class WorkspaceError extends Error {
 
 /** Windows and macOS compare paths case-insensitively. */
 const CASE_INSENSITIVE = process.platform === 'win32' || process.platform === 'darwin'
+const WORKSPACE_CACHE_TTL_MS = 15_000
+const ROOT_REALPATH_CACHE_MAX = 512
+const LIST_DIR_STAT_CONCURRENCY = 32
+
+let mountedRootsCache: { expiresAt: number; roots: string[] } | null = null
+const rootRealpathCache = new Map<string, { value: string; expiresAt: number }>()
+
+/** Clear cached mounted drive probes and root realpaths (mainly for tests). */
+export function clearWorkspaceCache(): void {
+  mountedRootsCache = null
+  rootRealpathCache.clear()
+}
 
 /** Mounted filesystem roots visible to the runner's operating-system account. */
 export function mountedFilesystemRoots(): string[] {
-  if (process.platform !== 'win32') return [path.parse(process.cwd()).root]
-  return Array.from({ length: 26 }, (_, index) => `${String.fromCharCode(65 + index)}:\\`).filter((drive) =>
-    existsSync(drive),
-  )
+  const now = Date.now()
+  if (mountedRootsCache && now < mountedRootsCache.expiresAt) {
+    return [...mountedRootsCache.roots]
+  }
+  const roots =
+    process.platform !== 'win32'
+      ? [path.parse(process.cwd()).root]
+      : Array.from({ length: 26 }, (_, index) => `${String.fromCharCode(65 + index)}:\\`).filter((drive) =>
+          existsSync(drive),
+        )
+  mountedRootsCache = { expiresAt: now + WORKSPACE_CACHE_TTL_MS, roots }
+  return [...roots]
+}
+
+function cachedRootRealpath(target: string): string {
+  const key = normalizeForCompare(target)
+  const now = Date.now()
+  const hit = rootRealpathCache.get(key)
+  if (hit && now < hit.expiresAt) return hit.value
+  const resolved = realpathOfNearestExisting(target)
+  if (rootRealpathCache.size >= ROOT_REALPATH_CACHE_MAX) {
+    const oldest = rootRealpathCache.keys().next().value
+    if (oldest !== undefined) rootRealpathCache.delete(oldest)
+  }
+  rootRealpathCache.set(key, { value: resolved, expiresAt: now + WORKSPACE_CACHE_TTL_MS })
+  return resolved
 }
 
 /** Include mounted volumes for authenticated runner access. */
@@ -84,7 +119,7 @@ export function resolveInside(roots: string[], candidate: string, root?: string)
   // Then resolve symlinks. `realpath` needs the path to exist; walk up to the
   // nearest existing ancestor and re-append the rest.
   const real = realpathOfNearestExisting(absolute)
-  if (!roots.some((r) => isInside(real, realpathOfNearestExisting(r)))) {
+  if (!roots.some((r) => isInside(real, cachedRootRealpath(r)))) {
     throw new WorkspaceError('path escapes the allowed workspace roots via a link', 403)
   }
 
@@ -111,29 +146,31 @@ function realpathOfNearestExisting(target: string): string {
 
 /** Windows marks hidden entries with an attribute independent of the file name. */
 function windowsHiddenEntries(directory: string): Promise<Set<string>> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     execFile(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        '[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); ConvertTo-Json -InputObject @(Get-ChildItem -LiteralPath $env:AIVEOS_LIST_DIRECTORY -Force -Hidden -ErrorAction Stop | ForEach-Object { $_.Name }) -Compress',
-      ],
+      'cmd.exe',
+      ['/u', '/c', 'dir', '/a:h', '/b'],
       {
-        env: { ...process.env, AIVEOS_LIST_DIRECTORY: directory },
+        cwd: directory,
         windowsHide: true,
-        encoding: 'utf8',
+        encoding: 'utf16le',
         timeout: 10_000,
         maxBuffer: 8 * 1024 * 1024,
       },
       (error, output) => {
-        if (error) return reject(error)
-        try {
-          resolve(new Set<string>(JSON.parse(output)))
-        } catch (err) {
-          reject(err)
+        if (error) {
+          // `dir /a:h /b` exits with code 1 ("File Not Found") when there are
+          // no hidden entries, and any other spawn failure degrades gracefully.
+          resolve(new Set<string>())
+          return
         }
+        const cleaned = output.replace(/^\uFEFF/, '')
+        const hidden = new Set<string>()
+        for (const line of cleaned.split(/\r?\n/)) {
+          const name = line.trim()
+          if (name) hidden.add(name)
+        }
+        resolve(hidden)
       },
     )
   })
@@ -156,30 +193,44 @@ export async function listDirectory(
     throw new WorkspaceError(`cannot read directory: ${(err as Error).message}`, 404)
   }
 
-  const out: FileEntry[] = []
-  for (const entry of entries) {
-    if (FILE_UPLOAD_PART_NAME.test(entry.name)) continue
-    if (!opts.showHidden && (entry.name.startsWith('.') || hiddenEntries?.has(entry.name))) continue
-    const full = path.join(dir, entry.name)
-    let isDirectory = entry.isDirectory()
-    let size: number | undefined
-    if (entry.isFile() || entry.isSymbolicLink()) {
-      try {
-        if (entry.isSymbolicLink()) resolveInside(roots, full)
-        const stat = await fs.stat(full)
-        isDirectory = stat.isDirectory()
-        if (stat.isFile()) size = stat.size
-      } catch {
-        /* races are fine */
+  const visible = entries.filter(
+    (entry) =>
+      !FILE_UPLOAD_PART_NAME.test(entry.name) &&
+      (opts.showHidden || (!entry.name.startsWith('.') && !hiddenEntries?.has(entry.name))),
+  )
+
+  const out: FileEntry[] = new Array(visible.length)
+  let nextIndex = 0
+  const workerCount = Math.min(LIST_DIR_STAT_CONCURRENCY, visible.length)
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < visible.length) {
+        const index = nextIndex++
+        const entry = visible[index]
+        if (!entry) continue
+        const full = path.join(dir, entry.name)
+        let isDirectory = entry.isDirectory()
+        let size: number | undefined
+        if (entry.isFile() || entry.isSymbolicLink()) {
+          try {
+            if (entry.isSymbolicLink()) resolveInside(roots, full)
+            const stat = await fs.stat(full)
+            isDirectory = stat.isDirectory()
+            if (stat.isFile()) size = stat.size
+          } catch {
+            /* races are fine */
+          }
+        }
+        out[index] = {
+          name: entry.name,
+          path: full,
+          type: isDirectory ? 'directory' : 'file',
+          size,
+        }
       }
-    }
-    out.push({
-      name: entry.name,
-      path: full,
-      type: isDirectory ? 'directory' : 'file',
-      size,
-    })
-  }
+    }),
+  )
 
   out.sort((a, b) => {
     if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
@@ -224,13 +275,24 @@ const IMAGE_MIMES: ReadonlyMap<string, string> = new Map([
 ])
 
 /** Read a browser-supported raster image within the workspace preview limit. */
-export async function readFileImage(roots: string[], filePath: string): Promise<{ mime: string; body: Buffer }> {
+export async function readFileImage(
+  roots: string[],
+  filePath: string,
+  opts?: { ifNoneMatch?: string },
+): Promise<
+  { mime: string; etag: string; body: Buffer; notModified?: false } | { mime: string; etag: string; notModified: true }
+> {
   const file = resolveInside(roots, filePath)
   const mime = IMAGE_MIMES.get(path.extname(file).toLowerCase())
   if (!mime) throw new WorkspaceError('unsupported image format', 415)
   const stat = await fs.stat(file).catch(() => null)
   if (!stat?.isFile()) throw new WorkspaceError('not a file', 404)
   if (stat.size > MAX_IMAGE_BYTES) throw new WorkspaceError('image is larger than 10 MB', 413)
+
+  const etag = `"${stat.size}-${stat.mtimeMs}"`
+  if (opts?.ifNoneMatch && matchesIfNoneMatch(opts.ifNoneMatch, etag)) {
+    return { mime, etag, notModified: true }
+  }
 
   const handle = await fs.open(file, 'r')
   try {
@@ -243,7 +305,7 @@ export async function readFileImage(roots: string[], filePath: string): Promise<
       offset += bytesRead
     }
     if (offset > stat.size) throw new WorkspaceError('image changed while being read', 409, 'file_changed')
-    return { mime, body: buffer.subarray(0, offset) }
+    return { mime, etag, body: buffer.subarray(0, offset) }
   } finally {
     await handle.close()
   }

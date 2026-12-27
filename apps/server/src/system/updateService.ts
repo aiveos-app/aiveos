@@ -91,14 +91,39 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
   let preparing = false
   const preparationFailures = new Map<UpdateChannel, { sha256: string; retryAt: number; error: string }>()
 
+  const envFilePath = path.join(config.installDir, 'aiveos.env')
+  const webPkgPath = path.join(config.releaseDir, 'apps', 'web', 'package.json')
+  let envChannelCache: { mtimeMs: number; size: number; value: UpdateChannel } | undefined
+  let webVersionCache: { mtimeMs: number; size: number; value: string | null } | undefined
+
   const installedChannel = (): UpdateChannel => {
-    const channel = readEnvFile(path.join(config.installDir, 'aiveos.env')).AIVEOS_UPDATE_CHANNEL
-    return channel === 'stable' || channel === 'latest' ? channel : config.update.channel
+    const stat = fs.statSync(envFilePath, { throwIfNoEntry: false })
+    const mtimeMs = stat ? stat.mtimeMs : -1
+    const size = stat ? stat.size : -1
+    if (envChannelCache && envChannelCache.mtimeMs === mtimeMs && envChannelCache.size === size) {
+      return envChannelCache.value
+    }
+    const channel = stat ? readEnvFile(envFilePath).AIVEOS_UPDATE_CHANNEL : undefined
+    const value: UpdateChannel = channel === 'stable' || channel === 'latest' ? channel : config.update.channel
+    envChannelCache = { mtimeMs, size, value }
+    return value
+  }
+
+  const cachedWebVersion = (): string | null => {
+    const stat = fs.statSync(webPkgPath, { throwIfNoEntry: false })
+    const mtimeMs = stat ? stat.mtimeMs : -1
+    const size = stat ? stat.size : -1
+    if (webVersionCache && webVersionCache.mtimeMs === mtimeMs && webVersionCache.size === size) {
+      return webVersionCache.value
+    }
+    const value = stat ? readWebVersion(config.releaseDir) : null
+    webVersionCache = { mtimeMs, size, value }
+    return value
   }
 
   const currentInfo = (): UpdateCurrentInfo => ({
     serverVersion: buildVersion,
-    webVersion: readWebVersion(config.releaseDir),
+    webVersion: cachedWebVersion(),
     commit: build.commit,
     dirty: build.dirty,
     channel: installedChannel(),
@@ -379,8 +404,17 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
 
 function writeJsonAtomic(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  const temporary = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  fs.renameSync(temporary, file)
-  if (process.platform !== 'win32') fs.chmodSync(file, 0o600)
+  const temporary = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+    fs.renameSync(temporary, file)
+    if (process.platform !== 'win32') fs.chmodSync(file, 0o600)
+  } catch (err) {
+    try {
+      fs.rmSync(temporary, { force: true })
+    } catch {
+      /* ignore */
+    }
+    throw err
+  }
 }

@@ -27,6 +27,7 @@ import type {
   SessionStatus,
 } from '@aiveos/protocol'
 import { getRunnerApi } from '../../lib/api'
+import { readProviderSnapshot } from '../../lib/providerSnapshot'
 import { workbenchRuntime } from '../../lib/runtime'
 import {
   currentSessionStatusSeq,
@@ -344,9 +345,7 @@ export default function DesktopBotsSidebar({
       const [botsRes, attentionRes, providersRes] = await Promise.all([
         api.bots(useHub),
         api.botAttention(useHub).catch(() => ({ data: [] as BotAttentionItem[], updatedAt: Date.now() })),
-        getRunnerApi(chatHostRunnerId)
-          .providers()
-          .catch(() => ({ data: [] as ProviderStatus[], default: null })),
+        readProviderSnapshot(false, chatHostRunnerId).catch(() => ({ data: [] as ProviderStatus[], default: null })),
       ])
       setBots(botsRes.data)
       setBotAttention(attentionRes.data)

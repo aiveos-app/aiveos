@@ -1,3 +1,6 @@
+import path from 'node:path'
+import type { Project } from '@aiveos/protocol'
+
 /**
  * Git facts about a workspace root, used by every provider's `listProjects`.
  *
@@ -20,4 +23,20 @@ export async function readGitInfo(dir: string): Promise<{ isRepo: boolean; branc
   } catch {
     return { isRepo: false, branch: null }
   }
+}
+
+/** Build normalized Project entries for workspace roots in parallel. */
+export async function listWorkspaceProjects(roots: string[]): Promise<Project[]> {
+  return Promise.all(
+    roots.map(async (root): Promise<Project> => {
+      const git = await readGitInfo(root)
+      return {
+        id: root,
+        name: path.basename(root) || root,
+        path: root,
+        isGitRepo: git.isRepo,
+        gitBranch: git.branch,
+      }
+    }),
+  )
 }

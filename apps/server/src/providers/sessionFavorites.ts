@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ProviderId, SessionFavorite, SessionFavoriteInput } from '@aiveos/protocol'
+import { writeAtomicSync } from './atomicJson.js'
 
 const PROVIDERS = new Set<ProviderId>(['codex', 'claude', 'opencode', 'antigravity'])
 const MAX_FAVORITES = 500
@@ -65,14 +66,12 @@ export class SessionFavorites {
   }
 
   private persist(next: Map<string, SessionFavorite>, growing: boolean): void {
-    mkdirSync(path.dirname(this.file), { recursive: true })
     const list = [...next.values()].sort((a, b) => b.favoritedAt - a.favoritedAt)
     const contents = JSON.stringify(list)
     if (growing && (list.length > MAX_FAVORITES || Buffer.byteLength(contents) > MAX_BYTES)) {
       throw new Error('Session favorites limit reached')
     }
-    writeFileSync(this.file + '.tmp', contents, { mode: 0o600 })
-    renameSync(this.file + '.tmp', this.file)
+    writeAtomicSync(this.file, contents, { mode: 0o600 })
     this.values = next
   }
 

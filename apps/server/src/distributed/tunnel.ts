@@ -111,7 +111,7 @@ export class RunnerTunnel {
       client.close(1013, 'runner offline')
       return
     }
-    if (this.streams.size >= MAX_CHANNELS) {
+    if (this.streams.size + this.internalStreams.size >= MAX_CHANNELS) {
       client.close(1013, 'too many streams')
       return
     }

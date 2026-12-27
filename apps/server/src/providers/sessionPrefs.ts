@@ -66,8 +66,8 @@
  * never stop a turn from running.
  */
 import fs from 'node:fs'
-import path from 'node:path'
 import type { ApprovalPolicy, SandboxMode } from '@aiveos/protocol'
+import { writeJsonAtomicSync } from './atomicJson.js'
 
 export interface SessionPrefs {
   /** A runner-local title override for agents with no rename operation. */
@@ -185,8 +185,17 @@ export class SessionPrefsStore {
     if (patch.pinned !== undefined) next.pinned = patch.pinned
     if (Object.keys(next).length === 0) return
 
+    const wasReadable = this.#readable
     const entries = this.#load()
-    entries[sessionId] = { ...entries[sessionId], ...next, updatedAt: Date.now() }
+    const prev = entries[sessionId]
+    if (
+      wasReadable &&
+      prev &&
+      Object.entries(next).every(([key, value]) => prev[key as keyof SessionPrefs] === value)
+    ) {
+      return
+    }
+    entries[sessionId] = { ...prev, ...next, updatedAt: Date.now() }
     this.#prune(entries)
     this.#save(entries)
   }
@@ -305,13 +314,10 @@ export class SessionPrefsStore {
       return
     }
     try {
-      fs.mkdirSync(path.dirname(this.#file), { recursive: true })
-      // Written through a temp file and renamed: this runs on every turn, so a
-      // crash mid-write would otherwise leave a truncated JSON that costs the
-      // user every remembered choice at once.
-      const tmp = `${this.#file}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify(entries, null, 2), { mode: 0o600 })
-      fs.renameSync(tmp, this.#file)
+      // Written through a unique temp file and renamed: this runs on every
+      // turn, so a crash mid-write would otherwise leave a truncated JSON that
+      // costs the user every remembered choice at once.
+      writeJsonAtomicSync(this.#file, entries, { mode: 0o600, space: 2 })
     } catch (err) {
       // A read-only state directory must not fail a turn. Preferences are the
       // least important thing this provider does.

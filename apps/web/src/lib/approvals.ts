@@ -2,6 +2,7 @@ import type { ApprovalRequest, ServerMessage } from '@aiveos/protocol'
 import { createStore, useStore, type StoreApi } from 'zustand'
 import { runnerId } from './runner'
 import { useRunnerId } from './runnerScope'
+import { registerLogoutCleanup } from './runtime'
 
 /** Pending decisions belong to the runner connection and can arrive before Chat mounts. */
 type ApprovalState = { pending: ApprovalRequest[] }
@@ -23,6 +24,8 @@ export function useApprovalStore<T>(selector: (state: ApprovalState) => T): T {
 export function clearApprovalStores() {
   for (const store of stores.values()) store.setState({ pending: [] })
 }
+
+registerLogoutCleanup(clearApprovalStores)
 
 export function receiveApprovals(message: ServerMessage, scope = runnerId) {
   if (message.type !== 'hello' && message.type !== 'event') return

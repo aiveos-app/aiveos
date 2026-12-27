@@ -1,8 +1,18 @@
 import { useRunnerId } from '../lib/runnerScope'
 import { useWorkbenchStore } from '../lib/workbench'
 import { PreviewContext, openMobilePreview, previewAddress, previewTarget, rememberService } from '../lib/preview'
-import { useContext, useEffect, isValidElement, memo, useState, type ComponentProps, type ReactNode } from 'react'
-import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  isValidElement,
+  memo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { parseFileRef, type FileRef } from '../lib/fileLink'
 import { splitFrontmatter, type FrontmatterEntry } from '../lib/frontmatter'
@@ -71,6 +81,77 @@ function MarkdownPre({ children }: ComponentProps<'pre'>) {
 // The pre wrapper distinguishes fenced code from inline code in react-markdown
 // 9, and avoids nesting its default pre around CodeBlock.
 const codeComponents: Components = { pre: MarkdownPre }
+
+const REMARK_PLUGINS = [remarkGfm]
+
+/**
+ * Stable top-level paragraph renderer so react-markdown does not unmount and
+ * remount every paragraph DOM node on each streaming animation frame.
+ */
+export function MarkdownParagraph({ node, children, ...props }: ComponentProps<'p'> & ExtraProps) {
+  // Only standalone action links get larger touch targets. Keep prose inline.
+  const linksOnly =
+    node?.children.some((child) => child.type === 'element' && child.tagName === 'a') &&
+    node.children.every((child) =>
+      child.type === 'element'
+        ? child.tagName === 'a' && !child.children.some((part) => part.type === 'element' && part.tagName === 'img')
+        : child.type === 'text' && /^[\s·|]*$/.test(child.value),
+    )
+  return (
+    <p {...props} className={linksOnly ? 'md-actions' : undefined}>
+      {children}
+    </p>
+  )
+}
+
+/**
+ * Stable top-level link renderer reading `cwd`/`onOpenFile` from `ImageScope`
+ * context so links are never remounted on streaming updates.
+ *
+ * The agents link their file references the way a webpage links a page —
+ * `[testing.md](rules/testing.md)`, `[测试规范](/D:/code/…/testing.md:10)` —
+ * and a browser resolves both against this origin, so tapping one asked the
+ * AiveOS server for a path it has no route for. Those open in the app instead;
+ * everything else (real http links, anchors, and any relative link we cannot
+ * resolve) keeps the old behaviour of going to a new tab rather than navigating
+ * the PWA away.
+ */
+export function MarkdownLink({ node: _node, href, children, ...props }: ComponentProps<'a'> & ExtraProps) {
+  const { cwd, onOpenFile } = useContext(ImageScope)
+  const open = onOpenFile
+  if (open && typeof href === 'string') {
+    const ref = parseFileRef(href, cwd)
+    if (ref) {
+      return (
+        <a
+          {...props}
+          href={href}
+          onClick={(event) => {
+            event.preventDefault()
+            open(ref)
+          }}
+        >
+          <InsideLink.Provider value>{children}</InsideLink.Provider>
+        </a>
+      )
+    }
+  }
+  return (
+    <>
+      <a {...props} href={href} target="_blank" rel="noreferrer noopener">
+        <InsideLink.Provider value>{children}</InsideLink.Provider>
+      </a>
+      {href && previewTarget(href) && <ServiceLink href={href} />}
+    </>
+  )
+}
+
+export const MARKDOWN_COMPONENTS: Components = {
+  ...codeComponents,
+  img: MarkdownImage,
+  p: MarkdownParagraph,
+  a: MarkdownLink,
+}
 
 /**
  * The document's YAML header, drawn as a table above the body. A bare
@@ -148,83 +229,26 @@ const Markdown = memo(
     /* Only a real header is split off; `splitFrontmatter` returns null for an
        opening `---` that turns out to be a horizontal rule. */
     const doc = splitFrontmatter(text)
+    const scopeValue = useMemo(() => ({ cwd, onOpenFile }), [cwd, onOpenFile])
+    /* react-markdown blanks any destination whose first colon comes before its
+       first slash unless the scheme is http/https/irc/mailto/xmpp — and
+       `D:/code/x.md` has no scheme at all, so it arrived here as `href=""` and
+       the reference was unreachable even before the browser resolved it.
+       `/D:/…` slipped past that test only by accident of the leading slash. Our
+       own classification decides: a file reference keeps its text for the
+       custom renderer, and everything else goes through the default transform. */
+    const urlTransform = useCallback(
+      (url: string, key: string) => {
+        if (/^sandbox:/i.test(url) && (key !== 'href' || !onOpenFile)) return undefined
+        return parseFileRef(url, cwd) ? url : defaultUrlTransform(url)
+      },
+      [cwd, onOpenFile],
+    )
     return (
       <div className="md">
         {doc && (doc.meta ? <Frontmatter entries={doc.meta} /> : <CodeBlock language="yaml" code={doc.raw} />)}
-        <ImageScope.Provider value={{ cwd, onOpenFile }}>
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            /* react-markdown blanks any destination whose first colon comes
-             before its first slash unless the scheme is http/https/irc/mailto/
-             xmpp — and `D:/code/x.md` has no scheme at all, so it arrived here
-             as `href=""` and the reference was unreachable even before the
-             browser resolved it. `/D:/…` slipped past that test only by
-             accident of the leading slash. Our own classification decides: a
-             file reference keeps its text for the custom renderer, and
-             everything else goes through the default transform. */
-            urlTransform={(url, key) => {
-              if (/^sandbox:/i.test(url) && (key !== 'href' || !onOpenFile)) return undefined
-              return parseFileRef(url, cwd) ? url : defaultUrlTransform(url)
-            }}
-            components={{
-              ...codeComponents,
-              img: MarkdownImage,
-              p: ({ node, children, ...props }) => {
-                // Only standalone action links get larger touch targets. Keep prose inline.
-                const linksOnly =
-                  node?.children.some((child) => child.type === 'element' && child.tagName === 'a') &&
-                  node.children.every((child) =>
-                    child.type === 'element'
-                      ? child.tagName === 'a' &&
-                        !child.children.some((part) => part.type === 'element' && part.tagName === 'img')
-                      : child.type === 'text' && /^[\s·|]*$/.test(child.value),
-                  )
-                return (
-                  <p {...props} className={linksOnly ? 'md-actions' : undefined}>
-                    {children}
-                  </p>
-                )
-              },
-              /* The agents link their file references the way a webpage links a
-               page — `[testing.md](rules/testing.md)`,
-               `[测试规范](/D:/code/…/testing.md:10)` — and a browser resolves
-               both against this origin, so tapping one asked the AiveOS
-               server for a path it has no route for. Those open in the app
-               instead; everything else (real http links, anchors, and any
-               relative link we cannot resolve) keeps the old behaviour of
-               going to a new tab rather than navigating the PWA away. */
-              a: ({ node, href, children, ...props }) => {
-                // `open` is held in a const so the narrowing survives into the
-                // handler, where TypeScript would otherwise widen it again.
-                const open = onOpenFile
-                if (open && typeof href === 'string') {
-                  const ref = parseFileRef(href, cwd)
-                  if (ref) {
-                    return (
-                      <a
-                        {...props}
-                        href={href}
-                        onClick={(event) => {
-                          event.preventDefault()
-                          open(ref)
-                        }}
-                      >
-                        <InsideLink.Provider value>{children}</InsideLink.Provider>
-                      </a>
-                    )
-                  }
-                }
-                return (
-                  <>
-                    <a {...props} href={href} target="_blank" rel="noreferrer noopener">
-                      <InsideLink.Provider value>{children}</InsideLink.Provider>
-                    </a>
-                    {href && previewTarget(href) && <ServiceLink href={href} />}
-                  </>
-                )
-              },
-            }}
-          >
+        <ImageScope.Provider value={scopeValue}>
+          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={urlTransform} components={MARKDOWN_COMPONENTS}>
             {doc ? doc.body : text}
           </ReactMarkdown>
         </ImageScope.Provider>

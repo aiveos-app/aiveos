@@ -10,7 +10,7 @@ import type {
   Transcript,
   TranscriptTurn,
 } from '@aiveos/protocol'
-import { and, asc, desc, eq, gt, lt, lte, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, lt, lte, notInArray, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
 import { migrateConversations } from './migrations.js'
@@ -54,6 +54,42 @@ export interface ConversationTurn {
   turn: TranscriptTurn
 }
 
+export interface ConversationTurnMeta {
+  seq: number
+  id: string
+  bindingId: string | null
+  nativeTurnId: string | null
+  status: TranscriptTurn['status']
+  provider?: TranscriptTurn['provider']
+  model?: TranscriptTurn['model']
+  metadata: TurnRow['metadata']
+}
+
+const CACHE_LIMIT = 512
+const IN_CHUNK_SIZE = 500
+
+function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V): void {
+  cache.delete(key)
+  if (cache.size >= CACHE_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, value)
+}
+
+function toTurnMeta(row: TurnRow): ConversationTurnMeta {
+  return {
+    seq: row.seq,
+    id: row.id,
+    bindingId: row.bindingId,
+    nativeTurnId: row.nativeTurnId,
+    status: row.metadata.status,
+    provider: row.metadata.provider,
+    model: row.metadata.model,
+    metadata: row.metadata,
+  }
+}
+
 function notFound(): Error {
   return Object.assign(new Error('Conversation not found'), { statusCode: 404 })
 }
@@ -62,12 +98,17 @@ export class ConversationStore {
   #sqlite: DatabaseSync
   #db: ReturnType<typeof drizzle>
   #transactionDepth = 0
+  #nativeBindingCache = new Map<string, ConversationBinding | undefined>()
+  #turnMetaCache = new Map<string, ConversationTurnMeta>()
+  #latestTurnSeqCache = new Map<string, number>()
 
   constructor(stateDir?: string) {
     if (stateDir) mkdirSync(stateDir, { recursive: true })
     this.#sqlite = new DatabaseSync(stateDir ? join(stateDir, 'conversations.sqlite') : ':memory:')
     try {
-      this.#sqlite.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL')
+      this.#sqlite.exec(
+        'PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY',
+      )
       migrateConversations(this.#sqlite)
       this.#db = drizzle({ client: this.#sqlite })
     } catch (error) {
@@ -76,7 +117,14 @@ export class ConversationStore {
     }
   }
 
+  #clearCaches(): void {
+    this.#nativeBindingCache.clear()
+    this.#turnMetaCache.clear()
+    this.#latestTurnSeqCache.clear()
+  }
+
   close(): void {
+    this.#clearCaches()
     this.#sqlite.close()
   }
 
@@ -91,6 +139,7 @@ export class ConversationStore {
       this.#sqlite.exec(depth === 0 ? 'COMMIT' : `RELEASE ${savepoint}`)
       return result
     } catch (error) {
+      this.#clearCaches()
       this.#sqlite.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`)
       throw error
     } finally {
@@ -161,6 +210,9 @@ export class ConversationStore {
         })
         .where(eq(conversations.id, id))
         .run()
+      this.#nativeBindingCache.clear()
+      this.#turnMetaCache.clear()
+      this.#latestTurnSeqCache.delete(id)
     })
   }
 
@@ -181,6 +233,10 @@ export class ConversationStore {
   }
 
   findNativeBinding(provider: string, nativeSessionId: string, scope?: string): ConversationBinding | undefined {
+    const cacheKey = `${provider}\0${nativeSessionId}\0${scope === undefined ? '\x00*' : scope}`
+    if (this.#transactionDepth === 0 && this.#nativeBindingCache.has(cacheKey)) {
+      return this.#nativeBindingCache.get(cacheKey)
+    }
     const matches = this.#db
       .select()
       .from(bindings)
@@ -193,7 +249,69 @@ export class ConversationStore {
       )
       .limit(2)
       .all()
-    return matches.length === 1 ? matches[0] : undefined
+    const found = matches.length === 1 ? matches[0] : undefined
+    if (this.#transactionDepth === 0) setBoundedCache(this.#nativeBindingCache, cacheKey, found)
+    return found
+  }
+
+  findBoundNativeKeys(pairs: ReadonlyArray<{ provider: string; nativeSessionId: string }>): Set<string> {
+    const result = new Set<string>()
+    if (!pairs.length) return result
+    const uniqueNativeIds = [...new Set(pairs.map((pair) => pair.nativeSessionId))]
+    for (let i = 0; i < uniqueNativeIds.length; i += IN_CHUNK_SIZE) {
+      const chunk = uniqueNativeIds.slice(i, i + IN_CHUNK_SIZE)
+      const rows = this.#db
+        .select({ provider: bindings.provider, nativeSessionId: bindings.nativeSessionId })
+        .from(bindings)
+        .where(inArray(bindings.nativeSessionId, chunk))
+        .all()
+      for (const row of rows) {
+        result.add(`${row.provider}\0${row.nativeSessionId}`)
+      }
+    }
+    return result
+  }
+
+  activeProviderState(provider: string): { hasActiveOrBusy: boolean; activeNativeSessionIds: string[] } {
+    const rows = this.#sqlite
+      .prepare(
+        `SELECT
+          CASE
+            WHEN (json_extract(c.summary, '$.provider') = ? AND json_extract(c.summary, '$.status') IN ('working', 'waitingInput', 'waitingApproval'))
+              OR EXISTS (
+                SELECT 1 FROM conversation_operations o
+                WHERE o.conversation_id = c.id
+                  AND o.status IN ('dispatching', 'accepted')
+                  AND json_extract(o.target, '$.provider') = ?
+              )
+            THEN 1 ELSE 0
+          END AS is_active,
+          CASE WHEN b.provider = ? THEN b.native_session_id ELSE NULL END AS native_session_id
+        FROM conversations c
+        LEFT JOIN conversation_bindings b ON b.id = c.active_binding_id
+        WHERE c.deleted = 0
+          AND (
+            (json_extract(c.summary, '$.provider') = ? AND json_extract(c.summary, '$.status') IN ('working', 'waitingInput', 'waitingApproval'))
+            OR b.provider = ?
+            OR EXISTS (
+              SELECT 1 FROM conversation_operations o
+              WHERE o.conversation_id = c.id
+                AND o.status IN ('dispatching', 'accepted')
+                AND json_extract(o.target, '$.provider') = ?
+            )
+          )`,
+      )
+      .all(provider, provider, provider, provider, provider, provider) as unknown as {
+      is_active: number
+      native_session_id: string | null
+    }[]
+    let hasActiveOrBusy = false
+    const activeNativeSessionIds: string[] = []
+    for (const row of rows) {
+      if (row.is_active === 1) hasActiveOrBusy = true
+      if (row.native_session_id) activeNativeSessionIds.push(row.native_session_id)
+    }
+    return { hasActiveOrBusy, activeNativeSessionIds }
   }
 
   hasNativeBinding(nativeSessionId: string, provider?: string): boolean {
@@ -232,6 +350,7 @@ export class ConversationStore {
     if (!result || result.conversationId !== current.id) {
       throw Object.assign(new Error('Native session belongs to another conversation'), { statusCode: 409 })
     }
+    this.#nativeBindingCache.clear()
     return result
   }
 
@@ -254,6 +373,7 @@ export class ConversationStore {
         .returning()
         .get()
       if (!updated) throw notFound()
+      this.#nativeBindingCache.clear()
       return updated
     })
   }
@@ -264,6 +384,7 @@ export class ConversationStore {
       .set({ coveredThrough: seq })
       .where(and(eq(bindings.id, bindingId), lt(bindings.coveredThrough, seq)))
       .run()
+    this.#nativeBindingCache.clear()
   }
 
   enqueue(
@@ -416,15 +537,17 @@ export class ConversationStore {
         .returning()
         .get()
       if (!row) throw new Error('Conversation turn was not saved')
+      this.#turnMetaCache.delete(`${conversationId}\0${id}`)
+      this.#latestTurnSeqCache.delete(conversationId)
       for (const item of incomingItems) this.#writeItem(row.seq, item)
       return this.#readTurn(row)
     })
   }
 
   upsertItem(conversationId: string, turnId: string, item: AgentItem): boolean {
-    const row = this.#findTurnRow(conversationId, turnId)
-    if (!row) return false
-    this.#writeItem(row.seq, item)
+    const meta = this.getTurnMeta(conversationId, turnId)
+    if (!meta) return false
+    this.#writeItem(meta.seq, item)
     return true
   }
 
@@ -452,6 +575,38 @@ export class ConversationStore {
     return row && this.#readTurn(row)
   }
 
+  findNativeTurnMeta(
+    conversationId: string,
+    bindingId: string,
+    nativeTurnId: string,
+  ): ConversationTurnMeta | undefined {
+    const row = this.#db
+      .select()
+      .from(turns)
+      .where(
+        and(
+          eq(turns.conversationId, conversationId),
+          eq(turns.bindingId, bindingId),
+          eq(turns.nativeTurnId, nativeTurnId),
+        ),
+      )
+      .get()
+    return row && toTurnMeta(row)
+  }
+
+  getTurnMeta(conversationId: string, turnId: string): ConversationTurnMeta | undefined {
+    const cacheKey = `${conversationId}\0${turnId}`
+    if (this.#transactionDepth === 0) {
+      const cached = this.#turnMetaCache.get(cacheKey)
+      if (cached) return cached
+    }
+    const row = this.#findTurnRow(conversationId, turnId)
+    if (!row) return undefined
+    const meta = toTurnMeta(row)
+    if (this.#transactionDepth === 0) setBoundedCache(this.#turnMetaCache, cacheKey, meta)
+    return meta
+  }
+
   getTurn(conversationId: string, turnId: string): ConversationTurn | undefined {
     const row = this.#findTurnRow(conversationId, turnId)
     return row && this.#readTurn(row)
@@ -461,7 +616,7 @@ export class ConversationStore {
     conversationId: string,
     opts: { after?: number; before?: number; limit?: number; oldestFirst?: boolean } = {},
   ): ConversationTurn[] {
-    return this.#db
+    const rows = this.#db
       .select()
       .from(turns)
       .where(
@@ -474,11 +629,15 @@ export class ConversationStore {
       .orderBy(opts.oldestFirst ? asc(turns.seq) : desc(turns.seq))
       .limit(opts.limit ?? -1)
       .all()
-      .map((row) => this.#readTurn(row))
+    return this.#readTurns(rows)
   }
 
   latestTurnSeq(conversationId: string): number {
-    return (
+    if (this.#transactionDepth === 0) {
+      const cached = this.#latestTurnSeqCache.get(conversationId)
+      if (cached !== undefined) return cached
+    }
+    const seq =
       this.#db
         .select({ seq: turns.seq })
         .from(turns)
@@ -486,7 +645,8 @@ export class ConversationStore {
         .orderBy(desc(turns.seq))
         .limit(1)
         .get()?.seq ?? 0
-    )
+    if (this.#transactionDepth === 0) setBoundedCache(this.#latestTurnSeqCache, conversationId, seq)
+    return seq
   }
 
   firstUserMessage(conversationId: string): Extract<AgentItem, { kind: 'message' }> | undefined {
@@ -556,6 +716,33 @@ export class ConversationStore {
     }
   }
 
+  #readTurns(rows: TurnRow[]): ConversationTurn[] {
+    if (!rows.length) return []
+    if (rows.length === 1) return [this.#readTurn(rows[0])]
+    const turnSeqs = rows.map((row) => row.seq)
+    const byTurnSeq = new Map<number, AgentItem[]>()
+    for (let i = 0; i < turnSeqs.length; i += IN_CHUNK_SIZE) {
+      const chunk = turnSeqs.slice(i, i + IN_CHUNK_SIZE)
+      const entries = this.#db
+        .select({ turnSeq: items.turnSeq, value: items.value })
+        .from(items)
+        .where(inArray(items.turnSeq, chunk))
+        .orderBy(asc(items.turnSeq), asc(items.seq))
+        .all()
+      for (const entry of entries) {
+        const list = byTurnSeq.get(entry.turnSeq)
+        if (list) list.push(entry.value)
+        else byTurnSeq.set(entry.turnSeq, [entry.value])
+      }
+    }
+    return rows.map((row) => ({
+      seq: row.seq,
+      bindingId: row.bindingId,
+      nativeTurnId: row.nativeTurnId,
+      turn: { ...row.metadata, id: row.id, items: byTurnSeq.get(row.seq) ?? [] },
+    }))
+  }
+
   async *#history(conversationId: string, anchorTurn?: string): AsyncIterable<HistoryEntry> {
     const anchor = anchorTurn === undefined ? undefined : this.#findTurnRow(conversationId, anchorTurn)
     if (anchorTurn !== undefined && !anchor) return
@@ -569,8 +756,9 @@ export class ConversationStore {
         .orderBy(desc(turns.seq))
         .limit(batchSize + 1)
         .all()
-      for (const [index, row] of rows.slice(0, batchSize).entries()) {
-        yield { turn: this.#readTurn(row).turn, hasOlder: index + 1 < rows.length }
+      const hydrated = this.#readTurns(rows.slice(0, batchSize))
+      for (const [index, entry] of hydrated.entries()) {
+        yield { turn: entry.turn, hasOlder: index + 1 < rows.length }
       }
       if (rows.length <= batchSize) return
       upperBound = lt(turns.seq, rows[batchSize - 1].seq)

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
-import path from 'node:path'
 import type { AgentEvent, AgentItem } from '@aiveos/protocol'
+import { writeJsonAtomicSync } from './atomicJson.js'
 
 type RetryItem = Extract<AgentItem, { kind: 'retry' }>
 
@@ -57,9 +57,7 @@ export class TurnRetryStore {
     for (const old of keys.slice(0, Math.max(0, keys.length - 500))) delete this.#items[old]
     if (this.#file) {
       try {
-        fs.mkdirSync(path.dirname(this.#file), { recursive: true })
-        fs.writeFileSync(`${this.#file}.tmp`, JSON.stringify(this.#items), { mode: 0o600 })
-        fs.renameSync(`${this.#file}.tmp`, this.#file)
+        writeJsonAtomicSync(this.#file, this.#items, { mode: 0o600 })
       } catch (error) {
         this.#log(`Cannot save retry diagnostics: ${(error as Error).message}`)
       }

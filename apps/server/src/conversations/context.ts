@@ -86,19 +86,29 @@ export function writeHandoffArchive(
   const descriptor = openSync(temporary, 'wx', 0o600)
   try {
     try {
+      const flushThreshold = 64 * 1024
+      let chunks: string[] = []
+      let bufferedChars = 0
+      const flush = () => {
+        if (!chunks.length) return
+        writeFileSync(descriptor, chunks.join(''))
+        chunks = []
+        bufferedChars = 0
+      }
       let after = 0
       while (after < through) {
         const page = readTurns(after)
         if (!page.length) break
         for (const { seq, turn } of page) {
           const contents = turn.items.map((item) => itemText(item, imagePath)).filter(Boolean)
-          writeFileSync(
-            descriptor,
-            JSON.stringify({ seq, provider: turn.provider, status: turn.status, contents }) + '\n',
-          )
+          const line = JSON.stringify({ seq, provider: turn.provider, status: turn.status, contents }) + '\n'
+          chunks.push(line)
+          bufferedChars += line.length
+          if (bufferedChars >= flushThreshold) flush()
           after = seq
         }
       }
+      flush()
     } finally {
       closeSync(descriptor)
     }

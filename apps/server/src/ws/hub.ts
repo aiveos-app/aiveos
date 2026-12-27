@@ -10,6 +10,7 @@ import type { WebSocket } from 'ws'
 import type { AgentEvent, ApprovalRequest, ClientRequest, ServerMessage } from '@aiveos/protocol'
 import { verifySession } from '../auth/jwt.js'
 import { extractSessionToken } from '../auth/requestAuth.js'
+import type { SocketSessionTracker } from '../auth/socketTracker.js'
 import type { Config } from '../config.js'
 import type { SessionColors } from '../providers/sessionColors.js'
 import type { SessionFavorites } from '../providers/sessionFavorites.js'
@@ -45,6 +46,8 @@ function isGlobal(event: AgentEvent): boolean {
   )
 }
 
+const MAX_HUB_BUFFERED_BYTES = 8 * 1024 * 1024
+
 export function registerHub(
   app: FastifyInstance,
   config: Config,
@@ -54,6 +57,7 @@ export function registerHub(
   sessionFavorites?: SessionFavorites,
   botRuntime?: BotPeerRuntime,
   sessionUnread?: SessionUnread,
+  socketTracker?: SocketSessionTracker,
 ): () => boolean {
   const clients = new Set<Client>()
   const activeSessions = new Set<string>()
@@ -74,29 +78,46 @@ export function registerHub(
     owner: new Map<string, string>(),
   }
 
-  const send = (client: Client, message: ServerMessage) => {
+  const sendRaw = (client: Client, payload: string) => {
     if (client.socket.readyState !== 1) return
+    if (client.socket.bufferedAmount > MAX_HUB_BUFFERED_BYTES) {
+      clients.delete(client)
+      try {
+        client.socket.close(1013, 'client too slow')
+      } catch {
+        /* socket already closing */
+      }
+      return
+    }
     try {
-      client.socket.send(JSON.stringify(message))
+      client.socket.send(payload)
     } catch {
       /* socket died mid-send; the close handler will clean up */
     }
   }
 
+  const send = (client: Client, message: ServerMessage) => sendRaw(client, JSON.stringify(message))
+
+  const broadcastMessage = (message: ServerMessage) => {
+    if (clients.size === 0) return
+    const payload = JSON.stringify(message)
+    for (const client of [...clients]) sendRaw(client, payload)
+  }
+
   if (sessionColors)
     sessionColors.onChange = (threadId, color) => {
-      for (const client of clients) send(client, { type: 'session.color', threadId, color })
+      broadcastMessage({ type: 'session.color', threadId, color })
     }
   if (sessionFavorites)
     sessionFavorites.onChange = (threadId, favorite) => {
-      for (const client of clients) send(client, { type: 'session.favorite', threadId, favorite })
+      broadcastMessage({ type: 'session.favorite', threadId, favorite })
     }
   if (sessionUnread) {
     sessionUnread.onChange = (threadId, unread) => {
-      for (const client of clients) send(client, { type: 'session.unread', threadId, unread })
+      broadcastMessage({ type: 'session.unread', threadId, unread })
     }
     sessionUnread.onSnapshot = (threadIds) => {
-      for (const client of clients) send(client, { type: 'session.unread.snapshot', threadIds })
+      broadcastMessage({ type: 'session.unread.snapshot', threadIds })
     }
   }
   const broadcast = (event: AgentEvent) => {
@@ -107,9 +128,15 @@ export function registerHub(
       approvals.owner.delete(event.requestId)
     }
     botRuntime?.onEvent(event)
-    for (const client of clients) {
-      if (isGlobal(event) || client.subscribed.has(threadIdOf(event))) {
-        send(client, { type: 'event', event })
+    if (clients.size > 0) {
+      const global = isGlobal(event)
+      const tid = global ? '' : threadIdOf(event)
+      let payload: string | undefined
+      for (const client of [...clients]) {
+        if (global || client.subscribed.has(tid)) {
+          payload ??= JSON.stringify({ type: 'event', event })
+          sendRaw(client, payload)
+        }
       }
     }
     if (sessionUnread) {
@@ -211,14 +238,15 @@ export function registerHub(
   // ------------------------------------------------------------- endpoint
 
   app.get('/ws', { websocket: true }, (socket, req) => {
+    const token = extractSessionToken(req)
     if (!config.authDisabled) {
-      const token = extractSessionToken(req)
       if (!verifySession(config, token)) {
         socket.close(4401, 'unauthorized')
         return
       }
     }
 
+    socketTracker?.track(socket, token)
     const client: Client = { socket, subscribed: new Set(), alive: true }
     clients.add(client)
 

@@ -77,7 +77,7 @@ import type {
   TurnPermissions,
 } from '../providers/types.js'
 import { liveReplayTail, transcriptPage, type HistoryEntry, type PageRequest } from '../providers/page.js'
-import { readGitInfo } from '../providers/git.js'
+import { listWorkspaceProjects } from '../providers/git.js'
 import { ClaudeEventMapper, resultEchoes } from './mapClaudeEvents.js'
 import { toolDisplayTitle } from './mapUtils.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
@@ -362,6 +362,8 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
    */
   #resolvedModels = new Map<string, string>()
   #catalogueContextWindows = new Map<string, number>()
+  #initCache?: { key: string; value: unknown; expiresAt: number }
+  #initPending?: { key: string; promise: Promise<unknown | null> }
   #started = false
 
   constructor(opts: ClaudeProviderOptions) {
@@ -415,11 +417,14 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
 
   async stop(): Promise<void> {
     this.#started = false
+    this.#initCache = undefined
+    this.#initPending = undefined
     for (const session of this.#sessions.values()) {
       // Settle every outstanding approval first: a `canUseTool` promise that
       // never resolves keeps the CLI's event loop alive and the process will
       // not exit.
       this.#settleApprovals(session, null, 'The AiveOS server shut down.')
+      session.pending.length = 0
       if (session.run) {
         // `close()` is synchronous — it sends the child its stdin EOF and
         // returns; the process itself exits afterwards. So there is nothing to
@@ -438,6 +443,14 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
         }
         session.run = null
       }
+      for (const draining of session.draining.values()) {
+        try {
+          draining.query.close()
+        } catch {
+          // Already gone.
+        }
+      }
+      session.draining.clear()
       session.mapper.finish('interrupted', 'The AiveOS server shut down.')
     }
   }
@@ -528,8 +541,8 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
    * a failed turn with no clue why. Appending the resolved name makes that
    * visible before they pick.
    */
-  async listModels(): Promise<ModelInfo[]> {
-    const init = await this.#readInit()
+  async listModels(_model?: string, refresh = false): Promise<ModelInfo[]> {
+    const init = await this.#readInit(refresh)
     const models = (init as any)?.models ?? []
     if (!models.length) return []
     this.#resolvedModels.clear()
@@ -566,32 +579,37 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
   }
 
   /** Spawn a throwaway query purely to ask it about itself, then close it. */
-  async #readInit(): Promise<unknown | null> {
-    const q = query({ prompt: emptyStream(), options: this.#baseOptions(process.cwd()) })
-    try {
-      return await withTimeout(q.initializationResult(), 60_000)
-    } finally {
-      try {
-        q.close()
-      } catch {
-        // Nothing to close.
-      }
+  async #readInit(refresh = false): Promise<unknown | null> {
+    const profile = this.#connection?.()
+    const key = JSON.stringify([resolveClaudeBin(this.#agentsDir), claudeConfigDir(), profile?.id, profile?.updatedAt])
+    if (!refresh && this.#initCache && this.#initCache.key === key && Date.now() < this.#initCache.expiresAt) {
+      return this.#initCache.value
     }
+    if (!refresh && this.#initPending && this.#initPending.key === key) {
+      return this.#initPending.promise
+    }
+    const pending = (async () => {
+      const q = query({ prompt: emptyStream(), options: this.#baseOptions(process.cwd()) })
+      try {
+        const init = await withTimeout(q.initializationResult(), 60_000)
+        if (init) this.#initCache = { key, value: init, expiresAt: Date.now() + 30_000 }
+        return init
+      } finally {
+        try {
+          q.close()
+        } catch {
+          // Nothing to close.
+        }
+      }
+    })().finally(() => {
+      if (this.#initPending?.promise === pending) this.#initPending = undefined
+    })
+    this.#initPending = { key, promise: pending }
+    return pending
   }
 
   async listProjects(): Promise<Project[]> {
-    return Promise.all(
-      this.#roots.map(async (root): Promise<Project> => {
-        const git = await readGitInfo(root)
-        return {
-          id: root,
-          name: path.basename(root) || root,
-          path: root,
-          isGitRepo: git.isRepo,
-          gitBranch: git.branch,
-        }
-      }),
-    )
+    return listWorkspaceProjects(this.#roots)
   }
 
   // -------------------------------------------------------------- sessions
@@ -695,18 +713,21 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     } catch {
       return null
     }
-    let best: { file: string; size: number; mtimeMs: number } | null = null
-    for (const name of names) {
-      const file = path.join(projects, name, `${sessionId}.jsonl`)
-      try {
-        const stat = await fs.promises.stat(file)
-        if (!stat.isFile()) continue
-        if (!best || stat.mtimeMs > best.mtimeMs) {
-          best = { file, size: stat.size, mtimeMs: stat.mtimeMs }
+    const candidates = await Promise.all(
+      names.map(async (name) => {
+        const file = path.join(projects, name, `${sessionId}.jsonl`)
+        try {
+          const stat = await fs.promises.stat(file)
+          return stat.isFile() ? { file, size: stat.size, mtimeMs: stat.mtimeMs } : null
+        } catch {
+          // Not in this project directory.
+          return null
         }
-      } catch {
-        // Not in this project directory.
-      }
+      }),
+    )
+    let best: { file: string; size: number; mtimeMs: number } | null = null
+    for (const candidate of candidates) {
+      if (candidate && (!best || candidate.mtimeMs > best.mtimeMs)) best = candidate
     }
     if (!best) return null
     this.#sessionFiles.set(sessionId, best.file)
@@ -1022,14 +1043,28 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
 
   async deleteSession(sessionId: string): Promise<void> {
     const live = this.#sessions.get(sessionId)
-    if (live?.run) {
-      try {
-        live.run.query.close()
-      } catch {
-        // Already gone.
+    if (live) {
+      this.#settleApprovals(live, null, 'The session was deleted.')
+      live.pending.length = 0
+      if (live.run) {
+        try {
+          live.run.query.close()
+        } catch {
+          // Already gone.
+        }
+        live.run = null
       }
+      for (const draining of live.draining.values()) {
+        try {
+          draining.query.close()
+        } catch {
+          // Already gone.
+        }
+      }
+      live.draining.clear()
     }
     this.#sessions.delete(sessionId)
+    this.#sessionFiles.delete(sessionId)
     this.#prefs.forget(sessionId)
     // The on-disk session may not exist yet — a session created but never
     // messaged has no JSONL. That is not an error the user needs to see.
@@ -1256,9 +1291,9 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
       try {
         this.#spawnTurn(session, push)
       } catch (err) {
-        if (!opts?.dispatchId) throw err
         const message = err instanceof Error ? err.message : String(err)
         session.mapper.finish('failed', message, turnId)
+        if (!opts?.dispatchId) throw err
         throw new ProviderDispatchRejectedError(message, { cause: err })
       }
     } else {
@@ -1329,10 +1364,10 @@ export class ClaudeProvider extends EventEmitter implements AgentProvider {
     const session = this.#requireSession(sessionId)
     const run = session.run
 
-    if (!run) {
-      // Nothing running: drop any queued turn for this id so the caller's
-      // request still has a visible effect.
+    if (!run || (turnId && run.turnId !== turnId && session.pending.some((p) => p.turnId === turnId))) {
+      // Drop any queued turn for this id so the provider queue and mapper stay in sync.
       session.pending = session.pending.filter((p) => p.turnId !== turnId)
+      session.mapper.cancelQueuedTurn(turnId)
       return
     }
 

@@ -57,7 +57,7 @@ const ChatItemList = memo(function ChatItemList({
     chatStore,
     useShallow((state) =>
       canHaveRetries || prefs.autoCollapse
-        ? Object.keys(state.streams).filter((id) => state.streams[id].text.trim())
+        ? Object.keys(state.streams).filter((id) => state.streams[id].hasText)
         : NO_STREAMS,
     ),
   )
@@ -98,7 +98,10 @@ const ChatItemList = memo(function ChatItemList({
       const inProgress = running && index === visibleGroups.length - 1
       const target = turnTargets[group.turnId]
       return (
-        <div key={group.items[0]?.id ?? group.turnId}>
+        <div
+          key={group.items[0]?.id ?? group.turnId}
+          className={!inProgress ? '[content-visibility:auto] [contain-intrinsic-size:auto_180px]' : undefined}
+        >
           <div className={prefs.autoCollapse ? 'space-y-1.5' : desktop ? 'space-y-2.5' : 'space-y-4'}>
             {(prefs.autoCollapse
               ? groupProcessSteps(displayItems, streamingIds, prefs.foldFailedCommands)

@@ -190,6 +190,23 @@ export function verifyPin(pin: string, stored: string): boolean {
   return derived.length === expected.length && crypto.timingSafeEqual(derived, expected)
 }
 
+/** Non-blocking scrypt verification on the libuv threadpool for HTTP request handlers. */
+export function verifyPinAsync(pin: string, stored: string): Promise<boolean> {
+  const [scheme, saltHex, hashHex] = stored.split('$')
+  if (scheme !== 'scrypt' || !saltHex || !hashHex) return Promise.resolve(false)
+  const expected = Buffer.from(hashHex, 'hex')
+  const salt = Buffer.from(saltHex, 'hex')
+  return new Promise((resolve) => {
+    crypto.scrypt(pin, salt, expected.length, (err, derived) => {
+      if (err) {
+        resolve(false)
+        return
+      }
+      resolve(derived.length === expected.length && crypto.timingSafeEqual(derived, expected))
+    })
+  })
+}
+
 // -------------------------------------------------------------------- state
 
 interface PersistedState {
@@ -212,10 +229,42 @@ function loadState(stateDir: string): PersistedState {
   return { secret: crypto.randomBytes(32).toString('hex') }
 }
 
+function renameAtomicSync(tmp: string, dest: string): void {
+  if (process.platform !== 'win32') {
+    fs.renameSync(tmp, dest)
+    return
+  }
+  const waitBuf = new Int32Array(new SharedArrayBuffer(4))
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, dest)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (attempt < 5 && (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY')) {
+        Atomics.wait(waitBuf, 0, 0, 5 * (attempt + 1))
+        continue
+      }
+      throw err
+    }
+  }
+}
+
 function saveState(stateDir: string, state: PersistedState): void {
   fs.mkdirSync(stateDir, { recursive: true })
   const file = path.join(stateDir, 'state.json')
-  fs.writeFileSync(file, JSON.stringify(state, null, 2), { mode: 0o600 })
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 })
+    renameAtomicSync(tmp, file)
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch {
+      /* ignore */
+    }
+    throw err
+  }
 }
 
 /**
@@ -245,7 +294,7 @@ export function bumpSessionVersion(config: Config): number {
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
   const root = repoRoot()
-  const stateDir = env('AIVEOS_STATE_DIR') ?? path.join(root, '.aiveos')
+  const stateDir = overrides.stateDir ?? env('AIVEOS_STATE_DIR') ?? path.join(root, '.aiveos')
   const state = loadState(stateDir)
 
   // A configured PIN wins; otherwise reuse the generated one so the user does

@@ -17,23 +17,59 @@ const MAX_UNTRACKED_DIFF_BYTES = 256 * 1024
 const MAX_UNTRACKED_TOTAL_BYTES = 512 * 1024
 const GIT_TIMEOUT_MS = 30_000
 const GIT_PUSH_TIMEOUT_MS = 60_000
+const MAX_CONCURRENT_GIT_PER_REPO = 6
+
+const repoSemaphores = new Map<string, { active: number; queue: Array<() => void> }>()
+
+function repoSemaphoreKey(cwd: string): string {
+  const resolved = path.resolve(cwd)
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved
+}
+
+async function withRepoSlot<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
+  const key = repoSemaphoreKey(cwd)
+  let slot = repoSemaphores.get(key)
+  if (!slot) {
+    slot = { active: 0, queue: [] }
+    repoSemaphores.set(key, slot)
+  }
+  if (slot.active >= MAX_CONCURRENT_GIT_PER_REPO) {
+    await new Promise<void>((resolve) => slot.queue.push(resolve))
+  }
+  slot.active++
+  try {
+    return await fn()
+  } finally {
+    slot.active--
+    const next = slot.queue.shift()
+    if (next) {
+      next()
+    } else if (slot.active === 0) {
+      repoSemaphores.delete(key)
+    }
+  }
+}
 
 function execGit(args: string[], cwd: string, timeout = GIT_TIMEOUT_MS): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      'git',
-      args,
-      { cwd, maxBuffer: MAX_GIT_BUFFER, encoding: 'utf8', timeout, windowsHide: true },
-      (err, stdout, stderr) => {
-        if (!err) return resolve(stdout)
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-          return reject(new WorkspaceError('git is not installed on this machine', 501))
-        }
-        const message = (stderr || err.message || 'git command failed').trim()
-        reject(new WorkspaceError(message, 400))
-      },
-    )
-  })
+  return withRepoSlot(
+    cwd,
+    () =>
+      new Promise((resolve, reject) => {
+        execFile(
+          'git',
+          args,
+          { cwd, maxBuffer: MAX_GIT_BUFFER, encoding: 'utf8', timeout, windowsHide: true },
+          (err, stdout, stderr) => {
+            if (!err) return resolve(stdout)
+            if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+              return reject(new WorkspaceError('git is not installed on this machine', 501))
+            }
+            const message = (stderr || err.message || 'git command failed').trim()
+            reject(new WorkspaceError(message, 400))
+          },
+        )
+      }),
+  )
 }
 
 async function resolveDirectoryForGit(roots: string[], root: string): Promise<string> {
@@ -50,12 +86,14 @@ async function resolveDirectoryForGit(roots: string[], root: string): Promise<st
 export async function resolveRepoRoot(roots: string[], root: string): Promise<string> {
   const cwd = await resolveDirectoryForGit(roots, root)
   try {
-    const inside = (await execGit(['rev-parse', '--is-inside-work-tree'], cwd)).trim()
+    // Combine both checks into a single git spawn, deriving repoRoot from the
+    // already-validated `cwd` via `--show-prefix` so Windows 8.3 short paths
+    // and macOS /var -> /private/var symlinks keep the exact prefix of `roots`.
+    const raw = await execGit(['rev-parse', '--is-inside-work-tree', '--show-prefix'], cwd)
+    const lines = raw.split(/\r?\n/)
+    const inside = (lines[0] ?? '').trim()
     if (inside !== 'true') throw new WorkspaceError('当前路径不在 Git 工作树中。', 400, 'not_git_repository')
-    // Derive repoRoot from the already-validated `cwd` via `--show-prefix` so
-    // Windows 8.3 short paths and macOS /var -> /private/var symlinks keep the
-    // exact prefix form of `roots`.
-    const prefix = (await execGit(['rev-parse', '--show-prefix'], cwd)).trim().replace(/\/+$/, '')
+    const prefix = (lines[1] ?? '').trim().replace(/\/+$/, '')
     let candidate = cwd
     if (prefix) {
       const depth = prefix.split('/').filter(Boolean).length
@@ -114,17 +152,7 @@ async function stagedRevision(repo: string) {
   return createHash('sha256').update(raw).digest('hex')
 }
 
-export async function gitStatus(roots: string[], root: string): Promise<GitStatusResponse> {
-  let repoRoot: string
-  try {
-    repoRoot = await resolveRepoRoot(roots, root)
-  } catch (error) {
-    if (error instanceof WorkspaceError && error.code === 'not_git_repository') {
-      return { isRepo: false, repoRoot: '', branch: null, upstream: null, ahead: 0, behind: 0, files: [] }
-    }
-    throw error
-  }
-
+async function gitStatusForRepo(repoRoot: string): Promise<GitStatusResponse> {
   const raw = await execGit(['status', '--porcelain=v1', '-b', '-uall', '-z'], repoRoot)
   const records = raw.split('\0')
   let branch: string | null = null
@@ -169,6 +197,19 @@ export async function gitStatus(roots: string[], root: string): Promise<GitStatu
 
   const revision = files.some((f) => f.staged) ? await stagedRevision(repoRoot) : undefined
   return { isRepo: true, repoRoot, branch, upstream, ahead, behind, files, stagedRevision: revision }
+}
+
+export async function gitStatus(roots: string[], root: string): Promise<GitStatusResponse> {
+  let repoRoot: string
+  try {
+    repoRoot = await resolveRepoRoot(roots, root)
+  } catch (error) {
+    if (error instanceof WorkspaceError && error.code === 'not_git_repository') {
+      return { isRepo: false, repoRoot: '', branch: null, upstream: null, ahead: 0, behind: 0, files: [] }
+    }
+    throw error
+  }
+  return gitStatusForRepo(repoRoot)
 }
 
 async function syntheticUntrackedDiff(repoRoot: string, relPath: string, budget: number): Promise<string> {
@@ -216,8 +257,7 @@ export async function gitFileDiff(roots: string[], root: string, opts: DiffOptio
   return (await gitDiffSnapshot(roots, root, opts)).diff
 }
 
-export async function gitDiffSnapshot(roots: string[], root: string, opts: DiffOptions = {}) {
-  const repoRoot = await resolveRepoRoot(roots, root)
+async function gitDiffSnapshotForRepo(roots: string[], repoRoot: string, root: string, opts: DiffOptions = {}) {
   const base = resolveInside(roots, root)
   const target = opts.path ? resolveInside(roots, opts.path, base) : base
   const scope = path.relative(repoRoot, target).split(path.sep).join('/') || '.'
@@ -279,6 +319,11 @@ export async function gitDiffSnapshot(roots: string[], root: string, opts: DiffO
   return { repoRoot, diff: diffText }
 }
 
+export async function gitDiffSnapshot(roots: string[], root: string, opts: DiffOptions = {}) {
+  const repoRoot = await resolveRepoRoot(roots, root)
+  return gitDiffSnapshotForRepo(roots, repoRoot, root, opts)
+}
+
 function normalizeRepoRelPaths(roots: string[], repoRoot: string, paths: string[]): string[] {
   const out: string[] = []
   for (const p of paths) {
@@ -325,7 +370,7 @@ export async function gitDiscard(roots: string[], root: string, paths: string[])
   if (!paths.length) throw new WorkspaceError('paths is required', 400)
   const repoRoot = await resolveRepoRoot(roots, root)
   const rels = normalizeRepoRelPaths(roots, repoRoot, paths)
-  const status = await gitStatus(roots, repoRoot)
+  const status = await gitStatusForRepo(repoRoot)
   const entries = new Map(status.files.map((file) => [file.path, file]))
   const tracked: string[] = []
   const untracked: string[] = []
@@ -375,8 +420,7 @@ export async function gitPush(roots: string[], root: string): Promise<{ ok: true
 
 const BRANCH_NAME_RE = /^(?!-)(?!.*\.\.)(?!.*[~^:?*[\]\\@{])[^\s/]+(?:\/[^\s/]+)*$/
 
-export async function gitBranches(roots: string[], root: string): Promise<GitBranchesResponse> {
-  const repoRoot = await resolveRepoRoot(roots, root)
+async function gitBranchesForRepo(repoRoot: string): Promise<GitBranchesResponse> {
   const raw = await execGit(['branch', '--format=%(HEAD)\t%(refname:short)'], repoRoot)
   let current: string | null = null
   const branches: string[] = []
@@ -390,6 +434,11 @@ export async function gitBranches(roots: string[], root: string): Promise<GitBra
   return { current, branches }
 }
 
+export async function gitBranches(roots: string[], root: string): Promise<GitBranchesResponse> {
+  const repoRoot = await resolveRepoRoot(roots, root)
+  return gitBranchesForRepo(repoRoot)
+}
+
 export async function gitCheckout(roots: string[], root: string, branch: string, create?: boolean): Promise<void> {
   const name = branch.trim()
   if (!name || !BRANCH_NAME_RE.test(name)) throw new WorkspaceError('无效的分支名称。', 400)
@@ -397,8 +446,7 @@ export async function gitCheckout(roots: string[], root: string, branch: string,
   await execGit(create ? ['checkout', '-b', name] : ['checkout', name], repoRoot)
 }
 
-export async function gitWorktrees(roots: string[], root: string): Promise<GitWorktreesResponse> {
-  const repoRoot = await resolveRepoRoot(roots, root)
+async function gitWorktreesForRepo(repoRoot: string): Promise<GitWorktreesResponse> {
   const raw = await execGit(['worktree', 'list', '--porcelain'], repoRoot)
   const worktrees: GitWorktree[] = []
   let current: Partial<GitWorktree> | null = null
@@ -439,11 +487,20 @@ export async function gitWorktrees(roots: string[], root: string): Promise<GitWo
   return { repoRoot, worktrees }
 }
 
+export async function gitWorktrees(roots: string[], root: string): Promise<GitWorktreesResponse> {
+  const repoRoot = await resolveRepoRoot(roots, root)
+  return gitWorktreesForRepo(repoRoot)
+}
+
 /** Apply only a hunk regenerated from the current working tree, never a client-supplied patch. */
 export async function gitStageHunk(roots: string[], root: string, file: string, expected: string) {
   const repo = await resolveRepoRoot(roots, root)
   const [rel] = normalizeRepoRelPaths(roots, repo, [file])
-  const diff = await gitFileDiff(roots, repo, { path: rel, staged: false, includeUntracked: false })
+  const { diff } = await gitDiffSnapshotForRepo(roots, repo, repo, {
+    path: rel,
+    staged: false,
+    includeUntracked: false,
+  })
   const [header, ...hunks] = diff.split(/(?=^@@ -)/m)
   const matches = hunks.filter((hunk) => hunk.replace(/\r\n/g, '\n') === expected.replace(/\r\n/g, '\n'))
   if (
@@ -454,19 +511,23 @@ export async function gitStageHunk(roots: string[], root: string, file: string, 
     /^old mode /m.test(header)
   )
     throw new WorkspaceError('改动已变化或不支持分块暂存，请刷新后重试。', 409)
-  await new Promise<void>((resolve, reject) => {
-    const child = execFile(
-      'git',
-      ['apply', '--cached', '--whitespace=nowarn', '-'],
-      { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS },
-      (err) => {
-        if (err) reject(new WorkspaceError('暂存区已变化，请刷新后重试。', 409))
-        else resolve()
-      },
-    )
-    child.stdin?.on('error', () => {})
-    child.stdin?.end(header + matches[0])
-  })
+  await withRepoSlot(
+    repo,
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const child = execFile(
+          'git',
+          ['apply', '--cached', '--whitespace=nowarn', '-'],
+          { cwd: repo, windowsHide: true, timeout: GIT_TIMEOUT_MS },
+          (err) => {
+            if (err) reject(new WorkspaceError('暂存区已变化，请刷新后重试。', 409))
+            else resolve()
+          },
+        )
+        child.stdin?.on('error', () => {})
+        child.stdin?.end(header + matches[0])
+      }),
+  )
 }
 
 export async function gitWorktreeTarget(roots: string[], root: string, branchName: string, customPath?: string) {
@@ -503,7 +564,7 @@ export async function gitCreateWorktree(
   const baseBranch = opts.baseBranch?.trim()
   if (baseBranch && !BRANCH_NAME_RE.test(baseBranch)) throw new WorkspaceError('无效的基准分支名称。', 400)
 
-  const branches = await gitBranches(roots, repoRoot)
+  const branches = await gitBranchesForRepo(repoRoot)
   const shouldCreate = opts.createBranch ?? !branches.branches.includes(branch)
   const args = ['worktree', 'add']
   if (shouldCreate) {
@@ -513,7 +574,7 @@ export async function gitCreateWorktree(
     args.push(targetPath, branch)
   }
   await execGit(args, repoRoot)
-  const listed = await gitWorktrees(roots, repoRoot)
+  const listed = await gitWorktreesForRepo(repoRoot)
   const normalizedTarget = path.resolve(targetPath).toLowerCase()
   const found = listed.worktrees.find((w) => path.resolve(w.path).toLowerCase() === normalizedTarget)
   return (
@@ -536,7 +597,7 @@ export async function gitRemoveWorktree(
 ): Promise<void> {
   const repoRoot = await resolveRepoRoot(roots, root)
   const targetPath = resolveInside(roots, worktreePath)
-  const listed = await gitWorktrees(roots, repoRoot)
+  const listed = await gitWorktreesForRepo(repoRoot)
   const mainWt = listed.worktrees.find((w) => w.main)
   if (mainWt && path.resolve(mainWt.path).toLowerCase() === path.resolve(targetPath).toLowerCase()) {
     throw new WorkspaceError('不能删除主工作树。', 400)

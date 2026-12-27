@@ -9,6 +9,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -49,7 +50,7 @@ import { pathAfterScope, scopeFromPath } from '../../lib/runner'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { getRunnerSnapshot, preferredRunner, publishRunnerSnapshot, useRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { getRunnerSocket } from '../../lib/ws'
-import { useAllUnreadMap } from '../../lib/sessionUnread'
+import { useHasAnyUnread } from '../../lib/sessionUnread'
 import {
   useRunnerConnectionRevision,
   workbenchNamespace,
@@ -76,14 +77,10 @@ import { PaneContentMenu, WorkbenchLayoutMenu } from './WorkbenchLayoutMenu'
 import TerminalDrawer from './TerminalDrawer'
 import { BotIcon, isBotChatTab } from '../BotIcon'
 import ProviderIcon from '../ProviderIcon'
-import InspectorPane from './InspectorPane'
 import CommandPalette from './CommandPalette'
 import DesktopAgentSidebar from './DesktopAgentSidebar'
 import { DesktopSessionActionsProvider, useDesktopSessionActions } from './DesktopSessionActions'
 import CompactSessionRow from './CompactSessionRow'
-import GitPanel from '../GitPanel'
-import { PreviewPane } from '../PortPreviewSheet'
-import DesktopFileSidebar from './DesktopFileSidebar'
 import FileUploadQueue from '../FileUploadQueue'
 import { WorkbenchRecordingProvider } from '../WorkbenchRecording'
 import './workbench.css'
@@ -91,6 +88,10 @@ import './workbench.css'
 const Chat = lazy(() => import('../../pages/Chat'))
 const Files = lazy(() => import('../../pages/Files'))
 const Settings = lazy(() => import('../../pages/Settings'))
+const GitPanel = lazy(() => import('../GitPanel'))
+const PreviewPane = lazy(() => import('../PortPreviewSheet').then((mod) => ({ default: mod.PreviewPane })))
+const DesktopFileSidebar = lazy(() => import('./DesktopFileSidebar'))
+const InspectorPane = lazy(() => import('./InspectorPane'))
 const DesktopBotsSidebar = lazy(() => import('./DesktopBotsSidebar'))
 const SIDEBAR_LABELS = {
   agents: '会话',
@@ -102,6 +103,7 @@ const SIDEBAR_LABELS = {
 // Keep recently visited panes warm without retaining every transcript and file DOM.
 const MAX_MOUNTED_CHATS = 5
 const MAX_MOUNTED_FILES = 3
+const EMPTY_PANE_TABS: WorkbenchTab[] = []
 
 function PaneFallback() {
   return <PaneLoadingBar label="正在加载面板…" />
@@ -200,16 +202,58 @@ function ChromeButton({
 const WorkbenchPane = memo(function WorkbenchPane({
   tab,
   visible,
-  header,
+  showHeader,
+  paneIndex,
+  paneCount,
+  tabs,
+  paneTabs,
+  scrollOffsets,
+  contextPath,
+  contextRunner,
+  defaultScope,
+  runnerName,
+  canAddPane,
+  menuContainer,
   focused,
+  onSelectTab,
+  onShowTabInPane,
+  onCloseTab,
+  onCloseTabs,
+  onRevealSession,
+  onRevealFile,
+  onCloseAllTabs,
+  onClosePane,
+  onSplitTab,
+  onBrowseForPane,
   onLogout,
   onSelectSession,
   settingsTarget,
 }: {
   tab: WorkbenchTab
   visible: boolean
-  header: ReactNode
+  showHeader: boolean
+  paneIndex: number
+  paneCount: number
+  tabs: WorkbenchTab[]
+  paneTabs: WorkbenchTab[]
+  scrollOffsets: RefObject<number[]>
+  contextPath?: string
+  contextRunner?: string
+  defaultScope: string
+  runnerName: (id?: string) => string | undefined
+  canAddPane: boolean
+  menuContainer: HTMLElement | null
   focused: boolean
+  onSelectTab: (id: string) => void
+  onShowTabInPane: (index: number, id: string) => void
+  onCloseTab: (id: string) => void
+  onCloseTabs: (ids: string[]) => void
+  onRevealSession: (threadId: string, runnerId?: string) => void
+  onRevealFile: (path: string, runnerId?: string) => void
+  onCloseAllTabs: (id: string) => void
+  onClosePane: (index: number) => void
+  onSplitTab: (id: string) => void
+  onBrowseForPane: (kind: 'agents' | 'files', index: number) => void
   onLogout: () => void
   onSelectSession: (session: SessionSummary, runnerId?: string) => void
   settingsTarget?: SettingsRunnerTarget
@@ -262,19 +306,72 @@ const WorkbenchPane = memo(function WorkbenchPane({
     (ref: FileRef) => openFileTab({ path: ref.path, line: ref.line ?? undefined, runnerId }, { inSecondary: true }),
     [openFileTab, runnerId],
   )
+  const handleSelectChatSession = useCallback(
+    (session: SessionSummary) => onSelectSession(session, runnerId),
+    [onSelectSession, runnerId],
+  )
+  const handleOpenFileTab = useCallback(
+    (filePath: string, title: string, line?: number) => openFileTab({ path: filePath, title, line, runnerId }),
+    [openFileTab, runnerId],
+  )
+  const handleOpenDiffTab = useCallback(
+    (filePath?: string, isDirectory?: boolean) => openDiffTab({ path: filePath, directory: isDirectory, runnerId }),
+    [openDiffTab, runnerId],
+  )
   const exitChat = useCallback(() => {
     closeTab(tab.id)
     setSidebarTab('agents')
   }, [closeTab, setSidebarTab, tab.id])
+  const handleSelectPaneTab = useCallback(
+    (id: string) => (paneCount === 1 ? onSelectTab(id) : onShowTabInPane(paneIndex, id)),
+    [paneCount, paneIndex, onSelectTab, onShowTabInPane],
+  )
+  const handleCloseThisPane = useCallback(() => onClosePane(paneIndex), [onClosePane, paneIndex])
 
   return (
     <>
-      {header && (
+      {showHeader && (
         <div
           data-focused={focused}
           className="workbench-pane-header flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border bg-[var(--workbench-toolbar)] pr-1"
         >
-          {header}
+          <WorkbenchTabs
+            tabs={paneCount === 1 ? tabs : paneTabs}
+            paneIndex={paneIndex}
+            scrollOffsets={scrollOffsets}
+            compact={paneCount > 1 && paneTabs.length === 1}
+            contextPath={contextPath}
+            contextRunner={tab.kind === 'chat' ? contextRunner : undefined}
+            defaultScope={defaultScope}
+            runnerName={runnerName}
+            label={
+              paneTabs.some((item) => (item.kind === 'chat') !== (tab.kind === 'chat'))
+                ? '分屏标签'
+                : tab.kind === 'chat'
+                  ? 'Agent 会话标签'
+                  : '文件标签'
+            }
+            activeTabId={tab.id}
+            secondaryTabId={null}
+            onSelect={handleSelectPaneTab}
+            onClose={onCloseTab}
+            onCloseTabs={onCloseTabs}
+            onRevealSession={onRevealSession}
+            onRevealFile={onRevealFile}
+            onCloseAll={onCloseAllTabs}
+            onClosePane={paneCount > 1 ? handleCloseThisPane : undefined}
+            onSplit={canAddPane ? onSplitTab : undefined}
+            menuContainer={menuContainer}
+          />
+          {paneCount > 1 && (
+            <PaneContentMenu
+              index={paneIndex}
+              tabs={tabs}
+              current={tab.id}
+              container={menuContainer}
+              onBrowse={onBrowseForPane}
+            />
+          )}
           {tab.kind !== 'settings' && (
             <div
               ref={setToolbarHost}
@@ -294,7 +391,7 @@ const WorkbenchPane = memo(function WorkbenchPane({
               onViewState={handleViewState}
               onSessionMeta={handleSessionMeta}
               onOpenFileTab={openChatFile}
-              onSelectSession={(session) => onSelectSession(session, runnerId)}
+              onSelectSession={handleSelectChatSession}
               onExit={exitChat}
             />
           ) : tab.kind === 'preview' ? (
@@ -312,8 +409,8 @@ const WorkbenchPane = memo(function WorkbenchPane({
               toolbarHost={toolbarHost}
               fixedView={fixedView}
               line={tab.kind === 'file' ? tab.line : undefined}
-              onOpenFileTab={(path, title, line) => openFileTab({ path, title, line, runnerId })}
-              onOpenDiffTab={(filePath, directory) => openDiffTab({ path: filePath, directory, runnerId })}
+              onOpenFileTab={handleOpenFileTab}
+              onOpenDiffTab={handleOpenDiffTab}
             />
           ) : (
             <Settings onLogout={onLogout} embedded target={settingsTarget} />
@@ -387,9 +484,11 @@ function WorkbenchShell({
   useWorkbenchRunnerConnections(runnerSnapshot ? onlineScopes : [])
   const approvals = useWorkbenchApprovals(enabledRunners ? enabledRunners.map((runner) => runner.id) : [primaryRunner])
   const pendingApprovals = approvals.length
-  const unreadMap = useAllUnreadMap()
-  const unreadScopes = enabledRunners ? enabledRunners.map((runner) => runner.id) : [primaryRunner]
-  const hasUnreadSessions = unreadScopes.some((scope) => (unreadMap.get(scope)?.size ?? 0) > 0)
+  const unreadScopes = useMemo(
+    () => (enabledRunners ? enabledRunners.map((runner) => runner.id) : [primaryRunner]),
+    [enabledRunners, primaryRunner],
+  )
+  const hasUnreadSessions = useHasAnyUnread(unreadScopes)
 
   const savedTabs = useWorkbenchStore((s) => s.tabs)
   const tabs = useMemo(
@@ -456,35 +555,27 @@ function WorkbenchShell({
   const [creatingSession, setCreatingSession] = useState(false)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const [filesVisited, setFilesVisited] = useState(sidebarTab === 'files')
+  const [botsVisited, setBotsVisited] = useState(sidebarTab === 'bots')
   const [revealTarget, setRevealTarget] = useState<{ runnerId: string; threadId: string }>()
   const [botRevealTarget, setBotRevealTarget] = useState<{ threadId: string; seq: number }>()
   const [fileRevealTarget, setFileRevealTarget] = useState<{ runnerId: string; path: string; seq: number }>()
   const updateChatTabMeta = useWorkbenchStore((s) => s.updateChatTabMeta)
-  function revealSession(threadId: string, runnerId = primaryRunner) {
-    const matchedTab = tabs.find(
-      (tab) => tab.kind === 'chat' && tab.threadId === threadId && (tab.runnerId ?? primaryRunner) === runnerId,
-    )
-    if (isBotChatTab(matchedTab)) {
-      setSidebarTab('bots')
-      setBotRevealTarget({ threadId, seq: Date.now() })
-      return
-    }
-    setSidebarTab('agents')
-    setRevealTarget({ runnerId, threadId })
-  }
-  function revealFile(filePath: string, runnerId = primaryRunner) {
-    const insideCurrentRoot =
-      explorerRunnerId === runnerId &&
-      Boolean(explorerRoot) &&
-      !matchesFilePath(filePath, explorerRoot, false) &&
-      matchesFilePath(filePath, explorerRoot, true)
-    if (!insideCurrentRoot) {
-      setExplorerLocation(false, runnerId, parentPath(filePath))
-    }
-    setFilesVisited(true)
-    setSidebarTab('files')
-    setFileRevealTarget({ runnerId, path: filePath, seq: Date.now() })
-  }
+  const revealSession = useCallback(
+    (threadId: string, runnerId = primaryRunner) => {
+      const matchedTab = tabs.find(
+        (tab) => tab.kind === 'chat' && tab.threadId === threadId && (tab.runnerId ?? primaryRunner) === runnerId,
+      )
+      if (isBotChatTab(matchedTab)) {
+        setBotsVisited(true)
+        setSidebarTab('bots')
+        setBotRevealTarget({ threadId, seq: Date.now() })
+        return
+      }
+      setSidebarTab('agents')
+      setRevealTarget({ runnerId, threadId })
+    },
+    [primaryRunner, setSidebarTab, tabs],
+  )
   const [recentPaneIds, setRecentPaneIds] = useState<string[]>([])
   const sidebarRef = useRef<HTMLElement>(null)
   const sidebarDrag = useRef<{ x: number; width: number; next: number } | null>(null)
@@ -516,11 +607,15 @@ function WorkbenchShell({
     },
     [primaryRunner, removeRunnerSettings],
   )
-  const settingsTarget = runnerSnapshot && {
-    runners: runnerSnapshot.data,
-    onSelectRunner: switchSettingsRunner,
-    onRunnerRemoved,
-  }
+  const settingsTarget = useMemo(
+    () =>
+      runnerSnapshot && {
+        runners: runnerSnapshot.data,
+        onSelectRunner: switchSettingsRunner,
+        onRunnerRemoved,
+      },
+    [runnerSnapshot, switchSettingsRunner, onRunnerRemoved],
+  )
   const activeRunnerId =
     activeTab?.runnerId ?? (explorerFollowSession ? explorerLocation?.runnerId : undefined) ?? primaryRunner
   const focusRunnerId = !knownRunnerIds || knownRunnerIds.has(activeRunnerId) ? activeRunnerId : primaryRunner
@@ -529,8 +624,10 @@ function WorkbenchShell({
   const projects = useStore(focusWorkspace, (state) => state.projects)
   const focusSocket = getRunnerSocket(focusRunnerId)
   const [connection, setConnection] = useState(focusSocket.state)
-  const runnerName = (id?: string) =>
-    runnerSnapshot?.data.find((runner) => runner.id === (id ?? primaryRunner))?.name ?? id
+  const runnerName = useCallback(
+    (id?: string) => runnerSnapshot?.data.find((runner) => runner.id === (id ?? primaryRunner))?.name ?? id,
+    [runnerSnapshot, primaryRunner],
+  )
   const focusRunnerName = (runnerSnapshot ? runnerName(focusRunnerId) : scopedRunnerName) || 'Runner'
   const focusConnectionText = `${focusRunnerName} ${connection === 'open' ? '已连接' : connection === 'connecting' ? '连接中' : '连接中断'}`
   const focusCwd = paneWorkingDirectory(activeTab, workspace, projects)
@@ -586,6 +683,26 @@ function WorkbenchShell({
       ? explorerAgent.cwd || ''
       : lastExplorerPath || explorerDefaultCwd
   const explorerTabRunner = runnerSnapshot ? explorerRunnerId : undefined
+  const revealFile = useCallback(
+    (filePath: string, runnerId = primaryRunner) => {
+      const insideCurrentRoot =
+        explorerRunnerId === runnerId &&
+        Boolean(explorerRoot) &&
+        !matchesFilePath(filePath, explorerRoot, false) &&
+        matchesFilePath(filePath, explorerRoot, true)
+      if (!insideCurrentRoot) {
+        setExplorerLocation(false, runnerId, parentPath(filePath))
+      }
+      setFilesVisited(true)
+      setSidebarTab('files')
+      setFileRevealTarget({ runnerId, path: filePath, seq: Date.now() })
+    },
+    [explorerRoot, explorerRunnerId, primaryRunner, setExplorerLocation, setSidebarTab],
+  )
+  const paneTabsByIndex = useMemo(
+    () => visibleTabs.map((_, idx) => tabs.filter((item) => paneHistory[idx]?.includes(item.id))),
+    [paneHistory, tabs, visibleTabs],
+  )
   useEffect(() => {
     setGitCount(0)
   }, [explorerRunnerId, explorerRoot])
@@ -855,6 +972,7 @@ function WorkbenchShell({
 
   useEffect(() => {
     if (sidebarTab === 'files') setFilesVisited(true)
+    if (sidebarTab === 'bots') setBotsVisited(true)
   }, [sidebarTab])
 
   // Global macOS / IDE keyboard shortcuts.
@@ -1198,34 +1316,37 @@ function WorkbenchShell({
             {sidebarTab === 'git' && (
               <div className="min-h-0 flex-1">
                 <RunnerScopeContext.Provider value={explorerRunnerId}>
-                  <GitPanel
-                    key={JSON.stringify([explorerRunnerId, explorerRoot])}
-                    root={explorerRoot}
-                    runnerName={runnerName(explorerRunnerId) || scopedRunnerName}
-                    onCount={setGitCount}
-                    threadId={
-                      explorerAgent?.kind === 'chat' &&
-                      explorerAgent.cwd === explorerRoot &&
-                      (explorerAgent.runnerId ?? primaryRunner) === explorerRunnerId
-                        ? explorerAgent.threadId
-                        : undefined
-                    }
-                    onOpenDiff={(path, directory, git) =>
-                      openDiffTab({ path, directory, git, runnerId: explorerTabRunner }, { inSecondary: true })
-                    }
-                    onCreateSessionInDir={(cwd) => {
-                      setRequestedTarget({ scope: explorerRunnerId, cwd })
-                      setSidebarTab('agents')
-                      setCreatingSession(true)
-                    }}
-                  />
+                  <Suspense fallback={<PaneFallback />}>
+                    <GitPanel
+                      key={JSON.stringify([explorerRunnerId, explorerRoot])}
+                      root={explorerRoot}
+                      runnerName={runnerName(explorerRunnerId) || scopedRunnerName}
+                      onCount={setGitCount}
+                      threadId={
+                        explorerAgent?.kind === 'chat' &&
+                        explorerAgent.cwd === explorerRoot &&
+                        (explorerAgent.runnerId ?? primaryRunner) === explorerRunnerId
+                          ? explorerAgent.threadId
+                          : undefined
+                      }
+                      onOpenDiff={(path, directory, git) =>
+                        openDiffTab({ path, directory, git, runnerId: explorerTabRunner }, { inSecondary: true })
+                      }
+                      onCreateSessionInDir={(cwd) => {
+                        setRequestedTarget({ scope: explorerRunnerId, cwd })
+                        setSidebarTab('agents')
+                        setCreatingSession(true)
+                      }}
+                    />
+                  </Suspense>
                 </RunnerScopeContext.Provider>
               </div>
             )}
-            {sidebarTab === 'bots' && (
-              <div className="min-h-0 flex-1 overflow-hidden">
+            <div hidden={sidebarTab !== 'bots'} className="min-h-0 flex-1 overflow-hidden">
+              {(botsVisited || sidebarTab === 'bots') && (
                 <Suspense fallback={<PaneFallback />}>
                   <DesktopBotsSidebar
+                    visible={sidebarOpen && sidebarTab === 'bots'}
                     runners={
                       enabledRunners ?? snapshot?.data.filter((runner) => runner.workbenchEnabled !== false) ?? []
                     }
@@ -1272,8 +1393,8 @@ function WorkbenchShell({
                     }
                   />
                 </Suspense>
-              </div>
-            )}
+              )}
+            </div>
             {sidebarTab === 'favorites' && (
               <DesktopFavoritesSidebar
                 activeTab={activeTab}
@@ -1285,33 +1406,37 @@ function WorkbenchShell({
             <div hidden={sidebarTab !== 'files'} className="min-h-0 flex-1 overflow-hidden">
               {(filesVisited || sidebarTab === 'files') && (
                 <RunnerScopeContext.Provider value={explorerRunnerId}>
-                  <DesktopFileSidebar
-                    rootPath={explorerRoot}
-                    runnerName={runnerName(explorerRunnerId) || scopedRunnerName}
-                    waitingForSession={explorerFollowSession && Boolean(explorerAgent) && !explorerRoot}
-                    onChangeRoot={(path) => setExplorerLocation(false, explorerRunnerId, path)}
-                    visible={sidebarOpen && sidebarTab === 'files'}
-                    revealTarget={fileRevealTarget?.runnerId === explorerRunnerId ? fileRevealTarget : undefined}
-                    canSplit={canAddPane}
-                    activeFilePath={
-                      activeFile && (activeFile.runnerId ?? primaryRunner) === explorerRunnerId ? activeFile.path : null
-                    }
-                    onOpenFile={(path, name, line) => {
-                      const targetPane = browsePane.current?.index
-                      browsePane.current = undefined
-                      openFileTab({ path, title: name, line, runnerId: explorerTabRunner }, { targetPane })
-                    }}
-                    onSplitFile={(path, name) =>
-                      openFileTab({ path, title: name, runnerId: explorerTabRunner }, { split: true })
-                    }
-                    onOpenDiff={(path, directory) => {
-                      setSidebarTab('git')
-                      openDiffTab(
-                        { path, directory, runnerId: explorerTabRunner, git: { repo: explorerRoot } },
-                        { inSecondary: true },
-                      )
-                    }}
-                  />
+                  <Suspense fallback={<PaneFallback />}>
+                    <DesktopFileSidebar
+                      rootPath={explorerRoot}
+                      runnerName={runnerName(explorerRunnerId) || scopedRunnerName}
+                      waitingForSession={explorerFollowSession && Boolean(explorerAgent) && !explorerRoot}
+                      onChangeRoot={(path) => setExplorerLocation(false, explorerRunnerId, path)}
+                      visible={sidebarOpen && sidebarTab === 'files'}
+                      revealTarget={fileRevealTarget?.runnerId === explorerRunnerId ? fileRevealTarget : undefined}
+                      canSplit={canAddPane}
+                      activeFilePath={
+                        activeFile && (activeFile.runnerId ?? primaryRunner) === explorerRunnerId
+                          ? activeFile.path
+                          : null
+                      }
+                      onOpenFile={(path, name, line) => {
+                        const targetPane = browsePane.current?.index
+                        browsePane.current = undefined
+                        openFileTab({ path, title: name, line, runnerId: explorerTabRunner }, { targetPane })
+                      }}
+                      onSplitFile={(path, name) =>
+                        openFileTab({ path, title: name, runnerId: explorerTabRunner }, { split: true })
+                      }
+                      onOpenDiff={(path, directory) => {
+                        setSidebarTab('git')
+                        openDiffTab(
+                          { path, directory, runnerId: explorerTabRunner, git: { repo: explorerRoot } },
+                          { inSecondary: true },
+                        )
+                      }}
+                    />
+                  </Suspense>
                 </RunnerScopeContext.Provider>
               )}
             </div>
@@ -1454,7 +1579,7 @@ function WorkbenchShell({
                 }
                 const visible = index < visibleTabs.length
                 const collapsed = visible && collapsedPanes[index]
-                const paneTabs = visible ? tabs.filter((item) => paneHistory[index]?.includes(item.id)) : []
+                const paneTabs = visible ? (paneTabsByIndex[index] ?? EMPTY_PANE_TABS) : EMPTY_PANE_TABS
                 const paneRunnerName = runnerSnapshot ? runnerName(tab.runnerId ?? primaryRunner) : scopedRunnerName
                 return (
                   <section
@@ -1477,50 +1602,29 @@ function WorkbenchShell({
                       <WorkbenchPane
                         tab={tab}
                         visible={visible && !collapsed}
+                        showHeader={visible}
+                        paneIndex={index}
+                        paneCount={paneIds.length}
+                        tabs={tabs}
+                        paneTabs={paneTabs}
+                        scrollOffsets={tabScrollOffsets}
+                        contextPath={paneWorkingDirectory(tab, workspace, projects)}
+                        contextRunner={paneRunnerName}
+                        defaultScope={primaryRunner}
+                        runnerName={runnerName}
+                        canAddPane={canAddPane}
+                        menuContainer={portalContainer}
                         focused={visible && focusedPane === index}
-                        header={
-                          visible ? (
-                            <>
-                              <WorkbenchTabs
-                                tabs={paneIds.length === 1 ? tabs : paneTabs}
-                                paneIndex={index}
-                                scrollOffsets={tabScrollOffsets}
-                                compact={paneIds.length > 1 && paneTabs.length === 1}
-                                contextPath={paneWorkingDirectory(tab, workspace, projects)}
-                                contextRunner={tab.kind === 'chat' ? paneRunnerName : undefined}
-                                defaultScope={primaryRunner}
-                                runnerName={runnerName}
-                                label={
-                                  paneTabs.some((item) => (item.kind === 'chat') !== (tab.kind === 'chat'))
-                                    ? '分屏标签'
-                                    : tab.kind === 'chat'
-                                      ? 'Agent 会话标签'
-                                      : '文件标签'
-                                }
-                                activeTabId={tab.id}
-                                secondaryTabId={null}
-                                onSelect={(id) => (paneIds.length === 1 ? setActiveTab(id) : showTabInPane(index, id))}
-                                onClose={closeTab}
-                                onCloseTabs={handleCloseTabs}
-                                onRevealSession={revealSession}
-                                onRevealFile={revealFile}
-                                onCloseAll={handleCloseAllTabs}
-                                onClosePane={paneIds.length > 1 ? () => closePane(index) : undefined}
-                                onSplit={canAddPane ? splitTab : undefined}
-                                menuContainer={portalContainer}
-                              />
-                              {paneIds.length > 1 && (
-                                <PaneContentMenu
-                                  index={index}
-                                  tabs={tabs}
-                                  current={tab.id}
-                                  container={portalContainer}
-                                  onBrowse={browseForPane}
-                                />
-                              )}
-                            </>
-                          ) : null
-                        }
+                        onSelectTab={setActiveTab}
+                        onShowTabInPane={showTabInPane}
+                        onCloseTab={closeTab}
+                        onCloseTabs={handleCloseTabs}
+                        onRevealSession={revealSession}
+                        onRevealFile={revealFile}
+                        onCloseAllTabs={handleCloseAllTabs}
+                        onClosePane={closePane}
+                        onSplitTab={splitTab}
+                        onBrowseForPane={browseForPane}
                         onLogout={onLogout}
                         onSelectSession={handleSelectSession}
                         settingsTarget={tab.kind === 'settings' ? settingsTarget : undefined}
@@ -1565,20 +1669,24 @@ function WorkbenchShell({
             />
           </div>
 
-          <RunnerScopeContext.Provider value={visibleAgent?.runnerId ?? focusRunnerId}>
-            <InspectorPane
-              sessions={sessions}
-              approvals={approvals}
-              runnerName={runnerName}
-              diffRunnerId={explorerTabRunner}
-              diffRoot={explorerRoot}
-              loading={sessionsLoading}
-              error={sessionsError}
-              threadId={visibleAgent?.threadId}
-              onSelectSession={handleSelectSession}
-              onSelectSessionId={handleSelectSessionId}
-            />
-          </RunnerScopeContext.Provider>
+          {inspectorOpen && (
+            <RunnerScopeContext.Provider value={visibleAgent?.runnerId ?? focusRunnerId}>
+              <Suspense fallback={null}>
+                <InspectorPane
+                  sessions={sessions}
+                  approvals={approvals}
+                  runnerName={runnerName}
+                  diffRunnerId={explorerTabRunner}
+                  diffRoot={explorerRoot}
+                  loading={sessionsLoading}
+                  error={sessionsError}
+                  threadId={visibleAgent?.threadId}
+                  onSelectSession={handleSelectSession}
+                  onSelectSessionId={handleSelectSessionId}
+                />
+              </Suspense>
+            </RunnerScopeContext.Provider>
+          )}
         </div>
 
         <footer

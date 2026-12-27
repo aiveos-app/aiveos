@@ -89,10 +89,11 @@ class Registry {
     const known = this.forThread(threadId)
     if (known) return known
 
-    for (const provider of this.#providers.values()) {
-      let found: Awaited<ReturnType<AgentProvider['getSession']>>
+    const providers = [...this.#providers.values()]
+    const lookups = providers.map(async (provider) => {
       try {
-        found = await provider.getSession(threadId)
+        const found = await provider.getSession(threadId)
+        return found ? provider : null
       } catch (err) {
         // `getSession` answers `null` for an id it does not own, so a throw is
         // a real failure — a backend that is down, most likely. Swallowing it
@@ -101,11 +102,14 @@ class Registry {
         // (an unknown id still has to produce a not-found, not a 503), but it
         // is no longer silent about why it got there.
         this.log?.(`session lookup failed on ${provider.id}: ${(err as Error).message}`, err)
-        continue
+        return null
       }
-      if (found) {
-        this.bind(provider.id, threadId)
-        return provider
+    })
+    for (const lookup of lookups) {
+      const matched = await lookup
+      if (matched) {
+        this.bind(matched.id, threadId)
+        return matched
       }
     }
     return this.default

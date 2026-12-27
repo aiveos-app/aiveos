@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SessionColor } from '@aiveos/protocol'
+import { writeAtomicSync } from './atomicJson.js'
 
 const palette = new Set<SessionColor>(['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'])
 
@@ -34,11 +35,9 @@ export class SessionColors {
     const next = new Map(this.values)
     if (color === null) next.delete(id)
     else next.set(id, color)
-    mkdirSync(path.dirname(this.file), { recursive: true })
     const contents = JSON.stringify(Object.fromEntries(next))
     if (Buffer.byteLength(contents) > 512 * 1024 && color !== null) throw new Error('Session color limit reached')
-    writeFileSync(this.file + '.tmp', contents, { mode: 0o600 })
-    renameSync(this.file + '.tmp', this.file)
+    writeAtomicSync(this.file, contents, { mode: 0o600 })
     this.values = next
     this.onChange?.(id, color)
   }

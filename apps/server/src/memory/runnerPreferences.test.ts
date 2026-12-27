@@ -126,6 +126,7 @@ describe('web memory preferences on the Runner', () => {
       await vi.waitFor(() => expect(source.outbox?.status().queued).toBe(0), { timeout: 3_000 })
       const callsBeforePause = ingest.mock.calls.length
       enabled = false
+      source.invalidateDirectory?.('codex', cwd)
       const checksBeforePause = directoryTarget.mock.calls.length
       const enqueue = vi.spyOn(source.outbox, 'enqueue')
       emitExperience('paused-turn')

@@ -67,6 +67,9 @@ const migrations = [
    ALTER TABLE conversation_operations ADD COLUMN queue_position INTEGER;
    ALTER TABLE conversation_operations ADD COLUMN effective_model TEXT;
    CREATE UNIQUE INDEX conversation_operation_retry ON conversation_operations(conversation_id, retry_of);`,
+  `CREATE INDEX IF NOT EXISTS conversation_binding_native_session ON conversation_bindings(native_session_id);
+   CREATE INDEX IF NOT EXISTS conversation_deleted ON conversations(deleted);
+   CREATE INDEX IF NOT EXISTS conversation_operation_status ON conversation_operations(conversation_id, status, seq);`,
 ]
 
 export function migrateConversations(database: DatabaseSync): void {

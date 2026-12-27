@@ -314,12 +314,49 @@ function loadPersisted(storageKey: string, scope?: string): PersistedWorkbench {
   }
 }
 
-function savePersisted(storageKey: string, state: PersistedWorkbench): void {
+const PERSIST_DEBOUNCE_MS = 250
+const pendingSaves = new Map<string, PersistedWorkbench>()
+let persistTimer: ReturnType<typeof setTimeout> | null = null
+let unloadBound = false
+
+function writePersisted(storageKey: string, state: PersistedWorkbench): void {
   try {
     globalThis.localStorage?.setItem(storageKey, JSON.stringify(state))
   } catch {
     // Storage quota or private mode failures should never break the workbench.
   }
+}
+
+export function flushWorkbenchPersistence(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+  }
+  if (pendingSaves.size === 0) return
+  for (const [key, state] of pendingSaves) {
+    writePersisted(key, state)
+  }
+  pendingSaves.clear()
+}
+
+function bindPersistenceFlush(): void {
+  if (unloadBound || typeof window === 'undefined') return
+  unloadBound = true
+  window.addEventListener('pagehide', flushWorkbenchPersistence)
+  window.addEventListener('beforeunload', flushWorkbenchPersistence)
+}
+
+function savePersisted(storageKey: string, state: PersistedWorkbench, immediate = false): void {
+  // Keep synchronous writes under Vitest so persistence tests remain deterministic.
+  if (immediate || import.meta.env.VITEST) {
+    pendingSaves.delete(storageKey)
+    writePersisted(storageKey, state)
+    return
+  }
+  bindPersistenceFlush()
+  pendingSaves.set(storageKey, state)
+  if (persistTimer !== null) clearTimeout(persistTimer)
+  persistTimer = setTimeout(flushWorkbenchPersistence, PERSIST_DEBOUNCE_MS)
 }
 
 function pickPersisted(s: WorkbenchState): PersistedWorkbench {
@@ -1061,7 +1098,7 @@ function initializeWorkbench(
     setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
     resetWorkbench: () => {
       const fresh = defaultState(defaultRunnerId)
-      savePersisted(storageKey, fresh)
+      savePersisted(storageKey, fresh, true)
       set({ ...fresh, terminalMaximized: false, commandPaletteOpen: false })
     },
   }

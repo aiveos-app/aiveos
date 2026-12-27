@@ -1,8 +1,9 @@
-import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { AntigravityNativeLoginPending, AntigravityNativeLoginStatus } from '@aiveos/protocol'
 import type { AgentNetworkProxyConnection } from '../agents/networkProxy.js'
+import { terminateProcessTree } from '../agents/processTree.js'
 import { clearStaleNativeAcpAuth } from './connection.js'
 
 const execCommand = promisify(execFile)
@@ -116,24 +117,7 @@ export function validateLoginCode(value: unknown): string {
 }
 
 function killProcessTree(child: ChildProcess) {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  try {
-    if (process.platform === 'win32' && child.pid) {
-      const result = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: 2_000,
-      })
-      if (result.status === 0) return
-    }
-  } catch {
-    // Fall back to Node's child.kill below.
-  }
-  try {
-    if (child.exitCode === null && child.signalCode === null) child.kill()
-  } catch {
-    // Process already exited.
-  }
+  void terminateProcessTree(child, 2_000)
 }
 
 export class AntigravityNativeLoginManager {

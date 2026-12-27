@@ -6,7 +6,11 @@ export const memoryObjectId = /^[a-zA-Z0-9_-]{1,128}$/
 export const sourceId = /^[a-zA-Z0-9_:.@-]{1,160}$/
 
 export function hasControl(value: string): boolean {
-  return Array.from(value).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code < 32 || code === 127) return true
+  }
+  return false
 }
 
 export function workspacePath(value: unknown): string | undefined {

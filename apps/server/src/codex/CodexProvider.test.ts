@@ -734,3 +734,55 @@ it('logs model metadata fallback warnings without reporting a failed turn', asyn
     await provider.stop()
   }
 })
+
+it('skips thread/list fallback for foreign provider prefixes in getSession', async () => {
+  const request = vi.spyOn(AppServerClient.prototype, 'request').mockRejectedValue(new Error('thread not loaded'))
+  const provider = new CodexProvider({ workspaceRoots: [] })
+  try {
+    expect(await provider.getSession('agy:session-123')).toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('thread/read', { threadId: 'agy:session-123', includeTurns: false })
+  } finally {
+    await provider.stop()
+  }
+})
+
+it('preserves a pending approval when respond throws and emits approval.resolved on restart', async () => {
+  let handler: Parameters<AppServerClient['setServerRequestHandler']>[0] | undefined
+  vi.spyOn(AppServerClient.prototype, 'setServerRequestHandler').mockImplementation((fn) => {
+    handler = fn
+  })
+  vi.spyOn(AppServerClient.prototype, 'start').mockResolvedValue()
+  vi.spyOn(AppServerClient.prototype, 'close').mockResolvedValue()
+  vi.spyOn(AppServerSupervisor.prototype, 'restart').mockResolvedValue()
+
+  const provider = new CodexProvider({ workspaceRoots: [] })
+  const events: unknown[] = []
+  provider.subscribe((event) => events.push(event))
+
+  try {
+    handler?.({
+      id: 42,
+      method: 'item/commandExecution/requestApproval',
+      params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-1', command: 'echo hi' },
+      respond: () => {
+        throw new Error('socket not open')
+      },
+      fail: () => {},
+    })
+
+    expect(provider.pendingApprovalCount).toBe(1)
+    await expect(provider.answerApproval('42', 'accept')).rejects.toThrow('socket not open')
+    expect(provider.pendingApprovalCount).toBe(1)
+
+    await provider.restartAppServer(true)
+    expect(provider.pendingApprovalCount).toBe(0)
+    expect(events).toContainEqual({
+      kind: 'approval.resolved',
+      threadId: 'thread-1',
+      requestId: '42',
+    })
+  } finally {
+    await provider.stop()
+  }
+})

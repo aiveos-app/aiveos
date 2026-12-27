@@ -29,7 +29,7 @@ import type {
 } from '@aiveos/protocol'
 import { resolveDirectory, resolveInside, workspaceAccessRoots } from '../files/workspace.js'
 import { capImages, ImageStore } from '../images/store.js'
-import { readGitInfo } from '../providers/git.js'
+import { listWorkspaceProjects } from '../providers/git.js'
 import { MODEL_TTL_MS } from '../providers/modelCache.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
 import {
@@ -151,6 +151,7 @@ interface ProviderOptions {
 
 // agy 1.5.17 only exposes the first 32 gateway models to session/set_config_option.
 const ACP_CATALOG_LIMIT = 32
+const MAX_KNOWN_SESSIONS = 2_000
 const publicId = (nativeId: string) => `agy:${nativeId}`
 // agy can return a file URL's pathname ("/D:/work") in session/list on Windows.
 const workspacePath = (cwd: string) => (process.platform === 'win32' ? cwd.replace(/^\/(?=[A-Za-z]:\/)/, '') : cwd)
@@ -368,6 +369,7 @@ export class AntigravityProvider implements AgentProvider {
     if (!cwd) throw new Error('Antigravity 需要至少一个工作区。')
     const useGateway = models.length > 0
     const credentials = profile ?? this.opts.nativeConnection?.()
+    const proxyEnv = this.opts.proxyEnv?.()
     connection = await (this.opts.connect ?? connectCli)(
       app,
       cwd,
@@ -377,7 +379,7 @@ export class AntigravityProvider implements AgentProvider {
       useGateway,
       unattended,
       !recovery,
-      this.opts.proxyEnv?.(),
+      proxyEnv,
     )
     let gateway: AcpClient['gateway']
     try {
@@ -404,7 +406,7 @@ export class AntigravityProvider implements AgentProvider {
           throw new Error('此 Antigravity CLI 不支持供应商模型网关，请更新 agy。')
         // Authentication/discovery must never send a resumed turn to an
         // unconfigured supplier model. Enable this front on an explicit prompt.
-        gateway = await startModelGateway(profile, models, true)
+        gateway = await startModelGateway(profile, models, true, proxyEnv)
         await connection.agent.request(
           'authenticate',
           {
@@ -710,13 +712,32 @@ export class AntigravityProvider implements AgentProvider {
     }
     return this.#models
   }
+
+  async inspectModel(model: string): Promise<ModelInfo | null> {
+    const models = await this.listModels(model)
+    return models.find((item) => item.id === model && item.efforts !== undefined) ?? null
+  }
+
   async listProjects() {
-    return Promise.all(
-      this.opts.workspaceRoots.map(async (cwd) => {
-        const git = await readGitInfo(cwd)
-        return { id: cwd, path: cwd, name: path.basename(cwd), isGitRepo: git.isRepo, gitBranch: git.branch }
-      }),
-    )
+    return listWorkspaceProjects(this.opts.workspaceRoots)
+  }
+
+  #boundMetadata() {
+    if (this.#known.size > MAX_KNOWN_SESSIONS) {
+      for (const id of this.#known.keys()) {
+        if (this.#known.size <= MAX_KNOWN_SESSIONS) break
+        if (this.#opened.has(id) || this.#loading.has(id) || this.#closing.has(id)) continue
+        this.#known.delete(id)
+        this.#revisions.delete(id)
+      }
+    }
+    if (this.#revisions.size > MAX_KNOWN_SESSIONS) {
+      for (const id of this.#revisions.keys()) {
+        if (this.#revisions.size <= MAX_KNOWN_SESSIONS) break
+        if (this.#opened.has(id) || this.#known.has(id)) continue
+        this.#revisions.delete(id)
+      }
+    }
   }
 
   #remember(info: SessionInfo, client: AcpClient, created = false) {
@@ -742,6 +763,7 @@ export class AntigravityProvider implements AgentProvider {
         ...(prefs?.archived ? { archived: true } : {}),
       }
       this.#known.set(id, summary)
+      this.#boundMetadata()
     }
     if (info.updatedAt) {
       this.#revisions.set(id, info.updatedAt)

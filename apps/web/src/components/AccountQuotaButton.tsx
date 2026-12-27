@@ -51,7 +51,8 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
       setError(null)
       try {
         const { data } = await api.accountQuota(provider, refresh)
-        if (request === generation.current) setQuota(data)
+        const normalized = data && typeof data === 'object' && Array.isArray(data.windows) ? data : null
+        if (request === generation.current) setQuota(normalized)
       } catch (cause) {
         if (request !== generation.current) return
         const unavailable =
@@ -183,9 +184,9 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
           {quota ? (
             <>
               {quota.source && <p className="break-all text-muted-foreground">{quota.source}</p>}
-              {quota.windows.map(({ remaining, minutes, resetsAt, group, label, detail }, index) => (
+              {windows.map(({ remaining, minutes, resetsAt, group, label, detail }, index) => (
                 <div key={`${group ?? ''}-${label ?? duration(minutes, index)}`} className="space-y-1.5">
-                  {group && group !== quota.windows[index - 1]?.group && (
+                  {group && group !== windows[index - 1]?.group && (
                     <p className="font-medium text-muted-foreground">
                       {group}
                       {activeGroup === group ? ' · 当前模型' : ''}
@@ -208,9 +209,7 @@ export default function AccountQuotaButton({ model, provider, name, visible, des
               {quota.details?.map((text) => (
                 <p key={text}>{text}</p>
               ))}
-              {!quota.windows.length && (
-                <p className="text-muted-foreground">供应商未返回额度上限，无法计算剩余比例。</p>
-              )}
+              {!windows.length && <p className="text-muted-foreground">供应商未返回额度上限，无法计算剩余比例。</p>}
               {quota.expiresAt && <p className="text-muted-foreground">{time(quota.expiresAt)} 到期</p>}
               <p className="border-t border-border pt-2 text-[11px] text-muted-foreground">
                 {quota.stale ? '刷新失败，上次更新于 ' : '更新于 '}

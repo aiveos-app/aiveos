@@ -166,7 +166,7 @@ export function connectHostedRunner(
             (rawFrame) => {
               if (closed) return
               try {
-                callbacks.onFrame(parseFrame(Buffer.from(rawFrame)))
+                callbacks.onFrame(parseFrame(rawFrame))
               } catch {
                 finish('invalid_frame')
               }
@@ -406,7 +406,11 @@ export function connectHostedRunner(
       for (const peer of outboundPeers.values()) peer.stop('signal_disconnected')
       outboundPeers.clear()
       options.onStatus?.('disconnected')
-      if (!stopped) retry = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5)))
+      if (!stopped) {
+        const baseDelay = Math.min(15_000, 500 * 2 ** Math.min(attempts++, 5))
+        const delay = Math.round(baseDelay * (0.7 + Math.random() * 0.6))
+        retry = setTimeout(connect, delay)
+      }
     })
   }
 

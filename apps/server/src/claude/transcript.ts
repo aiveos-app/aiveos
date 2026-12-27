@@ -66,7 +66,42 @@ function isToolResult(message: any): boolean {
  */
 export function orderTranscript(entries: any[]): any[] {
   const byUuid = new Map<string, any>()
-  for (const entry of entries) byUuid.set(entry.uuid, entry)
+  const childrenByParent = new Map<string, Set<string>>()
+  const addChild = (parentUuid: string | undefined, childUuid: string) => {
+    if (!parentUuid) return
+    let children = childrenByParent.get(parentUuid)
+    if (!children) {
+      children = new Set()
+      childrenByParent.set(parentUuid, children)
+    }
+    children.add(childUuid)
+  }
+  const reparent = (uuid: string, nextParent: string) => {
+    const item = byUuid.get(uuid)
+    if (!item || item.parentUuid === nextParent) return
+    if (item.parentUuid) {
+      const oldSet = childrenByParent.get(item.parentUuid)
+      if (oldSet) {
+        oldSet.delete(uuid)
+        if (oldSet.size === 0) childrenByParent.delete(item.parentUuid)
+      }
+    }
+    byUuid.set(uuid, { ...item, parentUuid: nextParent })
+    addChild(nextParent, uuid)
+  }
+
+  for (const entry of entries) {
+    const prev = byUuid.get(entry.uuid)
+    if (prev?.parentUuid) {
+      const oldSet = childrenByParent.get(prev.parentUuid)
+      if (oldSet) {
+        oldSet.delete(entry.uuid)
+        if (oldSet.size === 0) childrenByParent.delete(prev.parentUuid)
+      }
+    }
+    byUuid.set(entry.uuid, entry)
+    addChild(entry.parentUuid, entry.uuid)
+  }
 
   for (const entry of [...byUuid.values()]) {
     if (entry.type !== 'system' || entry.subtype !== 'compact_boundary') continue
@@ -79,17 +114,15 @@ export function orderTranscript(entries: any[]): any[] {
       // entry they were cut from.
       let previous = preservedMessages.anchorUuid
       for (const uuid of uuids) {
-        byUuid.set(uuid, { ...byUuid.get(uuid), parentUuid: previous })
+        reparent(uuid, previous)
         previous = uuid
       }
       // Everything that used to hang off the anchor now hangs off the segment
       // tail instead, so walking parents crosses the boundary.
       const head = uuids[0]
       const tail = uuids[uuids.length - 1]
-      for (const [uuid, item] of byUuid) {
-        if (item.parentUuid === preservedMessages.anchorUuid && uuid !== head) {
-          byUuid.set(uuid, { ...item, parentUuid: tail })
-        }
+      for (const childUuid of [...(childrenByParent.get(preservedMessages.anchorUuid) ?? [])]) {
+        if (childUuid !== head) reparent(childUuid, tail)
       }
     } else if (preservedSegment) {
       const head = byUuid.get(preservedSegment.headUuid)
@@ -98,11 +131,9 @@ export function orderTranscript(entries: any[]): any[] {
       // the entries hanging off a missing uuid, which makes them roots and
       // lets the newest-leaf walk drop them. Skip the splice instead.
       if (!head || !byUuid.has(preservedSegment.anchorUuid) || !byUuid.has(preservedSegment.tailUuid)) continue
-      byUuid.set(preservedSegment.headUuid, { ...head, parentUuid: preservedSegment.anchorUuid })
-      for (const [uuid, item] of byUuid) {
-        if (item.parentUuid === preservedSegment.anchorUuid && uuid !== preservedSegment.headUuid) {
-          byUuid.set(uuid, { ...item, parentUuid: preservedSegment.tailUuid })
-        }
+      reparent(preservedSegment.headUuid, preservedSegment.anchorUuid)
+      for (const childUuid of [...(childrenByParent.get(preservedSegment.anchorUuid) ?? [])]) {
+        if (childUuid !== preservedSegment.headUuid) reparent(childUuid, preservedSegment.tailUuid)
       }
     }
   }
@@ -111,24 +142,41 @@ export function orderTranscript(entries: any[]): any[] {
   const position = new Map<string, number>()
   for (let i = 0; i < entries.length; i++) position.set(entries[i].uuid, i)
 
-  const hasChild = new Set<string>()
-  for (const item of byUuid.values()) if (item.parentUuid) hasChild.add(item.parentUuid)
-  const leaves = [...byUuid.values()].filter((item) => !hasChild.has(item.uuid))
+  const leaves: any[] = []
+  for (const [uuid, item] of byUuid) {
+    if (!childrenByParent.has(uuid)) leaves.push(item)
+  }
 
   // Nearest user/assistant ancestor of every leaf; only user/assistant entries
   // can be the newest message (later system/attachment entries have none).
+  // Memoize resolved ancestors so chains of non-conversational leaf noise do
+  // not repeatedly walk the same parent path.
+  const resolvedAncestor = new Map<string, any | null>()
+  const seenEnds = new Set<string>()
   const ends: any[] = []
   for (const leaf of leaves) {
     let item = leaf
+    const pathUuids: string[] = []
     const visited = new Set<string>()
+    let found: any | null = null
     while (item) {
+      if (resolvedAncestor.has(item.uuid)) {
+        found = resolvedAncestor.get(item.uuid) ?? null
+        break
+      }
       if (visited.has(item.uuid)) break
       visited.add(item.uuid)
       if (item.type === 'user' || item.type === 'assistant') {
-        ends.push(item)
+        found = item
         break
       }
+      pathUuids.push(item.uuid)
       item = item.parentUuid ? byUuid.get(item.parentUuid) : undefined
+    }
+    for (const uuid of pathUuids) resolvedAncestor.set(uuid, found)
+    if (found && !seenEnds.has(found.uuid)) {
+      seenEnds.add(found.uuid)
+      ends.push(found)
     }
   }
   if (ends.length === 0) return []
@@ -250,6 +298,33 @@ function isTranscriptMessage(message: any): boolean {
  * sidechain/meta/team), plus the boundary markers `buildTurns` turns into
  * compaction items.
  */
+function parseTranscriptChunk(text: string): any[] {
+  const entries: any[] = []
+  const lines = text.split('\n')
+  for (const line of lines) {
+    if (!line) continue
+    let message: any
+    try {
+      message = JSON.parse(line)
+    } catch {
+      // A truncated or corrupt line is not worth failing the whole
+      // transcript over; the next window (if any) only moves backwards.
+      continue
+    }
+    if (
+      typeof message?.uuid === 'string' &&
+      (message.type === 'user' ||
+        message.type === 'assistant' ||
+        message.type === 'progress' ||
+        message.type === 'system' ||
+        message.type === 'attachment')
+    ) {
+      entries.push(message)
+    }
+  }
+  return entries
+}
+
 export async function readTranscriptMessages(
   file: string,
   size: number,
@@ -261,59 +336,50 @@ export async function readTranscriptMessages(
   // skips the doubling passes, which would otherwise parse most of the file
   // again on every step to answer the same question.
   let window = neededPrompts === Number.POSITIVE_INFINITY ? size : Math.min(size, TAIL_WINDOW_START)
+  let prevStart = size
+  let carry: Buffer | null = null
+  let entries: any[] = []
   const handle = await fs.promises.open(file, 'r')
   try {
     for (;;) {
       const start = size - window
-      const buffer = Buffer.allocUnsafe(window)
-      let read = 0
-      while (read < window) {
-        const { bytesRead } = await handle.read(buffer, read, window - read, start + read)
-        if (bytesRead === 0) break
-        read += bytesRead
+      const toRead = prevStart - start
+      let chunk: Buffer
+      if (toRead > 0) {
+        const buffer = Buffer.allocUnsafe(toRead)
+        let read = 0
+        while (read < toRead) {
+          const { bytesRead } = await handle.read(buffer, read, toRead - read, start + read)
+          if (bytesRead === 0) break
+          read += bytesRead
+        }
+        chunk = read === toRead ? buffer : buffer.subarray(0, read)
+      } else {
+        chunk = Buffer.alloc(0)
       }
-      let text = buffer.toString('utf8', 0, read)
+      prevStart = start
+
+      // Combine the newly read left range with any unfinished head line bytes
+      // carried from the previous pass so split UTF-8 characters remain intact.
+      const combined: Buffer = carry ? Buffer.concat([chunk, carry]) : chunk
+      let completeBytes: Buffer
       if (start > 0) {
-        const newline = text.indexOf('\n')
+        const newline = combined.indexOf(0x0a)
         if (newline < 0) {
-          // A single line longer than the whole window; it cannot contain the
-          // prompt boundary we need to count, so widen.
+          // A single line longer than the whole window; hold raw bytes and widen.
+          carry = combined
           window = Math.min(size, window * 2)
           continue
         }
-        text = text.slice(newline + 1)
+        carry = combined.subarray(0, newline)
+        completeBytes = combined.subarray(newline + 1)
+      } else {
+        carry = null
+        completeBytes = combined
       }
 
-      /**
-       * Every entry the SDK would parse, in file order.
-       *
-       * All entry types are kept, not just user/assistant: the parent chain
-       * that `orderTranscript` walks runs through attachments and system
-       * entries, and a compaction's preserved metadata points at them too.
-       */
-      const entries: any[] = []
-      const lines = text.split('\n')
-      for (const line of lines) {
-        if (!line) continue
-        let message: any
-        try {
-          message = JSON.parse(line)
-        } catch {
-          // A truncated or corrupt line is not worth failing the whole
-          // transcript over; the next window (if any) only moves backwards.
-          continue
-        }
-        if (
-          typeof message?.uuid === 'string' &&
-          (message.type === 'user' ||
-            message.type === 'assistant' ||
-            message.type === 'progress' ||
-            message.type === 'system' ||
-            message.type === 'attachment')
-        ) {
-          entries.push(message)
-        }
-      }
+      const prepended = parseTranscriptChunk(completeBytes.toString('utf8'))
+      entries = entries.length > 0 ? prepended.concat(entries) : prepended
 
       // One segment per compact boundary: everything before the first
       // boundary, then everything after it up to the next one, and so on. The

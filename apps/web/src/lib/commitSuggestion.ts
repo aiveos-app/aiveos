@@ -1,4 +1,5 @@
 import type { AgentItem, GitStatusResponse } from '@aiveos/protocol'
+import { registerLogoutCleanup } from './runtime'
 
 type Request = {
   runner: string
@@ -18,6 +19,7 @@ function prune() {
 export function clearCommitRequests() {
   requests.clear()
 }
+registerLogoutCleanup(clearCommitRequests)
 export function requestCommitTitle(runner: string, status: GitStatusResponse, diff: string) {
   const { branch, repoRoot: repo, stagedRevision: revision } = status
   const id = crypto.getRandomValues(new Uint32Array(2)).join('-')

@@ -105,7 +105,10 @@ export function ensureBotWorkspace(stateDir: string, options: EnsureBotWorkspace
         },
       },
     }
-    writeFileSync(join(dir, 'opencode.json'), `${JSON.stringify(opencodeConfig, null, 2)}\n`, 'utf8')
+    writeFileSync(join(dir, 'opencode.json'), `${JSON.stringify(opencodeConfig, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
   }
 
   return dir

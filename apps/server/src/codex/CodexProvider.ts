@@ -1,5 +1,4 @@
 import { QuotaCache } from '../providers/accountQuota.js'
-import { hasProviderModels, readProviderModels } from '../providers/modelCache.js'
 import { NativeAgentConfigStore } from '../agents/nativeConfig.js'
 import { CodexQuota } from './quota.js'
 import { TurnRetryStore } from '../providers/turnRetries.js'
@@ -171,7 +170,7 @@ import {
   type SessionMcpServer,
   type TurnOptions,
 } from '../providers/types.js'
-import { readGitInfo } from '../providers/git.js'
+import { listWorkspaceProjects } from '../providers/git.js'
 import { codexItemPage, turnTime, type HistoryTurn } from './itemPage.js'
 import { SessionPrefsStore } from '../providers/sessionPrefs.js'
 import { capImages, MAX_PER_MESSAGE, ImageStore } from '../images/store.js'
@@ -206,6 +205,7 @@ export interface CodexProviderOptions {
 }
 
 interface PendingApproval {
+  threadId: string
   ctx: ServerRequestContext
   /**
    * The wire ids a question answer is filed under, in the order the sheet
@@ -221,6 +221,8 @@ interface PendingApproval {
 
 /** Statuses that mean "the agent is blocked on a human". */
 const ATTENTION: SessionStatus[] = ['waitingApproval', 'waitingInput']
+const CODEX_MODEL_CACHE_TTL_MS = 2 * 60 * 60_000
+const RESUBSCRIBE_CONCURRENCY = 8
 
 // A thread created by `thread/start` has no conversation on disk until the
 // first message is sent, and the app-server rejects several calls on it with
@@ -347,6 +349,9 @@ export class CodexProvider extends EventEmitter {
   #connection?: AgentConnection
   #nativeConfig?: NativeAgentConfigStore
   #gatewayContributedModels = false
+  #lastModels: ModelInfo[] = []
+  #lastModelsAt = 0
+  #modelsPending?: Promise<ModelInfo[]>
   #resolveSessionMcp?: (sessionId: string) => SessionMcpServer | undefined
 
   constructor(opts: CodexProviderOptions) {
@@ -578,9 +583,25 @@ export class CodexProvider extends EventEmitter {
       this.emit('reconnected')
     })
 
-    this.#client.on('disconnected', (err) => this.emit('disconnected', err))
+    this.#client.on('disconnected', (err) => {
+      this.#clearPendingApprovals()
+      this.emit('disconnected', err)
+    })
     this.#client.on('error', (err) => this.emit('error', err))
     this.#supervisor.on('log', (line: string) => this.emit('log', line))
+  }
+
+  #clearPendingApprovals(): void {
+    if (this.#pendingApprovals.size === 0) return
+    const pending = [...this.#pendingApprovals.entries()]
+    this.#pendingApprovals.clear()
+    for (const [requestId, entry] of pending) {
+      this.emit('event', {
+        kind: 'approval.resolved',
+        threadId: entry.threadId,
+        requestId,
+      } satisfies AgentEvent)
+    }
   }
 
   async start(): Promise<void> {
@@ -601,11 +622,16 @@ export class CodexProvider extends EventEmitter {
   restartAppServer(releaseSessions = false): Promise<void> {
     const restart = this.#restartQueue.then(async () => {
       this.#quota.clear()
+      this.#lastModels = []
+      this.#lastModelsAt = 0
+      this.#gatewayContributedModels = false
+      this.#clearPendingApprovals()
       if (releaseSessions) {
         this.#releaseOnReconnect = this.#started
         this.#attached.clear()
         this.#status.clear()
-        this.#pendingApprovals.clear()
+        this.#retryNotices.clear()
+        this.#noticed.clear()
       }
       await this.#client.close()
       this.#started = false
@@ -689,10 +715,15 @@ export class CodexProvider extends EventEmitter {
 
   // --------------------------------------------------------------- probing
 
+  get modelsUpdatedAt(): number | undefined {
+    return this.#lastModelsAt || undefined
+  }
+
   async probe() {
     try {
       if (!this.ready) await this.start()
-      const { data: models } = await readProviderModels(this)
+      const fresh = this.#lastModels.length > 0 && Date.now() - this.#lastModelsAt < CODEX_MODEL_CACHE_TTL_MS
+      const models = fresh ? this.#lastModels : await this.listModels()
       return {
         id: this.id,
         displayName: this.displayName,
@@ -758,14 +789,24 @@ export class CodexProvider extends EventEmitter {
     return { visible: [...models.values()], all: [...models.values(), ...hidden.values()] }
   }
 
-  async listModels(): Promise<ModelInfo[]> {
+  async listModels(_model?: string, refresh = false): Promise<ModelInfo[]> {
+    if (!refresh && this.#modelsPending) return this.#modelsPending
+    const pending = this.#fetchModels(refresh).finally(() => {
+      if (this.#modelsPending === pending) this.#modelsPending = undefined
+    })
+    if (!refresh) this.#modelsPending = pending
+    return pending
+  }
+
+  async #fetchModels(refresh: boolean): Promise<ModelInfo[]> {
+    const hasPreviousCatalog = refresh && this.#lastModels.length > 0
     const profile = this.#connection?.()
     let source: ReturnType<NativeAgentConfigStore['codexModelSource']> | undefined
     try {
       if (!profile) source = this.#nativeConfig?.codexModelSource()
     } catch (error) {
       // A missing or unreadable local file must not disable the running app-server's catalog.
-      if (hasProviderModels(this)) throw error
+      if (hasPreviousCatalog) throw error
     }
     const [catalogResult, extra] = await Promise.all([
       this.#catalog(),
@@ -775,11 +816,7 @@ export class CodexProvider extends EventEmitter {
     const metadataSource = catalogResult.all
     // Some gateways never implement /models. Their native catalogue can
     // still change, but losing a previously available supplement is a failure.
-    if (
-      hasProviderModels(this) &&
-      !extra.length &&
-      (!catalog.length || (source?.gateway && this.#gatewayContributedModels))
-    )
+    if (hasPreviousCatalog && !extra.length && (!catalog.length || (source?.gateway && this.#gatewayContributedModels)))
       return []
     const models: ModelInfo[] = catalog.map(({ isDefault: _, ...model }) => model)
     const known = new Set(models.map((model) => model.id))
@@ -800,13 +837,18 @@ export class CodexProvider extends EventEmitter {
       visible = models
     }
     const configured = profile?.model ?? source?.model
+    let result = visible
     if (configured) {
       const entry =
         visible.find((model) => model.id === configured) ??
         enrichCodexModel({ id: configured, displayName: configured }, metadataSource)
-      return [entry, ...visible.filter((model) => model.id !== configured)]
+      result = [entry, ...visible.filter((model) => model.id !== configured)]
     }
-    return visible
+    if (result.length) {
+      this.#lastModels = result
+      this.#lastModelsAt = Date.now()
+    }
+    return result
   }
 
   async listGlobalSkills(): Promise<GlobalSkillLocation[]> {
@@ -825,19 +867,7 @@ export class CodexProvider extends EventEmitter {
   }
 
   async listProjects(): Promise<Project[]> {
-    const projects = await Promise.all(
-      this.#roots.map(async (root): Promise<Project> => {
-        const git = await readGitInfo(root)
-        return {
-          id: root,
-          name: path.basename(root) || root,
-          path: root,
-          isGitRepo: git.isRepo,
-          gitBranch: git.branch,
-        }
-      }),
-    )
-    return projects
+    return listWorkspaceProjects(this.#roots)
   }
 
   // -------------------------------------------------------------- sessions
@@ -939,6 +969,7 @@ export class CodexProvider extends EventEmitter {
    * unloaded thread. `thread/turns/list` can still read its persisted rollout.
    */
   async #sessionFromListing(threadId: string): Promise<SessionSummary | null> {
+    if (threadId.startsWith('agy:') || threadId.startsWith('ses_')) return null
     for (const archived of [false, true]) {
       try {
         const res: any = await this.#client.request('thread/list', {
@@ -1191,15 +1222,24 @@ export class CodexProvider extends EventEmitter {
 
   /** Re-subscribe every thread we know about. Called after a reconnect. */
   async resubscribeAll(): Promise<void> {
-    for (const threadId of this.#status.keys()) {
-      try {
-        await this.resumeSession(threadId)
-      } catch {
-        // Thread may have been deleted while we were away; drop it.
-        this.#status.delete(threadId)
-        this.#attached.delete(threadId)
+    const ids = [...this.#status.keys()]
+    if (ids.length === 0) return
+    const concurrency = Math.min(RESUBSCRIBE_CONCURRENCY, ids.length)
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < ids.length) {
+        const threadId = ids[cursor++]
+        if (!threadId) continue
+        try {
+          await this.resumeSession(threadId)
+        } catch {
+          // Thread may have been deleted while we were away; drop it.
+          this.#status.delete(threadId)
+          this.#attached.delete(threadId)
+        }
       }
     }
+    await Promise.all(Array.from({ length: concurrency }, worker))
   }
 
   async getTranscript(
@@ -1318,6 +1358,7 @@ export class CodexProvider extends EventEmitter {
     await this.#threadRpc(threadId, 'thread/delete')
     this.#status.delete(threadId)
     this.#attached.delete(threadId)
+    this.#retryNotices.delete(threadId)
     // After the RPC, unlike Claude which forgets first: a delete that failed
     // leaves a live thread behind, and its remembered level should outlive the
     // attempt rather than be dropped by a call that never happened.
@@ -1515,7 +1556,7 @@ export class CodexProvider extends EventEmitter {
         ? params.questions.map((q: any) => String(q?.id ?? ''))
         : undefined
 
-    this.#pendingApprovals.set(requestId, { ctx, questionIds })
+    this.#pendingApprovals.set(requestId, { threadId: String(params?.threadId ?? ''), ctx, questionIds })
     if (params.threadId) this.#status.set(params.threadId, 'waitingApproval')
 
     this.emit('event', { kind: 'approval.requested', approval } satisfies AgentEvent)
@@ -1527,7 +1568,6 @@ export class CodexProvider extends EventEmitter {
     // sheet everywhere) from "the answer failed to land" (keep it — the turn is
     // still blocked on it). See `UnknownApprovalError`.
     if (!pending) throw new UnknownApprovalError(requestId)
-    this.#pendingApprovals.delete(requestId)
 
     if (pending.questionIds) {
       // A question is not a decision: there is no `decision` field in this
@@ -1540,10 +1580,10 @@ export class CodexProvider extends EventEmitter {
       // hangs, and the empty map is the honest encoding of "nothing was
       // chosen"; the model is then free to decide for itself.
       pending.ctx.respond({ answers: answersForQuestions(pending.questionIds, answers) ?? {} })
-      return
+    } else {
+      pending.ctx.respond({ decision })
     }
-
-    pending.ctx.respond({ decision })
+    this.#pendingApprovals.delete(requestId)
   }
 
   /**

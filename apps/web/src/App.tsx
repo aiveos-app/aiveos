@@ -3,9 +3,8 @@ import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'rea
 import { RotateCcw, WifiOff } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { api, ApiError } from './lib/api'
-import { setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
+import { runLogoutCleanups, setWorkbenchNamespace, workbenchRuntime } from './lib/runtime'
 import { acquireRunnerSocket, useRunnerSocket } from './lib/ws'
-import Sessions from './pages/Sessions'
 import BottomNav from './components/BottomNav'
 import { AppBootSplash, PaneLoadingBar } from './components/LoadingStates'
 import { useUpdateBadge } from './components/UpdateBadge'
@@ -15,30 +14,12 @@ import { SwitchRunnerContext, useRunnerId } from './lib/runnerScope'
 import { currentRouteLocation, pathAfterScope, runnerSwitchUrl } from './lib/runner'
 import { routeTitle, useDocumentTitle } from './lib/title'
 import { useIsDesktop } from './lib/viewport'
-import { clearSessionLists, updateSessionListsStatus } from './lib/sessionLists'
-import { clearFileSnapshots } from './lib/fileSnapshots'
-import { clearFileUploads } from './lib/fileUploads'
-import {
-  clearRunnerSnapshot,
-  preferredRunner,
-  publishRunnerSnapshot,
-  readRunnerSnapshot,
-  useRunnerSnapshot,
-} from './lib/runnerSnapshot'
-import { clearProviderSnapshots } from './lib/providerSnapshot'
-import { clearApprovalStores } from './lib/approvals'
-import { clearSessionStatuses } from './lib/sessionStatus'
-import { clearCommitRequests } from './lib/commitSuggestion'
-import { clearPendingInserts } from './lib/composerBridge'
-import { clearPreviewHistory } from './lib/preview'
-import { gitDrafts, gitSelected, gitScroll } from './lib/gitReview'
-import { clearChatDrafts } from './lib/chatDrafts'
-import { clearSessionFavorites } from './lib/sessionFavorites'
-import { clearSessionUnreadStores } from './lib/sessionUnread'
+import { updateSessionListsStatus } from './lib/sessionLists'
+import { preferredRunner, publishRunnerSnapshot, readRunnerSnapshot, useRunnerSnapshot } from './lib/runnerSnapshot'
 
-// The landing page stays eager; everything else is fetched when its route is
-// opened. That keeps xterm (Terminal) and react-markdown (Chat / Files) out of
-// the first load.
+// Lazy-load pages so desktop never downloads mobile Sessions and neither
+// pulls xterm (Terminal) or react-markdown (Chat / Files) into the initial chunk.
+const Sessions = lazy(() => import('./pages/Sessions'))
 const PinLogin = lazy(() => import('./pages/Login'))
 const MobilePreviewHost = lazy(() => import('./components/PortPreviewSheet'))
 const Chat = lazy(() => import('./pages/Chat'))
@@ -74,7 +55,11 @@ function saveMobileHomeTab(path: '/' | '/bots'): void {
 function MobileSessions({ visible }: { visible: boolean }) {
   // Keep monitoring running updates without re-rendering open chats on every poll.
   const updateBadge = useUpdateBadge()
-  return visible ? <Sessions updateBadge={updateBadge} /> : null
+  return visible ? (
+    <Suspense fallback={<PageFallback />}>
+      <Sessions updateBadge={updateBadge} />
+    </Suspense>
+  ) : null
 }
 
 function MobilePages({ onLogout }: { onLogout: () => void }) {
@@ -213,22 +198,7 @@ export default function App() {
   const logout = useCallback(() => {
     setWorkbenchNamespace('')
     setWorkbenchRunners(undefined)
-    clearSessionLists()
-    clearFileSnapshots()
-    clearFileUploads()
-    clearRunnerSnapshot()
-    clearProviderSnapshots()
-    clearApprovalStores()
-    clearSessionStatuses()
-    clearChatDrafts()
-    clearSessionFavorites()
-    clearSessionUnreadStores()
-    clearPendingInserts()
-    clearCommitRequests()
-    clearPreviewHistory()
-    gitDrafts.clear()
-    gitScroll.clear()
-    gitSelected.clear()
+    runLogoutCleanups()
     setAuth('anonymous')
   }, [])
   const [bootError, setBootError] = useState<string | null>(null)

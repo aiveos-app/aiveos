@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { registerLogoutCleanup } from './runtime'
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
@@ -116,6 +117,21 @@ export function useSessionUnread(scope: string, threadId: string): boolean {
   return useSessionUnreadStore((state) => Boolean(threadId && state.saved.get(scope)?.has(threadId)))
 }
 
+export function useHasAnyUnread(scopes?: readonly string[]): boolean {
+  return useSessionUnreadStore((state) => {
+    if (!scopes) {
+      for (const set of state.saved.values()) {
+        if (set.size > 0) return true
+      }
+      return false
+    }
+    for (const scope of scopes) {
+      if ((state.saved.get(scope)?.size ?? 0) > 0) return true
+    }
+    return false
+  })
+}
+
 export function useRunnerUnreadSet(scope: string): ReadonlySet<string> {
   return useSessionUnreadStore((state) => state.saved.get(scope) ?? EMPTY_SET)
 }
@@ -127,3 +143,5 @@ export function useAllUnreadMap(): Map<string, Set<string>> {
 export function clearSessionUnreadStores(): void {
   useSessionUnreadStore.setState({ saved: new Map(), supported: new Set(), manuallyMarked: new Set() })
 }
+
+registerLogoutCleanup(clearSessionUnreadStores)

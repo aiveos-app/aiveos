@@ -54,13 +54,17 @@ const APPROVAL_RANK: Record<ApprovalPolicy, number> = {
   never: 5,
 }
 
-const PEER_EVENT_KINDS = new Set<AgentEvent['kind']>([
+export const PEER_EVENT_KINDS: ReadonlySet<AgentEvent['kind']> = new Set<AgentEvent['kind']>([
   'session.status',
   'approval.requested',
   'approval.resolved',
   'turn.completed',
   'thread.title',
 ])
+
+export function isPeerEventKind(kind: string): kind is AgentEvent['kind'] {
+  return PEER_EVENT_KINDS.has(kind as AgentEvent['kind'])
+}
 
 export interface BotPeerRoutesOptions {
   runnerId: string

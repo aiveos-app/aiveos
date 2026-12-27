@@ -1,5 +1,6 @@
 import type { SessionColor } from '@aiveos/protocol'
 import { create } from 'zustand'
+import { registerLogoutCleanup } from './runtime'
 
 export const useColors = create<{
   saved: Map<string, Map<string, SessionColor>>
@@ -24,3 +25,9 @@ export function useSessionColor(scope: string, id: string) {
   const key = JSON.stringify([scope, id])
   return useColors(({ saved, pending }) => (pending.has(key) ? pending.get(key) : saved.get(scope)?.get(id)))
 }
+
+export function clearSessionColors() {
+  useColors.setState({ saved: new Map(), pending: new Map(), error: undefined })
+}
+
+registerLogoutCleanup(clearSessionColors)

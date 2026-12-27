@@ -105,4 +105,29 @@ describe('multi-device sessions', () => {
       await app.close()
     }
   })
+
+  it('enforces a tight 16 KiB body limit and rate limits before parsing on auth routes', async () => {
+    const app = await makeApp()
+    try {
+      const oversized = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { pin: 'x'.repeat(20 * 1024) },
+      })
+      expect(oversized.statusCode).toBe(413)
+
+      for (let i = 0; i < 5; i++) {
+        await app.inject({ method: 'POST', url: '/api/auth/login', payload: { pin: 'wrong' } })
+      }
+      const throttled = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { pin: 'test-pin' },
+      })
+      expect(throttled.statusCode).toBe(429)
+      expect(Number(throttled.headers['retry-after'])).toBeGreaterThan(0)
+    } finally {
+      await app.close()
+    }
+  })
 })

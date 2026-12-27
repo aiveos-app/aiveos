@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AuthSessionInfo, AuthSessionVia } from '@aiveos/protocol'
@@ -105,10 +106,20 @@ function persistStore(config: Config, store: SessionStore): void {
     sessions: [...store.sessions.values()],
     revoked: Object.fromEntries(store.revoked.entries()),
   }
+  let tmp: string | undefined
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, JSON.stringify(payload, null, 2), { mode: 0o600 })
+    tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 })
+    fs.renameSync(tmp, file)
   } catch {
+    if (tmp) {
+      try {
+        fs.rmSync(tmp, { force: true })
+      } catch {
+        /* ignore */
+      }
+    }
     // Best-effort persistence; in-memory revocation still applies immediately.
   }
 }

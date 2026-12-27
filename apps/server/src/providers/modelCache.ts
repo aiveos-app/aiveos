@@ -2,7 +2,7 @@ import type { ModelInfo } from '@aiveos/protocol'
 import type { AgentProvider } from './types.js'
 
 export const MODEL_TTL_MS = 2 * 60 * 60_000
-type Source = Pick<AgentProvider, 'id' | 'listModels' | 'modelsUpdatedAt'>
+type Source = Pick<AgentProvider, 'id' | 'listModels' | 'modelsUpdatedAt' | 'inspectModel'>
 type Catalogue = { data: ModelInfo[]; cacheTtlMs: number; stale?: boolean }
 interface Entry {
   data: ModelInfo[]
@@ -52,19 +52,18 @@ export async function readProviderModels(provider: Source, model?: string, refre
   }
   const result = entry.pending ? await entry.pending : snapshot(entry)
   if (entries.get(provider) !== entry) throw new Error('Agent configuration changed')
-  if (!model || result.stale || provider.id !== 'antigravity') return result
+  if (!model || result.stale || !provider.inspectModel) return result
   const target = entry.data.find((item) => item.id === model)
   if (!target || target.efforts !== undefined) return result
 
-  // AGY may discover effort levels only when the model is first selected.
+  // Providers may discover effort levels only when the model is first selected.
   // A detail lookup cannot renew or replace the rest of the catalogue.
   let pending = entry.inspections.get(model)
   if (!pending) {
     pending = provider
-      .listModels(model)
-      .then((models) => {
-        const inspected = models.find((item) => item.id === model && item.efforts !== undefined)
-        if (inspected && entry.inspections.get(model) === pending)
+      .inspectModel(model)
+      .then((inspected) => {
+        if (inspected && inspected.efforts !== undefined && entry.inspections.get(model) === pending)
           entry.data = entry.data.map((item) => (item === target ? inspected : item))
       })
       .finally(() => {

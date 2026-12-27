@@ -63,7 +63,10 @@ type SessionSubscription = {
   unified: boolean
   status: 'pending' | 'ok' | 'failed'
   dispose: () => void
+  coolDownTimer?: ReturnType<typeof setTimeout>
 }
+
+const WARM_SUBSCRIPTION_TTL_MS = 15_000
 
 export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified: boolean) {
   const key = JSON.stringify(scopes)
@@ -77,22 +80,49 @@ export function useWorkbenchSessions(scopes: string[], enabled: boolean, unified
   useEffect(() => {
     const current = subscriptions.current
     return () => {
-      for (const item of current.values()) item.dispose()
+      for (const item of current.values()) {
+        if (item.coolDownTimer) clearTimeout(item.coolDownTimer)
+        item.dispose()
+      }
       current.clear()
     }
   }, [])
   useEffect(() => {
     const ids = JSON.parse(key) as string[]
     const current = subscriptions.current
-    for (const [id, item] of current) {
-      if (ids.includes(id) && item.enabled === enabled && item.unified === unified) continue
-      item.dispose()
-      current.delete(id)
-    }
     function updateStatus() {
       const items = [...current.values()]
       setLoading(enabled && items.some((item) => item.status === 'pending'))
       setError(enabled && items.length > 0 && items.every((item) => item.status === 'failed'))
+    }
+
+    for (const [id, item] of current) {
+      if (ids.includes(id) && item.unified === unified) {
+        if (enabled) {
+          if (item.coolDownTimer) {
+            clearTimeout(item.coolDownTimer)
+            item.coolDownTimer = undefined
+          }
+          if (item.enabled) continue
+        } else if (item.enabled) {
+          // Keep fetched session snapshots warm across CommandPalette open/close for a short TTL.
+          if (!item.coolDownTimer) {
+            item.coolDownTimer = setTimeout(() => {
+              item.coolDownTimer = undefined
+              if (current.get(id) === item) {
+                item.dispose()
+                current.delete(id)
+              }
+            }, WARM_SUBSCRIPTION_TTL_MS)
+          }
+          continue
+        } else {
+          continue
+        }
+      }
+      if (item.coolDownTimer) clearTimeout(item.coolDownTimer)
+      item.dispose()
+      current.delete(id)
     }
     const scopeOf = (session: WorkbenchSession) => session.runnerId ?? ''
     if (enabled) setSessions((sessions) => sessions.filter((session) => !unified || ids.includes(scopeOf(session))))

@@ -42,7 +42,10 @@ export function cleanSignalText(value: string): string | undefined {
 
 export type ItemSignal = Pick<MemorySignal, 'item' | 'kind' | 'summary' | 'exitCode' | 'exactTestCommand' | 'operation'>
 
+const maxCaptureScan = 4_096
+
 function omitPrivateBlocks(value: string): string {
+  if (!value.includes('<')) return value
   let depth = 0
   let offset = 0
   let output = ''
@@ -56,7 +59,15 @@ function omitPrivateBlocks(value: string): string {
 }
 
 function captureText(value: string): string | undefined {
-  const visible = omitPrivateBlocks(value).replace(/[\t\r\n]+/g, ' ')
+  const omitted = omitPrivateBlocks(value)
+  const overScanLimit = omitted.length > maxCaptureScan + 256
+  const normalized = (overScanLimit ? omitted.slice(0, maxCaptureScan + 256) : omitted).replace(/[\t\r\n]+/g, ' ')
+  const visible = overScanLimit
+    ? (() => {
+        const cut = normalized.lastIndexOf(' ', maxCaptureScan)
+        return normalized.slice(0, cut > summaryLimit * 2 ? cut : maxCaptureScan)
+      })()
+    : normalized
   if (
     hasControl(visible) ||
     /-----BEGIN/i.test(visible) ||
@@ -66,7 +77,7 @@ function captureText(value: string): string | undefined {
     return
   const redacted = visible.replace(privateValues, '[redacted]').trim().replace(/\s+/gu, ' ')
   if (sensitive.test(redacted) || !redacted.replaceAll('[redacted]', '').trim()) return
-  if (Buffer.byteLength(redacted) <= summaryLimit) return cleanSignalText(redacted)
+  if (Buffer.byteLength(redacted) <= summaryLimit && !overScanLimit) return cleanSignalText(redacted)
   let result = ''
   let bytes = Buffer.byteLength('…')
   for (const character of redacted) {

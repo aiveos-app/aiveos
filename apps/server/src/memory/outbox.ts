@@ -18,6 +18,7 @@ type Statistics = {
 const capacity = 512
 const maxBytes = 2 * 1024 * 1024
 const retention = 7 * 24 * 60 * 60 * 1000
+const drainBatchSize = 16
 
 function nonnegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -260,10 +261,11 @@ export class MemoryOutbox {
     }, delay).unref()
   }
 
-  private nextEntry(now: number) {
+  private nextEntry(now: number, settledKeys?: Set<string>) {
     const turns = new Set<string>()
     let earliest: number | undefined
     for (const [key, entry] of this.entries) {
+      if (settledKeys?.has(key)) continue
       const { provider, session, turn } = entry.signal
       const turnKey = JSON.stringify([provider, session, turn])
       // The completion event must follow the evidence from its own turn.
@@ -277,7 +279,7 @@ export class MemoryOutbox {
   }
 
   private async drain(): Promise<number | undefined> {
-    const pending = await this.update(async () => {
+    const initial = await this.update(async () => {
       await this.load()
       const now = Date.now()
       const entries = new Map(this.entries)
@@ -288,32 +290,60 @@ export class MemoryOutbox {
       if (!this.enabled()) return { earliest: now + 1_000 }
       return this.nextEntry(now)
     })
-    if (!pending || this.stopped) return
-    if (!pending.entry) {
-      return pending.earliest === undefined ? undefined : Math.max(25, pending.earliest - Date.now())
+    if (!initial || this.stopped) return
+    if (!initial.entry) {
+      return initial.earliest === undefined ? undefined : Math.max(25, initial.earliest - Date.now())
     }
     if (!this.enabled()) return 1_000
-    const { key, entry } = pending
-    const result = await this.deliver(entry.signal).catch(() => 'retry' as const)
-    if (result === 'retry') {
-      const attempts = Math.min(7, (this.retries.get(key)?.attempts ?? 0) + 1)
-      if (this.entries.has(key))
-        this.retries.set(key, { attempts, at: Date.now() + Math.min(60_000, 500 * 2 ** attempts) })
-    } else {
+
+    const settled: { key: string; entry: Entry; result: Exclude<Result, 'retry'>; at: number }[] = []
+    const settledKeys = new Set<string>()
+    let current: { key?: string; entry?: Entry; earliest?: number } = initial
+
+    for (let delivered = 0; delivered < drainBatchSize; delivered++) {
+      if (delivered > 0) {
+        if (this.stopped || !this.enabled()) break
+        current = this.nextEntry(Date.now(), settledKeys)
+      }
+      if (!current.entry || !current.key) break
+      const { key, entry } = current
+      const result = await this.deliver(entry.signal).catch(() => 'retry' as const)
+      if (result === 'retry') {
+        const attempts = Math.min(7, (this.retries.get(key)?.attempts ?? 0) + 1)
+        if (this.entries.has(key)) {
+          this.retries.set(key, { attempts, at: Date.now() + Math.min(60_000, 500 * 2 ** attempts) })
+        }
+      } else {
+        settledKeys.add(key)
+        settled.push({ key, entry, result, at: Date.now() })
+      }
+    }
+
+    if (settled.length) {
       await this.update(async () => {
-        if (!this.entries.has(key)) return
         const next = new Map(this.entries)
         const statistics = this.copyStatistics()
-        next.delete(key)
-        if (result === 'accepted') {
-          statistics.lastDeliveredAt = Date.now()
-          if (entry.signal.kind === 'lesson_recall') {
-            statistics.lastRecallAt = Math.max(statistics.lastRecallAt ?? 0, entry.signal.occurredAt ?? Date.now())
+        let changed = false
+        for (const { key, entry, result, at } of settled) {
+          if (!next.delete(key)) continue
+          changed = true
+          if (result === 'accepted') {
+            statistics.lastDeliveredAt = at
+            if (entry.signal.kind === 'lesson_recall') {
+              statistics.lastRecallAt = Math.max(statistics.lastRecallAt ?? 0, entry.signal.occurredAt ?? at)
+            }
+          } else {
+            statistics.droppedByReason[result]++
           }
-        } else statistics.droppedByReason[result]++
-        await this.save(next, statistics)
+        }
+        if (changed) await this.save(next, statistics)
       })
     }
-    return this.entries.size ? 50 : undefined
+
+    if (this.stopped || !this.entries.size) return
+    if (!this.enabled()) return 1_000
+    const remaining = this.nextEntry(Date.now())
+    if (remaining.entry) return 50
+    return remaining.earliest === undefined ? undefined : Math.max(25, remaining.earliest - Date.now())
   }
 }

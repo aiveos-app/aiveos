@@ -34,36 +34,29 @@ it('does not reuse a failed initial lookup or an in-flight result across configu
   expect(listModels).toHaveBeenCalledTimes(3)
 })
 
-it('merges only the requested AGY effort and shares inspections, including a confirmed empty list', async () => {
-  const listModels = vi
-    .fn()
-    .mockResolvedValueOnce(original)
-    .mockResolvedValueOnce([
-      { ...original[0], efforts: [] },
-      { id: 'other', displayName: 'Other' },
-    ])
-  const provider = { id: 'antigravity', listModels }
+it('merges only the requested model effort and shares inspections, including a confirmed empty list', async () => {
+  const listModels = vi.fn().mockResolvedValueOnce(original)
+  const inspectModel = vi.fn().mockResolvedValueOnce({ ...original[0], efforts: [] })
+  const provider = { id: 'antigravity', listModels, inspectModel }
   await readProviderModels(provider)
   await Promise.all([readProviderModels(provider, 'test'), readProviderModels(provider, 'test')])
   expect((await readProviderModels(provider, 'test')).data).toEqual([{ ...original[0], efforts: [] }])
-  expect(listModels).toHaveBeenCalledTimes(2)
+  expect(listModels).toHaveBeenCalledTimes(1)
+  expect(inspectModel).toHaveBeenCalledTimes(1)
 })
 
-it('ignores a late AGY inspection when the catalogue has been refreshed', async () => {
-  let resolve!: (data: ModelInfo[]) => void
-  const inspection = new Promise<ModelInfo[]>((done) => {
+it('ignores a late model inspection when the catalogue has been refreshed', async () => {
+  let resolve!: (data: ModelInfo | null) => void
+  const inspection = new Promise<ModelInfo | null>((done) => {
     resolve = done
   })
   const fresh = [{ ...original[0], efforts: ['high'] }]
-  const listModels = vi
-    .fn()
-    .mockResolvedValueOnce(original)
-    .mockReturnValueOnce(inspection)
-    .mockResolvedValueOnce(fresh)
-  const provider = { id: 'antigravity', listModels }
+  const listModels = vi.fn().mockResolvedValueOnce(original).mockResolvedValueOnce(fresh)
+  const inspectModel = vi.fn().mockReturnValueOnce(inspection)
+  const provider = { id: 'antigravity', listModels, inspectModel }
   await readProviderModels(provider)
   const pending = readProviderModels(provider, 'test')
   await readProviderModels(provider, undefined, true)
-  resolve([{ ...original[0], efforts: ['low'] }])
+  resolve({ ...original[0], efforts: ['low'] })
   expect((await pending).data).toEqual(fresh)
 })

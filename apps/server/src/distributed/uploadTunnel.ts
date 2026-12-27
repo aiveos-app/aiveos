@@ -132,7 +132,7 @@ export async function forwardUploadChunk(
       {
         method: 'PUT',
         headers: { 'content-type': 'application/octet-stream', authorization: 'Bearer ' + options.serviceToken },
-        body: Uint8Array.from(chunk.bytes),
+        body: Buffer.from(chunk.bytes.buffer as ArrayBuffer, chunk.bytes.byteOffset, chunk.bytes.byteLength),
         signal: AbortSignal.any([signal, deadline.signal]),
         redirect: 'error',
       },

@@ -55,25 +55,37 @@ COPY scripts/build-info.mjs scripts/build-info.d.mts ./scripts/
 # Build web frontend and server backend
 RUN npm run build --workspace=@aiveos/web && npm run build --workspace=@aiveos/server
 
-# Prune devDependencies for production runtime
-RUN npm prune --omit=dev
-
-# Stage 2: Runtime
-# Same base as the builder, so the node-pty binary compiled there matches the
-# runtime Node.js ABI and libc. bookworm (buildpack-deps) already ships git and bash, which
-# Codex's git operations and AIVEOS_SHELL=/bin/bash need.
-FROM node:24-bookworm AS runner
+# Stage 2: Server-only production dependencies (excludes @aiveos/web runtime deps
+# such as mermaid, elkjs, cytoscape, highlight.js, lucide-react, radix-ui, react).
+FROM node:24-bookworm AS prod-deps
 
 WORKDIR /app
+
+COPY package.json package-lock.json ./
+COPY packages/protocol/package.json ./packages/protocol/
+COPY apps/server/package.json ./apps/server/
+COPY apps/web/package.json ./apps/web/
+
+RUN npm ci --omit=dev --workspace=@aiveos/server --include-workspace-root=false
+
+# Stage 3: Slim runtime (~750 MB smaller than full node:24-bookworm while keeping
+# matching glibc & Node.js ABI for node-pty plus git/bash for agents and terminal).
+FROM node:24-bookworm-slim AS runner
+
+WORKDIR /app
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV AIVEOS_HOST=0.0.0.0
 ENV AIVEOS_STATE_DIR=/app/data
 
-# Copy workspace package definitions & node_modules
+# Copy workspace package definitions & server-only production node_modules
 COPY package.json ./
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/packages/protocol ./packages/protocol
 COPY --from=builder /app/apps/server/package.json ./apps/server/
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
@@ -90,4 +102,4 @@ EXPOSE 3000
 # Persistent state volume
 VOLUME ["/app/data"]
 
-CMD ["npm", "start"]
+CMD ["node", "apps/server/dist/index.js"]

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_PER_MESSAGE, ImageStore } from './store.js'
 
 /** A one-pixel PNG — real bytes, so the hash and the round-trip mean something. */
@@ -63,11 +63,29 @@ describe('ImageStore.put', () => {
     expect(store.put(undefined as unknown as string)).toBeNull()
   })
 
-  it('refuses an image larger than the server-side cap', () => {
+  it('refuses an image larger than the server-side cap before decoding base64', () => {
     // The client compresses to 1.5 MB, but it is not the only thing that can
     // speak the WebSocket protocol.
-    const big = `data:image/png;base64,${Buffer.alloc(11 * 1024 * 1024).toString('base64')}`
-    expect(store.put(big)).toBeNull()
+    const fromSpy = vi.spyOn(Buffer, 'from')
+    const big = `data:image/png;base64,${'A'.repeat(15 * 1024 * 1024)}`
+    try {
+      expect(store.put(big)).toBeNull()
+      expect(fromSpy).not.toHaveBeenCalled()
+    } finally {
+      fromSpy.mockRestore()
+    }
+  })
+
+  it('cleans up temp files if renameSync fails', () => {
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+    })
+    try {
+      expect(store.put(PNG)).toBeNull()
+      expect(fs.readdirSync(dir)).toEqual([])
+    } finally {
+      renameSpy.mockRestore()
+    }
   })
 
   it('never throws, even when the directory cannot be written', () => {
@@ -103,6 +121,15 @@ describe('ImageStore.get', () => {
     const token = `${'b'.repeat(32)}.png`
     fs.mkdirSync(path.join(dir, token))
     expect(store.get(token)).toBeNull()
+  })
+
+  it('resolves stored tokens asynchronously via getAsync and rejects missing or escaping paths', async () => {
+    const token = store.put(PNG)
+    expect(token).toBeTruthy()
+    const found = await store.getAsync(token ?? '')
+    expect(found?.mime).toBe('image/png')
+    expect(await store.getAsync('../secret.txt')).toBeNull()
+    expect(await store.getAsync(`${'0'.repeat(32)}.png`)).toBeNull()
   })
 })
 

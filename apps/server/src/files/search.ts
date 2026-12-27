@@ -25,6 +25,90 @@ const MAX_WALK_FILES = 15_000
 const MAX_SEARCH_FILES = 5_000
 const MAX_SEARCH_FILE_BYTES = 512 * 1024
 const SEARCH_BATCH_SIZE = 16
+const MAX_REGEX_LENGTH = 256
+const SEARCH_TIME_BUDGET_MS = 5_000
+
+/**
+ * Reject regex patterns prone to catastrophic backtracking (ReDoS):
+ * - Patterns exceeding MAX_REGEX_LENGTH
+ * - Quantified groups containing nested quantifiers, e.g. `(a+)+`, `([a-z]+)*`
+ * - Adjacent/chained quantifiers outside character classes, e.g. `a++`, `(a+){2,}`
+ * - Backreferences combined with quantifiers
+ */
+export function isUnsafeRegex(pattern: string): boolean {
+  if (pattern.length > MAX_REGEX_LENGTH) return true
+  const strippedChars: string[] = []
+  let inClass = false
+  let escaped = false
+  let hasBackref = false
+  let hasQuantifierAnywhere = false
+  const groupStack: { hasQuantifier: boolean }[] = []
+
+  const isQuantifierStart = (idx: number): boolean => {
+    const ch = pattern[idx]
+    if (ch === '+' || ch === '*') return true
+    if (ch === '{') {
+      const rest = pattern.slice(idx)
+      return /^\{\d+(?:,\d*)?\}/.test(rest)
+    }
+    return false
+  }
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern.charAt(i)
+    if (escaped) {
+      if (ch >= '1' && ch <= '9' && !inClass) hasBackref = true
+      escaped = false
+      if (!inClass) strippedChars.push('x')
+      continue
+    }
+    if (ch === '\\') {
+      escaped = true
+      continue
+    }
+    if (inClass) {
+      if (ch === ']') {
+        inClass = false
+        strippedChars.push('x')
+      }
+      continue
+    }
+    if (ch === '[') {
+      inClass = true
+      continue
+    }
+    strippedChars.push(ch)
+    if (ch === '(') {
+      groupStack.push({ hasQuantifier: false })
+      continue
+    }
+    if (ch === ')') {
+      const closed = groupStack.pop()
+      if (closed) {
+        let nextIdx = i + 1
+        while (nextIdx < pattern.length && pattern[nextIdx] === ')') nextIdx++
+        if (closed.hasQuantifier && isQuantifierStart(i + 1)) return true
+        const parent = groupStack[groupStack.length - 1]
+        if (parent && (closed.hasQuantifier || isQuantifierStart(i + 1))) {
+          parent.hasQuantifier = true
+        }
+      }
+      continue
+    }
+    if (ch === '+' || ch === '*' || (ch === '{' && /^\{\d+(?:,\d*)?\}/.test(pattern.slice(i)))) {
+      hasQuantifierAnywhere = true
+      const current = groupStack[groupStack.length - 1]
+      if (current) current.hasQuantifier = true
+    }
+  }
+
+  if (hasBackref && hasQuantifierAnywhere) return true
+  const simplified = strippedChars.join('')
+  if (/([+*?]|{\d+,})[)\]]*[+*?{]/.test(simplified)) return true
+  return false
+}
+
+const yieldEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 function tryGitListFiles(cwd: string): Promise<string[] | null> {
   return new Promise((resolve) => {
@@ -143,6 +227,9 @@ export async function searchWorkspaceContent(
   let matcher: RegExp | null = null
   const needle = opts.caseSensitive ? query : query.toLowerCase()
   if (opts.regex) {
+    if (isUnsafeRegex(query)) {
+      throw new WorkspaceError('正则表达式过于复杂或过长，可能存在回溯风险。', 400)
+    }
     try {
       matcher = new RegExp(query, opts.caseSensitive ? '' : 'i')
     } catch {
@@ -153,11 +240,17 @@ export async function searchWorkspaceContent(
   const { files, truncated: walkTruncated } = await listWorkspaceRelativeFiles(base, MAX_SEARCH_FILES)
   const matches: FileSearchMatch[] = []
   let truncated = walkTruncated
+  const deadline = Date.now() + SEARCH_TIME_BUDGET_MS
 
   for (let i = 0; i < files.length && matches.length < limit; i += SEARCH_BATCH_SIZE) {
+    if (Date.now() >= deadline) {
+      truncated = true
+      break
+    }
     const batch = files.slice(i, i + SEARCH_BATCH_SIZE)
     const batchResults = await Promise.all(
       batch.map(async (rel) => {
+        if (Date.now() >= deadline) return [] as FileSearchMatch[]
         const fullPath = path.join(base, rel)
         const fileStat = await fs.stat(fullPath).catch(() => null)
         if (!fileStat || !fileStat.isFile() || fileStat.size === 0 || fileStat.size > MAX_SEARCH_FILE_BYTES) {
@@ -172,6 +265,10 @@ export async function searchWorkspaceContent(
         const lines = text.split(/\r?\n/)
         const found: FileSearchMatch[] = []
         for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+          if ((lineIdx & 511) === 511 && Date.now() >= deadline) {
+            truncated = true
+            break
+          }
           const line = lines[lineIdx]
           let col = -1
           if (matcher) {
@@ -205,6 +302,9 @@ export async function searchWorkspaceContent(
       }
       if (matches.length >= limit) break
     }
+
+    // Yield to the Node event loop between batches so concurrent HTTP/WS traffic stays responsive.
+    await yieldEventLoop()
   }
 
   return { root: base, data: matches, truncated }

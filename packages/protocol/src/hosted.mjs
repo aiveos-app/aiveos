@@ -1,8 +1,16 @@
 export const HOSTED_VERSION = 1
 export const HOSTED_CHANNEL = 'aiveos-hosted-v1'
-export const HOSTED_FRAME_LIMIT = 24 * 1024 * 1024
 
-export function connectFramedChannel(channel, onFrame, onClose) {
+const MIB = 1024 * 1024
+const envBodyMiB =
+  typeof process !== 'undefined' && process?.env?.AIVEOS_RUNNER_MAX_BODY_MB
+    ? Number(process.env.AIVEOS_RUNNER_MAX_BODY_MB.trim())
+    : Number.NaN
+const configuredFrameLimit =
+  Number.isInteger(envBodyMiB) && envBodyMiB >= 1 && envBodyMiB <= 100 ? 4 * Math.ceil((envBodyMiB * MIB) / 3) + MIB : 0
+export const HOSTED_FRAME_LIMIT = Math.max(32 * MIB, configuredFrameLimit)
+
+export function connectFramedChannel(channel, onFrame, onClose, frameLimit = HOSTED_FRAME_LIMIT) {
   const encoder = new TextEncoder()
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const segmentSize = 12 * 1024
@@ -58,7 +66,7 @@ export function connectFramedChannel(channel, onFrame, onClose) {
       const bytes = new Uint8Array(message)
       if (bytes.length < 2 || bytes.length > segmentSize + 1 || bytes[0] > 1) throw new Error('invalid segment')
       received += bytes.length - 1
-      if (received > HOSTED_FRAME_LIMIT) throw new Error('frame too large')
+      if (received > frameLimit) throw new Error('frame too large')
       incoming.push(bytes.subarray(1))
       if (!bytes[0]) return
       const frame = new Uint8Array(received)
@@ -79,7 +87,7 @@ export function connectFramedChannel(channel, onFrame, onClose) {
     send(frame) {
       if (closed || channel.readyState !== 'open') return false
       const bytes = encoder.encode(JSON.stringify(frame))
-      if (bytes.length > HOSTED_FRAME_LIMIT || queued + bytes.length > 2 * HOSTED_FRAME_LIMIT) {
+      if (bytes.length > frameLimit || queued + bytes.length > 2 * frameLimit) {
         close()
         return false
       }

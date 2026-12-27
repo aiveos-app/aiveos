@@ -70,10 +70,15 @@ export function registerFileRoutes(app: FastifyInstance, config: Config): void {
   app.get<{ Querystring: { path: string } }>('/api/files/image', auth, async (req, reply) => {
     reply.header('Cache-Control', 'no-store')
     if (!req.query.path) return reply.code(400).send({ error: 'path is required' })
-    const image = await wrap(() => readFileImage(accessRoots(), req.query.path), reply)
+    const image = await wrap(
+      () => readFileImage(accessRoots(), req.query.path, { ifNoneMatch: req.headers['if-none-match'] }),
+      reply,
+    )
     if (!image) return
     reply.header('Cache-Control', 'private, max-age=0')
+    reply.header('ETag', image.etag)
     reply.header('X-Content-Type-Options', 'nosniff')
+    if (image.notModified) return reply.code(304).send()
     return reply.type(image.mime).send(image.body)
   })
 
@@ -93,6 +98,7 @@ export function registerFileRoutes(app: FastifyInstance, config: Config): void {
               req.headers.range,
               req.method === 'HEAD',
               reply,
+              req.headers['if-none-match'],
             ),
           reply,
         )

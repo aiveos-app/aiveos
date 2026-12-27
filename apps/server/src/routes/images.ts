@@ -37,7 +37,7 @@ export function registerImageRoutes(app: FastifyInstance, config: Config): void 
 
     let body: Buffer
     try {
-      body = fs.readFileSync(found.path)
+      body = await fs.promises.readFile(found.path)
     } catch {
       // Raced with a directory wipe between the stat and the read. Same answer
       // as a miss, and deliberately not logged: this is a cache being rebuilt.

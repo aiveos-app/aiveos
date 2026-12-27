@@ -79,11 +79,46 @@ export default defineConfig(({ command }) => ({
       output: {
         // Route-level lazy imports already split the pages; this keeps the
         // shared vendor code cacheable instead of duplicating it per page.
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom', 'react-router-dom', 'zustand'],
-          'vendor-radix': ['radix-ui'],
-          'vendor-markdown': ['react-markdown', 'remark-gfm'],
-          'vendor-xterm': ['@xterm/xterm', '@xterm/addon-fit'],
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/')
+          const nmIndex = normalized.lastIndexOf('/node_modules/')
+          if (nmIndex === -1) return undefined
+          const rest = normalized.slice(nmIndex + '/node_modules/'.length)
+          const parts = rest.split('/')
+          const pkg = rest.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0]
+
+          if (
+            pkg === 'react' ||
+            pkg === 'react-dom' ||
+            pkg === 'scheduler' ||
+            pkg === 'react-router' ||
+            pkg === 'react-router-dom' ||
+            pkg === 'zustand' ||
+            pkg === 'use-sync-external-store'
+          ) {
+            return 'vendor-react'
+          }
+          if (pkg === 'radix-ui' || pkg.startsWith('@radix-ui/') || pkg.startsWith('@floating-ui/')) {
+            return 'vendor-radix'
+          }
+          if (
+            pkg === 'react-markdown' ||
+            pkg === 'remark-gfm' ||
+            pkg.startsWith('remark-') ||
+            pkg.startsWith('rehype-') ||
+            pkg.startsWith('mdast-') ||
+            pkg.startsWith('hast-') ||
+            pkg.startsWith('micromark') ||
+            pkg.startsWith('unist-') ||
+            pkg.startsWith('vfile') ||
+            pkg === 'unified'
+          ) {
+            return 'vendor-markdown'
+          }
+          if (pkg === '@xterm/xterm' || pkg === '@xterm/addon-fit') {
+            return 'vendor-xterm'
+          }
+          return undefined
         },
       },
     },

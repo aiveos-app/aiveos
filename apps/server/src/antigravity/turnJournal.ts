@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import path from 'node:path'
+import { writeJsonAtomicSync } from '../providers/atomicJson.js'
 
 /** AiveOS-owned record of prompts whose native termination is unconfirmed. */
 export class AgyTurnJournal {
@@ -27,6 +27,7 @@ export class AgyTurnJournal {
 
   mark(id: string) {
     const next = new Set(this.pending())
+    if (next.has(id)) return
     next.add(id)
     this.#save(next)
   }
@@ -38,10 +39,7 @@ export class AgyTurnJournal {
 
   #save(next: Set<string>) {
     if (this.file) {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true })
-      const temporary = `${this.file}.tmp`
-      fs.writeFileSync(temporary, JSON.stringify([...next]), { mode: 0o600 })
-      fs.renameSync(temporary, this.file)
+      writeJsonAtomicSync(this.file, [...next], { mode: 0o600 })
     }
     this.#ids = next
   }

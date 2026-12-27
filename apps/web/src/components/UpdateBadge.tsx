@@ -1,11 +1,11 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { CircleAlert, CircleArrowUp, LoaderCircle, RotateCcw } from 'lucide-react'
 import type { UpdateStatus } from '@aiveos/protocol'
 import { useRunnerId } from '../lib/runnerScope'
-import { useRunnerSnapshot } from '../lib/runnerSnapshot'
+import { useRunnerName, useRunnerSnapshotSelector } from '../lib/runnerSnapshot'
 import { workbenchRuntime } from '../lib/runtime'
-import { jobRunning, preparationPending, releaseLabel, useSystemStore } from '../lib/system'
+import { jobRunning, preparationPending, releaseLabel, useSystemUpdateBadgeStore } from '../lib/system'
 
 function updateNotice(status: UpdateStatus | null, submitting: boolean, name: string) {
   if (!status?.supported || status.sharedInstall) return null
@@ -22,9 +22,12 @@ function updateNotice(status: UpdateStatus | null, submitting: boolean, name: st
 
 export function useUpdateBadge({ unified = false, runnerOnline = true } = {}) {
   const runnerId = useRunnerId()
-  const runners = useRunnerSnapshot()?.data.filter((runner) => runner.workbenchEnabled !== false) ?? []
-  const { current, hub, load, currentSubmitting, hubSubmitting } = useSystemStore({
-    reloadRunner: !unified && runners.length <= 1,
+  const enabledRunnerCount = useRunnerSnapshotSelector(
+    useCallback((snap) => snap?.data.filter((runner) => runner.workbenchEnabled !== false).length ?? 0, []),
+  )
+  const runnerDisplayName = useRunnerName(runnerId)
+  const { current, hub, load, currentSubmitting, hubSubmitting } = useSystemUpdateBadgeStore({
+    reloadRunner: !unified && enabledRunnerCount <= 1,
   })
   const hubUpdates = workbenchRuntime().hubUpdates !== false
   // Without a runner prefix the current API already addresses the standalone install.
@@ -60,7 +63,7 @@ export function useUpdateBadge({ unified = false, runnerOnline = true } = {}) {
     return () => clearInterval(timer)
   }, [running, hubRunning, load])
 
-  const name = runnerId ? runners.find(({ id }) => id === runnerId)?.name || runnerId : 'AiveOS'
+  const name = runnerId ? runnerDisplayName || runnerId : 'AiveOS'
   const runnerNotice = checkCurrent && updateNotice(current, currentSubmitting, name)
   const hubNotice = checkHub && updateNotice(hub, hubSubmitting, 'Hub')
   const notices = [hubNotice, runnerNotice].filter((notice) => !!notice)

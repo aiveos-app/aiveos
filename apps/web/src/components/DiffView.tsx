@@ -362,7 +362,7 @@ const DiffView = memo(function DiffView({
   return (
     <div className="divide-y divide-border">
       {changes.map((change, i) => (
-        <div key={`${change.path}-${i}`}>
+        <div key={`${change.path}-${i}`} className="[content-visibility:auto] [contain-intrinsic-size:auto_240px]">
           <div className="flex items-center gap-2 bg-secondary px-3 py-1.5">
             <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted-foreground">
               {changeLabel[change.kind]}
@@ -431,7 +431,7 @@ function CollapsibleFileDiff({
   const name = label.slice(label.lastIndexOf('/') + 1)
   return (
     <details
-      className="group min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+      className="group min-w-0 overflow-hidden rounded-lg border border-border bg-card [content-visibility:auto] [contain-intrinsic-size:auto_52px]"
       open={expanded}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
@@ -651,7 +651,7 @@ export const UnifiedDiff = memo(function UnifiedDiff({
         const reviewed = reviewedSet.has(file.header + file.body)
         const collapsed = collapsedSet.has(file.header + file.body)
         return (
-          <div key={`${label}-${i}`}>
+          <div key={`${label}-${i}`} className="[content-visibility:auto] [contain-intrinsic-size:auto_240px]">
             <div
               tabIndex={-1}
               title={label}
@@ -744,7 +744,7 @@ export const UnifiedDiff = memo(function UnifiedDiff({
             </div>
             {!collapsed && (
               <DiffBody
-                key={file.body}
+                key={label}
                 changesOnly={changesOnly}
                 git={git}
                 text={file.body}

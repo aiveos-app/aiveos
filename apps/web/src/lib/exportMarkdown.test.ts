@@ -88,7 +88,7 @@ describe('Markdown export', () => {
   it('exports a running turn using the stream buffer and its label', () => {
     const streaming: AgentItem = { kind: 'message', id: 'live', role: 'assistant', text: '' }
     const text = turnMarkdown(session, [streaming], '修一下构建', {
-      live: { text: '正在处理…', channel: 'text' },
+      live: { text: '正在处理…', channel: 'text', hasText: true },
     })
     expect(text).toContain('# 测试 会话 · 修一下构建')
     expect(text).toContain('正在处理…')
@@ -119,7 +119,9 @@ describe('Markdown export', () => {
 
   it('includes streamed assistant text while a turn is running', () => {
     const live: AgentItem = { kind: 'message', id: 'live', role: 'assistant', text: '' }
-    expect(conversationText([live], { live: { text: '生成中', channel: 'text' } })).toBe('**助手**\n\n生成中\n')
+    expect(conversationText([live], { live: { text: '生成中', channel: 'text', hasText: true } })).toBe(
+      '**助手**\n\n生成中\n',
+    )
   })
 
   it('builds a filesystem-safe filename', () => {

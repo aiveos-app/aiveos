@@ -278,15 +278,25 @@ export class ClaudeEventMapper {
    * after a subprocess dies.
    */
   finish(status: 'completed' | 'interrupted' | 'failed', error?: string, turnId?: string): void {
-    // Flush blocks that were mid-stream: an interrupt means `content_block_stop`
-    // never arrives, and dropping the buffer would erase the text the user was
-    // already reading.
-    this.#flushOpenBlocks()
-
     const target = turnId ?? this.#turn?.turnId ?? null
     if (!target || this.#closedTurns.has(target)) {
-      if (!target) this.#emitStatusIdle()
+      if (!target) {
+        this.#flushOpenBlocks()
+        this.#blocks.clear()
+        this.#currentMessageId = null
+        this.#emitStatusIdle()
+      }
       return
+    }
+
+    const closingActive = this.#turn?.turnId === target
+    if (closingActive) {
+      // Flush blocks that were mid-stream: an interrupt means `content_block_stop`
+      // never arrives, and dropping the buffer would erase the text the user was
+      // already reading.
+      this.#flushOpenBlocks()
+      this.#blocks.clear()
+      this.#currentMessageId = null
     }
     const failure = this.itemsForTurn(target).find((item) => item.kind === 'error')
     if (status !== 'interrupted' && failure?.kind === 'error') {
@@ -304,6 +314,10 @@ export class ClaudeEventMapper {
     }
     this.retryNotice = null
     this.#closedTurns.add(target)
+    if (this.#closedTurns.size > 256) {
+      const oldest = this.#closedTurns.values().next().value
+      if (oldest) this.#closedTurns.delete(oldest)
+    }
     this.#interruptedTurns.delete(target)
     this.#emit({
       kind: 'turn.completed',
@@ -313,16 +327,16 @@ export class ClaudeEventMapper {
       error: error ? { message: error } : null,
     })
 
-    if (this.#turn?.turnId === target) this.#turn = null
+    if (closingActive) this.#turn = null
 
     // The CLI has already begun the next queued turn by the time a result
     // lands, so promoting one here keeps `turn.started` ahead of its frames.
-    const next = this.#queued.shift()
+    const next = closingActive ? this.#queued.shift() : undefined
     if (next) {
       this.#turn = next
       this.#emit({ kind: 'turn.started', threadId: this.threadId, turnId: next.turnId })
       this.#emit({ kind: 'session.status', threadId: this.threadId, status: 'working' })
-    } else {
+    } else if (closingActive) {
       this.#emitStatusIdle()
     }
 
@@ -332,16 +346,41 @@ export class ClaudeEventMapper {
     // grow without bound to serve a question nobody asks. The closed turn is
     // kept on purpose — the CLI's transcript lags the turn it belongs to, so
     // the provider still needs these items to render it.
-    const keep = new Set<string>([
-      target,
+    const activeTurns = new Set<string>([
       ...(this.#turn ? [this.#turn.turnId] : []),
       ...this.#queued.map((t) => t.turnId),
     ])
-    for (const [itemId, turnId] of this.#itemTurn) {
-      if (keep.has(turnId)) continue
+    const keep = new Set<string>([target, ...activeTurns])
+    for (const [itemId, ownerTurnId] of this.#itemTurn) {
+      if (keep.has(ownerTurnId)) continue
       this.#itemTurn.delete(itemId)
       this.#items.delete(itemId)
     }
+    for (const [toolUseId, item] of this.#pendingTools) {
+      const ownerTurnId = this.#itemTurn.get(item.id)
+      if (!ownerTurnId || ownerTurnId === target || !activeTurns.has(ownerTurnId)) {
+        this.#pendingTools.delete(toolUseId)
+      }
+    }
+    for (const [cmdUuid, mappedTurnId] of this.#byCommand) {
+      if (mappedTurnId === target || !activeTurns.has(mappedTurnId)) {
+        this.#byCommand.delete(cmdUuid)
+      }
+    }
+  }
+
+  /** Remove a queued turn that was cancelled before starting. */
+  cancelQueuedTurn(turnId: string): boolean {
+    const index = this.#queued.findIndex((t) => t.turnId === turnId)
+    if (index < 0) return false
+    const [removed] = this.#queued.splice(index, 1)
+    if (removed?.commandUuid) this.#byCommand.delete(removed.commandUuid)
+    for (const [itemId, ownerTurnId] of this.#itemTurn) {
+      if (ownerTurnId !== turnId) continue
+      this.#itemTurn.delete(itemId)
+      this.#items.delete(itemId)
+    }
+    return true
   }
 
   /**

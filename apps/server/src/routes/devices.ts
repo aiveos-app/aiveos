@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
@@ -35,7 +36,18 @@ function readDevices(filePath: string): StoredPushDevice[] {
 
 function writeDevices(filePath: string, devices: StoredPushDevice[]): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  fs.writeFileSync(filePath, JSON.stringify(devices, null, 2), 'utf8')
+  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(devices, null, 2), { encoding: 'utf8', mode: 0o600 })
+    fs.renameSync(tmp, filePath)
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch {
+      /* ignore */
+    }
+    throw err
+  }
 }
 
 export function registerDeviceRoutes(app: FastifyInstance, config: Config): void {

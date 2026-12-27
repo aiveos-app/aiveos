@@ -21,13 +21,17 @@ export interface ConversationTarget extends ProtocolConversationTarget {
 
 export type StoredSessionSummary = SessionSummary & { manuallyNamed?: true }
 
-export const conversations = sqliteTable('conversations', {
-  id: text('id').primaryKey(),
-  summary: text('summary', { mode: 'json' }).$type<StoredSessionSummary>().notNull(),
-  activeBindingId: text('active_binding_id'),
-  revision: integer('revision').notNull().default(0),
-  deleted: integer('deleted', { mode: 'boolean' }).notNull().default(false),
-})
+export const conversations = sqliteTable(
+  'conversations',
+  {
+    id: text('id').primaryKey(),
+    summary: text('summary', { mode: 'json' }).$type<StoredSessionSummary>().notNull(),
+    activeBindingId: text('active_binding_id'),
+    revision: integer('revision').notNull().default(0),
+    deleted: integer('deleted', { mode: 'boolean' }).notNull().default(false),
+  },
+  (table) => [index('conversation_deleted').on(table.deleted)],
+)
 
 export const bindings = sqliteTable(
   'conversation_bindings',
@@ -46,6 +50,7 @@ export const bindings = sqliteTable(
   (table) => [
     uniqueIndex('conversation_binding_native').on(table.provider, table.nativeSessionId, table.scope),
     index('conversation_binding_scope').on(table.conversationId, table.provider, table.scope),
+    index('conversation_binding_native_session').on(table.nativeSessionId),
   ],
 )
 
@@ -76,6 +81,7 @@ export const operations = sqliteTable(
     uniqueIndex('conversation_operation_id').on(table.conversationId, table.id),
     uniqueIndex('conversation_operation_retry').on(table.conversationId, table.retryOf),
     index('conversation_operation_order').on(table.conversationId, table.seq),
+    index('conversation_operation_status').on(table.conversationId, table.status, table.seq),
   ],
 )
 

@@ -14,7 +14,7 @@ import { ApiError, getRunnerApi } from './api'
 import { matchesFilePath } from './fileLink'
 import { getRunnerFileSnapshots } from './fileSnapshots'
 import { subscribeRunnerSnapshot, useRunnerSnapshot } from './runnerSnapshot'
-import { isRunnerWorkbenchEnabled, runnerWorkbenchSignal, workbenchNamespace } from './runtime'
+import { isRunnerWorkbenchEnabled, registerLogoutCleanup, runnerWorkbenchSignal, workbenchNamespace } from './runtime'
 import { newUploadId, UploadTransport, type UploadLink } from './uploadTransport'
 import { parentPath } from './workspace'
 
@@ -495,3 +495,5 @@ export function clearFileUploads() {
   for (const queue of listenersByNamespace.values()) queue.close()
   listenersByNamespace.clear()
 }
+
+registerLogoutCleanup(clearFileUploads)

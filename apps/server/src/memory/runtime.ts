@@ -114,17 +114,38 @@ export function createMemorySource(
   const discovering = new Map<string, Promise<boolean>>()
   const recent = new Map<string, number>()
   const allowed = new Map<string, number>()
+  const policyCache = new Map<string, { enabled: boolean; expiresAt: number }>()
   const checking = new Map<string, Promise<boolean>>()
+  const POLICY_TTL_MS = 60_000
+  const OFFLINE_ALLOWED_TTL_MS = 10 * 60_000
   const rememberDirectory = (key: string, enabled: boolean) => {
+    policyCache.delete(key)
+    const oldestPolicy = policyCache.keys().next().value
+    if (policyCache.size >= 128 && oldestPolicy !== undefined) policyCache.delete(oldestPolicy)
+    policyCache.set(key, { enabled, expiresAt: Date.now() + POLICY_TTL_MS })
+
     allowed.delete(key)
     if (!enabled) return
     const oldest = allowed.keys().next().value
     if (allowed.size >= 128 && oldest !== undefined) allowed.delete(oldest)
-    allowed.set(key, Date.now() + 10 * 60_000)
+    allowed.set(key, Date.now() + OFFLINE_ALLOWED_TTL_MS)
+  }
+  const invalidateDirectory = (provider?: string, cwd?: string) => {
+    if (provider && cwd) {
+      const normalized = workspacePath(cwd) ?? cwd
+      const key = JSON.stringify([provider, normalized])
+      policyCache.delete(key)
+      recent.delete(key)
+      return
+    }
+    policyCache.clear()
+    recent.clear()
   }
   const allowsCapture = (provider: string, cwd: string): Promise<boolean> => {
     if (!collectionEnabled()) return Promise.resolve(false)
     const key = JSON.stringify([provider, cwd])
+    const cached = policyCache.get(key)
+    if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.enabled)
     const active = checking.get(key)
     if (active) return active
     const check = checkDirectory(provider, cwd)
@@ -166,15 +187,24 @@ export function createMemorySource(
     path.join(config.stateDir, 'memory', 'outbox.json'),
     async (signal) => {
       if (!collectionEnabled()) return 'retry'
-      if (remoteDelivery) return remoteDelivery(signal)
-      const client = getClient(local)
-      if (!client) return 'retry'
-      const operation = operationSignal?.()
-      if (operation) {
-        const requestSignal = AbortSignal.any([lifetime.signal, operation, AbortSignal.timeout(8_000)])
-        return client.ingest(runner, signal, legacyCollectionEnabled(), requestSignal)
+      const result = remoteDelivery
+        ? await remoteDelivery(signal)
+        : await (async () => {
+            const client = getClient(local)
+            if (!client) return 'retry' as const
+            const operation = operationSignal?.()
+            if (operation) {
+              const requestSignal = AbortSignal.any([lifetime.signal, operation, AbortSignal.timeout(8_000)])
+              return client.ingest(runner, signal, legacyCollectionEnabled(), requestSignal)
+            }
+            return client.ingest(runner, signal, legacyCollectionEnabled())
+          })()
+      if (result !== 'accepted') {
+        const key = JSON.stringify([signal.provider, signal.cwd])
+        policyCache.delete(key)
+        if (result === 'rejected' || result === 'unbound') allowed.delete(key)
       }
-      return client.ingest(runner, signal, legacyCollectionEnabled())
+      return result
     },
     report,
     collectionEnabled,
@@ -188,5 +218,14 @@ export function createMemorySource(
     await collector.close()
     await outbox.close()
   })
-  return { providers, collector, outbox, skillAction, collectionEnabled, recallEnabled, discoverDirectory: discover }
+  return {
+    providers,
+    collector,
+    outbox,
+    skillAction,
+    collectionEnabled,
+    recallEnabled,
+    discoverDirectory: discover,
+    invalidateDirectory,
+  }
 }

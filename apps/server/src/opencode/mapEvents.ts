@@ -71,13 +71,13 @@ interface LiveSession {
   toolInput: Map<string, string>
   toolArgs: Map<string, Record<string, unknown>>
   toolNames: Map<string, string>
+  toolInputEmitAt: Map<string, number>
   model: OpencodeModelRef | null
   lastUsage: Usage | null
   sessionTokens: number | undefined
   compactionId: string | null
   compactionText: string
   pending: Map<string, PendingApproval>
-  resolved: Set<string>
 }
 
 export interface MapperOptions {
@@ -89,6 +89,7 @@ export interface MapperOptions {
 }
 
 const HIDDEN_AGENTS = new Set(['title', 'summary', 'compaction', 'checkpoint'])
+const TOOL_INPUT_THROTTLE_MS = 100
 
 function emptySession(id: string): LiveSession {
   return {
@@ -103,13 +104,13 @@ function emptySession(id: string): LiveSession {
     toolInput: new Map(),
     toolArgs: new Map(),
     toolNames: new Map(),
+    toolInputEmitAt: new Map(),
     model: null,
     lastUsage: null,
     sessionTokens: undefined,
     compactionId: null,
     compactionText: '',
     pending: new Map(),
-    resolved: new Set(),
   }
 }
 
@@ -212,7 +213,6 @@ export class OpencodeEventMapper {
       const entry = session.pending.get(requestId)
       if (!entry) continue
       session.pending.delete(requestId)
-      session.resolved.add(requestId)
       this.#emitResolved(session, requestId)
       this.#settleStatus(session)
       return
@@ -280,6 +280,7 @@ export class OpencodeEventMapper {
     session.running = false
     session.userMessageID = null
     session.status = 'idle'
+    this.#clearTransientTurnBuffers(session)
     for (const entry of session.pending.values()) {
       if (entry.approval.turnId === turnId) this.resolve(entry.requestId)
     }
@@ -514,18 +515,23 @@ export class OpencodeEventMapper {
     this.track(id)
   }
 
-  #startTurn(session: LiveSession, userMessageID: string | null, at: number): void {
-    session.running = true
-    session.status = 'working'
-    session.turnId = `oc:turn:${userMessageID ?? `${session.id}:${at}`}`
-    session.items.clear()
+  #clearTransientTurnBuffers(session: LiveSession): void {
     session.text.clear()
     session.reasoning.clear()
     session.toolInput.clear()
     session.toolArgs.clear()
     session.toolNames.clear()
+    session.toolInputEmitAt.clear()
     session.compactionId = null
     session.compactionText = ''
+  }
+
+  #startTurn(session: LiveSession, userMessageID: string | null, at: number): void {
+    session.running = true
+    session.status = 'working'
+    session.turnId = `oc:turn:${userMessageID ?? `${session.id}:${at}`}`
+    session.items.clear()
+    this.#clearTransientTurnBuffers(session)
     this.#opts.emit({ kind: 'turn.started', threadId: session.id, turnId: session.turnId })
     this.#emitStatus(session, 'working')
   }
@@ -539,6 +545,7 @@ export class OpencodeEventMapper {
     session.running = false
     session.userMessageID = null
     session.status = status === 'failed' ? 'error' : 'idle'
+    this.#clearTransientTurnBuffers(session)
     this.#opts.emit({
       kind: 'turn.completed',
       threadId: session.id,
@@ -684,7 +691,6 @@ export class OpencodeEventMapper {
     const requestId = prefix + id
     if (!session.pending.has(requestId)) return
     session.pending.delete(requestId)
-    session.resolved.add(requestId)
     this.#emitResolved(session, requestId)
     this.#settleStatus(session)
   }
@@ -733,7 +739,10 @@ export class OpencodeEventMapper {
     const delta = asString(data.delta) ?? ''
     const text = (session.text.get(id) ?? '') + delta
     session.text.set(id, text)
-    this.#emitItem(session, message.turnId, { kind: 'message', id, role: 'assistant', text }, 'updated')
+    // Keep in-memory item updated for reconnect replay without broadcasting full text per token.
+    if (session.turnId === message.turnId) {
+      session.items.set(id, { kind: 'message', id, role: 'assistant', text })
+    }
     this.#opts.emit({
       kind: 'delta',
       threadId: session.id,
@@ -843,12 +852,13 @@ export class OpencodeEventMapper {
     const name = this.#toolName(session, id, data)
     const text = (session.toolInput.get(id) ?? '') + (asString(data.delta) ?? '')
     session.toolInput.set(id, text)
-    this.#emitItem(
-      session,
-      message.turnId,
-      { kind: 'tool', id: `oc:tool:${id}`, name, title: name, status: 'running', input: text },
-      'updated',
-    )
+    const item: AgentItem = { kind: 'tool', id: `oc:tool:${id}`, name, title: name, status: 'running', input: text }
+    if (session.turnId === message.turnId) session.items.set(item.id, item)
+    const now = Date.now()
+    const lastEmit = session.toolInputEmitAt.get(id) ?? 0
+    if (now - lastEmit < TOOL_INPUT_THROTTLE_MS) return
+    session.toolInputEmitAt.set(id, now)
+    this.#emitItem(session, message.turnId, item, 'updated')
   }
 
   #toolInputEnd(session: LiveSession, data: Record<string, unknown>): void {
@@ -858,6 +868,7 @@ export class OpencodeEventMapper {
     const name = this.#toolName(session, id, data)
     const text = asString(data.text) ?? session.toolInput.get(id) ?? ''
     session.toolInput.set(id, text)
+    session.toolInputEmitAt.delete(id)
     const parsed = parseToolArgs(text)
     if (parsed) session.toolArgs.set(id, parsed)
     this.#emitItem(
@@ -872,6 +883,7 @@ export class OpencodeEventMapper {
     const message = this.#assistantMessage(data)
     const id = this.#toolId(data)
     if (!message || !id) return
+    session.toolInputEmitAt.delete(id)
     const name = this.#toolName(session, id, data)
     const state: OpencodeToolState = {
       status: 'running',

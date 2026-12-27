@@ -31,6 +31,7 @@ import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { verifySession } from '../auth/jwt.js'
 import { extractSessionToken } from '../auth/requestAuth.js'
+import type { SocketSessionTracker } from '../auth/socketTracker.js'
 import type { Config } from '../config.js'
 import { resolveDirectory, workspaceAccessRoots } from '../files/workspace.js'
 import { terminalEnvironment } from './terminalEnv.js'
@@ -49,8 +50,14 @@ const MAX_FRAME_CHARS = 256 * 1024
 const SNAPSHOT_SCROLLBACK = 1000
 /** The reaper's tick. The timeout it applies is `config.terminal.idleTimeoutMs`. */
 const SWEEP_MS = 60_000
-/** How long an attaching client can be held before its snapshot, in bytes. */
+/** How long an attaching client can be held before its snapshot, in characters. */
 const MAX_PENDING_CHARS = 256 * 1024
+/** Backpressure ceiling for a single attached terminal socket (4 MiB). */
+const MAX_SOCKET_BUFFERED_BYTES = 4 * 1024 * 1024
+/** Server-side ping/pong watchdog interval, matching ws/hub.ts. */
+const HEARTBEAT_MS = 30_000
+/** Cache TTL for `terminalShells()` PATH scans. */
+const SHELLS_CACHE_TTL_MS = 60_000
 
 type ClientMessage =
   | { type: 'input'; data: string }
@@ -74,7 +81,7 @@ type ServerMessage =
  * because it is not in the snapshot and sending it early would put it *before*
  * the screen it belongs after.
  */
-type Conn = { socket: WebSocket; ready: boolean; pending: string[] }
+type Conn = { socket: WebSocket; ready: boolean; pending: string[]; pendingChars: number; alive: boolean }
 
 /** One shell, with everything a browser needs to pick it back up. */
 type TerminalRecord = {
@@ -157,10 +164,21 @@ export async function terminalAvailability(config: Config): Promise<{
   }
 }
 
+let shellsCache: { key: string; expiresAt: number; shells: string[] } | null = null
+
+export function clearTerminalShellsCache(): void {
+  shellsCache = null
+}
+
 /** Offer only known, installed shells, using the same PATH as the PTY. */
 export async function terminalShells(config: Config): Promise<string[]> {
   const env = terminalEnvironment(config)
   const searchPath = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
+  const cacheKey = `${config.terminal.shell}\0${searchPath}`
+  const now = Date.now()
+  if (shellsCache && shellsCache.key === cacheKey && now < shellsCache.expiresAt) {
+    return [...shellsCache.shells]
+  }
   const dirs = searchPath.split(path.delimiter).filter((dir) => path.isAbsolute(dir))
   const names = process.platform === 'win32' ? ['powershell.exe', 'pwsh.exe', 'cmd.exe'] : ['bash', 'zsh', 'sh', 'fish']
   const shells = [config.terminal.shell]
@@ -177,7 +195,8 @@ export async function terminalShells(config: Config): Promise<string[]> {
       }
     }
   }
-  return shells
+  shellsCache = { key: cacheKey, expiresAt: now + SHELLS_CACHE_TTL_MS, shells }
+  return [...shells]
 }
 
 /** A geometry from the query string, or the classic 80x24 if it is nonsense. */
@@ -187,7 +206,7 @@ function dimension(raw: unknown, max: number, fallback: number): number {
   return Math.min(n, max)
 }
 
-export function registerTerminal(app: FastifyInstance, config: Config): void {
+export function registerTerminal(app: FastifyInstance, config: Config, socketTracker?: SocketSessionTracker): void {
   const terminals = new Map<string, TerminalRecord>()
 
   // ------------------------------------------------------------- lifecycle
@@ -249,9 +268,16 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
       // this stays a single frame cap rather than a byte budget.
       if (data.length > MAX_FRAME_CHARS) return
       record.mirror.write(data)
-      for (const conn of record.conns) {
-        if (conn.ready) send(conn.socket, { type: 'output', data })
-        else if (conn.pending.length < MAX_PENDING_CHARS) conn.pending.push(data)
+      if (record.conns.size === 0) return
+      let serialized: string | undefined
+      for (const conn of [...record.conns]) {
+        if (conn.ready) {
+          serialized ??= JSON.stringify({ type: 'output', data })
+          sendRaw(conn.socket, serialized)
+        } else if (conn.pendingChars + data.length <= MAX_PENDING_CHARS) {
+          conn.pending.push(data)
+          conn.pendingChars += data.length
+        }
       }
     })
 
@@ -291,9 +317,12 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
       record.rows = rows
     }
 
-    const conn: Conn = { socket, ready: false, pending: [] }
+    const conn: Conn = { socket, ready: false, pending: [], pendingChars: 0, alive: true }
     record.conns.add(conn)
     record.lastActivity = Date.now()
+    socket.on('pong', () => {
+      conn.alive = true
+    })
 
     send(socket, {
       type: 'ready',
@@ -326,6 +355,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
       })
       for (const chunk of conn.pending) send(socket, { type: 'output', data: chunk })
       conn.pending = []
+      conn.pendingChars = 0
       conn.ready = true
     })
   }
@@ -336,13 +366,14 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
     '/ws/terminal',
     { websocket: true },
     async (socket, req) => {
+      const token = extractSessionToken(req)
       if (!config.authDisabled) {
-        const token = extractSessionToken(req)
         if (!verifySession(config, token)) {
           socket.close(4401, 'unauthorized')
           return
         }
       }
+      socketTracker?.track(socket, token)
 
       const fail = (message: string, code = 4400) => {
         send(socket, { type: 'error', message })
@@ -472,11 +503,12 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
         case 'input':
           if (typeof msg.data === 'string') record.pty.write(msg.data)
           break
-        case 'resize':
-          // A zero dimension makes ConPTY throw; ignore rather than kill.
-          if (msg.cols > 0 && msg.rows > 0) {
-            const nextCols = Math.min(msg.cols, 500)
-            const nextRows = Math.min(msg.rows, 200)
+        case 'resize': {
+          // Reject NaN/Infinity/floats and zero dimensions (which make ConPTY throw).
+          if (!Number.isInteger(msg.cols) || !Number.isInteger(msg.rows)) break
+          const nextCols = dimension(msg.cols, 500, record.cols)
+          const nextRows = dimension(msg.rows, 200, record.rows)
+          if (nextCols !== record.cols || nextRows !== record.rows) {
             try {
               record.pty.resize(nextCols, nextRows)
             } catch {
@@ -491,6 +523,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
             record.rows = nextRows
           }
           break
+        }
         case 'restart':
           restart()
           break
@@ -513,6 +546,7 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
             // that is about to die; release it rather than leaving it gated.
             conn.ready = true
             conn.pending = []
+            conn.pendingChars = 0
           }
           for (const sub of record.subs) sub.dispose()
           record.subs = []
@@ -540,7 +574,27 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
     socket.on('error', detach)
   }
 
-  // ------------------------------------------------------------------ reap
+  // ------------------------------------------------------------------ reap & liveness
+
+  const heartbeat = setInterval(() => {
+    for (const record of terminals.values()) {
+      for (const conn of [...record.conns]) {
+        if (!conn.alive) {
+          record.conns.delete(conn)
+          record.lastActivity = Date.now()
+          conn.socket.terminate()
+          continue
+        }
+        conn.alive = false
+        try {
+          conn.socket.ping()
+        } catch {
+          /* ignored */
+        }
+      }
+    }
+  }, HEARTBEAT_MS)
+  heartbeat.unref?.()
 
   const reaper = setInterval(() => {
     const now = Date.now()
@@ -557,16 +611,29 @@ export function registerTerminal(app: FastifyInstance, config: Config): void {
   reaper.unref?.()
 
   app.addHook('onClose', async () => {
+    clearInterval(heartbeat)
     clearInterval(reaper)
     for (const record of [...terminals.values()]) kill(record, 'server shutting down')
   })
 }
 
-function send(socket: WebSocket, message: ServerMessage): void {
+function sendRaw(socket: WebSocket, payload: string): void {
   if (socket.readyState !== 1) return
+  if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
+    try {
+      socket.close(1013, 'client too slow')
+    } catch {
+      /* socket already closing */
+    }
+    return
+  }
   try {
-    socket.send(JSON.stringify(message))
+    socket.send(payload)
   } catch {
     /* socket died mid-send */
   }
+}
+
+function send(socket: WebSocket, message: ServerMessage): void {
+  sendRaw(socket, JSON.stringify(message))
 }

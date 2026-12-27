@@ -169,6 +169,8 @@ export interface AgentProvider {
   /** Providers that prefetch their catalogue expose its original discovery time. */
   readonly modelsUpdatedAt?: number
   listModels(model?: string, refresh?: boolean): Promise<ModelInfo[]>
+  /** Optional on-demand model metadata lookup (e.g. lazy effort discovery). */
+  inspectModel?(model: string): Promise<ModelInfo | null>
   accountQuota?(refresh: boolean): Promise<AccountQuota | null>
   listProjects(): Promise<Project[]>
 

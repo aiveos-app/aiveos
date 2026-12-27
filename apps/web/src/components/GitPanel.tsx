@@ -39,7 +39,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './ui/alert-dialog'
-import { DesktopSessionCreation } from './desktop/DesktopAgentSidebar'
+import SessionCreationSheet from './SessionCreationSheet'
 import { getRunnerSnapshot } from '../lib/runnerSnapshot'
 import { useNavigate } from 'react-router-dom'
 import { runnerPath } from '../lib/runner'
@@ -791,7 +791,7 @@ export default function GitPanel({
         </div>
       )}
       {session && (
-        <DesktopSessionCreation
+        <SessionCreationSheet
           mobile
           filter="all"
           cwd={session}

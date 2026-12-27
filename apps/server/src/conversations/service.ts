@@ -38,6 +38,7 @@ const SANDBOXES = new Set(['read-only', 'workspace-write', 'danger-full-access']
 const POLICIES = new Set(['untrusted', 'on-request', 'never', 'auto', 'accept-edits', 'plan'])
 const ID = /^[a-zA-Z0-9_-]{1,128}$/
 const PENDING_RECEIPT_MS = 90_000
+const QUIET_RECONCILE_MS = 15_000
 const UNTITLED = new Set(['', 'new session', 'untitled', '未命名会话'])
 const MAX_TITLE_LENGTH = 60
 
@@ -112,6 +113,7 @@ export class ConversationService {
   #timers = new Map<string, ReturnType<typeof setTimeout>>()
   #dispatch = new Map<string, { id: string; binding: Binding; events: AgentEvent[] }>()
   #receiptSince = new Map<string, number>()
+  #lastEventAt = new Map<string, number>()
   #stopping = false
 
   constructor(
@@ -134,6 +136,7 @@ export class ConversationService {
   async close(): Promise<void> {
     this.#stopping = true
     for (const timer of this.#timers.values()) clearTimeout(timer)
+    this.#lastEventAt.clear()
     await Promise.allSettled(this.#tasks.values())
     await Promise.allSettled(this.#adoptions.values())
     this.store.close()
@@ -144,17 +147,12 @@ export class ConversationService {
   }
 
   hasActiveProvider(provider: string): boolean {
+    const state = this.store.activeProviderState(provider)
+    if (state.hasActiveOrBusy) return true
     const runtime = this.options.provider(provider)
-    return this.store.list().some((conversation) => {
-      const binding = conversation.activeBindingId && this.store.getBinding(conversation.activeBindingId)
-      return (
-        (conversation.summary.provider === provider && ACTIVE.has(conversation.summary.status)) ||
-        (binding && binding.provider === provider && runtime?.hasPendingTurnWork?.(binding.nativeSessionId)) ||
-        this.store
-          .listOperations(conversation.id)
-          .some((op) => op.target.provider === provider && (op.status === 'dispatching' || op.status === 'accepted'))
-      )
-    })
+    const hasPendingTurnWork = runtime?.hasPendingTurnWork
+    if (!hasPendingTurnWork) return false
+    return state.activeNativeSessionIds.some((nativeSessionId) => hasPendingTurnWork.call(runtime, nativeSessionId))
   }
 
   #scope(provider: AgentProvider): string {
@@ -202,10 +200,14 @@ export class ConversationService {
           (!query.cwd || query.cwd === summary.cwd) &&
           (!search || (summary.title + ' ' + summary.preview).toLowerCase().includes(search)),
       )
-    const merged = [
-      ...own,
-      ...native.filter((summary) => !this.store.hasNativeBinding(summary.id, summary.provider)),
-    ].sort((a, b) => b.updatedAt - a.updatedAt)
+    const boundKeys = native.length
+      ? this.store.findBoundNativeKeys(
+          native.map((summary) => ({ provider: summary.provider, nativeSessionId: summary.id })),
+        )
+      : new Set<string>()
+    const merged = [...own, ...native.filter((summary) => !boundKeys.has(`${summary.provider}\0${summary.id}`))].sort(
+      (a, b) => b.updatedAt - a.updatedAt,
+    )
     return query.limit && query.limit > 0 ? merged.slice(0, query.limit) : merged
   }
 
@@ -449,13 +451,14 @@ export class ConversationService {
         }
         this.#dispatch.delete(id)
         this.#receiptSince.delete(id)
+        if (binding) this.#lastEventAt.delete(binding.id)
         if (latest.turnId && binding) {
-          const found = this.store.getTurn(id, latest.turnId)
-          if (found?.turn.status === 'inProgress') {
+          const found = this.store.getTurnMeta(id, latest.turnId)
+          if (found?.status === 'inProgress') {
             this.store.upsertTurn(
               id,
               binding.id,
-              { ...found.turn, status: 'interrupted', completedAt: Date.now(), items: [] },
+              { ...found.metadata, id: found.id, status: 'interrupted', completedAt: Date.now(), items: [] },
               latest.nativeTurnId,
             )
             if (this.get(id)?.activeBindingId === binding.id) {
@@ -503,8 +506,9 @@ export class ConversationService {
         ...(sandbox ? { sandbox } : {}),
         ...(approvalPolicy ? { approvalPolicy } : {}),
       })
-      const turn = this.store.getTurn(id, turnId)
-      if (turn && model) this.store.upsertTurn(id, binding.id, { ...turn.turn, model, items: [] }, result.turnId)
+      const turn = this.store.getTurnMeta(id, turnId)
+      if (turn && model)
+        this.store.upsertTurn(id, binding.id, { ...turn.metadata, id: turn.id, model, items: [] }, result.turnId)
     })
     if (!turnId) throw new Error('The conversation service is stopping')
     return { turnId }
@@ -550,6 +554,17 @@ export class ConversationService {
     const operations = this.store.listOperations(id)
     const pending = operations.find((op) => BUSY.has(op.status))
     if (pending) {
+      if (pending.status === 'accepted' && pending.bindingId) {
+        const binding = this.store.getBinding(pending.bindingId)
+        const provider = binding && this.options.provider(binding.provider)
+        const canAttach = Boolean(binding && provider && this.#scope(provider) === binding.scope)
+        const lastEvent = canAttach && binding ? this.#lastEventAt.get(binding.id) : undefined
+        const elapsed = lastEvent === undefined ? Infinity : Date.now() - lastEvent
+        if (canAttach && elapsed < QUIET_RECONCILE_MS) {
+          this.#schedule(id, Math.max(1000, QUIET_RECONCILE_MS - elapsed))
+          return
+        }
+      }
       const reconciled = await this.#reconcile(pending)
       const latest = this.store.getOperation(id, pending.id)
       if (latest?.status === 'dispatching' && !reconciled) {
@@ -844,6 +859,7 @@ export class ConversationService {
     }
     this.#publishOperation(this.store.getOperation(id, opId)!)
     this.#receiptSince.delete(id)
+    this.#lastEventAt.delete(binding.id)
     const buffered = this.#dispatch.get(id)
     this.#dispatch.delete(id)
     if (!buffered?.events.some((event) => event.kind === 'turn.started' && event.turnId === nativeTurnId)) {
@@ -936,7 +952,7 @@ export class ConversationService {
 
   #saveNativeTurn(binding: Binding, turn: TranscriptTurn): void {
     const id = logicalId(binding, turn.id)
-    const existing = this.store.getTurn(binding.conversationId, id)
+    const existing = this.store.getTurnMeta(binding.conversationId, id)
     this.store.upsertTurn(
       binding.conversationId,
       binding.id,
@@ -944,7 +960,7 @@ export class ConversationService {
         ...turn,
         id,
         provider: binding.provider,
-        model: existing?.turn.model ?? turn.model,
+        model: existing?.model ?? turn.model,
         items: turn.items.map((item) => publicItem(binding, item)),
       },
       turn.id,
@@ -955,14 +971,20 @@ export class ConversationService {
     const id = binding.conversationId
     const { turnId: nativeTurnId, status, at = Date.now(), error } = event
     const turnId = logicalId(binding, nativeTurnId)
-    const found = this.store.getTurn(id, turnId)
+    const found = this.store.getTurnMeta(id, turnId)
     if (!found) return
+    this.#lastEventAt.delete(binding.id)
     const conversation = this.get(id)
     const focused = conversation?.activeBindingId === binding.id && found.seq === this.store.latestTurnSeq(id)
     const sessionStatus = status === 'failed' ? 'error' : 'idle'
     const operation = this.store.listOperations(id).find((op) => BUSY.has(op.status) && op.turnId === turnId)
     this.store.transaction(() => {
-      this.store.upsertTurn(id, binding.id, { ...found.turn, status, completedAt: at, items: [] }, nativeTurnId)
+      this.store.upsertTurn(
+        id,
+        binding.id,
+        { ...found.metadata, id: found.id, status, completedAt: at, items: [] },
+        nativeTurnId,
+      )
       if (focused)
         this.store.updateSummary(id, {
           updatedAt: Math.max(conversation.summary.updatedAt, at),
@@ -998,26 +1020,28 @@ export class ConversationService {
       const nativeTurn =
         event.kind === 'approval.requested' ? event.approval.turnId : 'turnId' in event ? event.turnId : undefined
       if (original && nativeTurn) {
-        const known = this.store.findNativeTurn(original.conversationId, original.id, nativeTurn)
-        if (known?.turn.status === 'inProgress') binding = original
+        const known = this.store.findNativeTurnMeta(original.conversationId, original.id, nativeTurn)
+        if (known?.status === 'inProgress') binding = original
       }
       if (!binding) return Boolean(original)
     }
     const id = binding.conversationId
-    if (this.get(id)?.deleted) return true
+    const conversation = this.get(id)
+    if (!conversation || conversation.deleted) return true
     const pending = this.#dispatch.get(id)
     if (pending?.binding.id === binding.id) {
       if (event.kind !== 'delta' || pending.events.length < 500) pending.events.push(event)
       if (event.kind === 'turn.started' || event.kind === 'turn.completed') this.#schedule(id)
       return true
     }
-    this.#apply(binding, event)
+    this.#lastEventAt.set(binding.id, Date.now())
+    this.#apply(binding, event, true, conversation)
     return true
   }
 
-  #apply(binding: Binding, event: AgentEvent, broadcast = true): void {
+  #apply(binding: Binding, event: AgentEvent, broadcast = true, loadedConversation?: Conversation): void {
     const id = binding.conversationId
-    const conversation = this.get(id)
+    const conversation = loadedConversation ?? this.get(id)
     if (!conversation || conversation.deleted) return
     const active = conversation.activeBindingId === binding.id
     if (
@@ -1050,7 +1074,7 @@ export class ConversationService {
     }
     const nativeTurnId = 'turnId' in event ? event.turnId : undefined
     const turnId = nativeTurnId ? logicalId(binding, nativeTurnId) : undefined
-    const current = turnId ? this.store.getTurn(id, turnId) : undefined
+    const current = turnId ? this.store.getTurnMeta(id, turnId) : undefined
     if (!active && !current && nativeTurnId) return
     if (
       current &&
@@ -1080,18 +1104,18 @@ export class ConversationService {
     }
     switch (event.kind) {
       case 'turn.started':
-        if (current && current.turn.status !== 'inProgress') return
+        if (current && current.status !== 'inProgress') return
         if (broadcast)
           this.#publish({
             ...event,
             threadId: id,
             turnId: turnId!,
             provider: binding.provider,
-            model: current?.turn.model ?? (active ? conversation.summary.model : undefined),
+            model: current?.model ?? (active ? conversation.summary.model : undefined),
           })
         return
       case 'turn.completed':
-        if (current && current.turn.status !== 'inProgress') return
+        if (current && current.status !== 'inProgress') return
         this.#finish(binding, event, broadcast)
         return
       case 'item.started':
@@ -1157,7 +1181,7 @@ export class ConversationService {
     target?: Send['target'],
   ): { provider: AgentProvider; threadId: string; turnId: string } {
     const conversation = this.get(id)
-    const turn = this.store.getTurn(id, turnId)
+    const turn = this.store.getTurnMeta(id, turnId)
     const binding = turn?.bindingId && this.store.getBinding(turn.bindingId)
     const provider = binding && this.options.provider(binding.provider)
     if (
@@ -1170,13 +1194,11 @@ export class ConversationService {
     ) {
       throw new SessionNotFoundError(id)
     }
-    if (turn.turn.status !== 'inProgress' || binding.id !== conversation.activeBindingId)
+    if (turn.status !== 'inProgress' || binding.id !== conversation.activeBindingId)
       throw new Error('This turn is no longer active')
     if (
       target &&
-      (target.provider !== binding.provider ||
-        (target.model && target.model !== turn.turn.model) ||
-        target.useDefaultModel)
+      (target.provider !== binding.provider || (target.model && target.model !== turn.model) || target.useDefaultModel)
     ) {
       throw new Error('The selected agent or model changed. Queue this message for its intended target.')
     }
@@ -1191,6 +1213,7 @@ export class ConversationService {
     ) {
       throw new Error('Finish the current turn before deleting the conversation')
     }
+    if (conversation?.activeBindingId) this.#lastEventAt.delete(conversation.activeBindingId)
     this.store.remove(id)
     if (this.options.handoffDirectory) {
       rmSync(handoffArchivePath(this.options.handoffDirectory, id), { force: true })
@@ -1200,15 +1223,14 @@ export class ConversationService {
   fork(id: string, turnId?: string): SessionSummary {
     const source = this.get(id)
     if (!source || source.deleted) throw new SessionNotFoundError(id)
-    const anchor = turnId ? this.store.getTurn(id, turnId) : undefined
-    if (turnId && (!anchor || anchor.turn.status === 'inProgress'))
-      throw new Error('The selected turn cannot be forked')
+    const anchor = turnId ? this.store.getTurnMeta(id, turnId) : undefined
+    if (turnId && (!anchor || anchor.status === 'inProgress')) throw new Error('The selected turn cannot be forked')
     const newId = randomUUID()
     const summary: SessionSummary = {
       ...displaySummary(source.summary),
       id: newId,
       title: (displayTitle(source.summary) || 'New session') + ' (branch)',
-      ...(anchor?.turn.provider ? { provider: anchor.turn.provider, model: anchor.turn.model } : {}),
+      ...(anchor?.provider ? { provider: anchor.provider, model: anchor.model } : {}),
       status: 'idle',
       pinned: false,
       archived: false,

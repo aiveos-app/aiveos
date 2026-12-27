@@ -81,6 +81,7 @@ export class AppServerClient extends EventEmitter {
   #serverRequestHandler?: ServerRequestHandler
   #reconnectAttempt = 0
   #reconnectTimer?: NodeJS.Timeout
+  #connectPromise?: Promise<void>
   #hasConnectedBefore = false
 
   constructor(opts: AppServerClientOptions) {
@@ -113,9 +114,18 @@ export class AppServerClient extends EventEmitter {
   }
 
   async start(): Promise<void> {
-    if (this.#state === 'ready' || this.#state === 'connecting') return
+    if (this.#state === 'ready') return
+    if (this.#connectPromise) return this.#connectPromise
     this.#state = 'idle'
-    return this.#connect()
+    return this.#startConnect()
+  }
+
+  #startConnect(): Promise<void> {
+    const pending = this.#connect().finally(() => {
+      if (this.#connectPromise === pending) this.#connectPromise = undefined
+    })
+    this.#connectPromise = pending
+    return pending
   }
 
   #connect(): Promise<void> {
@@ -276,7 +286,7 @@ export class AppServerClient extends EventEmitter {
     this.#reconnectTimer = setTimeout(() => {
       this.#reconnectTimer = undefined
       if (this.#state === 'closing') return
-      this.#connect().catch((err) => {
+      this.#startConnect().catch((err) => {
         this.emit('error', err as Error)
         this.#scheduleReconnect()
       })
@@ -312,7 +322,13 @@ export class AppServerClient extends EventEmitter {
         method,
         timer,
       })
-      this.#send({ id, method, params })
+      try {
+        this.#send({ id, method, params })
+      } catch (err) {
+        clearTimeout(timer)
+        this.#pending.delete(id)
+        reject(err as Error)
+      }
     })
   }
 

@@ -1,10 +1,30 @@
 import type { ClientMessage } from '@aiveos/protocol'
 import type { PreparedImage } from './image'
+import { registerLogoutCleanup } from './runtime'
 
 export type ConversationSend = Omit<Extract<ClientMessage, { type: 'conversation.send' }>, 'type'>
 
+const MAX_CHAT_DRAFTS = 50
+
+class BoundedDraftMap<K, V> extends Map<K, V> {
+  constructor(private readonly maxSize: number) {
+    super()
+  }
+
+  override set(key: K, value: V): this {
+    if (this.has(key)) this.delete(key)
+    super.set(key, value)
+    while (this.size > this.maxSize) {
+      const oldest = this.keys().next().value
+      if (oldest === undefined) break
+      this.delete(oldest)
+    }
+    return this
+  }
+}
+
 // Session views can be evicted from the cache while a prompt is being edited.
-export const chatDrafts = new Map<string, { text: string; images: PreparedImage[] }>()
+export const chatDrafts: Map<string, { text: string; images: PreparedImage[] }> = new BoundedDraftMap(MAX_CHAT_DRAFTS)
 type SendReceipt = Pick<ConversationSend, 'threadId' | 'clientMessageId'>
 const pendingConversationSends = new Map<string, ConversationSend>()
 const receiptPrefix = 'aiveos.conversation-receipt.'
@@ -55,3 +75,5 @@ export function clearChatDrafts() {
     /* storage may be disabled */
   }
 }
+
+registerLogoutCleanup(clearChatDrafts)

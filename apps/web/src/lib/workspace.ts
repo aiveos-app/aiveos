@@ -3,6 +3,7 @@ import type { Project, ProjectName } from '@aiveos/protocol'
 import { getRunnerApi } from './api'
 import { runnerStorageKey } from './runner'
 import { useRunnerId } from './runnerScope'
+import { registerLogoutCleanup } from './runtime'
 import { filePathKey } from './fileLink'
 
 function comparablePath(value: string): string {
@@ -175,3 +176,19 @@ export function getRunnerWorkspaceStore(scope: string) {
 export function useWorkspaceStore<T>(selector: (state: WorkspaceState) => T) {
   return useStore(getRunnerWorkspaceStore(useRunnerId()), selector)
 }
+
+export function clearWorkspaceStores() {
+  for (const store of stores.values()) {
+    store.setState({
+      projects: [],
+      projectNames: [],
+      mountedAccess: false,
+      loading: false,
+      loaded: false,
+      error: null,
+    })
+  }
+  stores.clear()
+}
+
+registerLogoutCleanup(clearWorkspaceStores)

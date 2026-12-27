@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 type State = { status: 'loading' } | { status: 'ready'; svg: string } | { status: 'error'; message: string }
 
@@ -45,23 +45,42 @@ function load() {
 /** Mermaid writes into a live document, so it can only run in an effect. */
 let nextId = 0
 
+const STREAM_RENDER_DEBOUNCE_MS = 300
+
 export default function Mermaid({ code }: { code: string }) {
   const [state, setState] = useState<State>({ status: 'loading' })
+  const hasMountedRef = useRef(false)
 
   useEffect(() => {
     let cancelled = false
-    setState({ status: 'loading' })
-    const id = `vm-mermaid-${++nextId}`
-    load()
-      .then(({ default: mermaid }) => (cancelled ? null : mermaid.render(id, code)))
-      .then((result) => {
-        if (!cancelled && result) setState({ status: 'ready', svg: result.svg })
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setState({ status: 'error', message: describe(err) })
-      })
+    const delay = hasMountedRef.current ? STREAM_RENDER_DEBOUNCE_MS : 0
+    hasMountedRef.current = true
+
+    const run = () => {
+      if (cancelled) return
+      setState((prev) => (prev.status === 'ready' ? prev : { status: 'loading' }))
+      const id = `vm-mermaid-${++nextId}`
+      load()
+        .then(({ default: mermaid }) => (cancelled ? null : mermaid.render(id, code)))
+        .then((result) => {
+          if (!cancelled && result) setState({ status: 'ready', svg: result.svg })
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) setState({ status: 'error', message: describe(err) })
+        })
+    }
+
+    if (delay === 0) {
+      run()
+      return () => {
+        cancelled = true
+      }
+    }
+
+    const timer = window.setTimeout(run, delay)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [code])
 

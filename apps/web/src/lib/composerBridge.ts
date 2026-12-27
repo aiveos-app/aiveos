@@ -1,5 +1,6 @@
 import { MAX_IMAGES, type PreparedImage } from './image'
 import { chatDrafts } from './chatDrafts'
+import { registerLogoutCleanup } from './runtime'
 export interface ComposerInsertPayload {
   images?: PreparedImage[]
   onInsert?: (threadId: string) => void
@@ -18,6 +19,8 @@ const pending = new Map<string, ComposerInsertPayload>()
 export function clearPendingInserts() {
   pending.clear()
 }
+
+registerLogoutCleanup(clearPendingInserts)
 
 export function subscribeComposerInsert(handler: Handler): () => void {
   handlers.push(handler)

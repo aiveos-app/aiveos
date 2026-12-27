@@ -101,8 +101,9 @@ export function allowedPath(value: string, ws = false): boolean {
   )
 }
 
-export function parseFrame(raw: RawData): Frame {
-  const frame: unknown = JSON.parse(raw.toString())
+export function parseFrame(raw: RawData | string): Frame {
+  const text = typeof raw === 'string' ? raw : rawBuffer(raw).toString('utf8')
+  const frame: unknown = JSON.parse(text)
   if (!frame || typeof frame !== 'object') throw new Error('invalid frame')
   const f = frame as Record<string, unknown>
   if (typeof f.id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(f.id)) throw new Error('invalid id')
@@ -146,10 +147,21 @@ export function parseFrame(raw: RawData): Frame {
   throw new Error('invalid frame')
 }
 
+function rawByteLength(raw: RawData): number {
+  if (Buffer.isBuffer(raw)) return raw.length
+  if (Array.isArray(raw)) {
+    let total = 0
+    for (const chunk of raw) total += chunk.length
+    return total
+  }
+  return raw.byteLength
+}
+
 export function sendFrame(socket: WebSocket, frame: Frame): boolean {
   if (socket.readyState !== WebSocket.OPEN) return false
   const data = JSON.stringify(frame)
-  if (Buffer.byteLength(data) > MAX_FRAME || socket.bufferedAmount + Buffer.byteLength(data) > MAX_BUFFER) {
+  const len = Buffer.byteLength(data)
+  if (len > MAX_FRAME || socket.bufferedAmount + len > MAX_BUFFER) {
     socket.close(1013, 'runner channel capacity exceeded')
     return false
   }
@@ -159,7 +171,7 @@ export function sendFrame(socket: WebSocket, frame: Frame): boolean {
 
 export function sendData(socket: WebSocket, raw: RawData, binary: boolean): boolean {
   if (socket.readyState !== WebSocket.OPEN) return false
-  if (socket.bufferedAmount + Buffer.byteLength(raw.toString()) > MAX_BUFFER) {
+  if (socket.bufferedAmount + rawByteLength(raw) > MAX_BUFFER) {
     socket.close(1013, 'client too slow')
     return false
   }

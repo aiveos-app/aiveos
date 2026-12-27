@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { writeAtomicSync } from './atomicJson.js'
 
 const MAX_UNREAD = 2000
 const MAX_BYTES = 512 * 1024
@@ -49,9 +50,7 @@ export class SessionUnread {
       list = list.slice(Math.max(1, Math.floor(list.length / 4)))
       contents = JSON.stringify(list)
     }
-    mkdirSync(path.dirname(this.file), { recursive: true })
-    writeFileSync(`${this.file}.tmp`, contents, { mode: 0o600 })
-    renameSync(`${this.file}.tmp`, this.file)
+    writeAtomicSync(this.file, contents, { mode: 0o600 })
     this.values = new Set(list)
   }
 

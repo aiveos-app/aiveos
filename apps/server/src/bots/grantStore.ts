@@ -18,6 +18,8 @@ const VALID_ID = /^[a-zA-Z0-9_-]{1,128}$/
 const MAX_SESSIONS_PER_GRANT = 500
 const MAX_PROJECTS_PER_GRANT = 100
 const MAX_AUDIT_ROWS = 2000
+const AUDIT_PRUNE_INTERVAL = 50
+const GRANT_CACHE_MAX = 256
 
 export class BotGrantError extends Error {
   constructor(
@@ -139,8 +141,22 @@ function rowToSummary(row: GrantRow): BotGrantSummary {
   }
 }
 
+function cloneGrant(grant: BotGrantSummary): BotGrantSummary {
+  return {
+    ...grant,
+    scope: {
+      sessions: [...grant.scope.sessions],
+      ...(grant.scope.projects ? { projects: [...grant.scope.projects] } : {}),
+    },
+    actions: [...grant.actions],
+  }
+}
+
 export class BotGrantStore {
   #sqlite: DatabaseSync
+  #botSessionIds = new Set<string>()
+  #grantCache = new Map<string, BotGrantSummary>()
+  #auditInsertCount = 0
 
   constructor(stateDir?: string) {
     if (stateDir) mkdirSync(stateDir, { recursive: true })
@@ -148,6 +164,8 @@ export class BotGrantStore {
     this.#sqlite.exec(`
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA temp_store = MEMORY;
       CREATE TABLE IF NOT EXISTS bot_grants (
         grant_id TEXT PRIMARY KEY,
         bot_id TEXT NOT NULL,
@@ -186,9 +204,15 @@ export class BotGrantStore {
       );
       CREATE INDEX IF NOT EXISTS idx_runner_bot_sessions_bot_id ON runner_bot_sessions(bot_id);
     `)
+    const sessionRows = this.#sqlite.prepare('SELECT session_id FROM runner_bot_sessions').all() as unknown as {
+      session_id: string
+    }[]
+    for (const row of sessionRows) this.#botSessionIds.add(row.session_id)
   }
 
   close(): void {
+    this.#botSessionIds.clear()
+    this.#grantCache.clear()
     this.#sqlite.close()
   }
 
@@ -232,6 +256,7 @@ export class BotGrantStore {
         now,
         input.expiresAt ?? null,
       )
+    this.#grantCache.delete(grantId)
     const grant = this.getGrant(grantId)
     if (!grant) throw new Error('bot_grant_insert_failed')
     this.recordAudit(grantId, input.botId, existing ? 'grant.updated' : 'grant.issued', undefined, {
@@ -250,16 +275,26 @@ export class BotGrantStore {
   }
 
   getGrant(grantId: string): BotGrantSummary | undefined {
+    const cached = this.#grantCache.get(grantId)
+    if (cached) return cloneGrant(cached)
     const row = this.#sqlite.prepare('SELECT * FROM bot_grants WHERE grant_id = ?').get(grantId) as unknown as
       | GrantRow
       | undefined
-    return row ? rowToSummary(row) : undefined
+    if (!row) return undefined
+    const summary = rowToSummary(row)
+    if (this.#grantCache.size >= GRANT_CACHE_MAX) {
+      const oldest = this.#grantCache.keys().next().value
+      if (oldest !== undefined) this.#grantCache.delete(oldest)
+    }
+    this.#grantCache.set(grantId, summary)
+    return cloneGrant(summary)
   }
 
   revokeGrant(grantId: string): boolean {
     const existing = this.getGrant(grantId)
     if (!existing) return false
     const result = this.#sqlite.prepare('DELETE FROM bot_grants WHERE grant_id = ?').run(grantId)
+    this.#grantCache.delete(grantId)
     if (result.changes > 0) {
       this.recordAudit(grantId, existing.botId, 'grant.revoked')
       return true
@@ -278,6 +313,7 @@ export class BotGrantStore {
     this.#sqlite
       .prepare('UPDATE bot_grants SET scope_json = ?, updated_at = ? WHERE grant_id = ?')
       .run(JSON.stringify(nextScope), Date.now(), grantId)
+    this.#grantCache.delete(grantId)
     return this.getGrant(grantId)
   }
 
@@ -323,11 +359,15 @@ export class BotGrantStore {
         'INSERT INTO bot_audit (at, grant_id, bot_id, action, session_id, detail_json) VALUES (?, ?, ?, ?, ?, ?)',
       )
       .run(Date.now(), grantId, botId, action, sessionId ?? null, detail ? JSON.stringify(detail) : null)
-    this.#sqlite
-      .prepare(
-        `DELETE FROM bot_audit WHERE id NOT IN (SELECT id FROM bot_audit ORDER BY id DESC LIMIT ${MAX_AUDIT_ROWS})`,
-      )
-      .run()
+    this.#auditInsertCount++
+    if (this.#auditInsertCount >= AUDIT_PRUNE_INTERVAL) {
+      this.#auditInsertCount = 0
+      this.#sqlite
+        .prepare(
+          `DELETE FROM bot_audit WHERE id <= (SELECT id FROM bot_audit ORDER BY id DESC LIMIT 1 OFFSET ${MAX_AUDIT_ROWS})`,
+        )
+        .run()
+    }
   }
 
   listAudit(limit = 100): BotAuditEntry[] {
@@ -380,6 +420,7 @@ export class BotGrantStore {
         now,
         now,
       )
+    this.#botSessionIds.add(input.sessionId)
     return this.getBotSession(input.sessionId) as StoredRunnerBotSession
   }
 
@@ -403,8 +444,7 @@ export class BotGrantStore {
   }
 
   isBotSession(sessionId: string): boolean {
-    const row = this.#sqlite.prepare('SELECT 1 FROM runner_bot_sessions WHERE session_id = ?').get(sessionId)
-    return Boolean(row)
+    return this.#botSessionIds.has(sessionId)
   }
 
   listBotSessions(botId?: string): BotSessionRecord[] {
@@ -427,10 +467,16 @@ export class BotGrantStore {
   }
 
   removeBotSession(sessionId: string): boolean {
+    this.#botSessionIds.delete(sessionId)
     return this.#sqlite.prepare('DELETE FROM runner_bot_sessions WHERE session_id = ?').run(sessionId).changes > 0
   }
 
   removeBotSessionsByBot(botId: string): number {
-    return Number(this.#sqlite.prepare('DELETE FROM runner_bot_sessions WHERE bot_id = ?').run(botId).changes)
+    const rows = this.#sqlite
+      .prepare('SELECT session_id FROM runner_bot_sessions WHERE bot_id = ?')
+      .all(botId) as unknown as { session_id: string }[]
+    const changes = Number(this.#sqlite.prepare('DELETE FROM runner_bot_sessions WHERE bot_id = ?').run(botId).changes)
+    for (const row of rows) this.#botSessionIds.delete(row.session_id)
+    return changes
   }
 }

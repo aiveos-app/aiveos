@@ -27,6 +27,18 @@ import { ProjectNameStore, projectNameKey } from '../providers/projectNames.js'
  * building), and a shared runtime constant would break that.
  */
 const ALL_PROVIDERS = 'all'
+const PROVIDER_LIST_TIMEOUT_MS = 8_000
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+      timer.unref?.()
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
 
 type ProviderModelsRequest = { Params: { provider: string }; Querystring: { model?: string; refresh?: string } }
 
@@ -233,15 +245,18 @@ export function registerSessionRoutes(
     if (req.query.provider === ALL_PROVIDERS) {
       const lists = await Promise.all(
         registry.list().map((provider) =>
-          provider
-            .listSessions({ cwd: req.query.cwd, limit, archived, search })
+          withTimeout(
+            provider.listSessions({ cwd: req.query.cwd, limit, archived, search }),
+            PROVIDER_LIST_TIMEOUT_MS,
+            `listSessions(${provider.id})`,
+          )
             .then((data) => {
               // Where the routing index learns these sessions, exactly as the
               // single-provider path below does.
               for (const session of data) registry.bind(provider.id, session.id)
               return data
             })
-            // One provider being down must not blank the whole list.
+            // One provider being down or hung must not blank or stall the whole list.
             .catch((err): SessionSummary[] => {
               req.log.warn({ err, provider: provider.id }, 'listing sessions failed')
               return []
@@ -250,7 +265,8 @@ export function registerSessionRoutes(
       )
       const native = lists.flat().sort((a, b) => b.updatedAt - a.updatedAt)
       const merged =
-        conversations?.mergeList(native, { provider: ALL_PROVIDERS, cwd: req.query.cwd, search, archived }) ?? native
+        conversations?.mergeList(native, { provider: ALL_PROVIDERS, cwd: req.query.cwd, limit, search, archived }) ??
+        native
       return {
         data: hideBotSessions(merged, includeBots),
       }

@@ -8,6 +8,14 @@ import { encodeQr, qrSvgPath } from '../lib/qr'
 
 type LoginTab = 'pin' | 'qr'
 
+export function qrRemainingSeconds(challenge: { expiresAt: number } | null, now: number): number {
+  return challenge ? Math.max(0, Math.ceil((challenge.expiresAt - now) / 1000)) : 0
+}
+
+export function isQrChallengeActive(challenge: { expiresAt: number } | null, now: number): boolean {
+  return qrRemainingSeconds(challenge, now) > 0
+}
+
 export default function Login({ onSuccess }: { onSuccess: () => void }) {
   const [tab, setTab] = useState<LoginTab>('pin')
   const [pin, setPin] = useState('')
@@ -45,16 +53,17 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
     void startQrLogin()
   }, [tab, startQrLogin])
 
-  const remainingSec = qrChallenge ? Math.max(0, Math.ceil((qrChallenge.expiresAt - now) / 1000)) : 0
+  const remainingSec = qrRemainingSeconds(qrChallenge, now)
+  const qrActive = isQrChallengeActive(qrChallenge, now)
 
   useEffect(() => {
-    if (tab !== 'qr' || !qrChallenge || remainingSec <= 0) return
+    if (tab !== 'qr' || !qrActive) return
     const tick = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(tick)
-  }, [tab, qrChallenge, remainingSec])
+  }, [tab, qrActive])
 
   useEffect(() => {
-    if (tab !== 'qr' || !qrChallenge || remainingSec <= 0) return
+    if (tab !== 'qr' || !qrChallenge || !qrActive) return
     let active = true
     const timer = window.setInterval(() => {
       void api
@@ -77,10 +86,10 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
       active = false
       window.clearInterval(timer)
     }
-  }, [tab, qrChallenge, remainingSec, onSuccess])
+  }, [tab, qrChallenge, qrActive, onSuccess])
 
   const qrData = useMemo(() => {
-    if (!qrChallenge || remainingSec <= 0 || typeof location === 'undefined') return null
+    if (!qrChallenge || !qrActive || typeof location === 'undefined') return null
     const params = new URLSearchParams({ url: location.origin, id: qrChallenge.id })
     const uri = `aiveos://authorize?${params.toString()}`
     try {
@@ -89,7 +98,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
     } catch {
       return null
     }
-  }, [qrChallenge, remainingSec])
+  }, [qrChallenge, qrActive])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()

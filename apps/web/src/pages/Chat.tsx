@@ -2,6 +2,7 @@ import { RetryBanner } from '../components/RetryBanner'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import type {
   AgentInput,
   AgentItem,
@@ -32,7 +33,7 @@ import { useDocumentTitle } from '../lib/title'
 import { Button } from '../components/ui/button'
 import ApprovalSheet from '../components/ApprovalSheet'
 import { useDisplayPrefs } from '../lib/displayPrefs'
-import { useRunnerSnapshot } from '../lib/runnerSnapshot'
+import { useRunnerName } from '../lib/runnerSnapshot'
 import PlanCard from '../components/PlanCard'
 import { MessagesSquare } from 'lucide-react'
 import ChatHeader from '../components/ChatHeader'
@@ -76,6 +77,7 @@ function isStaleTurnError(error: unknown): boolean {
 type SessionRename = { threadId: string; title: string }
 type SendNotice = { kind: 'error' | 'unconfirmed'; message: string }
 const EMPTY_MODELS: ModelInfo[] = []
+const EMPTY_COMMANDS: string[] = []
 
 type ExportChoice =
   | { kind: 'session' }
@@ -134,7 +136,7 @@ function ChatView({
 }: ChatProps = {}) {
   const compact = embedded && !touchLayout
   const runnerId = useRunnerId()
-  const runnerName = useRunnerSnapshot()?.data.find((r) => r.id === runnerId)?.name ?? runnerId
+  const runnerName = useRunnerName(runnerId) ?? runnerId
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
   const draftId = JSON.stringify([runnerId, threadId])
   const api = useRunnerApi()
@@ -336,7 +338,9 @@ function ChatView({
   const retryNotice = useStore(chatStore, (s) => s.retryNotice)
   const plan = useStore(chatStore, (s) => s.plan)
   const diff = useStore(chatStore, (s) => s.diff)
-  const approvals = useApprovalStore((s) => s.pending)
+  const approvals = useApprovalStore(
+    useShallow((s) => (threadId ? s.pending.filter((approval) => approval.threadId === threadId) : [])),
+  )
   const usage = useStore(chatStore, (s) => s.usage)
   const commands = useStore(chatStore, (s) => s.commands)
   const turnTimes = useStore(chatStore, (s) => s.turnTimes)
@@ -1404,6 +1408,35 @@ function ChatView({
     },
     [onOpenFileTab],
   )
+  const retryLoad = useCallback(() => setLoadAttempt((attempt) => attempt + 1), [])
+  const forkCurrent = useCallback(() => {
+    void forkAndContinue()
+  }, [forkAndContinue])
+  const composerAgent = useMemo(
+    () => (composerProvider ? { id: composerProvider, choices: modelGroups, onModelChange: changeTarget } : undefined),
+    [composerProvider, modelGroups, changeTarget],
+  )
+  const composerReadOnly = useMemo(
+    () =>
+      readOnly
+        ? {
+            forking,
+            message: readOnlyMessage ?? undefined,
+            error: forkTurnId ? null : forkError,
+            onRetry: retryLoad,
+            onFork: forkCurrent,
+          }
+        : undefined,
+    [readOnly, forking, readOnlyMessage, forkTurnId, forkError, retryLoad, forkCurrent],
+  )
+  const previewContextValue = useMemo(
+    () => ({ mobile: !embedded, cwd: session?.cwd, threadId }),
+    [embedded, session?.cwd, threadId],
+  )
+  const closeFileOverlay = useCallback(() => setOpenFile(null), [])
+  const closeDiffOverlay = useCallback(() => setShowDiff(false), [])
+  const openDiffOverlay = useCallback(() => setShowDiff(true), [])
+  const exitChatView = useCallback(() => onExit?.(), [onExit])
 
   useEffect(() => {
     if (visible) return
@@ -1438,7 +1471,7 @@ function ChatView({
     !running &&
     plan.length > 0 &&
     (turnStatus === 'completed' || turnStatus === 'failed' || turnStatus === 'interrupted')
-  const paneApprovals = embedded && !readOnly ? approvals.filter((approval) => approval.threadId === threadId) : []
+  const paneApprovals = embedded && !readOnly ? approvals : []
   const conversation = (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
       {visible && (
@@ -1467,8 +1500,8 @@ function ChatView({
             )
           }
           onDownload={requestSessionExport}
-          onBack={() => onExit?.()}
-          onShowDiff={() => setShowDiff(true)}
+          onBack={exitChatView}
+          onShowDiff={openDiffOverlay}
         />
       )}
 
@@ -1709,9 +1742,7 @@ function ChatView({
         cwd={session?.cwd}
         visible={visible}
         desktopSessionId={compact ? threadId : undefined}
-        agent={
-          composerProvider ? { id: composerProvider, choices: modelGroups, onModelChange: changeTarget } : undefined
-        }
+        agent={composerAgent}
         queueOnSend={queueOnSend}
         sendDisabled={needsPermission || (crossingAgent && !canSwitchAgents)}
         model={model}
@@ -1722,31 +1753,21 @@ function ChatView({
         onPermissionChange={changePermission}
         cards={permissionCards}
         fullAccessUnavailable={fullAccessUnavailable}
-        commands={crossingAgent ? [] : commands}
-        readOnly={
-          readOnly
-            ? {
-                forking,
-                message: readOnlyMessage ?? undefined,
-                error: forkTurnId ? null : forkError,
-                onRetry: () => setLoadAttempt((attempt) => attempt + 1),
-                onFork: () => void forkAndContinue(),
-              }
-            : undefined
-        }
+        commands={crossingAgent ? EMPTY_COMMANDS : commands}
+        readOnly={composerReadOnly}
       />
 
       {visible && (
         <ChatOverlays
           openFile={openFile}
-          onCloseFile={() => setOpenFile(null)}
+          onCloseFile={closeFileOverlay}
           onOpenFile={showFile}
           readOnly={readOnly}
           approvals={embedded ? [] : approvals}
           desktop={compact}
           showDiff={showDiff}
           diff={diff}
-          onCloseDiff={() => setShowDiff(false)}
+          onCloseDiff={closeDiffOverlay}
         />
       )}
 
@@ -1809,7 +1830,7 @@ function ChatView({
     </div>
   )
   return (
-    <PreviewContext.Provider value={{ mobile: !embedded, cwd: session?.cwd, threadId }}>
+    <PreviewContext.Provider value={previewContextValue}>
       {embedded ? <SheetPresentation centered={compact}>{conversation}</SheetPresentation> : conversation}
     </PreviewContext.Provider>
   )

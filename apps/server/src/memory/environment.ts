@@ -28,7 +28,12 @@ export function memoryEnvironment(value: unknown): MemoryEnvironment | undefined
   }
 }
 
-export async function workspaceMemoryEnvironment(cwd: string): Promise<MemoryEnvironment> {
+const ENV_CACHE_TTL_MS = 5 * 60_000
+const ENV_CACHE_MAX = 128
+const envCache = new Map<string, { value: MemoryEnvironment; expiresAt: number }>()
+const envInFlight = new Map<string, Promise<MemoryEnvironment>>()
+
+async function detectWorkspaceMemoryEnvironment(cwd: string): Promise<MemoryEnvironment> {
   const exists = (file: string) =>
     stat(path.join(cwd, file)).then(
       (entry) => entry.isFile(),
@@ -59,4 +64,27 @@ export async function workspaceMemoryEnvironment(cwd: string): Promise<MemoryEnv
   const locks = await Promise.all(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock'].map(exists))
   if (locks.filter(Boolean).length === 1) environment.package_manager = packageManagers[locks.indexOf(true)]
   return environment
+}
+
+export async function workspaceMemoryEnvironment(cwd: string): Promise<MemoryEnvironment> {
+  const now = Date.now()
+  const cached = envCache.get(cwd)
+  if (cached && cached.expiresAt > now) return { ...cached.value }
+  const inFlight = envInFlight.get(cwd)
+  if (inFlight) return { ...(await inFlight) }
+  const probe = detectWorkspaceMemoryEnvironment(cwd)
+    .then((environment) => {
+      envCache.delete(cwd)
+      if (envCache.size >= ENV_CACHE_MAX) {
+        const oldest = envCache.keys().next().value
+        if (oldest !== undefined) envCache.delete(oldest)
+      }
+      envCache.set(cwd, { value: environment, expiresAt: Date.now() + ENV_CACHE_TTL_MS })
+      return environment
+    })
+    .finally(() => {
+      envInFlight.delete(cwd)
+    })
+  envInFlight.set(cwd, probe)
+  return { ...(await probe) }
 }

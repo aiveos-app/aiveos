@@ -1138,4 +1138,53 @@ describe('API failure visibility', () => {
     expect(events.filter((e) => e.kind === 'item.completed' && e.item.kind === 'error')).toHaveLength(1)
     expect(events.filter((e) => e.kind === 'turn.completed')).toHaveLength(1)
   })
+
+  it('clears streaming blocks on finish and ignores stale finish calls during the next turn', () => {
+    const { m, events } = mapper()
+    const first = m.beginTurn('one', 'cmd-1')
+    m.handle({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-1' } } })
+    m.handle({
+      type: 'stream_event',
+      event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    })
+    m.handle({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'partial-1' } },
+    })
+    m.finish('completed', undefined, first.turnId)
+
+    // Late content_block_stop for the closed turn must not emit anything.
+    const countAfterFirst = events.length
+    m.handle({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } })
+    expect(events).toHaveLength(countAfterFirst)
+
+    // A second turn starts streaming; a duplicate finish() for the first turn must not flush turn 2.
+    const second = m.beginTurn('two', 'cmd-2')
+    m.handle({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-2' } } })
+    m.handle({
+      type: 'stream_event',
+      event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    })
+    m.handle({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'live-2' } },
+    })
+    m.finish('failed', 'late drain', first.turnId)
+    expect(m.activeTurnId).toBe(second.turnId)
+    expect(events.filter((e) => e.kind === 'item.completed' && e.turnId === second.turnId)).toHaveLength(1)
+  })
+
+  it('removes a cancelled queued turn so it is never promoted when the active turn finishes', () => {
+    const { m, events } = mapper()
+    const first = m.beginTurn('first', 'cmd-1')
+    const queued = m.beginTurn('queued', 'cmd-2')
+    expect(queued.started).toBe(false)
+    expect(m.cancelQueuedTurn(queued.turnId)).toBe(true)
+    expect(m.cancelQueuedTurn(queued.turnId)).toBe(false)
+
+    m.finish('completed', undefined, first.turnId)
+    expect(m.activeTurnId).toBeNull()
+    expect(m.hasPendingWork).toBe(false)
+    expect(events.filter((e) => e.kind === 'turn.started').map((e) => e.turnId)).toEqual([first.turnId])
+  })
 })

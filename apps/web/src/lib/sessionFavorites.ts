@@ -1,5 +1,6 @@
 import type { SessionFavorite } from '@aiveos/protocol'
 import { create } from 'zustand'
+import { registerLogoutCleanup } from './runtime'
 
 export const useSessionFavorites = create<{
   saved: Map<string, SessionFavorite[]>
@@ -31,3 +32,5 @@ export function receiveFavorite(scope: string, id: string, favorite: SessionFavo
 export function clearSessionFavorites() {
   useSessionFavorites.setState({ saved: new Map(), supported: new Set(), pending: new Map(), error: undefined })
 }
+
+registerLogoutCleanup(clearSessionFavorites)

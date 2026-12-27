@@ -45,7 +45,7 @@ export default memo(function SessionRow({
     // data-session-id is how the list remembers the row the user was looking at.
     <li
       data-session-id={session.id}
-      className="relative"
+      className="relative [content-visibility:auto] [contain-intrinsic-size:auto_92px]"
       onContextMenu={(event) => {
         event.preventDefault()
         onActions(session)

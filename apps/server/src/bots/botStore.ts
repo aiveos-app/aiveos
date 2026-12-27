@@ -111,6 +111,8 @@ export class BotStore {
       PRAGMA busy_timeout = 5000;
       PRAGMA foreign_keys = ON;
       PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA temp_store = MEMORY;
       CREATE TABLE IF NOT EXISTS bots (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -166,12 +168,7 @@ export class BotStore {
     this.#sqlite.close()
   }
 
-  #summary(row: BotRow): BotSummary {
-    const targets = (
-      this.#sqlite
-        .prepare('SELECT * FROM bot_targets WHERE bot_id = ? ORDER BY updated_at DESC')
-        .all(row.id) as unknown as TargetRow[]
-    ).map(mapTarget)
+  #formatSummary(row: BotRow, targets: BotTargetBinding[]): BotSummary {
     return {
       id: row.id,
       name: row.name,
@@ -187,9 +184,29 @@ export class BotStore {
     }
   }
 
+  #summary(row: BotRow): BotSummary {
+    const targets = (
+      this.#sqlite
+        .prepare('SELECT * FROM bot_targets WHERE bot_id = ? ORDER BY updated_at DESC')
+        .all(row.id) as unknown as TargetRow[]
+    ).map(mapTarget)
+    return this.#formatSummary(row, targets)
+  }
+
   listBots(): BotSummary[] {
     const rows = this.#sqlite.prepare('SELECT * FROM bots ORDER BY updated_at DESC').all() as unknown as BotRow[]
-    return rows.map((row) => this.#summary(row))
+    if (!rows.length) return []
+    const targetRows = this.#sqlite
+      .prepare('SELECT * FROM bot_targets ORDER BY updated_at DESC')
+      .all() as unknown as TargetRow[]
+    const targetsByBot = new Map<string, BotTargetBinding[]>()
+    for (const row of targetRows) {
+      const mapped = mapTarget(row)
+      const list = targetsByBot.get(row.bot_id)
+      if (list) list.push(mapped)
+      else targetsByBot.set(row.bot_id, [mapped])
+    }
+    return rows.map((row) => this.#formatSummary(row, targetsByBot.get(row.id) ?? []))
   }
 
   getBot(id: string): BotSummary | undefined {
@@ -343,7 +360,10 @@ export class BotStore {
   }
 
   listBotChats(botId?: string): BotSessionRecord[] {
-    const botsById = new Map(this.listBots().map((b) => [b.id, b.name]))
+    const nameRows = (botId
+      ? this.#sqlite.prepare('SELECT id, name FROM bots WHERE id = ?').all(botId)
+      : this.#sqlite.prepare('SELECT id, name FROM bots').all()) as unknown as { id: string; name: string }[]
+    const botsById = new Map(nameRows.map((b) => [b.id, b.name]))
     const rows = (botId
       ? this.#sqlite.prepare('SELECT * FROM bot_chats WHERE bot_id = ? ORDER BY updated_at DESC').all(botId)
       : this.#sqlite.prepare('SELECT * FROM bot_chats ORDER BY updated_at DESC').all()) as unknown as BotChatRow[]

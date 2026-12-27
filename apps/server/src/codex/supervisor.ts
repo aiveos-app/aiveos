@@ -8,8 +8,9 @@
  * The server must bind loopback: app-server refuses to start a non-loopback
  * WS listener without auth, and we never want this port reachable anyway.
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { terminateProcessTree } from '../agents/processTree.js'
 import { resolveCodexBin } from '../agents/runtime.js'
 import { codexProfileLaunch, type AgentConnection } from '../agents/profileRuntime.js'
 import { codexNativeModelProvider } from '../agents/codexNativeProvider.js'
@@ -234,20 +235,6 @@ export class AppServerSupervisor extends EventEmitter {
   }
 
   #kill(child: ChildProcess): Promise<void> {
-    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
-    return new Promise<void>((resolve) => {
-      const timeout = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-        resolve()
-      }, 5_000)
-      child.once('exit', () => {
-        clearTimeout(timeout)
-        resolve()
-      })
-      if (process.platform === 'win32' && child.pid) {
-        // CODEX_BIN can be a Node launcher; killing only it leaves codex.exe listening.
-        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-      } else child.kill()
-    })
+    return terminateProcessTree(child, 5_000)
   }
 }

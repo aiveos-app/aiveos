@@ -1,4 +1,10 @@
-import type { AgentEvent, BotAttentionItem, BotPeerApprovalItem, BotPeerSessionItem } from '@aiveos/protocol'
+import type {
+  AgentEvent,
+  BotAttentionItem,
+  BotPeerApprovalItem,
+  BotPeerSessionItem,
+  BotSummary,
+} from '@aiveos/protocol'
 import type { BotStore, StoredBotTarget } from './botStore.js'
 import type { BotPeerTransport } from './transport.js'
 
@@ -13,6 +19,7 @@ interface TargetMirrorState {
 }
 
 const COMPLETED_ATTENTION_TTL_MS = 15 * 60_000
+const MAX_RECENT_COMPLETED = 200
 
 /**
  * Maintains a 0-Token in-memory mirror of authorized sessions & approvals across
@@ -20,6 +27,7 @@ const COMPLETED_ATTENTION_TTL_MS = 15 * 60_000
  */
 export class BotLiveMirror {
   #targets = new Map<string, TargetMirrorState>()
+  #refreshInFlight = new Map<string, Promise<void>>()
   #closed = false
 
   constructor(
@@ -35,16 +43,17 @@ export class BotLiveMirror {
     this.#closed = true
     for (const entry of this.#targets.values()) entry.unsubscribe()
     this.#targets.clear()
+    this.#refreshInFlight.clear()
   }
 
   syncSubscriptions(): void {
     if (this.#closed) return
-    const enabledBotIds = new Set(
-      this.botStore
-        .listBots()
-        .filter((bot) => bot.enabled)
-        .map((bot) => bot.id),
-    )
+    this.#syncWithBots(this.botStore.listBots())
+  }
+
+  #syncWithBots(bots: BotSummary[]): void {
+    if (this.#closed) return
+    const enabledBotIds = new Set(bots.filter((bot) => bot.enabled).map((bot) => bot.id))
     const desired = new Map<string, StoredBotTarget>()
     for (const target of this.botStore.listStoredTargets()) {
       if (!enabledBotIds.has(target.botId)) continue
@@ -91,18 +100,12 @@ export class BotLiveMirror {
           for (const [id, session] of entry.sessions) {
             entry.sessions.set(id, { ...session, status: 'unconfirmed' })
           }
-        } else {
-          void this.refreshTarget(target.grantId)
         }
       },
       onEvent: (event) => {
         this.#applyEvent(entry, event)
       },
     })
-
-    if (entry.online) {
-      void this.refreshTarget(target.grantId)
-    }
   }
 
   #applyEvent(entry: TargetMirrorState, event: AgentEvent): void {
@@ -160,6 +163,11 @@ export class BotLiveMirror {
         })
       }
     } else if (event.kind === 'turn.completed' && event.status !== 'inProgress') {
+      entry.recentCompleted.delete(event.threadId)
+      if (entry.recentCompleted.size >= MAX_RECENT_COMPLETED) {
+        const oldest = entry.recentCompleted.keys().next().value
+        if (oldest !== undefined) entry.recentCompleted.delete(oldest)
+      }
       entry.recentCompleted.set(event.threadId, {
         at: event.at ?? Date.now(),
         ...(event.status === 'failed' ? { error: event.error?.message || '回合执行失败' } : {}),
@@ -175,9 +183,21 @@ export class BotLiveMirror {
     }
   }
 
-  async refreshTarget(grantId: string): Promise<void> {
+  refreshTarget(grantId: string): Promise<void> {
+    const existing = this.#refreshInFlight.get(grantId)
+    if (existing) return existing
+    const task = this.#doRefreshTarget(grantId).finally(() => {
+      if (this.#refreshInFlight.get(grantId) === task) {
+        this.#refreshInFlight.delete(grantId)
+      }
+    })
+    this.#refreshInFlight.set(grantId, task)
+    return task
+  }
+
+  async #doRefreshTarget(grantId: string): Promise<void> {
     const entry = this.#targets.get(grantId)
-    if (!entry) return
+    if (!entry || this.#closed) return
     const { target } = entry
     const runnerName = this.transport.runnerName?.(target.targetRunnerId) ?? target.targetRunnerName
     try {
@@ -264,9 +284,10 @@ export class BotLiveMirror {
   }
 
   getAttentionItems(botId?: string): BotAttentionItem[] {
-    this.syncSubscriptions()
+    const bots = this.botStore.listBots()
+    this.#syncWithBots(bots)
     const now = Date.now()
-    const botsById = new Map(this.botStore.listBots().map((b) => [b.id, b]))
+    const botsById = new Map(bots.map((b) => [b.id, b]))
     const out = new Map<string, BotAttentionItem>()
 
     for (const entry of this.#targets.values()) {

@@ -6,8 +6,11 @@ import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { parseEnv } from 'node:util'
 import { ndJsonStream, type ClientApp, type ClientConnection } from '@agentclientprotocol/sdk'
+import { terminateProcessTree } from '../agents/processTree.js'
 
 const cliShutdowns = new WeakMap<ClientConnection, Promise<void>>()
+const CLI_CACHE_TTL_MS = 5_000
+let cachedCli: { key: string; file: string; expiresAt: number } | undefined
 
 export class AntigravityCliUnavailableError extends Error {
   readonly statusCode = 503
@@ -35,29 +38,44 @@ function executable(file: string): boolean {
 export function findCli(override?: string): string | undefined {
   const windows = process.platform === 'win32'
   const command = override?.trim() || 'agy'
-  const name = windows && !path.extname(command) ? `${command}.exe` : command
-  if (/[\\/]/.test(name) || path.parse(name).root) {
-    const file = path.resolve(name)
-    return executable(file) ? file : undefined
-  }
-
-  const directories = (process.env.PATH ?? '')
-    .split(path.delimiter)
-    .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
-    .filter((entry) => path.isAbsolute(entry))
-  const found = directories.map((dir) => path.join(dir, name)).find(executable)
-  if (found) return found
-
-  const defaultName = windows ? 'agy.exe' : 'agy'
-  if ((windows ? name.toLowerCase() : name) !== defaultName) return
   const profile = os.homedir()
   const configuredAppData = process.env.LOCALAPPDATA?.trim()
-  const localAppData =
-    configuredAppData && path.isAbsolute(configuredAppData) ? configuredAppData : path.join(profile, 'AppData', 'Local')
-  const installed = windows
-    ? path.join(localAppData, 'agy', 'bin', defaultName)
-    : path.join(profile, '.local', 'bin', defaultName)
-  return executable(installed) ? installed : undefined
+  const cacheKey = `${command}\0${process.env.PATH ?? ''}\0${configuredAppData ?? ''}\0${profile}`
+  if (cachedCli && cachedCli.key === cacheKey && Date.now() < cachedCli.expiresAt && executable(cachedCli.file)) {
+    return cachedCli.file
+  }
+
+  const name = windows && !path.extname(command) ? `${command}.exe` : command
+  let resolved: string | undefined
+  if (/[\\/]/.test(name) || path.parse(name).root) {
+    const file = path.resolve(name)
+    resolved = executable(file) ? file : undefined
+  } else {
+    const directories = (process.env.PATH ?? '')
+      .split(path.delimiter)
+      .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
+      .filter((entry) => path.isAbsolute(entry))
+    resolved = directories.map((dir) => path.join(dir, name)).find(executable)
+
+    if (!resolved) {
+      const defaultName = windows ? 'agy.exe' : 'agy'
+      if ((windows ? name.toLowerCase() : name) === defaultName) {
+        const localAppData =
+          configuredAppData && path.isAbsolute(configuredAppData)
+            ? configuredAppData
+            : path.join(profile, 'AppData', 'Local')
+        const installed = windows
+          ? path.join(localAppData, 'agy', 'bin', defaultName)
+          : path.join(profile, '.local', 'bin', defaultName)
+        if (executable(installed)) resolved = installed
+      }
+    }
+  }
+
+  if (resolved) {
+    cachedCli = { key: cacheKey, file: resolved, expiresAt: Date.now() + CLI_CACHE_TTL_MS }
+  }
+  return resolved
 }
 
 /** Read the native Gemini API configuration without overriding agy's account login. */
@@ -180,9 +198,13 @@ export async function connectCli(
   child.on('error', (error) => connection.close(error))
   const shutdown = connection.closed.then(async () => {
     // EOF lets the ACP front reap its session workers. Fall back to terminating
-    // the front if the CLI does not shut down on its own.
+    // the entire process tree if the CLI does not shut down on its own (prevents
+    // orphaned session workers on Windows).
     if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.end()
-    const timer = setTimeout(() => child.kill(), 2_000)
+    const timer = setTimeout(() => {
+      void terminateProcessTree(child, 2_000)
+    }, 2_000)
+    timer.unref?.()
     try {
       await exited
     } finally {

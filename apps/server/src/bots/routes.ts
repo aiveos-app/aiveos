@@ -106,13 +106,24 @@ export function registerBotRoutes(app: FastifyInstance, config: Config, options:
   })
 
   app.delete<{ Params: { id: string } }>('/api/bots/:id', auth, async (req, reply) => {
+    const chats = botStore.listBotChats(req.params.id)
     const targets = botStore.deleteBot(req.params.id)
     if (!targets) return sendError(reply, 404, 'bot_not_found')
     mirror.syncSubscriptions()
+    const cleanups: Promise<unknown>[] = []
     const revoke = options.revokeGrantOnTarget
     if (revoke) {
-      await Promise.allSettled(targets.map((target) => revoke(target.targetRunnerId, target.grantId)))
+      for (const target of targets) {
+        cleanups.push(revoke(target.targetRunnerId, target.grantId))
+      }
     }
+    const deleteSession = options.deleteBotSessionOnRunner
+    if (deleteSession && chats.length) {
+      for (const chat of chats) {
+        cleanups.push(deleteSession(chat.runnerId, chat.sessionId))
+      }
+    }
+    if (cleanups.length) await Promise.allSettled(cleanups)
     return reply.header('cache-control', 'no-store').send({ ok: true })
   })
 

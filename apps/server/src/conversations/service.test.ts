@@ -780,4 +780,47 @@ describe('ConversationService', () => {
       await close()
     }
   })
+
+  it('handles streaming delta events without re-reading conversation_items and defers reconciliation while live events arrive', async () => {
+    const store = new ConversationStore()
+    const claude = new FakeProvider('claude')
+    const codex = new FakeProvider('codex')
+    const { service, events, close } = openService(store, claude, codex)
+    try {
+      const { id } = service.register(codex, await codex.createSession({ cwd: '/worktree', model: 'gpt-6' }))
+      await service.enqueue(send(id, 'stream-op', 'codex', 'gpt-6', 'Stream a long answer'))
+      await runQueue()
+      const started = codex.starts[0]
+      if (!started) throw new Error('Expected started turn')
+
+      const getTurnSpy = vi.spyOn(store, 'getTurn')
+      const getTranscriptSpy = vi.spyOn(codex, 'getTranscript')
+      const getSessionSpy = vi.spyOn(codex, 'getSession')
+
+      for (let i = 0; i < 10; i++) {
+        service.capture(codex, {
+          kind: 'delta',
+          threadId: started.sessionId,
+          turnId: started.turnId,
+          itemId: `${started.turnId}-assistant`,
+          channel: 'text',
+          text: `chunk-${i}`,
+        })
+      }
+
+      expect(getTurnSpy).not.toHaveBeenCalled()
+      expect(events.filter((e) => e.kind === 'delta')).toHaveLength(10)
+
+      // Live events just arrived, so the 3s/3.5s timer should defer #reconcile() instead of polling transcript/session.
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(getTranscriptSpy).not.toHaveBeenCalled()
+      expect(getSessionSpy).not.toHaveBeenCalled()
+
+      // After the quiet window (>15s without events), reconciliation resumes normally.
+      await vi.advanceTimersByTimeAsync(6_000)
+      expect(getTranscriptSpy).toHaveBeenCalled()
+    } finally {
+      await close()
+    }
+  })
 })

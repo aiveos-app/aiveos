@@ -416,9 +416,12 @@ export default function TerminalPage({
   }, [inputAllowed, acceptingInput, setCtrl])
 
   useEffect(() => {
-    const timer = setInterval(() => send({ type: 'ping' }), 45_000)
+    if (!visible) return
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) send({ type: 'ping' })
+    }, 45_000)
     return () => clearInterval(timer)
-  }, [send])
+  }, [send, visible])
 
   // The reattach notice is for the moment of arrival, not for the session.
   useEffect(() => {

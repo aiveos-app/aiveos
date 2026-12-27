@@ -72,6 +72,10 @@ const DATA_URL = /^data:([a-z]+\/[a-z0-9.+-]+);base64,(.*)$/s
  * side is reachable by anything that speaks the WebSocket protocol.
  */
 const MAX_BYTES = 10 * 1024 * 1024
+/** Reject oversized base64 payloads before decoding allocates a huge Buffer. */
+const MAX_BASE64_LENGTH = Math.ceil((MAX_BYTES * 4) / 3) + 64
+const MAX_KNOWN_TOKENS = 2_000
+const KNOWN_TOKEN_TTL_MS = 60_000
 
 /**
  * How many images one message may carry. Also enforced client-side (the
@@ -111,10 +115,34 @@ let tempCounter = 0
 export class ImageStore {
   #dir: string
   #log?: (line: string) => void
+  /**
+   * Short-lived advisory cache of tokens recently confirmed on disk, avoiding
+   * repeated `existsSync` calls across consecutive transcript reads. Never
+   * authoritative for reads (`get`/`getAsync` always stat disk) and bounded +
+   * time-limited so multi-instance usage and directory wipes stay safe.
+   */
+  #known = new Map<string, number>()
 
   constructor(dir: string, log?: (line: string) => void) {
     this.#dir = dir
     this.#log = log
+  }
+
+  #rememberKnown(id: string): void {
+    const now = Date.now()
+    if (!this.#known.has(id) && this.#known.size >= MAX_KNOWN_TOKENS) {
+      const oldest = this.#known.keys().next().value
+      if (oldest) this.#known.delete(oldest)
+    }
+    this.#known.set(id, now + KNOWN_TOKEN_TTL_MS)
+  }
+
+  #isRecentlyKnown(id: string): boolean {
+    const expires = this.#known.get(id)
+    if (expires === undefined) return false
+    if (Date.now() < expires) return true
+    this.#known.delete(id)
+    return false
   }
 
   /**
@@ -146,32 +174,53 @@ export class ImageStore {
     // is a script, this route is same-origin with the app, and the app holds
     // an authenticated session — that combination is an XSS primitive. Only
     // formats that are inert when rendered by an <img> are accepted.
-    const format = EXTENSIONS[declaredMime!.toLowerCase()]
+    if (!declaredMime || base64 === undefined) return null
+    const format = EXTENSIONS[declaredMime.toLowerCase()]
     if (!format) return null
+
+    // Reject over-long base64 before `Buffer.from` allocates a multi-megabyte buffer.
+    if (base64.length > MAX_BASE64_LENGTH) return null
 
     // `Buffer.from` ignores non-base64 characters, so a malformed string
     // decodes to something rather than throwing. Length is checked after, so
     // over-long input is rejected before a large allocation happens in hash.
-    const bytes = Buffer.from(base64!, 'base64')
+    const bytes = Buffer.from(base64, 'base64')
     if (bytes.length === 0 || bytes.length > MAX_BYTES) return null
 
     // Hash the DECODED bytes, not the base64 text: the same image sent by two
     // clients with different encodings (padding, line breaks) is one image.
     const id = `${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 32)}.${format.ext}`
+    if (this.#isRecentlyKnown(id)) return id
     const file = path.join(this.#dir, id)
 
     try {
       // Dedupe: the overwhelmingly common case after the first send, and the
       // only case during a transcript re-read.
-      if (fs.existsSync(file)) return id
+      if (fs.existsSync(file)) {
+        this.#rememberKnown(id)
+        return id
+      }
 
       fs.mkdirSync(this.#dir, { recursive: true })
       // A fixed `.tmp` name would have two processes writing the same picture
       // truncate each other — and during development there genuinely are two
       // (the dev server and the deployed service share this directory).
       const tmp = `${file}.${process.pid}.${tempCounter++}.tmp`
-      fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600 })
-      fs.renameSync(tmp, file)
+      let renamed = false
+      try {
+        fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600 })
+        fs.renameSync(tmp, file)
+        renamed = true
+      } finally {
+        if (!renamed) {
+          try {
+            fs.rmSync(tmp, { force: true })
+          } catch {
+            // Best-effort temp cleanup.
+          }
+        }
+      }
+      this.#rememberKnown(id)
       return id
     } catch (err) {
       // Windows antivirus holding a freshly written file is the realistic
@@ -193,12 +242,34 @@ export class ImageStore {
     if (typeof id !== 'string' || !TOKEN.test(id)) return null
     const file = path.join(this.#dir, id)
     try {
-      if (!fs.statSync(file).isFile()) return null
+      if (!fs.statSync(file).isFile()) {
+        this.#known.delete(id)
+        return null
+      }
     } catch {
       // Missing is the ordinary outcome for an image sent before the store
       // existed, or one whose directory was cleared. Not worth a log line.
+      this.#known.delete(id)
       return null
     }
-    return { path: file, mime: MIMES[id.slice(33)]! }
+    const mime = MIMES[id.slice(33)]
+    return mime ? { path: file, mime } : null
+  }
+
+  /** Async counterpart to `get()` using `fs.promises.stat`. */
+  async getAsync(id: string): Promise<{ path: string; mime: string } | null> {
+    if (typeof id !== 'string' || !TOKEN.test(id)) return null
+    const file = path.join(this.#dir, id)
+    try {
+      if (!(await fs.promises.stat(file)).isFile()) {
+        this.#known.delete(id)
+        return null
+      }
+    } catch {
+      this.#known.delete(id)
+      return null
+    }
+    const mime = MIMES[id.slice(33)]
+    return mime ? { path: file, mime } : null
   }
 }

@@ -15,7 +15,10 @@ import { OpencodeProvider } from './opencode/OpencodeProvider.js'
 import { AntigravityProvider } from './antigravity/AntigravityProvider.js'
 import { AntigravityNativeLoginManager } from './antigravity/nativeLogin.js'
 import { findCli, nativeApiKeyConnection } from './antigravity/connection.js'
+import { verifySession } from './auth/jwt.js'
 import { registerNativeCors } from './auth/requestAuth.js'
+import { SocketSessionTracker } from './auth/socketTracker.js'
+import { registerCompression, staticAssetHeaders } from './http/compression.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerDeviceRoutes } from './routes/devices.js'
 import { registerSessionRoutes } from './routes/sessions.js'
@@ -60,6 +63,7 @@ import { BotPeerRuntime } from './bots/peerRuntime.js'
 import {
   createIsolatedBotSession,
   deleteIsolatedBotSession,
+  isPeerEventKind,
   registerBotPeerRoutes,
   resolveBotSessionStatuses,
 } from './bots/peerRoutes.js'
@@ -130,6 +134,7 @@ await app.register(websocket)
 const serviceToken = process.env.AIVEOS_RUNNER_SERVICE_TOKEN
 if (!serviceToken) {
   registerNativeCors(app)
+  registerCompression(app)
 }
 if (serviceToken) {
   app.addHook('onRequest', async (req, reply) => {
@@ -312,7 +317,20 @@ app.addHook('onClose', async () => {
 
 registerHealthRoutes(app, config)
 const revokePreview = serviceToken ? undefined : registerPreviewGateway(app, config)
-registerAuthRoutes(app, config, revokePreview)
+const socketTracker = serviceToken ? undefined : new SocketSessionTracker()
+socketTracker?.startSweep(config)
+registerAuthRoutes(app, config, (session, all) => {
+  revokePreview?.(session, all)
+  if (!socketTracker) return
+  if (all) {
+    socketTracker.revokeAll()
+    return
+  }
+  socketTracker.sweep((token) => {
+    if (session && token === session) return false
+    return Boolean(verifySession(config, token))
+  })
+})
 if (!serviceToken) registerDeviceRoutes(app, config)
 registerAgentRoutes(app, config, {
   codex: () => codex.restartAppServer().finally(() => clearProviderModels(codex)),
@@ -385,6 +403,7 @@ const hasActiveTasks = registerHub(
   sessionFavorites,
   botRuntime,
   sessionUnread,
+  socketTracker,
 )
 registerBotPeerRoutes(app, config, {
   runnerId: memoryRunner,
@@ -409,6 +428,7 @@ const localBotTransport = new LocalBotTransport({
     callbacks.onState(true)
     callbacks.onReady?.()
     return botRuntime.subscribe((event) => {
+      if (!isPeerEventKind(event.kind)) return
       const current = botGrantStore.getGrant(grant.grantId)
       if (!current) {
         callbacks.onState(false)
@@ -462,6 +482,7 @@ registerBotRoutes(app, config, {
   },
 })
 app.addHook('onClose', async () => {
+  socketTracker?.dispose()
   runnerBotMirror.close()
   if (runnerBotTransport instanceof HostedWebRtcBotTransport) runnerBotTransport.close()
   runnerBotStore.close()
@@ -522,12 +543,12 @@ registerGitRoutes(app, config)
 registerPreviewRoutes(app, config)
 if (serviceToken) registerPreviewSocket(app, config)
 registerImageRoutes(app, config)
-registerTerminal(app, config)
+registerTerminal(app, config, socketTracker)
 
 // ------------------------------------------------------------------ static
 
 if (fs.existsSync(config.webDist)) {
-  await app.register(fastifyStatic, { root: config.webDist, index: false })
+  await app.register(fastifyStatic, { root: config.webDist, index: false, setHeaders: staticAssetHeaders })
 
   // With `index: false`, @fastify/static answers 403 for any path that
   // resolves to a directory — including `/` itself, which is exactly where the
@@ -553,25 +574,25 @@ if (fs.existsSync(config.webDist)) {
 
 await app.listen({ host: config.host, port: config.port })
 
-try {
-  await codex.start()
-  app.log.info('codex app-server ready')
-} catch (err) {
-  // The HTTP server stays up so the UI can explain what is wrong.
-  app.log.error({ err }, 'codex app-server failed to start — check `codex login status`')
-}
-
-// Claude needs no eager startup — its `start()` only flips a flag, because the
-// CLI is spawned per turn. Any real problem (missing binary, bad credentials)
-// shows up in `probe()`, which is what the UI reads.
-await claude.start().catch((err) => app.log.error({ err }, 'claude provider failed to start'))
-
-// Attach to the user's opencode service when there is one, otherwise spawn a
-// private server. A failure is not fatal: the provider reports unavailable and
-// every request retries discovery.
-await opencode
-  .start()
-  .catch((err) => app.log.error({ err }, 'opencode provider failed to start — check `opencode auth login`'))
+await Promise.allSettled([
+  codex
+    .start()
+    .then(() => app.log.info('codex app-server ready'))
+    .catch((err) => {
+      // The HTTP server stays up so the UI can explain what is wrong.
+      app.log.error({ err }, 'codex app-server failed to start — check `codex login status`')
+    }),
+  // Claude needs no eager startup — its `start()` only flips a flag, because the
+  // CLI is spawned per turn. Any real problem (missing binary, bad credentials)
+  // shows up in `probe()`, which is what the UI reads.
+  claude.start().catch((err) => app.log.error({ err }, 'claude provider failed to start')),
+  // Attach to the user's opencode service when there is one, otherwise spawn a
+  // private server. A failure is not fatal: the provider reports unavailable and
+  // every request retries discovery.
+  opencode
+    .start()
+    .catch((err) => app.log.error({ err }, 'opencode provider failed to start — check `opencode auth login`')),
+])
 
 // Warm the probe cache while nobody is waiting. `probe()` is not cheap —
 // Claude's spawns a ~230 MB native CLI binary — and the session list screen

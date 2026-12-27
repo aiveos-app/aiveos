@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 import { createStore, useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import type {
   UpdateChannel,
   UpdateJob,
@@ -11,6 +12,7 @@ import type {
 import { getRunnerApi } from './api'
 import { scopeFromPath } from './runner'
 import { useRunnerId } from './runnerScope'
+import { registerLogoutCleanup } from './runtime'
 
 const PHASE_LABELS: Record<UpdatePhase, string> = {
   queued: '准备中',
@@ -196,10 +198,59 @@ export function runnerUpdateStore(scope: string) {
   return store
 }
 
+export function clearSystemStores() {
+  hubUpdateStore.setState({
+    status: null,
+    loading: false,
+    error: null,
+    submitting: null,
+    submissionError: null,
+  })
+  runnerUpdateStores.clear()
+}
+
+registerLogoutCleanup(clearSystemStores)
+
+export function useSystemUpdateBadgeStore({ reloadRunner = true }: { reloadRunner?: boolean } = {}) {
+  const scope = useRunnerId()
+  const runnerStore = runnerUpdateStore(scope)
+  const current = useStore(runnerStore, (state) => state.status)
+  const currentSubmitting = useStore(runnerStore, (state) => Boolean(state.submitting))
+  const hub = useStore(hubUpdateStore, (state) => state.status)
+  const hubSubmitting = useStore(hubUpdateStore, (state) => Boolean(state.submitting))
+  const load = useCallback(
+    ({ hub = false, ...options }: UpdateQuery & { hub?: boolean } = {}) =>
+      hub ? hubUpdateStore.getState().load(options) : runnerStore.getState().load({ ...options, reload: reloadRunner }),
+    [runnerStore, reloadRunner],
+  )
+  return { current, hub, currentSubmitting, hubSubmitting, load }
+}
+
 export function useSystemStore({ reloadRunner = true }: { reloadRunner?: boolean } = {}) {
   const scope = useRunnerId()
-  const runner = useStore(runnerUpdateStore(scope))
-  const hub = useStore(hubUpdateStore)
+  const runnerStore = runnerUpdateStore(scope)
+  const runner = useStore(
+    runnerStore,
+    useShallow((state) => ({
+      status: state.status,
+      loading: state.loading,
+      submitting: Boolean(state.submitting),
+      error: state.submissionError ?? state.error,
+      load: state.load,
+      start: state.start,
+    })),
+  )
+  const hub = useStore(
+    hubUpdateStore,
+    useShallow((state) => ({
+      status: state.status,
+      loading: state.loading,
+      submitting: Boolean(state.submitting),
+      error: state.submissionError ?? state.error,
+      load: state.load,
+      start: state.start,
+    })),
+  )
   const { load: loadRunner, start: startRunner } = runner
   const { load: loadHub, start: startHub } = hub
   const load = useCallback(
@@ -216,10 +267,10 @@ export function useSystemStore({ reloadRunner = true }: { reloadRunner?: boolean
     hub: hub.status,
     currentLoading: runner.loading,
     hubLoading: hub.loading,
-    currentSubmitting: Boolean(runner.submitting),
-    hubSubmitting: Boolean(hub.submitting),
-    currentError: runner.submissionError ?? runner.error,
-    hubError: hub.submissionError ?? hub.error,
+    currentSubmitting: runner.submitting,
+    hubSubmitting: hub.submitting,
+    currentError: runner.error,
+    hubError: hub.error,
     load,
     start,
   }

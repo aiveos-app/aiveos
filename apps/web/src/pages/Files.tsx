@@ -51,6 +51,7 @@ import { ApiError, useRunnerApi } from '../lib/api'
 import { formatBytes, shortPath } from '../lib/format'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
 import { useRunnerId } from '../lib/runnerScope'
+import { registerLogoutCleanup } from '../lib/runtime'
 import { parentPath, useWorkspaceStore, workspaceRootFor } from '../lib/workspace'
 import { UnifiedDiff } from '../components/DiffView'
 import GitPanel from '../components/GitPanel'
@@ -90,10 +91,27 @@ const EMPTY_ENTRIES: FileEntry[] = []
  * workspace root when you had been reading a file two directories down is the
  * same complaint as coming back to the top of a list.
  */
+const MAX_REMEMBERED_VIEWS = 200
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V) {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  while (map.size > MAX_REMEMBERED_VIEWS) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
 const lastViews = new Map<string, View>()
 
 /** The scroll offset, per screen. A file and a directory are different places. */
 const offsets = new Map<string, number>()
+
+registerLogoutCleanup(() => {
+  lastViews.clear()
+  offsets.clear()
+})
 
 /** Which screen a scroll offset belongs to. */
 function viewKey(view: View): string {
@@ -248,7 +266,7 @@ export default function Files({
   }, [line])
 
   useEffect(() => {
-    if (!fixedView) lastViews.set(browserKey, view)
+    if (!fixedView) setBoundedMap(lastViews, browserKey, view)
   }, [view, fixedView, browserKey])
 
   const dirty = editing && editBase !== undefined && draft !== editBase.text
@@ -477,7 +495,7 @@ export default function Files({
     // resulting scroll event would write the clamped value over the position the
     // reader had. Same shape as the 加载中 frame, one layer further in.
     if (!el || !visible || loading || editing || filtering) return
-    offsets.set(key, el.scrollTop)
+    setBoundedMap(offsets, key, el.scrollTop)
   }, [key, loading, editing, visible, filtering])
 
   // Laid out, not painted: restoring in a plain effect shows the top of the

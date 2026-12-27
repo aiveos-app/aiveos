@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FileContent } from '@aiveos/protocol'
 import { formatBytes } from '../lib/format'
 import type { FileRef } from '../lib/fileLink'
 import { parentPath } from '../lib/workspace'
-import { highlightFileRows } from '../lib/fileSyntax'
+import type { SourceToken } from '../lib/fileSyntax'
+import { highlightFileRowsSync, requestHighlightRows } from '../lib/fileSyntaxClient'
 import { isSvgImage } from '../lib/fileImage'
+import { isHtmlFile, isRenderable, MARKDOWN_FILE, SourcePreviewToggle } from './filePreviewUtils'
 import Markdown from './Markdown'
 import ImageFilePreview from './ImageFilePreview'
 import './file-source.css'
+
+export { isHtmlFile, isRenderable, SourcePreviewToggle }
 
 /**
  * How many lines a file is rendered as. Not a reading limit — a rendering one:
@@ -17,42 +21,8 @@ import './file-source.css'
  */
 const MAX_ROWS = 5000
 
-/** Documents that can also be shown rendered instead of as source. */
-const MARKDOWN = /\.(md|markdown)$/i
-const HTML = /\.(html|htm)$/i
-
-export function isHtmlFile(path: string): boolean {
-  return HTML.test(path)
-}
-
-/** Whether a file has a rendered form to switch to. */
-export function isRenderable(path: string): boolean {
-  return MARKDOWN.test(path) || isSvgImage(path) || isHtmlFile(path)
-}
-
-/**
- * The source/rendered switch, shared so both places that show a file label it
- * the same way, and neither has to know what "rendered" means for a file type.
- */
-export function SourcePreviewToggle({ preview, onChange }: { preview: boolean; onChange: (preview: boolean) => void }) {
-  return (
-    <div className="flex shrink-0 items-center rounded-lg bg-secondary p-0.5">
-      {([false, true] as const).map((mode) => (
-        <button
-          key={String(mode)}
-          type="button"
-          aria-pressed={mode === preview}
-          onClick={() => onChange(mode)}
-          className={`min-h-11 rounded-md px-2 py-1 text-xs transition-colors ${
-            mode === preview ? 'bg-raised text-foreground' : 'text-muted-foreground'
-          }`}
-        >
-          {mode ? '预览' : '源码'}
-        </button>
-      ))}
-    </div>
-  )
-}
+/** Rows grouped per `content-visibility: auto` block for smooth scrolling on large files. */
+const CHUNK_ROWS = 50
 
 /**
  * The text of a file, as source or rendered.
@@ -115,14 +85,32 @@ function TextFileBody({
   wrap = !desktop,
   onOpenFile,
 }: FileBodyProps) {
-  const shown = preview && MARKDOWN.test(path)
+  const shown = preview && MARKDOWN_FILE.test(path)
 
   // `\r?\n`, not `\n`: these are Windows files, and a lone `\r` left at the end
   // of every row is an invisible character that survives a copy — or, under
   // `pre-wrap`, a second break that would double every row's height.
   const lines = useMemo(() => content.text.split(/\r?\n/), [content.text])
   const rows = useMemo(() => lines.slice(0, MAX_ROWS), [lines])
-  const highlighted = useMemo(() => (shown ? null : highlightFileRows(path, rows)), [shown, path, rows])
+
+  // Synchronous fallback only in Vitest/SSR; browsers tokenize asynchronously in the Web Worker.
+  const syncHighlighted = useMemo(() => (shown ? null : highlightFileRowsSync(path, rows)), [shown, path, rows])
+  const [asyncHighlight, setAsyncHighlight] = useState<{
+    path: string
+    rows: string[]
+    tokens: SourceToken[][] | null
+  } | null>(null)
+
+  useEffect(() => {
+    if (shown || syncHighlighted !== null) return
+    const text = rows.join('\n')
+    return requestHighlightRows(path, text, (tokens) => {
+      setAsyncHighlight({ path, rows, tokens })
+    })
+  }, [shown, syncHighlighted, path, rows])
+
+  const highlighted =
+    syncHighlighted ?? (asyncHighlight?.path === path && asyncHighlight.rows === rows ? asyncHighlight.tokens : null)
 
   // Links inside a document are relative to the document, not to the session's
   // working directory — the two are the same only for a link in a transcript.
@@ -143,55 +131,69 @@ function TextFileBody({
     lastAddressedLine.current = { path, line }
   }, [line, path, rows.length, shown, visible])
 
-  const source = useMemo(
-    () =>
-      shown ? null : (
-        <div
-          className={`file-source py-2 font-mono text-[13px] leading-[1.7] text-foreground/90 ${wrap ? '' : 'w-max min-w-full'}`}
-        >
-          {rows.map((text, index) => {
-            const number = index + 1
-            const target = number === line
-            const tokens = highlighted?.[index]
-            return (
-              <div
-                key={number}
-                ref={target ? targetRef : undefined}
-                className={`flex ${target ? (desktop ? 'bg-primary/12' : 'bg-warning/20') : ''}`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`w-11 shrink-0 select-none pr-2.5 text-right ${!wrap ? 'sticky left-0 z-1 border-r border-border bg-background' : ''} ${desktop ? 'text-muted-foreground/80' : 'text-muted-foreground/75'}`}
-                >
-                  {number}
-                </span>
-                <span
-                  className={`min-w-0 flex-1 pr-3 ${desktop ? 'pl-3' : ''} ${wrap ? 'wrap-break-word whitespace-pre-wrap' : 'whitespace-pre'}`}
-                >
-                  {tokens?.length
-                    ? tokens.map((token) =>
-                        token.className ? (
-                          <span className={token.className} key={token.offset}>
-                            {token.text}
-                          </span>
-                        ) : (
-                          token.text
-                        ),
-                      )
-                    : text || ' '}
-                </span>
-              </div>
-            )
-          })}
-          {rows.length < lines.length && (
-            <div className="px-4 py-2 text-[12px] text-warning">
-              文件较长，仅显示前 {MAX_ROWS} 行（共 {lines.length} 行）
+  const source = useMemo(() => {
+    if (shown) return null
+    const chunks: { start: number; items: string[] }[] = []
+    for (let start = 0; start < rows.length; start += CHUNK_ROWS) {
+      chunks.push({ start, items: rows.slice(start, start + CHUNK_ROWS) })
+    }
+    return (
+      <div
+        className={`file-source py-2 font-mono text-[13px] leading-[1.7] text-foreground/90 ${wrap ? '' : 'w-max min-w-full'}`}
+      >
+        {chunks.map((chunk) => {
+          const containsTarget = line !== null && line > chunk.start && line <= chunk.start + chunk.items.length
+          return (
+            <div
+              key={chunk.start}
+              className={containsTarget ? undefined : '[content-visibility:auto] [contain-intrinsic-size:auto_1105px]'}
+            >
+              {chunk.items.map((text, offset) => {
+                const index = chunk.start + offset
+                const number = index + 1
+                const target = number === line
+                const tokens = highlighted?.[index]
+                return (
+                  <div
+                    key={number}
+                    ref={target ? targetRef : undefined}
+                    className={`flex ${target ? (desktop ? 'bg-primary/12' : 'bg-warning/20') : ''}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-11 shrink-0 select-none pr-2.5 text-right ${!wrap ? 'sticky left-0 z-1 border-r border-border bg-background' : ''} ${desktop ? 'text-muted-foreground/80' : 'text-muted-foreground/75'}`}
+                    >
+                      {number}
+                    </span>
+                    <span
+                      className={`min-w-0 flex-1 pr-3 ${desktop ? 'pl-3' : ''} ${wrap ? 'wrap-break-word whitespace-pre-wrap' : 'whitespace-pre'}`}
+                    >
+                      {tokens?.length
+                        ? tokens.map((token) =>
+                            token.className ? (
+                              <span className={token.className} key={token.offset}>
+                                {token.text}
+                              </span>
+                            ) : (
+                              token.text
+                            ),
+                          )
+                        : text || ' '}
+                    </span>
+                  </div>
+                )
+              })}
             </div>
-          )}
-        </div>
-      ),
-    [desktop, highlighted, line, lines.length, rows, shown, wrap],
-  )
+          )
+        })}
+        {rows.length < lines.length && (
+          <div className="px-4 py-2 text-[12px] text-warning">
+            文件较长，仅显示前 {MAX_ROWS} 行（共 {lines.length} 行）
+          </div>
+        )}
+      </div>
+    )
+  }, [desktop, highlighted, line, lines.length, rows, shown, wrap])
 
   return (
     <>

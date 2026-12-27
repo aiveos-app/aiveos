@@ -1,10 +1,12 @@
+import { lazy, Suspense } from 'react'
 import type { ApprovalRequest } from '@aiveos/protocol'
 import type { FileRef } from '../lib/fileLink'
 import ApprovalSheet from './ApprovalSheet'
 import { UnifiedDiff } from './DiffView'
-import FileViewer from './FileViewer'
 import Sheet from './Sheet'
 import { Button } from './ui/button'
+
+const FileViewer = lazy(() => import('./FileViewer'))
 
 /** The overlays that sit above the chat: file viewer, approvals, diff. */
 export default function ChatOverlays({
@@ -32,7 +34,11 @@ export default function ChatOverlays({
     <>
       {/* A link inside a rendered document opens the same way a link in the
           transcript does: same overlay, same place in the chat behind it. */}
-      {openFile && <FileViewer file={openFile} onClose={onCloseFile} onOpenFile={onOpenFile} />}
+      {openFile && (
+        <Suspense fallback={null}>
+          <FileViewer file={openFile} onClose={onCloseFile} onOpenFile={onOpenFile} />
+        </Suspense>
+      )}
 
       {!readOnly && approvals.map((approval) => <ApprovalSheet key={approval.requestId} approval={approval} />)}
 

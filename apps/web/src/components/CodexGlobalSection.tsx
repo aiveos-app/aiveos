@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import {
   ArrowLeft,
   BookOpen,
@@ -22,7 +22,9 @@ import type {
 } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
 import Sheet from './Sheet'
-import FileBody, { isRenderable, SourcePreviewToggle } from './FileBody'
+import { isRenderable, SourcePreviewToggle } from './filePreviewUtils'
+
+const FileBody = lazy(() => import('./FileBody'))
 import {
   CodexHooksSettingsSheet,
   CodexMcpSettingsSheet,
@@ -486,16 +488,18 @@ export function CodexGlobalManager({
                     </div>
                     {document.text ? (
                       <div className="-mx-4 overflow-hidden">
-                        <FileBody
-                          path={document.entry.path}
-                          content={{
-                            path: document.entry.path,
-                            text: document.text,
-                            truncated: document.truncated,
-                            bytes: document.entry.bytes,
-                          }}
-                          preview={preview}
-                        />
+                        <Suspense fallback={<p className="py-8 text-center text-sm text-muted-foreground">加载中…</p>}>
+                          <FileBody
+                            path={document.entry.path}
+                            content={{
+                              path: document.entry.path,
+                              text: document.text,
+                              truncated: document.truncated,
+                              bytes: document.entry.bytes,
+                            }}
+                            preview={preview}
+                          />
+                        </Suspense>
                       </div>
                     ) : (
                       <p className="py-8 text-center text-sm text-muted-foreground">

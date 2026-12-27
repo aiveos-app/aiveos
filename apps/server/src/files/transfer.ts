@@ -27,6 +27,16 @@ export function byteRange(header: string, size: number): { start: number; end: n
   return first < size && first <= end ? { start: first, end } : null
 }
 
+export function matchesIfNoneMatch(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false
+  const raw = Array.isArray(header) ? header.join(',') : header
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (trimmed === '*') return true
+  const target = etag.replace(/^W\//, '')
+  return trimmed.split(',').some((candidate) => candidate.trim().replace(/^W\//, '') === target)
+}
+
 export async function sendFileTransfer(
   roots: string[],
   filePath: string,
@@ -34,6 +44,7 @@ export async function sendFileTransfer(
   range: string | undefined,
   head: boolean,
   reply: FastifyReply,
+  ifNoneMatch?: string,
 ) {
   const file = resolveInside(roots, filePath)
   const mime = video ? VIDEO_MIMES.get(path.extname(file).toLowerCase()) : 'application/octet-stream'
@@ -45,18 +56,23 @@ export async function sendFileTransfer(
   try {
     const stat = await handle.stat()
     if (!stat.isFile()) throw new WorkspaceError('not a file', 404)
+    const etag = `"${stat.ino}-${stat.size}-${stat.mtimeMs}"`
     reply
       .type(mime)
       .header('Accept-Ranges', 'bytes')
       .header('Cache-Control', 'private, max-age=0')
       .header('X-Content-Type-Options', 'nosniff')
-      .header('ETag', `"${stat.ino}-${stat.size}-${stat.mtimeMs}"`)
+      .header('ETag', etag)
     if (!video) {
       const encoded = encodeURIComponent(path.basename(file)).replace(
         /['()*]/g,
         (character) => '%' + character.charCodeAt(0).toString(16),
       )
       reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encoded}`)
+    }
+    const noneMatch = ifNoneMatch ?? reply.request?.headers?.['if-none-match']
+    if (!range && matchesIfNoneMatch(noneMatch, etag)) {
+      return reply.code(304).send()
     }
     const bounds = range ? byteRange(range, stat.size) : null
     if (range && !bounds) return reply.header('Content-Range', `bytes */${stat.size}`).code(416).send()

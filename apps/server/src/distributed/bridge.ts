@@ -67,9 +67,9 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
   let timer: NodeJS.Timeout | undefined
   let attempts = 0
 
-  const workbenchPeers = new WorkbenchPeers((peer, onOpen, onClose) =>
-    bindWorkbenchPeer(options, peer, onOpen, onClose),
-  )
+  const workbenchPeers = uploading
+    ? undefined
+    : new WorkbenchPeers((peer, onOpen, onClose) => bindWorkbenchPeer(options, peer, onOpen, onClose))
   const connect = () => {
     if (stopped) return
     const channel = new WebSocket(hub, PROTOCOL, {
@@ -85,7 +85,7 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
     })
     socket = channel
     if (uploading) bindUploadBridge(options, channel)
-    else {
+    else if (workbenchPeers) {
       workbenchPeers.leases.bind(channel)
       channel.on('close', (code) => {
         if (code === 1008) workbenchPeers.revoke()
@@ -148,7 +148,7 @@ function connectChannel(options: BridgeOptions, uploading: boolean): () => void 
   connect()
   return () => {
     stopped = true
-    workbenchPeers.close()
+    workbenchPeers?.close()
     clearTimeout(timer)
     socket?.terminate()
   }
@@ -210,7 +210,7 @@ export function bindWorkbenchPeer(
         },
       },
       (frame) => {
-        void receive(parseFrame(Buffer.from(frame))).catch(onClose)
+        void receive(parseFrame(frame)).catch(onClose)
       },
       onClose,
     )

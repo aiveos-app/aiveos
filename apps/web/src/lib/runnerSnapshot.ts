@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { api } from './api'
 import type { RunnerInfo } from './runner'
-import { syncRunnerWorkbench, type WorkbenchRunnerSnapshot } from './runtime'
+import { registerLogoutCleanup, syncRunnerWorkbench, type WorkbenchRunnerSnapshot } from './runtime'
 
 type RunnerSnapshot = Awaited<ReturnType<typeof api.runners>>
 let snapshot: RunnerSnapshot | undefined
@@ -19,6 +19,17 @@ export function getRunnerSnapshot() {
 
 export function useRunnerSnapshot() {
   return useSyncExternalStore(subscribeRunnerSnapshot, getRunnerSnapshot, getRunnerSnapshot)
+}
+
+export function useRunnerSnapshotSelector<T>(selector: (current: RunnerSnapshot | undefined) => T): T {
+  const getSelection = useCallback(() => selector(getRunnerSnapshot()), [selector])
+  return useSyncExternalStore(subscribeRunnerSnapshot, getSelection, getSelection)
+}
+
+export function useRunnerName(id: string | undefined): string | undefined {
+  return useRunnerSnapshotSelector(
+    useCallback((current) => (id ? current?.data.find((runner) => runner.id === id)?.name : undefined), [id]),
+  )
 }
 
 export function preferredRunner(snapshot: WorkbenchRunnerSnapshot): RunnerInfo | undefined {
@@ -43,15 +54,19 @@ export function publishRunnerSnapshot(result: RunnerSnapshot | undefined) {
         runner.id === previous.id &&
         runner.name === previous.name &&
         runner.online === previous.online &&
-        runner.lastSeen === previous.lastSeen &&
         runner.managed === previous.managed &&
         runner.workbenchEnabled === previous.workbenchEnabled &&
         runner.offlinePeerIds?.join() === previous.offlinePeerIds?.join() &&
         runner.workbenchP2p === previous.workbenchP2p
       )
     })
-  )
+  ) {
+    // Keep volatile heartbeat timestamps fresh without triggering a global 5s re-render cascade.
+    for (let i = 0; i < current.data.length; i++) {
+      current.data[i].lastSeen = result.data[i].lastSeen
+    }
     return
+  }
   snapshot = result
   syncRunnerWorkbench(result?.data)
   for (const listener of listeners) listener()
@@ -89,3 +104,5 @@ export function readRunnerSnapshot(refresh = false): Promise<RunnerSnapshot> {
 export function clearRunnerSnapshot() {
   publishRunnerSnapshot(undefined)
 }
+
+registerLogoutCleanup(clearRunnerSnapshot)

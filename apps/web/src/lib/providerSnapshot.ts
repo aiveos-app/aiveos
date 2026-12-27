@@ -1,6 +1,7 @@
 import { getRunnerApi } from './api'
 import { clearModelCache } from './modelCache'
 import { runnerId } from './runner'
+import { registerLogoutCleanup } from './runtime'
 
 type ProviderSnapshot = Awaited<ReturnType<ReturnType<typeof getRunnerApi>['providers']>>
 const FRESH_FOR_MS = 15_000
@@ -52,3 +53,5 @@ export function clearProviderSnapshots() {
   entries.clear()
   clearModelCache()
 }
+
+registerLogoutCleanup(clearProviderSnapshots)

@@ -1,5 +1,16 @@
 import type { AgentEvent, ApprovalRequest, SessionStatus } from '@aiveos/protocol'
 
+const MAX_TRACKED_SESSIONS = 1000
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit = MAX_TRACKED_SESSIONS): void {
+  map.delete(key)
+  if (map.size >= limit) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, value)
+}
+
 export class BotPeerRuntime {
   #listeners = new Set<(event: AgentEvent) => void>()
   #pendingApprovals = new Map<string, ApprovalRequest>()
@@ -8,10 +19,11 @@ export class BotPeerRuntime {
 
   onEvent(event: AgentEvent): void {
     if (event.kind === 'session.status') {
-      this.#liveStatuses.set(event.threadId, event.status)
+      setBounded(this.#liveStatuses, event.threadId, event.status)
     } else if (event.kind === 'approval.requested') {
       this.#pendingApprovals.set(event.approval.requestId, event.approval)
-      this.#liveStatuses.set(
+      setBounded(
+        this.#liveStatuses,
         event.approval.threadId,
         event.approval.type === 'userInput' ? 'waitingInput' : 'waitingApproval',
       )
@@ -22,14 +34,15 @@ export class BotPeerRuntime {
       if (threadId) {
         const remaining = this.pendingApprovalsForSession(threadId)
         if (remaining.length > 0) {
-          this.#liveStatuses.set(
+          setBounded(
+            this.#liveStatuses,
             threadId,
             remaining.some((a) => a.type === 'userInput') ? 'waitingInput' : 'waitingApproval',
           )
         } else {
           const prev = this.#liveStatuses.get(threadId)
           if (prev === 'waitingApproval' || prev === 'waitingInput') {
-            this.#liveStatuses.set(threadId, 'working')
+            setBounded(this.#liveStatuses, threadId, 'working')
           }
         }
       }
@@ -41,12 +54,12 @@ export class BotPeerRuntime {
       }
       const prev = this.#liveStatuses.get(event.threadId)
       if (event.status === 'failed') {
-        this.#liveStatuses.set(event.threadId, 'error')
+        setBounded(this.#liveStatuses, event.threadId, 'error')
       } else if (prev === 'working' || prev === 'waitingApproval' || prev === 'waitingInput') {
-        this.#liveStatuses.set(event.threadId, 'idle')
+        setBounded(this.#liveStatuses, event.threadId, 'idle')
       }
     } else if (event.kind === 'error' && !event.willRetry && event.threadId) {
-      this.#liveStatuses.set(event.threadId, 'error')
+      setBounded(this.#liveStatuses, event.threadId, 'error')
     }
     for (const listener of this.#listeners) {
       try {
@@ -59,7 +72,7 @@ export class BotPeerRuntime {
 
   recordHumanActivity(sessionId: string, at = Date.now()): void {
     if (!sessionId) return
-    this.#lastHumanActivity.set(sessionId, at)
+    setBounded(this.#lastHumanActivity, sessionId, at)
   }
 
   lastHumanActivity(sessionId: string): number | undefined {

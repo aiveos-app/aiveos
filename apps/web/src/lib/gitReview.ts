@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { matchesFilePath } from './fileLink'
 import { useRunnerId } from './runnerScope'
+import { registerLogoutCleanup } from './runtime'
 export type GitRange = 'staged' | 'working'
 export interface GitSelection {
   threadId?: string
@@ -15,6 +16,11 @@ export interface GitSelection {
 export const gitDrafts = new Map<string, string>()
 export const gitSelected = new Map<string, string[]>()
 export const gitScroll = new Map<string, number>()
+registerLogoutCleanup(() => {
+  gitDrafts.clear()
+  gitSelected.clear()
+  gitScroll.clear()
+})
 export const scopeLabel = (range?: GitRange) =>
   range === 'staged' ? '将提交' : range === 'working' ? '未暂存' : '全部改动'
 const changes = new EventTarget()

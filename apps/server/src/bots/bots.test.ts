@@ -180,6 +180,78 @@ describe('BotGrantStore', () => {
     expect(store.verifyToken(issued.token)).toBeUndefined()
     store.close()
   })
+
+  it('tracks registered bot sessions in O(1) and invalidates cached grants on update and revoke', () => {
+    const store = new BotGrantStore()
+    try {
+      expect(store.isBotSession('bot-sess-1')).toBe(false)
+      store.registerBotSession({
+        sessionId: 'bot-sess-1',
+        botId: 'bot_alpha',
+        botName: 'Alpha',
+        runnerId: 'runner-a',
+        provider: 'codex',
+        title: 'Alpha',
+        cwd: '/tmp/bot',
+        mcp: { name: 'aiveos-bot', url: 'http://127.0.0.1:5900/api/bot-mcp' },
+      })
+      store.registerBotSession({
+        sessionId: 'bot-sess-2',
+        botId: 'bot_alpha',
+        botName: 'Alpha',
+        runnerId: 'runner-a',
+        provider: 'codex',
+        title: 'Alpha 2',
+        cwd: '/tmp/bot',
+        mcp: { name: 'aiveos-bot', url: 'http://127.0.0.1:5900/api/bot-mcp' },
+      })
+      expect(store.isBotSession('bot-sess-1')).toBe(true)
+      expect(store.isBotSession('bot-sess-2')).toBe(true)
+      expect(store.removeBotSession('bot-sess-1')).toBe(true)
+      expect(store.isBotSession('bot-sess-1')).toBe(false)
+      expect(store.removeBotSessionsByBot('bot_alpha')).toBe(1)
+      expect(store.isBotSession('bot-sess-2')).toBe(false)
+
+      const issued = store.issueGrant({
+        botId: 'bot_alpha',
+        botName: 'Alpha',
+        botRunnerId: 'runner-a',
+        targetRunnerId: 'runner-b',
+        scope: { sessions: ['s1'] },
+        actions: ['observe'],
+      })
+      // Populate cache and verify caller mutation does not poison cache.
+      const first = store.getGrant(issued.grant.grantId)
+      expect(first?.scope.sessions).toEqual(['s1'])
+      first?.scope.sessions.push('mutated')
+      expect(store.getGrant(issued.grant.grantId)?.scope.sessions).toEqual(['s1'])
+
+      // addSessionToGrant invalidates cached grant.
+      store.addSessionToGrant(issued.grant.grantId, 's2')
+      expect(store.getGrant(issued.grant.grantId)?.scope.sessions).toEqual(['s1', 's2'])
+
+      // issueGrant (update) invalidates cached grant.
+      store.issueGrant({
+        grantId: issued.grant.grantId,
+        botId: 'bot_alpha',
+        botName: 'Alpha Updated',
+        botRunnerId: 'runner-a',
+        targetRunnerId: 'runner-b',
+        scope: { sessions: ['s3'] },
+        actions: ['observe', 'read'],
+      })
+      const updated = store.getGrant(issued.grant.grantId)
+      expect(updated?.botName).toBe('Alpha Updated')
+      expect(updated?.scope.sessions).toEqual(['s3'])
+      expect(updated?.actions).toEqual(['observe', 'read'])
+
+      // revokeGrant invalidates cached grant.
+      expect(store.revokeGrant(issued.grant.grantId)).toBe(true)
+      expect(store.getGrant(issued.grant.grantId)).toBeUndefined()
+    } finally {
+      store.close()
+    }
+  })
 })
 
 describe('compactTranscriptForBot', () => {
@@ -726,5 +798,52 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
 
     botRuntime.onEvent({ kind: 'session.status', threadId: chat.session.id, status: 'idle' })
     expect(await readStatus()).toBe('idle')
+  })
+
+  it('deduplicates concurrent BotLiveMirror.refreshTarget calls into a single in-flight request', async () => {
+    const localBotStore = new BotStore('hub', 'hub-main')
+    let resolveSessions!: () => void
+    let requestCount = 0
+    const fakeTransport: BotPeerTransport = {
+      isOnline: () => true,
+      request: async (_runnerId, path) => {
+        if (path === '/api/bot-peer/sessions') {
+          requestCount++
+          await new Promise<void>((resolve) => {
+            resolveSessions = resolve
+          })
+          return { status: 200, body: { data: [] } as never }
+        }
+        return { status: 200, body: { data: [] } as never }
+      },
+      subscribe: (_runnerId, _token, callbacks) => {
+        callbacks.onState(true)
+        callbacks.onReady?.()
+        return () => {}
+      },
+    }
+    const localMirror = new BotLiveMirror(localBotStore, fakeTransport)
+    try {
+      const { bot } = localBotStore.createBot({ name: 'Single-flight Bot' })
+      localBotStore.upsertTarget({
+        botId: bot.id,
+        grantId: 'grant_single_flight',
+        targetRunnerId: 'runner-b',
+        grantToken: 'abg_' + 'a'.repeat(64),
+        scope: { sessions: ['s1'] },
+        actions: ['observe'],
+      })
+      localMirror.syncSubscriptions()
+      const p1 = localMirror.refreshTarget('grant_single_flight')
+      const p2 = localMirror.refreshTarget('grant_single_flight')
+      const p3 = localMirror.refreshTarget('grant_single_flight')
+      expect(requestCount).toBe(1)
+      resolveSessions()
+      await Promise.all([p1, p2, p3])
+      expect(requestCount).toBe(1)
+    } finally {
+      localMirror.close()
+      localBotStore.close()
+    }
   })
 })

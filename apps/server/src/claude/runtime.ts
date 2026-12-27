@@ -98,6 +98,8 @@ export function label(m: any): string {
   return `${name} · ${resolved}`
 }
 
+let cachedSdkVersion: string | undefined
+
 /**
  * The installed SDK's real version, so `probe().version` is never a guess.
  *
@@ -106,6 +108,7 @@ export function label(m: any): string {
  * entry file and walking up to the nearest one.
  */
 export function sdkVersion(): string {
+  if (cachedSdkVersion !== undefined) return cachedSdkVersion
   try {
     const require = createRequire(import.meta.url)
     let dir = path.dirname(require.resolve('@anthropic-ai/claude-agent-sdk'))
@@ -113,15 +116,20 @@ export function sdkVersion(): string {
       const manifest = path.join(dir, 'package.json')
       if (fs.existsSync(manifest)) {
         const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'))
-        if (pkg?.name === '@anthropic-ai/claude-agent-sdk') return String(pkg.version)
+        if (pkg?.name === '@anthropic-ai/claude-agent-sdk') {
+          cachedSdkVersion = String(pkg.version)
+          return cachedSdkVersion
+        }
       }
       const parent = path.dirname(dir)
       if (parent === dir) break
       dir = parent
     }
-    return 'unknown'
+    cachedSdkVersion = 'unknown'
+    return cachedSdkVersion
   } catch {
-    return 'unknown'
+    cachedSdkVersion = 'unknown'
+    return cachedSdkVersion
   }
 }
 

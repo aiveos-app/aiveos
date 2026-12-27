@@ -1,6 +1,9 @@
 import type { AgentEvent, SessionStatus } from '@aiveos/protocol'
 import { createStore, useStore } from 'zustand'
 import { getRunnerApprovalStore } from './approvals'
+import { registerLogoutCleanup } from './runtime'
+
+const MAX_STATUS_ENTRIES = 2000
 
 interface SessionStatusEntry {
   status: SessionStatus
@@ -13,6 +16,23 @@ type SessionStatusState = {
 
 const sessionStatusStore = createStore<SessionStatusState>(() => ({ entries: {} }))
 let seq = 0
+
+function pruneStatusEntries(entries: Record<string, SessionStatusEntry>): Record<string, SessionStatusEntry> {
+  const pairs = Object.entries(entries)
+  if (pairs.length <= MAX_STATUS_ENTRIES) return entries
+  const active: [string, SessionStatusEntry][] = []
+  const inactive: [string, SessionStatusEntry][] = []
+  for (const pair of pairs) {
+    if (pair[1].status === 'idle') inactive.push(pair)
+    else active.push(pair)
+  }
+  const keepInactive = Math.max(0, MAX_STATUS_ENTRIES - active.length)
+  if (inactive.length > keepInactive) {
+    inactive.sort((a, b) => b[1].seq - a[1].seq)
+    inactive.length = keepInactive
+  }
+  return Object.fromEntries([...active, ...inactive])
+}
 
 export function sessionStatusKey(scope: string, sessionId: string): string {
   return `${scope}:${sessionId}`
@@ -85,10 +105,10 @@ export function receiveSessionStatusEvent(scope: string, event: AgentEvent): voi
     return
   }
   sessionStatusStore.setState({
-    entries: {
+    entries: pruneStatusEntries({
       ...current,
       [key]: { status: nextStatus, seq: nextSeq },
-    },
+    }),
   })
 }
 
@@ -107,7 +127,7 @@ export function hydrateSessionStatuses(
     if (!next) next = { ...current }
     next[key] = { status: item.status, seq: maxSeq }
   }
-  if (next) sessionStatusStore.setState({ entries: next })
+  if (next) sessionStatusStore.setState({ entries: pruneStatusEntries(next) })
 }
 
 export function setLiveSessionStatus(scope: string, sessionId: string, status: SessionStatus): void {
@@ -119,15 +139,20 @@ export function setLiveSessionStatus(scope: string, sessionId: string, status: S
     return
   }
   sessionStatusStore.setState({
-    entries: {
+    entries: pruneStatusEntries({
       ...current,
       [key]: { status, seq: nextSeq },
-    },
+    }),
   })
 }
 
 export function getLiveSessionStatus(scope: string, sessionId: string): SessionStatus | undefined {
   return sessionStatusStore.getState().entries[sessionStatusKey(scope, sessionId)]?.status
+}
+
+export function useSessionStatus(scope: string, sessionId: string): SessionStatus | undefined {
+  const key = sessionStatusKey(scope, sessionId)
+  return useStore(sessionStatusStore, (state) => state.entries[key]?.status)
 }
 
 export function useLiveSessionStatuses(): Record<string, SessionStatusEntry> {
@@ -138,3 +163,5 @@ export function clearSessionStatuses(): void {
   seq = 0
   sessionStatusStore.setState({ entries: {} })
 }
+
+registerLogoutCleanup(clearSessionStatuses)

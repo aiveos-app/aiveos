@@ -1,18 +1,14 @@
 import MobileSettingsLayout, { MobileSettingsSection } from '../components/MobileSettingsLayout'
 import RunnerConnectionStatus from '../components/RunnerConnectionStatus'
-import RunnerUpdateSheet from '../components/RunnerUpdateSheet'
 import UpdateReleaseLink from '../components/UpdateReleaseLink'
-import AgentProfilesSection from '../components/AgentProfilesSection'
 import AgentNetworkProxySection from '../components/AgentNetworkProxySection'
-import CodexGlobalSection from '../components/CodexGlobalSection'
-import MemoryCenter from '../components/MemoryCenter'
 import DesktopSettingsLayout, {
   DesktopSettingsSection,
   settingsSections,
   useDesktopSettings,
   type SettingsSectionId,
 } from '../components/desktop/DesktopSettingsLayout'
-import { Suspense, useCallback, useContext, useEffect, useId, useState } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpCircle,
@@ -49,8 +45,13 @@ import {
 } from '../lib/system'
 import CopyButton from '../components/CopyButton'
 import DeviceSessionsRow from '../components/DeviceSessionsRow'
-import MobilePairingRow from '../components/MobilePairingRow'
 import RunnerInstallSheet from '../components/RunnerInstallSheet'
+
+const MemoryCenter = lazy(() => import('../components/MemoryCenter'))
+const AgentProfilesSection = lazy(() => import('../components/AgentProfilesSection'))
+const CodexGlobalSection = lazy(() => import('../components/CodexGlobalSection'))
+const RunnerUpdateSheet = lazy(() => import('../components/RunnerUpdateSheet'))
+const MobilePairingRow = lazy(() => import('../components/MobilePairingRow'))
 import { Hint } from '../components/ui/tooltip'
 import { ApiError, useRunnerApi } from '../lib/api'
 import { useRunnerConnectionLabel, workbenchNamespace, workbenchRuntime } from '../lib/runtime'
@@ -247,7 +248,7 @@ function RunnerSettings({
     (rememberedSection && !hiddenSections.includes(rememberedSection) ? rememberedSection : defaultDesktopSection)
   const mobileSection = requestedSection && !mobileHiddenSections.includes(requestedSection) ? requestedSection : null
   const section = embedded ? desktopSection : mobileSection
-  const showSection = (id: SettingsSectionId) => embedded || section === id
+  const showSection = (id: SettingsSectionId) => section === id
   const showingSystem = canUseRunner && section === 'system'
 
   function openDesktopSection(id: SettingsSectionId) {
@@ -462,7 +463,7 @@ function RunnerSettings({
       {canUseRunner && showSection('agents') && (
         <AgentsSection runnerName={selectedRunner?.name || runnerId || '本机'} />
       )}
-      {embedded && <WorkbenchSection />}
+      {embedded && showSection('workbench') && <WorkbenchSection />}
 
       {showUpdates && showSection('updates') && (
         <SystemUpdateSection
@@ -475,7 +476,9 @@ function RunnerSettings({
       )}
 
       <Section section="memory" enabled={memorySupported && showSection('memory')}>
-        <MemoryCenter runnerId={runnerId} runnerName={selectedRunner?.name} active={section === 'memory'} />
+        <Suspense fallback={<p className="px-4 py-6 text-sm text-muted-foreground">正在加载记忆中心…</p>}>
+          <MemoryCenter runnerId={runnerId} runnerName={selectedRunner?.name} active={section === 'memory'} />
+        </Suspense>
       </Section>
 
       <Section section="workspace" enabled={canUseRunner && showSection('workspace')}>
@@ -612,7 +615,11 @@ function RunnerSettings({
           </Detail>
           <Detail label="实时通道">{CONN_TEXT[conn].label}</Detail>
         </InfoRow>
-        {!onSwitchServer && <MobilePairingRow defaultName={selectedRunner?.name} sessionVia={sessionVia} />}
+        {!onSwitchServer && (
+          <Suspense fallback={null}>
+            <MobilePairingRow defaultName={selectedRunner?.name} sessionVia={sessionVia} />
+          </Suspense>
+        )}
         {onSwitchServer && (
           <button
             type="button"
@@ -1106,15 +1113,17 @@ function SystemUpdateSection({
       </Section>
 
       {batch && (
-        <RunnerUpdateSheet
-          initialRunners={runners}
-          includeDisabled
-          preferred={batch.channel ? { id: runnerId, channel: batch.channel } : undefined}
-          onClose={() => {
-            setBatch(undefined)
-            if (showCurrent) void load()
-          }}
-        />
+        <Suspense fallback={null}>
+          <RunnerUpdateSheet
+            initialRunners={runners}
+            includeDisabled
+            preferred={batch.channel ? { id: runnerId, channel: batch.channel } : undefined}
+            onClose={() => {
+              setBatch(undefined)
+              if (showCurrent) void load()
+            }}
+          />
+        </Suspense>
       )}
       {confirming && (
         <Sheet
@@ -1537,10 +1546,10 @@ function AgentsSection({ runnerName }: { runnerName: string }) {
               </div>
             )}
             {(id === 'codex' || id === 'claude' || id === 'opencode' || id === 'antigravity') && (
-              <>
+              <Suspense fallback={<p className="py-2 text-xs text-muted-foreground">正在加载配置…</p>}>
                 <AgentProfilesSection key={`${runnerId}:${id}:profiles`} agent={id} onChanged={loadProviders} />
                 <CodexGlobalSection key={runnerId + ':' + id} agent={id} />
-              </>
+              </Suspense>
             )}
             {(id === 'codex' || id === 'antigravity') && (
               <AgentNetworkProxySection

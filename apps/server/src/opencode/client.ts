@@ -50,21 +50,20 @@ export class SseDecoder {
   push(chunk: string): string[] {
     this.#buffer += chunk
     const payloads: string[] = []
-    // Tolerate CRLF and bare CR; the server currently uses LF.
-    let index = this.#buffer.search(/\r?\n\r?\n/)
-    while (index >= 0) {
-      const frame = this.#buffer.slice(0, index)
-      const match = /\r?\n\r?\n/.exec(this.#buffer.slice(index))
-      const consumed = index + (match?.[0].length ?? 2)
-      this.#buffer = this.#buffer.slice(consumed)
+    // Tolerate CRLF and bare LF; advance an offset and slice once at the end.
+    const sep = /\r?\n\r?\n/g
+    let offset = 0
+    for (let match = sep.exec(this.#buffer); match !== null; match = sep.exec(this.#buffer)) {
+      const frame = this.#buffer.slice(offset, match.index)
+      offset = match.index + match[0].length
       const data = frame
         .split(/\r?\n/)
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trimStart())
         .join('\n')
       if (data) payloads.push(data)
-      index = this.#buffer.search(/\r?\n\r?\n/)
     }
+    if (offset > 0) this.#buffer = this.#buffer.slice(offset)
     return payloads
   }
 }

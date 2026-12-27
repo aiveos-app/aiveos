@@ -17,12 +17,13 @@
  * `service.json` for an attached one. It must never reach a log line, an error
  * message, or an AgentEvent.
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { terminateProcessTree } from '../agents/processTree.js'
 import { resolveOpencodeBin } from '../agents/runtime.js'
 import { opencodeProfileEnv, type AgentConnection } from '../agents/profileRuntime.js'
 import type { OpencodeInfo } from './types.js'
@@ -446,29 +447,8 @@ export class OpencodeService extends EventEmitter {
   }
 
   #kill(child: ChildProcess): Promise<void> {
-    if (child.pid === undefined || child.exitCode != null || child.signalCode != null) return Promise.resolve()
-    return new Promise((resolve) => {
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        resolve()
-      }
-      child.once('exit', finish)
-      if (process.platform === 'win32' && child.pid !== undefined) {
-        // A PATH install is a `.cmd` shim: killing cmd.exe leaves the real
-        // opencode process holding the port and the SQLite file. taskkill /T
-        // is the only way to take the tree down.
-        spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true })
-        setTimeout(finish, 2_000)
-      } else {
-        child.kill()
-        setTimeout(() => {
-          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-          finish()
-        }, 5_000)
-      }
-    })
+    if (child.pid === undefined) return Promise.resolve()
+    return terminateProcessTree(child, 5_000)
   }
 
   #log(line: string) {

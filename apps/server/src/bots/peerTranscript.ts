@@ -17,6 +17,7 @@ import type { ConversationService } from '../conversations/service.js'
 import { registry } from '../providers/registry.js'
 import type { SessionMcpServer } from '../providers/types.js'
 import type { BotGrantStore } from './grantStore.js'
+import { hasBotMcpUplink } from './hubMcpRelay.js'
 import type { BotPeerRuntime } from './peerRuntime.js'
 import { ensureBotWorkspace, isBotWorkspacePath } from './workspace.js'
 
@@ -67,6 +68,13 @@ export function peerEventThreadId(event: AgentEvent): string | undefined {
   return undefined
 }
 
+function compactJson(value: unknown, maxLen: number): string | undefined {
+  if (value === undefined || value === null) return undefined
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  if (!text) return undefined
+  return text.length > maxLen ? `${text.slice(0, Math.max(0, maxLen - 1))}…` : text
+}
+
 function summarizeItem(item: AgentItem): BotPeerTranscriptItem | undefined {
   switch (item.kind) {
     case 'message':
@@ -74,6 +82,7 @@ function summarizeItem(item: AgentItem): BotPeerTranscriptItem | undefined {
         kind: 'message',
         role: item.role,
         text: item.text,
+        ...(item.images?.length ? { imagesCount: item.images.length } : {}),
       }
     case 'command':
       return {
@@ -83,18 +92,95 @@ function summarizeItem(item: AgentItem): BotPeerTranscriptItem | undefined {
         status: item.status,
         ...(item.output ? { text: item.output.slice(0, 1500) } : {}),
       }
-    case 'fileChange':
+    case 'fileChange': {
+      const diffParts: string[] = []
+      let diffBudget = 1500
+      for (const change of item.changes) {
+        if (!change.diff || diffBudget <= 0) continue
+        const chunk = `--- ${change.path}\n${change.diff}`
+        if (chunk.length <= diffBudget) {
+          diffParts.push(chunk)
+          diffBudget -= chunk.length
+        } else {
+          diffParts.push(`${chunk.slice(0, Math.max(0, diffBudget - 1))}…`)
+          diffBudget = 0
+        }
+      }
       return {
         kind: 'fileChange',
         status: item.status,
         files: item.changes.map((c) => `${c.kind}:${c.path}`).slice(0, 40),
+        ...(diffParts.length ? { diff: diffParts.join('\n') } : {}),
       }
-    case 'mcpTool':
+    }
+    case 'mcpTool': {
+      const resultText = compactJson(item.result, 1200)
+      const errorText = compactJson(item.error, 600)
       return {
         kind: 'mcpTool',
+        name: `${item.server}.${item.tool}`,
         status: item.status,
-        text: `${item.server}.${item.tool}`,
+        text: resultText ?? `${item.server}.${item.tool}`,
+        ...(errorText ? { error: errorText } : {}),
       }
+    }
+    case 'tool': {
+      const inputText = compactJson(item.input, 400)
+      const outputText = item.output ? item.output.slice(0, 1500) : undefined
+      return {
+        kind: 'tool',
+        name: item.name,
+        ...(item.title ? { title: item.title } : {}),
+        status: item.status,
+        ...(inputText ? { input: inputText } : {}),
+        ...(outputText ? { text: outputText } : {}),
+      }
+    }
+    case 'error':
+      return {
+        kind: 'error',
+        error: item.message.slice(0, 1500),
+      }
+    case 'plan':
+      return {
+        kind: 'plan',
+        text: item.text.slice(0, 2000),
+      }
+    case 'webSearch':
+      return {
+        kind: 'webSearch',
+        query: item.query,
+        status: item.status,
+        ...(item.output ? { text: item.output.slice(0, 800) } : {}),
+      }
+    case 'retry': {
+      const last = item.attempts.at(-1)
+      return {
+        kind: 'retry',
+        attempts: item.attempts.length,
+        ...(last?.message ? { error: last.message.slice(0, 400) } : {}),
+      }
+    }
+    case 'compaction':
+      return {
+        kind: 'compaction',
+        status: item.status,
+        text: [
+          item.trigger ? `trigger=${item.trigger}` : '',
+          typeof item.preTokens === 'number' ? `pre=${item.preTokens}` : '',
+          typeof item.postTokens === 'number' ? `post=${item.postTokens}` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      }
+    case 'agentSwitch': {
+      const fmt = (agent: { provider: string; model?: string | null }) =>
+        agent.model ? `${agent.provider}(${agent.model})` : agent.provider
+      return {
+        kind: 'agentSwitch',
+        text: `${fmt(item.from)} -> ${fmt(item.to)}`,
+      }
+    }
     case 'reasoning':
       return item.summary.length
         ? {
@@ -105,6 +191,12 @@ function summarizeItem(item: AgentItem): BotPeerTranscriptItem | undefined {
     default:
       return undefined
   }
+}
+
+function consumeBudget(value: string, budget: number): { value: string; budget: number; truncated: boolean } {
+  if (budget <= 0) return { value: '', budget: 0, truncated: true }
+  if (value.length <= budget) return { value, budget: budget - value.length, truncated: false }
+  return { value: `${value.slice(0, Math.max(0, budget - 16))}…[truncated]`, budget: 0, truncated: true }
 }
 
 export function compactTranscriptForBot(
@@ -125,22 +217,34 @@ export function compactTranscriptForBot(
     for (const rawItem of turn.items) {
       const item = summarizeItem(rawItem)
       if (!item) continue
-      if (item.text) {
+      const textFields: ('text' | 'diff' | 'input' | 'error')[] = ['text', 'diff', 'input', 'error']
+      let dropped = false
+      for (const field of textFields) {
+        const val = item[field]
+        if (!val) continue
         if (budget <= 0) {
           truncated = true
-          break
+          dropped = field === 'text' || field === 'error'
+          delete item[field]
+          continue
         }
-        if (item.text.length > budget) {
-          item.text = `${item.text.slice(0, Math.max(0, budget - 16))}…[truncated]`
-          budget = 0
-          truncated = true
-        } else {
-          budget -= item.text.length
-        }
+        const next = consumeBudget(val, budget)
+        item[field] = next.value
+        budget = next.budget
+        if (next.truncated) truncated = true
       }
+      if (dropped && !item.name && !item.command && !item.files?.length) break
       compactedItems.push(item)
+      if (budget <= 0) break
     }
-    turns.push({ id: turn.id, status: turn.status, items: compactedItems })
+    const firstError = turn.items.find((it): it is Extract<AgentItem, { kind: 'error' }> => it.kind === 'error')
+    const turnError = firstError?.message ? firstError.message.slice(0, 1000) : undefined
+    turns.push({
+      id: turn.id,
+      status: turn.status,
+      ...(turnError ? { error: turnError } : {}),
+      items: compactedItems,
+    })
     if (budget <= 0) break
   }
 
@@ -226,19 +330,29 @@ export async function createIsolatedBotSession(
   if (!provider) throw Object.assign(new Error('provider_unavailable'), { statusCode: 503 })
   if (!config.stateDir) throw Object.assign(new Error('state_dir_unavailable'), { statusCode: 503 })
 
+  // On distributed Runners connected to a Hub, route local Agents through this
+  // Runner's loopback `/api/bot-mcp-relay` so they work reliably over plain HTTP
+  // even when Hub uses a private CA TLS cert or lacks `AIVEOS_PUBLIC_ORIGIN`.
+  const effectiveMcp: SessionMcpServer =
+    process.env.AIVEOS_RUNNER_SERVICE_TOKEN && hasBotMcpUplink()
+      ? { ...input.mcp, url: `http://127.0.0.1:${config.port}/api/bot-mcp-relay` }
+      : input.mcp
+
   const cwd = ensureBotWorkspace(config.stateDir, {
     botId: input.botId,
     botName: input.botName,
     botDescription: input.botDescription,
-    mcp: input.mcp,
+    mcp: effectiveMcp,
   })
 
   const created = await provider.createSession({
     cwd,
     model: input.model,
-    sandbox: 'read-only',
+    // OpenCode has no OS read-only sandbox (its dispatch rejects `read-only`);
+    // read-only coordinator restrictions are enforced via `opencode.json` permissions.
+    ...(provider.id === 'opencode' ? {} : { sandbox: 'read-only' as const }),
     approvalPolicy: 'on-request',
-    mcpServer: input.mcp,
+    mcpServer: effectiveMcp,
   })
   registry.bind(provider.id, created.id)
   const registered = conversations?.register(provider, created) ?? created
@@ -257,7 +371,7 @@ export async function createIsolatedBotSession(
     provider: registered.provider,
     title,
     cwd,
-    mcp: input.mcp,
+    mcp: effectiveMcp,
   })
 
   return {

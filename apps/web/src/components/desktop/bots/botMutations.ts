@@ -8,6 +8,7 @@ export interface BotGrantOptions {
   formAllowCreate: boolean
   formRunnerFilter: string
   formSessionsByRunner: Record<string, Set<string>>
+  formProjectsByRunner?: Record<string, Set<string>>
 }
 
 export async function bindOrRevokeBotGrants({
@@ -28,9 +29,10 @@ export async function bindOrRevokeBotGrants({
   runnerName: (id?: string) => string | undefined
 }): Promise<BotSummary> {
   const base = PERMISSION_TIERS.find((t) => t.id === options.formTier)?.actions ?? ['observe', 'read']
-  const actions: BotAction[] = options.formAllowCreate ? [...base, 'create'] : [...base]
+  const projectsByRunner = options.formProjectsByRunner ?? {}
   const targetRunnerIds = new Set<string>([
     ...Object.keys(options.formSessionsByRunner),
+    ...Object.keys(projectsByRunner),
     ...bot.targets.map((t) => t.targetRunnerId),
   ])
   if (options.formAllowCreate && targetRunnerIds.size === 0) {
@@ -42,9 +44,11 @@ export async function bindOrRevokeBotGrants({
     if (!rId) continue
     const existing = latestBot.targets.find((t) => t.targetRunnerId === rId)
     const sessionIds = [...(options.formSessionsByRunner[rId] ?? [])]
-    const keepForCreate = options.formAllowCreate && (Boolean(existing) || rId === defaultRunnerId)
+    const projects = options.formAllowCreate ? [...(projectsByRunner[rId] ?? [])] : []
+    const actions: BotAction[] = projects.length ? [...base, 'create'] : [...base]
+    const scope = { sessions: sessionIds, ...(projects.length ? { projects } : {}) }
 
-    if (!sessionIds.length && !keepForCreate) {
+    if (!sessionIds.length && !projects.length) {
       if (!existing) continue
       if (isHosted && rId !== botApiScope) {
         await getRunnerApi(rId)
@@ -63,7 +67,7 @@ export async function bindOrRevokeBotGrants({
         botName: options.formName.trim() || latestBot.name,
         botRunnerId: botApiScope,
         targetRunnerId: rId,
-        scope: { sessions: sessionIds },
+        scope,
         actions,
       })
       const res = await getRunnerApi(botApiScope).bindBotTarget(
@@ -88,7 +92,7 @@ export async function bindOrRevokeBotGrants({
         ...(existing ? { grantId: existing.grantId } : {}),
         targetRunnerId: rId,
         targetRunnerName: runnerName(rId),
-        scope: { sessions: sessionIds },
+        scope,
         actions,
       },
       useHub,

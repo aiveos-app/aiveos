@@ -23,7 +23,7 @@ import {
 import { BotPeerRuntime } from '../bots/peerRuntime.js'
 import { registerBotRoutes } from '../bots/routes.js'
 import { LocalBotTransport } from '../bots/transport.js'
-import { isBotWorkspacePath } from '../bots/workspace.js'
+import { ensureBotWorkspace, isBotWorkspacePath } from '../bots/workspace.js'
 import { ClaudeExtensions } from '../claude/extensions.js'
 import { CodexExtensions } from '../codex/extensions.js'
 import type { Config } from '../config.js'
@@ -183,6 +183,11 @@ export function bootstrapRuntimeRoutes(app: FastifyInstance, deps: RouteBootstra
     onBindingCreated: (conversationId, binding) => {
       const parent = botGrantStore.getBotSession(conversationId)
       if (!parent) return
+      ensureBotWorkspace(config.stateDir, {
+        botId: parent.botId,
+        botName: parent.botName,
+        mcp: parent.mcp,
+      })
       botGrantStore.registerBotSession({
         sessionId: binding.nativeSessionId,
         botId: parent.botId,

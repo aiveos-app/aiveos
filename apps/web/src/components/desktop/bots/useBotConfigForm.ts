@@ -31,6 +31,7 @@ export function useBotConfigForm({
   const [formTier, setFormTier] = useState<PermissionTier>('read')
   const [formAllowCreate, setFormAllowCreate] = useState(false)
   const [formSessionsByRunner, setFormSessionsByRunner] = useState<Record<string, Set<string>>>({})
+  const [formProjectsByRunner, setFormProjectsByRunner] = useState<Record<string, Set<string>>>({})
   const [activeRecentDays, setActiveRecentDays] = useState<number | null>(null)
   const [sessionFilter, setSessionFilter] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -62,6 +63,7 @@ export function useBotConfigForm({
     setFormProvider(data.providers[0]?.id ?? '')
     setFormRunnerFilter(runnerOptions.length > 1 ? ALL_RUNNERS_FILTER : defaultRunnerId)
     setFormSessionsByRunner({})
+    setFormProjectsByRunner({})
     setFormTier('read')
     setFormAllowCreate(false)
     setActiveRecentDays(null)
@@ -80,15 +82,20 @@ export function useBotConfigForm({
     setFormIcon(bot.icon || DEFAULT_BOT_ICON)
     setFormProvider(data.botChats[bot.id]?.[0]?.provider ?? data.providers[0]?.id ?? '')
     const initialMap: Record<string, Set<string>> = {}
+    const initialProjects: Record<string, Set<string>> = {}
     for (const target of bot.targets) {
       initialMap[target.targetRunnerId] = new Set(target.scope.sessions)
+      if (target.scope.projects?.length) {
+        initialProjects[target.targetRunnerId] = new Set(target.scope.projects)
+      }
     }
     setFormSessionsByRunner(initialMap)
+    setFormProjectsByRunner(initialProjects)
     setFormRunnerFilter(
       runnerOptions.length > 1 ? ALL_RUNNERS_FILTER : bot.targets[0]?.targetRunnerId || defaultRunnerId,
     )
     setFormTier(tierFromActions(bot.targets.flatMap((t) => t.actions)))
-    setFormAllowCreate(bot.targets.some((t) => t.actions.includes('create')))
+    setFormAllowCreate(bot.targets.some((t) => t.actions.includes('create') || Boolean(t.scope.projects?.length)))
     setActiveRecentDays(null)
     setSessionFilter('')
     setAdvancedOpen(Boolean(opts?.openDelete))
@@ -166,6 +173,59 @@ export function useBotConfigForm({
     })
   }
 
+  const availableProjects = useMemo(() => {
+    const seen = new Map<string, { runnerId: string; cwd: string }>()
+    for (const s of sessions) {
+      if (s.archived || !s.cwd) continue
+      const rId = sessionRunnerId(s)
+      const key = `${rId}\0${s.cwd}`
+      if (!seen.has(key)) seen.set(key, { runnerId: rId, cwd: s.cwd })
+    }
+    for (const [rId, set] of Object.entries(formProjectsByRunner)) {
+      for (const cwd of set) {
+        const key = `${rId}\0${cwd}`
+        if (!seen.has(key)) seen.set(key, { runnerId: rId, cwd })
+      }
+    }
+    return [...seen.values()].sort((a, b) => a.cwd.localeCompare(b.cwd))
+  }, [formProjectsByRunner, sessionRunnerId, sessions])
+
+  const handleAllowCreateChange = (enabled: boolean) => {
+    setFormAllowCreate(enabled)
+    if (!enabled) return
+    const alreadyHas = Object.values(formProjectsByRunner).some((set) => set.size > 0)
+    if (alreadyHas) return
+    // Seed with the unique project directories of currently checked sessions for 1-click ergonomics.
+    const seeded: Record<string, Set<string>> = {}
+    for (const s of sessions) {
+      if (!s.cwd) continue
+      const rId = sessionRunnerId(s)
+      if (!formSessionsByRunner[rId]?.has(s.id)) continue
+      if (!seeded[rId]) seeded[rId] = new Set()
+      seeded[rId].add(s.cwd)
+    }
+    if (Object.keys(seeded).length > 0) setFormProjectsByRunner(seeded)
+  }
+
+  const toggleProject = (rId: string, cwd: string) => {
+    setFormProjectsByRunner((prev) => {
+      const nextSet = new Set(prev[rId] ?? [])
+      if (nextSet.has(cwd)) nextSet.delete(cwd)
+      else nextSet.add(cwd)
+      return { ...prev, [rId]: nextSet }
+    })
+  }
+
+  const addCustomProject = (rId: string, cwd: string) => {
+    const trimmed = cwd.trim()
+    if (!trimmed) return
+    setFormProjectsByRunner((prev) => {
+      const nextSet = new Set(prev[rId] ?? [])
+      nextSet.add(trimmed)
+      return { ...prev, [rId]: nextSet }
+    })
+  }
+
   const handleSaveDialog = async () => {
     const trimmedName = formName.trim()
     if (!trimmedName) {
@@ -182,6 +242,7 @@ export function useBotConfigForm({
         formAllowCreate,
         formRunnerFilter,
         formSessionsByRunner,
+        formProjectsByRunner,
       }
       if (dialogMode === 'create') {
         const created = await getRunnerApi(data.botApiScope).createBot(
@@ -291,8 +352,12 @@ export function useBotConfigForm({
     formTier,
     setFormTier,
     formAllowCreate,
-    setFormAllowCreate,
+    handleAllowCreateChange,
     formSessionsByRunner,
+    formProjectsByRunner,
+    availableProjects,
+    toggleProject,
+    addCustomProject,
     activeRecentDays,
     setActiveRecentDays,
     sessionFilter,

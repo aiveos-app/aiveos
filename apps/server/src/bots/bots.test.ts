@@ -317,7 +317,18 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
 
     const tools = await mcpCall(mcpToken, 'tools/list')
     const names = tools.body.result.tools.map((t: { name: string }) => t.name)
-    expect(names).toEqual(['list_sessions', 'read_session', 'list_pending_approvals', 'send_message', 'create_session'])
+    expect(names).toEqual([
+      'list_sessions',
+      'get_session',
+      'read_session',
+      'list_pending_approvals',
+      'list_attention',
+      'get_session_git_status',
+      'get_session_git_diff',
+      'send_message',
+      'interrupt_session',
+      'create_session',
+    ])
 
     // 4. list_sessions returns ONLY sess-allowed, never sess-secret
     const listed = await mcpCall(mcpToken, 'tools/call', { name: 'list_sessions', arguments: { refresh: true } })

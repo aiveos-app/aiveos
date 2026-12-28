@@ -4,6 +4,8 @@ import type {
   ApprovalPolicy,
   BotPeerCreateSessionRequest,
   BotPeerCreateSessionResponse,
+  BotPeerInterruptRequest,
+  BotPeerInterruptResponse,
   BotPeerSendRequest,
   BotPeerSendResponse,
   SandboxMode,
@@ -37,6 +39,23 @@ export interface BotPeerActionOptions {
   humanActiveGuardMs: number
 }
 
+async function resolveActiveTurnId(
+  sessionId: string,
+  botRuntime: BotPeerRuntime,
+  conversations?: ConversationService,
+): Promise<string | undefined> {
+  const live = botRuntime.activeTurnId(sessionId)
+  if (live) return live
+  const transcript = conversations?.get(sessionId)
+    ? await conversations.transcript(sessionId, { limit: 1 }).catch(() => null)
+    : await registry
+        .forSession(sessionId)
+        .then((p) => p?.getTranscript(sessionId, { limit: 1 }) ?? null)
+        .catch(() => null)
+  const latest = transcript?.turns.at(-1)
+  return latest?.status === 'inProgress' ? latest.id : undefined
+}
+
 export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config, options: BotPeerActionOptions): void {
   const { runnerId, grantStore, botRuntime, conversations, lessonRecall, humanActiveGuardMs } = options
 
@@ -49,7 +68,7 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
       const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : ''
       const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
       const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : ''
-      const mode = req.body?.mode === 'queue' ? 'queue' : 'if_idle'
+      const mode = req.body?.mode === 'queue' ? 'queue' : req.body?.mode === 'steer' ? 'steer' : 'if_idle'
       if (!sessionId || !text || text.length > MAX_SEND_TEXT || !idempotencyKey || idempotencyKey.length > 128) {
         return sendBotPeerError(reply, 400, 'invalid_bot_send_request')
       }
@@ -130,7 +149,49 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
 
       const targetProviderId =
         typeof req.body?.provider === 'string' && req.body.provider ? req.body.provider : summary.provider
+      const effort = typeof req.body?.effort === 'string' && req.body.effort.trim() ? req.body.effort.trim() : undefined
       const input = [{ type: 'text' as const, text }]
+
+      // 3. Optional mid-turn interjection (`mode=steer`) when a turn is actively running.
+      if (mode === 'steer' && liveStatus === 'working') {
+        const activeTurnId = await resolveActiveTurnId(sessionId, botRuntime, conversations)
+        if (activeTurnId) {
+          let steered = false
+          if (conversations?.get(sessionId)) {
+            try {
+              const route = conversations.nativeRoute(sessionId, activeTurnId)
+              await route.provider.steer(route.threadId, route.turnId, input)
+              steered = true
+            } catch {
+              steered = false
+            }
+          } else {
+            const steerProvider = registry.get(targetProviderId) ?? (await registry.forSession(sessionId))
+            if (steerProvider) {
+              try {
+                await steerProvider.steer(sessionId, activeTurnId, input)
+                steered = true
+              } catch {
+                steered = false
+              }
+            }
+          }
+          if (steered) {
+            grantStore.recordAudit(grant.grantId, grant.botId, 'peer.steer_message', sessionId, {
+              turnId: activeTurnId,
+              textPreview: text.slice(0, 120),
+            })
+            const response: BotPeerSendResponse = {
+              ok: true,
+              dispatched: true,
+              steered: true,
+              operationId: activeTurnId,
+              sessionId,
+            }
+            return reply.header('cache-control', 'no-store').send(response)
+          }
+        }
+      }
 
       if (conversations?.supports(targetProviderId)) {
         const keyHash = crypto
@@ -150,6 +211,7 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
               : summary.model
                 ? { model: summary.model }
                 : {}),
+            ...(effort ? { effort } : {}),
           },
           input,
           ...(sandbox ? { sandbox } : {}),
@@ -174,6 +236,7 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
       if (!provider) return sendBotPeerError(reply, 503, 'provider_unavailable')
       const opts = {
         ...(typeof req.body?.model === 'string' && req.body.model ? { model: req.body.model } : {}),
+        ...(effort ? { effort } : {}),
         ...(sandbox ? { sandbox } : {}),
         ...(safeApprovalPolicy ? { approvalPolicy: safeApprovalPolicy } : {}),
       }
@@ -192,6 +255,57 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
         sessionId,
       }
       return reply.header('cache-control', 'no-store').send(response)
+    },
+  )
+
+  app.post<{ Body: Partial<BotPeerInterruptRequest> }>(
+    '/api/bot-peer/interrupt',
+    { bodyLimit: 64 * 1024 },
+    async (req, reply) => {
+      const grant = readGrantFromBody(grantStore, req.body, reply)
+      if (!grant) return
+      const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : ''
+      if (!sessionId) return sendBotPeerError(reply, 400, 'session_id_required')
+      if (!grantStore.allowsSession(grant, sessionId, 'send')) {
+        return sendBotPeerError(reply, 403, 'bot_session_forbidden')
+      }
+      const summary = await resolveSessionSummary(sessionId, conversations)
+      if (!summary) return sendBotPeerError(reply, 404, 'session_not_found')
+
+      const activeTurnId = await resolveActiveTurnId(sessionId, botRuntime, conversations)
+      let interrupted = false
+      if (activeTurnId) {
+        if (conversations?.get(sessionId)) {
+          try {
+            const route = conversations.nativeRoute(sessionId, activeTurnId)
+            await route.provider.interrupt(route.threadId, route.turnId)
+            interrupted = true
+          } catch {
+            interrupted = false
+          }
+        } else {
+          const provider = await registry.forSession(sessionId)
+          if (provider) {
+            try {
+              await provider.interrupt(sessionId, activeTurnId)
+              interrupted = true
+            } catch {
+              interrupted = false
+            }
+          }
+        }
+      }
+      grantStore.recordAudit(grant.grantId, grant.botId, 'peer.interrupt_session', sessionId, {
+        interrupted,
+        ...(activeTurnId ? { turnId: activeTurnId } : {}),
+      })
+      const res: BotPeerInterruptResponse = {
+        ok: true,
+        interrupted,
+        sessionId,
+        status: botRuntime.liveStatus(sessionId) ?? summary.status,
+      }
+      return reply.header('cache-control', 'no-store').send(res)
     },
   )
 

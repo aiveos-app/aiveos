@@ -43,7 +43,9 @@ export function isBotPeerPath(value: string, ws = false): boolean {
   if (value.length > 16_384 || /[\\#\r\n\0]/.test(value)) return false
   const pathname = value.split('?')[0]
   if (ws) return pathname === '/ws/bot-peer'
-  return /^\/api\/bot-peer\/(?:sessions|approvals|transcript|send|create-session)$/.test(pathname)
+  return /^\/api\/bot-peer\/(?:sessions|approvals|transcript|send|create-session|interrupt|session-detail|git-status|git-diff)$/.test(
+    pathname,
+  )
 }
 
 // Only the existing execution API is exposed. No absolute URL, auth, static,

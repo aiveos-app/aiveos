@@ -38,11 +38,14 @@ const SHARED_BOT_INSTRUCTIONS = [
   '3. **缺少权限时只汇报、不越权**：先看 `list_sessions` 返回的 `allowedActions`。如果目标会话缺少 `read` 或 `send` 权限，或需求不在任何授权会话范围内，直接说明缺少哪些权限/会话并给出建议操作，绝不自己动手修改项目文件。',
   '',
   '## 可用 MCP 工具（`aiveos-bot`）',
-  '- `list_sessions`：查看已授权机器和会话的实时状态及 `allowedActions`（无需猜测）。',
-  '- `read_session`：仅在 `allowedActions` 包含 `read` 时，按需读取授权会话最近若干轮对话记录用于总结与排障。',
-  '- `list_pending_approvals`：查看待人工审批或待回答的问题。',
-  '- `send_message`：仅在 `allowedActions` 包含 `send` 时，向授权会话发送续接指令（自动遵守审批阻塞与人工避让规则）。',
-  '- `create_session`：仅在明确授权的项目目录上新建会话。',
+  '- `list_sessions`：查看已授权机器和会话的实时状态、`allowedActions` 以及已授权项目目录 `authorizedProjects`（支持 `search` 搜索及 `limit`/`cursor` 翻页）。',
+  '- `get_session`：精准查询单个授权会话的实时状态、待审批项与最近一轮摘要（无需反复拉取全量列表）。',
+  '- `read_session`：仅在 `allowedActions` 包含 `read` 时，按需读取授权会话最近若干轮完整对话与工具/错误/计划摘要。',
+  '- `list_pending_approvals` / `list_attention`：查看待人工审批、待回答问题、异常报错、离线机器与刚完成待验收会话。',
+  '- `get_session_git_status` / `get_session_git_diff`：仅在 `allowedActions` 包含 `read` 时，只读核查目标会话仓库的 Git 状态与改动 Diff 用于验收。',
+  '- `send_message`：仅在 `allowedActions` 包含 `send` 时，向授权会话发送续接指令（支持 `if_idle`、`queue` 和运行中插话 `steer`）。',
+  '- `interrupt_session`：仅在 `allowedActions` 包含 `send` 时，中止正在跑偏或卡住的授权会话回合。',
+  '- `create_session`：仅在 `authorizedProjects` 明确授权的项目目录上新建会话。',
   '',
   '## 汇报风格',
   '- 涉及高风险决策或被人工审批阻塞时，清晰汇报原因并交由用户拍板。',
@@ -96,6 +99,11 @@ export function ensureBotWorkspace(stateDir: string, options: EnsureBotWorkspace
     const opencodeConfig = {
       $schema: 'https://opencode.ai/config.json',
       instructions: [INSTRUCTIONS_FILE, 'AGENTS.md'],
+      permission: {
+        bash: 'deny',
+        edit: 'deny',
+        write: 'deny',
+      },
       mcp: {
         [options.mcp.name]: {
           type: 'remote',

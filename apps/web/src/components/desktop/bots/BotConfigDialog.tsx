@@ -5,6 +5,7 @@ import type { WorkbenchSession } from '../../../lib/workbenchRunners'
 import { BotIconPicker } from '../../BotIcon'
 import ProviderIcon from '../../ProviderIcon'
 import { BotAdvancedSection } from './BotAdvancedSection'
+import { type BotProjectOption, BotProjectScopePicker } from './BotProjectScopePicker'
 import { PERMISSION_TIERS, type PermissionTier } from './botSidebarUtils'
 import { BotSessionScopePicker } from './BotSessionScopePicker'
 
@@ -21,7 +22,10 @@ export function BotConfigDialog({
   formAllowCreate,
   runnerOptions,
   formRunnerFilter,
+  defaultRunnerId,
   formSessionsByRunner,
+  formProjectsByRunner,
+  availableProjects,
   targetSessions,
   totalSelectedSessions,
   selectedRunnerCount,
@@ -42,6 +46,8 @@ export function BotConfigDialog({
   onProviderChange,
   onTierChange,
   onAllowCreateChange,
+  onToggleProject,
+  onAddCustomProject,
   onSelectAllSessions,
   onClearSessions,
   onSelectRecentDays,
@@ -69,7 +75,10 @@ export function BotConfigDialog({
   formAllowCreate: boolean
   runnerOptions: { id: string; name: string; online: boolean }[]
   formRunnerFilter: string
+  defaultRunnerId: string
   formSessionsByRunner: Record<string, Set<string>>
+  formProjectsByRunner: Record<string, Set<string>>
+  availableProjects: BotProjectOption[]
   targetSessions: WorkbenchSession[]
   totalSelectedSessions: number
   selectedRunnerCount: number
@@ -90,6 +99,8 @@ export function BotConfigDialog({
   onProviderChange: (value: string) => void
   onTierChange: (value: PermissionTier) => void
   onAllowCreateChange: (value: boolean) => void
+  onToggleProject: (runnerId: string, cwd: string) => void
+  onAddCustomProject: (runnerId: string, cwd: string) => void
   onSelectAllSessions: () => void
   onClearSessions: () => void
   onSelectRecentDays: (days: number) => void
@@ -226,17 +237,28 @@ export function BotConfigDialog({
               onToggleSession={onToggleSession}
             />
 
+            <BotProjectScopePicker
+              allowCreate={formAllowCreate}
+              runnerOptions={runnerOptions}
+              formRunnerFilter={formRunnerFilter}
+              defaultRunnerId={defaultRunnerId}
+              availableProjects={availableProjects}
+              formProjectsByRunner={formProjectsByRunner}
+              runnerName={runnerName}
+              onAllowCreateChange={onAllowCreateChange}
+              onToggleProject={onToggleProject}
+              onAddCustomProject={onAddCustomProject}
+            />
+
             {dialogMode === 'edit' && editingBot && (
               <BotAdvancedSection
                 editingBot={editingBot}
                 advancedOpen={advancedOpen}
-                formAllowCreate={formAllowCreate}
                 resetting={resetting}
                 revealedToken={revealedToken}
                 copiedKey={copiedKey}
                 confirmDelete={confirmDelete}
                 onToggleAdvanced={onToggleAdvanced}
-                onAllowCreateChange={onAllowCreateChange}
                 onResetConversation={onResetConversation}
                 onToggleEnabled={onToggleEnabled}
                 onRotateToken={onRotateToken}

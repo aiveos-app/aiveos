@@ -52,8 +52,13 @@ if (serviceToken) {
       return
     // Loopback MCP clients on a Runner authenticate directly with a Bot MCP bearer token.
     if (
-      (req.url === '/api/bot-mcp' || req.url.startsWith('/api/bot-mcp?')) &&
-      (req.raw.socket.remoteAddress === '127.0.0.1' || req.raw.socket.remoteAddress === '::1')
+      (req.url === '/api/bot-mcp' ||
+        req.url.startsWith('/api/bot-mcp?') ||
+        req.url === '/api/bot-mcp-relay' ||
+        req.url.startsWith('/api/bot-mcp-relay?')) &&
+      (req.raw.socket.remoteAddress === '127.0.0.1' ||
+        req.raw.socket.remoteAddress === '::1' ||
+        req.raw.socket.remoteAddress === '::ffff:127.0.0.1')
     )
       return
     if (req.headers.authorization !== `Bearer ${serviceToken}`) return reply.code(401).send({ error: 'unauthorized' })

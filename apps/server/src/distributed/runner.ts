@@ -6,6 +6,7 @@ import { assertFree, port, statePath } from './runtime.js'
 import { loadRunnerCa } from './tls.js'
 import { setRunnerConnected } from './runnerHealth.js'
 import { configureMemoryUplink } from '../memory/runtime.js'
+import { configureBotMcpUplink } from '../bots/hubMcpRelay.js'
 
 const pairingFile = process.env.AIVEOS_HOSTED_PAIRING_FILE
 const hosted = pairingFile ? await import('./hostedRunner.js') : undefined
@@ -17,7 +18,10 @@ if (!runnerId || !/^[a-zA-Z0-9_-]{1,64}$/.test(runnerId) || (!pairing && (token.
   throw new Error('set RUNNER_ID, RUNNER_TOKEN (32+ characters), and HUB_URL')
 if (!pairing) parseHubUrl(hubUrl)
 const ca = pairing ? undefined : loadRunnerCa(hubUrl)
-if (!pairing) configureMemoryUplink({ hubUrl, runnerId, token, ca })
+if (!pairing) {
+  configureMemoryUplink({ hubUrl, runnerId, token, ca })
+  configureBotMcpUplink({ hubUrl, ca })
+}
 const httpPort = port(process.env.AIVEOS_RUNNER_PORT, 5901)
 const codexPort = port(process.env.CODEX_PORT, 6900)
 await assertFree([httpPort, codexPort])

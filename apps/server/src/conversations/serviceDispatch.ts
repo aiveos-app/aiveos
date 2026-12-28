@@ -178,7 +178,12 @@ export class ConversationDispatcher {
         }
       }
       const requested = resolvePermissions(conversation, operation)
-      const permissions = provider.normalizeTurnPermissions?.(requested) ?? requested
+      const isBotSession = Boolean(this.rt.options.resolveSessionMcp?.(id))
+      const sanitizedRequested =
+        isBotSession && provider.id === 'opencode' && requested.sandbox === 'read-only'
+          ? { ...requested, sandbox: 'workspace-write' as const, approvalPolicy: 'on-request' as const }
+          : requested
+      const permissions = provider.normalizeTurnPermissions?.(sanitizedRequested) ?? sanitizedRequested
       // Move out of queued before asynchronous creation, making cancel and a
       // concurrent legacy send observe the same dispatch boundary.
       const claimed = this.rt.store.updateOperation(id, operation.id, { status: 'dispatching' }, 'queued')

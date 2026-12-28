@@ -144,7 +144,8 @@ function settleTurnPrompt(
 }
 
 async function selectSessionForTurn(state: AgState, session: OpenSession, opts: TurnOptions): Promise<void> {
-  const policy = permissionFor(opts)
+  const isBotSession = Boolean(state.opts.resolveSessionMcp?.(session.summary.id))
+  const policy = isBotSession ? 'on-request' : permissionFor(opts)
   let model = opts.model || session.summary.model || undefined
   if (session.client.gateway && opts.effort) {
     // Older web clients sent the base model and effort separately.
@@ -263,7 +264,8 @@ export async function startAgyTurn(state: AgState, id: string, input: AgentInput
   let submitted = false
   try {
     if (state.stopping) throw clientError('Antigravity 正在关闭，请稍后重试。', 409)
-    const policy = permissionFor(opts)
+    const isBotSession = Boolean(state.opts.resolveSessionMcp?.(id))
+    const policy = isBotSession ? 'on-request' : permissionFor(opts)
     const startedAt = performance.now()
     const previousSession = state.opened.get(id)
     const session = await loadSession(state, id, {

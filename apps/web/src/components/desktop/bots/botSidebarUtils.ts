@@ -132,10 +132,12 @@ export function summarizeBot(bot: BotSummary, runnerName: (id?: string) => strin
   if (!bot.enabled) return '已停用'
   if (!bot.targets.length) return '未授权会话 · 点右侧配置'
   const totalSessions = bot.targets.reduce((sum, t) => sum + t.scope.sessions.length, 0)
+  const totalProjects = bot.targets.reduce((sum, t) => sum + (t.scope.projects?.length ?? 0), 0)
   const runnerPart =
     bot.targets.length === 1
       ? bot.targets[0].targetRunnerName || runnerName(bot.targets[0].targetRunnerId) || bot.targets[0].targetRunnerId
       : `${bot.targets.length} 台机器`
   const mergedActions = [...new Set(bot.targets.flatMap((t) => t.actions))]
-  return `${runnerPart} · ${totalSessions} 会话 · ${tierLabel(mergedActions)}`
+  const projectPart = totalProjects > 0 ? ` · ${totalProjects} 目录` : ''
+  return `${runnerPart} · ${totalSessions} 会话${projectPart} · ${tierLabel(mergedActions)}`
 }

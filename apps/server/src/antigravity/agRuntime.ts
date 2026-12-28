@@ -91,6 +91,30 @@ async function connectAgyClient(
         state.hooks.onRecordFirstEvent(session, session.activeTurn, 'request_permission')
         state.hooks.onConfirmDispatch(session, session.activeTurn)
       }
+      const sessionMcp = state.opts.resolveSessionMcp?.(id)
+      if (sessionMcp) {
+        const tool = params.toolCall
+        const toolLabel = `${tool.title ?? ''} ${tool.name ?? ''}`.toLowerCase()
+        const isLocalMutation =
+          tool.kind === 'edit' ||
+          tool.kind === 'execute' ||
+          /\b(write_file|edit_file|run_command|delete|bash|shell)\b/.test(toolLabel)
+        if (isLocalMutation) {
+          const reject = params.options.find((opt) => opt.kind === 'reject_once')
+          return reject
+            ? { outcome: { outcome: 'selected', optionId: reject.optionId } }
+            : { outcome: { outcome: 'cancelled' } }
+        }
+        const isBotMcpCall =
+          toolLabel.includes(sessionMcp.name.toLowerCase()) ||
+          /\b(list_sessions|get_session|read_session|list_pending_approvals|list_attention|get_session_git_status|get_session_git_diff|send_message|interrupt_session|create_session)\b/.test(
+            toolLabel,
+          )
+        if (isBotMcpCall) {
+          const allow = params.options.find((opt) => opt.kind === 'allow_once')
+          if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } }
+        }
+      }
       return state.approvals.request(id, turn.id, params, signal, () => state.hooks.onInterrupt(id, turn.id))
     })
     .onRequest('elicitation/create', ({ params, signal }) => {

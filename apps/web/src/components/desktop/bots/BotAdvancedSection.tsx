@@ -4,13 +4,11 @@ import type { BotSummary } from '@aiveos/protocol'
 export function BotAdvancedSection({
   editingBot,
   advancedOpen,
-  formAllowCreate,
   resetting,
   revealedToken,
   copiedKey,
   confirmDelete,
   onToggleAdvanced,
-  onAllowCreateChange,
   onResetConversation,
   onToggleEnabled,
   onRotateToken,
@@ -20,13 +18,11 @@ export function BotAdvancedSection({
 }: {
   editingBot: BotSummary
   advancedOpen: boolean
-  formAllowCreate: boolean
   resetting: boolean
   revealedToken: { token: string; url: string } | null
   copiedKey: string | null
   confirmDelete: boolean
   onToggleAdvanced: () => void
-  onAllowCreateChange: (value: boolean) => void
   onResetConversation: () => void
   onToggleEnabled: () => void
   onRotateToken: () => void
@@ -47,16 +43,6 @@ export function BotAdvancedSection({
 
       {advancedOpen && (
         <div className="mt-3 space-y-3.5 rounded-xl border border-input bg-secondary/35 p-3.5">
-          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground">
-            <input
-              type="checkbox"
-              className="size-4 accent-primary"
-              checked={formAllowCreate}
-              onChange={(e) => onAllowCreateChange(e.target.checked)}
-            />
-            允许在授权项目目录新建会话
-          </label>
-
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"

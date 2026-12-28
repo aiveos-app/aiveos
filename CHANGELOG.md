@@ -6,7 +6,13 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.157` / `web 0.1.274`。
+当前 workspace 版本：`server 0.1.158` / `web 0.1.275`。
+
+- 全面补齐 Bot MCP 会话能力与跨引擎/多机兼容性：
+  - 扩展 Bot MCP 至 10 项工具及只读 `resources`（新增 `get_session`、`list_attention`、`get_session_git_status`、`get_session_git_diff`、`interrupt_session`，增强 `send_message` 支持运行中 `steer` 与 `effort`，`list_sessions` 支持 `search` 筛选、`limit`/`cursor` 稳定游标翻页并返回 `authorizedProjects`）。
+  - 修复 `read_session` 遗漏 `tool`、`error`、`plan`、`webSearch`、`retry`、`compaction`、`agentSwitch`、`fileChange` diff 摘要及 `turn.error` 的问题。
+  - 打通 `create_session` 全链路：Bot 新建/配置弹窗新增授权项目目录选择与手动添加，保存时同步写入 `scope.projects` 与精确路径校验。
+  - 补齐四大引擎兼容性：修复 OpenCode Bot 会话被 `read-only` 拒发并在 `opencode.json` 强制只读禁用写/Shell；Antigravity Bot 会话强制只读拦截并自动放行 `aiveos-bot` MCP 调用；Runner 新增回环 `/api/bot-mcp-relay` 复用 Hub 地址与私有 CA 转发，解决多机远程 Runner 与私有 TLS 下的 MCP 连通性问题。
 
 - 工程规范统一与架构边界加固：合并工程规范至 `AI.md`（`AGENTS.md` / `CLAUDE.md` 统一指向）；拆分 Auxiliary 视图与 Web Push Hub 通知追踪器，支持按设备持久化与过滤 Web Push 通知偏好。
 

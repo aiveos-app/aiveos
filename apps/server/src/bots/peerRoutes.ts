@@ -8,7 +8,9 @@ import type { SessionUnread } from '../providers/sessionUnread.js'
 import type { SessionMcpServer } from '../providers/types.js'
 import { requireAuth } from '../routes/guards.js'
 import { BotGrantError, type BotGrantStore } from './grantStore.js'
+import { registerBotMcpRelayRoutes } from './hubMcpRelay.js'
 import { registerBotPeerActionRoutes } from './peerActionRoutes.js'
+import { registerBotPeerInspectRoutes } from './peerInspectRoutes.js'
 import type { BotPeerRuntime } from './peerRuntime.js'
 import {
   compactTranscriptForBot,
@@ -242,6 +244,13 @@ export function registerBotPeerRoutes(app: FastifyInstance, config: Config, opti
       .send(compactTranscriptForBot(runnerId, transcript, tailTurns, maxChars))
   })
 
+  registerBotMcpRelayRoutes(app)
+  registerBotPeerInspectRoutes(app, config, {
+    runnerId,
+    grantStore,
+    botRuntime,
+    conversations,
+  })
   registerBotPeerActionRoutes(app, config, {
     runnerId,
     grantStore,

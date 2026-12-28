@@ -15,11 +15,16 @@ export class BotPeerRuntime {
   #listeners = new Set<(event: AgentEvent) => void>()
   #pendingApprovals = new Map<string, ApprovalRequest>()
   #liveStatuses = new Map<string, SessionStatus>()
+  #activeTurns = new Map<string, string>()
   #lastHumanActivity = new Map<string, number>()
 
   onEvent(event: AgentEvent): void {
-    if (event.kind === 'session.status') {
+    if (event.kind === 'turn.started') {
+      setBounded(this.#activeTurns, event.threadId, event.turnId)
+      setBounded(this.#liveStatuses, event.threadId, 'working')
+    } else if (event.kind === 'session.status') {
       setBounded(this.#liveStatuses, event.threadId, event.status)
+      if (event.status === 'idle' || event.status === 'error') this.#activeTurns.delete(event.threadId)
     } else if (event.kind === 'approval.requested') {
       this.#pendingApprovals.set(event.approval.requestId, event.approval)
       setBounded(
@@ -47,6 +52,7 @@ export class BotPeerRuntime {
         }
       }
     } else if (event.kind === 'turn.completed' && event.status !== 'inProgress') {
+      this.#activeTurns.delete(event.threadId)
       for (const [requestId, approval] of this.#pendingApprovals) {
         if (approval.threadId === event.threadId && approval.turnId === event.turnId) {
           this.#pendingApprovals.delete(requestId)
@@ -77,6 +83,10 @@ export class BotPeerRuntime {
 
   lastHumanActivity(sessionId: string): number | undefined {
     return this.#lastHumanActivity.get(sessionId)
+  }
+
+  activeTurnId(sessionId: string): string | undefined {
+    return this.#activeTurns.get(sessionId)
   }
 
   liveStatus(sessionId: string): SessionStatus | undefined {

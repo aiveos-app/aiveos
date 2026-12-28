@@ -19,7 +19,7 @@ import { requireAuth } from '../routes/guards.js'
 import type { BotStore } from './botStore.js'
 import { BotGrantError } from './grantStore.js'
 import { registerBotMcpRoutes } from './mcpServer.js'
-import type { BotLiveMirror } from './mirror.js'
+import { type BotLiveMirror, paginateBotSessions } from './mirror.js'
 import type { BotPeerTransport } from './transport.js'
 
 export interface BotRoutesOptions {
@@ -202,19 +202,37 @@ export function registerBotRoutes(app: FastifyInstance, config: Config, options:
     },
   )
 
-  app.get<{ Params: { id: string }; Querystring: { runnerId?: string; status?: string; refresh?: string } }>(
-    '/api/bots/:id/sessions',
-    auth,
-    async (req, reply) => {
-      if (!botStore.getBot(req.params.id)) return sendError(reply, 404, 'bot_not_found')
-      const data = await mirror.listSessionsForBot(req.params.id, {
-        runnerId: req.query.runnerId,
-        status: req.query.status,
-        refresh: req.query.refresh === '1',
-      })
-      return reply.header('cache-control', 'no-store').send({ data })
-    },
-  )
+  app.get<{
+    Params: { id: string }
+    Querystring: {
+      runnerId?: string
+      status?: string
+      search?: string
+      limit?: string
+      cursor?: string
+      refresh?: string
+    }
+  }>('/api/bots/:id/sessions', auth, async (req, reply) => {
+    if (!botStore.getBot(req.params.id)) return sendError(reply, 404, 'bot_not_found')
+    const all = await mirror.listSessionsForBot(req.params.id, {
+      runnerId: req.query.runnerId,
+      status: req.query.status,
+      search: req.query.search,
+      refresh: req.query.refresh === '1',
+    })
+    const parsedLimit = req.query.limit !== undefined ? Number(req.query.limit) : undefined
+    const page = paginateBotSessions(all, {
+      ...(parsedLimit !== undefined && Number.isFinite(parsedLimit) ? { limit: parsedLimit } : {}),
+      ...(req.query.cursor ? { cursor: req.query.cursor } : {}),
+    })
+    if (!page) return sendError(reply, 400, 'invalid_cursor')
+    return reply.header('cache-control', 'no-store').send({
+      data: page.items,
+      total: page.total,
+      hasMore: page.hasMore,
+      ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+    })
+  })
 
   app.get<{ Params: { id: string } }>('/api/bots/:id/attention', auth, (req, reply) => {
     if (!botStore.getBot(req.params.id)) return sendError(reply, 404, 'bot_not_found')

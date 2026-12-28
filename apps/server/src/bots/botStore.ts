@@ -12,7 +12,7 @@ import type {
   CreateBotRequest,
   UpdateBotRequest,
 } from '@aiveos/protocol'
-import { BotGrantError, hashBotSecret } from './grantStore.js'
+import { BotGrantError, hashBotSecret, normalizeProjectPath } from './grantStore.js'
 import {
   initBotStoreSchema,
   mapTarget,
@@ -371,14 +371,21 @@ export class BotStore {
     )
   }
 
-  findTargetForProject(botId: string, targetRunnerId: string, action: BotAction): StoredBotTarget | undefined {
+  findTargetForProject(
+    botId: string,
+    targetRunnerId: string,
+    action: BotAction,
+    cwd?: string,
+  ): StoredBotTarget | undefined {
     const now = Date.now()
-    return this.listStoredTargets(botId).find(
-      (target) =>
-        target.targetRunnerId === targetRunnerId &&
-        target.actions.includes(action) &&
-        Boolean(target.scope.projects?.length) &&
-        (!target.expiresAt || target.expiresAt > now),
-    )
+    const normalizedCwd = cwd ? normalizeProjectPath(cwd) : undefined
+    return this.listStoredTargets(botId).find((target) => {
+      if (target.targetRunnerId !== targetRunnerId) return false
+      if (!target.actions.includes(action)) return false
+      if (!target.scope.projects?.length) return false
+      if (target.expiresAt && target.expiresAt <= now) return false
+      if (!normalizedCwd) return true
+      return target.scope.projects.some((allowed) => normalizeProjectPath(allowed) === normalizedCwd)
+    })
   }
 }

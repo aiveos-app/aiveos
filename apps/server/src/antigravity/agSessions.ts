@@ -52,7 +52,7 @@ function openSession(state: AgState, summary: SessionSummary, client: AcpClient,
 }
 
 export async function createAgySession(state: AgState, opts: CreateSessionOptions): Promise<SessionSummary> {
-  const policy = permissionFor(opts)
+  const policy = opts.mcpServer ? 'on-request' : permissionFor(opts)
   const cwd = isBotWorkspacePath(state.opts.stateDir, opts.cwd)
     ? opts.cwd
     : await resolveDirectory(

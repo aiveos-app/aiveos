@@ -20,6 +20,82 @@ interface TargetMirrorState {
 
 const COMPLETED_ATTENTION_TTL_MS = 15 * 60_000
 const MAX_RECENT_COMPLETED = 200
+export const DEFAULT_BOT_SESSIONS_LIMIT = 50
+export const MAX_BOT_SESSIONS_LIMIT = 200
+
+export interface BotSessionPageResult<T extends BotPeerSessionItem> {
+  items: T[]
+  total: number
+  hasMore: boolean
+  nextCursor?: string
+}
+
+interface SessionCursorAnchor {
+  u: number
+  r: string
+  s: string
+}
+
+function encodeSessionCursor(item: BotPeerSessionItem): string {
+  const payload: SessionCursorAnchor = { u: item.updatedAt, r: item.runnerId, s: item.sessionId }
+  return `s:${Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')}`
+}
+
+function decodeSessionCursor(cursor: string): SessionCursorAnchor | null {
+  if (!cursor.startsWith('s:') || cursor.length > 512) return null
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(cursor.slice(2), 'base64url').toString('utf8'),
+    ) as Partial<SessionCursorAnchor>
+    if (typeof parsed.u !== 'number' || !Number.isFinite(parsed.u)) return null
+    if (typeof parsed.r !== 'string' || typeof parsed.s !== 'string' || !parsed.r || !parsed.s) return null
+    return { u: parsed.u, r: parsed.r, s: parsed.s }
+  } catch {
+    return null
+  }
+}
+
+function compareBotSessions(
+  a: Pick<BotPeerSessionItem, 'updatedAt' | 'runnerId' | 'sessionId'>,
+  b: Pick<BotPeerSessionItem, 'updatedAt' | 'runnerId' | 'sessionId'>,
+): number {
+  if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
+  const byRunner = a.runnerId.localeCompare(b.runnerId)
+  if (byRunner !== 0) return byRunner
+  return a.sessionId.localeCompare(b.sessionId)
+}
+
+/**
+ * Deterministic keyset pagination over sorted Bot sessions (`updatedAt DESC, runnerId ASC, sessionId ASC`).
+ * Returns `null` when `cursor` is malformed so callers can reject invalid cursors explicitly.
+ */
+export function paginateBotSessions<T extends BotPeerSessionItem>(
+  sessions: readonly T[],
+  options?: { limit?: number; cursor?: string },
+): BotSessionPageResult<T> | null {
+  const rawLimit = options?.limit
+  const limit =
+    typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(Math.floor(rawLimit), MAX_BOT_SESSIONS_LIMIT))
+      : DEFAULT_BOT_SESSIONS_LIMIT
+  const total = sessions.length
+  let filtered: readonly T[] = sessions
+  if (options?.cursor) {
+    const anchor = decodeSessionCursor(options.cursor)
+    if (!anchor) return null
+    const anchorRef = { updatedAt: anchor.u, runnerId: anchor.r, sessionId: anchor.s }
+    filtered = sessions.filter((item) => compareBotSessions(item, anchorRef) > 0)
+  }
+  const hasMore = filtered.length > limit
+  const items = filtered.slice(0, limit)
+  const last = items.at(-1)
+  return {
+    items,
+    total,
+    hasMore,
+    ...(hasMore && last ? { nextCursor: encodeSessionCursor(last) } : {}),
+  }
+}
 
 /**
  * Maintains a 0-Token in-memory mirror of authorized sessions & approvals across
@@ -241,7 +317,7 @@ export class BotLiveMirror {
 
   async listSessionsForBot(
     botId: string,
-    options?: { runnerId?: string; status?: string; refresh?: boolean },
+    options?: { runnerId?: string; status?: string; search?: string; refresh?: boolean },
   ): Promise<BotPeerSessionItem[]> {
     this.syncSubscriptions()
     const entries = [...this.#targets.values()].filter(
@@ -251,14 +327,20 @@ export class BotLiveMirror {
     if (options?.refresh || entries.some((entry) => !entry.lastSyncedAt)) {
       await Promise.allSettled(entries.map((entry) => this.refreshTarget(entry.target.grantId)))
     }
+    const q = options?.search?.trim().toLowerCase()
     const deduped = new Map<string, BotPeerSessionItem>()
     for (const entry of entries) {
       for (const session of entry.sessions.values()) {
         if (options?.status && session.status !== options.status) continue
+        if (q) {
+          const hay =
+            `${session.title} ${session.cwd} ${session.runnerName ?? ''} ${session.runnerId} ${session.sessionId}`.toLowerCase()
+          if (!hay.includes(q)) continue
+        }
         deduped.set(`${session.runnerId}:${session.sessionId}`, session)
       }
     }
-    return [...deduped.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+    return [...deduped.values()].sort(compareBotSessions)
   }
 
   async listApprovalsForBot(

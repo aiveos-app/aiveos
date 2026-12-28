@@ -146,16 +146,25 @@ export interface BotPeerApprovalItem {
 export interface BotPeerTranscriptItem {
   kind: string
   role?: 'user' | 'assistant'
+  name?: string
+  title?: string
   text?: string
+  input?: string
   command?: string
   exitCode?: number | null
   status?: string
+  error?: string
+  diff?: string
+  query?: string
+  attempts?: number
+  imagesCount?: number
   files?: string[]
 }
 
 export interface BotPeerTranscriptTurn {
   id: string
   status: TurnStatus
+  error?: string
   items: BotPeerTranscriptItem[]
 }
 
@@ -176,10 +185,11 @@ export interface BotPeerSendRequest {
   grantToken?: string
   sessionId: string
   text: string
-  mode?: 'if_idle' | 'queue'
+  mode?: 'if_idle' | 'queue' | 'steer'
   idempotencyKey: string
   provider?: string
   model?: string
+  effort?: string
   sandbox?: SandboxMode
   approvalPolicy?: ApprovalPolicy
 }
@@ -188,6 +198,7 @@ export type BotPeerSendResponse =
   | {
       ok: true
       dispatched: boolean
+      steered?: boolean
       operationId?: string
       queuePosition?: number
       sessionId: string
@@ -198,6 +209,53 @@ export type BotPeerSendResponse =
       reason: string
       approval?: ApprovalRequest
     }
+
+export interface BotPeerInterruptRequest {
+  grantToken?: string
+  sessionId: string
+}
+
+export interface BotPeerInterruptResponse {
+  ok: true
+  interrupted: boolean
+  sessionId: string
+  status: SessionStatus
+}
+
+export interface BotPeerSessionDetailResponse {
+  session: BotPeerSessionItem
+  pendingApprovals: BotPeerApprovalItem[]
+  lastTurn?: BotPeerTranscriptTurn
+}
+
+export interface BotPeerGitStatusResponse {
+  runnerId: string
+  runnerName?: string
+  sessionId: string
+  cwd: string
+  isRepo: boolean
+  repoRoot: string
+  branch: string | null
+  upstream: string | null
+  ahead: number
+  behind: number
+  dirty: boolean
+  stagedCount: number
+  unstagedCount: number
+  untrackedCount: number
+  files: { path: string; status: string; staged: boolean; unstaged: boolean }[]
+}
+
+export interface BotPeerGitDiffResponse {
+  runnerId: string
+  runnerName?: string
+  sessionId: string
+  cwd: string
+  path?: string
+  staged: boolean
+  truncated?: boolean
+  diff: string
+}
 
 export interface BotPeerCreateSessionRequest {
   grantToken?: string

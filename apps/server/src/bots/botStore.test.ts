@@ -14,6 +14,10 @@ describe('wire bot peer path security', () => {
     expect(isBotPeerPath('/api/bot-peer/transcript', false)).toBe(true)
     expect(isBotPeerPath('/api/bot-peer/send', false)).toBe(true)
     expect(isBotPeerPath('/api/bot-peer/create-session', false)).toBe(true)
+    expect(isBotPeerPath('/api/bot-peer/interrupt', false)).toBe(true)
+    expect(isBotPeerPath('/api/bot-peer/session-detail', false)).toBe(true)
+    expect(isBotPeerPath('/api/bot-peer/git-status', false)).toBe(true)
+    expect(isBotPeerPath('/api/bot-peer/git-diff', false)).toBe(true)
     expect(isBotPeerPath('/ws/bot-peer', true)).toBe(true)
 
     expect(isBotPeerPath('/api/sessions', false)).toBe(false)

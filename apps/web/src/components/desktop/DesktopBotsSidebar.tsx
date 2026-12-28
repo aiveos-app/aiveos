@@ -234,7 +234,10 @@ export default function DesktopBotsSidebar({
         formAllowCreate={form.formAllowCreate}
         runnerOptions={form.runnerOptions}
         formRunnerFilter={form.formRunnerFilter}
+        defaultRunnerId={defaultRunnerId}
         formSessionsByRunner={form.formSessionsByRunner}
+        formProjectsByRunner={form.formProjectsByRunner}
+        availableProjects={form.availableProjects}
         targetSessions={form.targetSessions}
         totalSelectedSessions={form.totalSelectedSessions}
         selectedRunnerCount={form.selectedRunnerCount}
@@ -254,7 +257,9 @@ export default function DesktopBotsSidebar({
         onIconChange={form.setFormIcon}
         onProviderChange={form.setFormProvider}
         onTierChange={form.setFormTier}
-        onAllowCreateChange={form.setFormAllowCreate}
+        onAllowCreateChange={form.handleAllowCreateChange}
+        onToggleProject={form.toggleProject}
+        onAddCustomProject={form.addCustomProject}
         onSelectAllSessions={() => {
           form.applySessionsToCurrentScope(form.targetSessions)
           form.setActiveRecentDays(null)

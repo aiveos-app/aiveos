@@ -1,21 +1,16 @@
-# 代理错误展示与安全更新
+# 代理错误展示与 Windows 安全重启说明
 
-Claude 实时 SDK 的 `system/api_retry` 使用 snake_case 字段，历史 JSONL 的 `system/api_error` 使用 camelCase；两者归一化为重试提示与可折叠的“自动重试记录”。合成 API 错误没有流式 delta，必须直接生成错误卡片。Codex 的 `error.willRetry` 使用相同界面，另存有界诊断记录供刷新后查看。重试不表示回合结束，收到正常输出后移除实时提示，保留历史记录。
+## 1. 代理重试与失败展示契约
 
-失败后在输入框上方显示“重试上一条”，仅点击后才重新提交最后一条用户指令，使用当前输入框的权限、模型和推理档位；原图片读取失败时停止提交并提示重新选择图片。
+- **重试归一化**：Claude 实时 `system/api_retry`（snake_case）、历史 JSONL `system/api_error`（camelCase）与 Codex `error.willRetry` 统一归一化为实时重试横幅 + 可折叠的「自动重试记录」。重试不代表回合结束，收到正常输出后移除横幅但保留记录；无流式 delta 的合成错误直接生成错误卡片。
+- **显式手动重试**：失败后在输入框上方展示「重试上一条」，仅用户点击后才按当前权限/模型/推理档位重发；原图片读取失败时中止并提示重选。若上一条仅有失败诊断而无实际回复/工具输出，且内容未改动，重试复用原气泡并保留错误记录（实时与刷新一致）。
+- **失败态持久化**：`turn.completed.error` 必须渲染为错误卡片，后续 `session.status=idle` 不得抹除失败原因；Claude 历史按 `isApiErrorMessage`、Codex 按 `turn.error` 恢复，刷新后仍保留「本轮失败」。SDK 子进程未返回 result 即退出时必须按失败收尾，不得永久停在运行中。
+- **验证方式**：`npm test`、`npm run build:all`，以及隔离假服务脚本 `node apps/web/scripts/smoke-errors.mjs <web-dist> <截图目录>`。
 
-上一条仅有失败诊断、没有实际回复或工具执行内容时，同样文字与图片的重试复用原消息气泡；保留重试及错误记录，实时与刷新后的历史显示一致。有实际回复或修改过输入时保留独立消息。
+## 2. Windows NSSM 安全重启（维护参考）
 
-`turn.completed.error` 必须显示为错误卡片，不能仅改变内部状态；之后的 `session.status=idle` 不能清除失败原因。Claude 历史按 `isApiErrorMessage` 恢复失败卡片，Codex 历史保留 `turn.error`。界面刷新后仍显示失败原因和“本轮失败”。SDK 子进程未返回 result 就退出时按失败结束，不能永远显示运行中。
+NSSM 托管的服务不可依赖服务内会话自行重启：须先在外部构建候选产物，再通过 SYSTEM 计划任务运行 `scripts/windows/safe-restart.ps1`（不改变原服务登录账户、环境变量与凭据）。
 
-验证：`npm test`；两端 TypeScript 构建；`node apps/web/scripts/smoke-errors.mjs <web-dist> <截图目录>` 在隔离的假 HTTP/WS 服务中验证手机布局、重试、失败和刷新，不运行真实代理。
-
-## Windows 更新
-
-当前服务由 NSSM 托管，不能依赖服务内部的会话去完成自己的重启。先在服务目录外构建候选产物，再让 SYSTEM 计划任务运行 `scripts/windows/safe-restart.ps1`。SYSTEM 只管理服务；NSSM 服务的登录账户、环境、凭据不变。
-
-任务目录包含 `server/`、`web/`、脚本副本、`job.json`、`baseline.json` 和 `expected.json`。job 记录 `root/service/node/nssm`；两个健康检查配置记录 `root/stateDir/ca/url/runners/versions/timeoutMs`，不保存密钥。健康检查在进程内读取现有签名密钥，仅用于本机只读验证，不输出凭据。
-
-先以 `-VerifyOnly` 运行独立计划任务，通过后再执行更新。脚本有界停止服务、保留旧 dist、安装候选产物，然后检查 HTTPS、版本、Codex ready、runner 连接、会话读取和前端资源；失败时自动恢复旧 dist 并再次验证。停止卡住时只终止已核验身份的 NSSM 及其子进程。结果写入任务目录 `result.json`，旧版本保留供人工恢复。
-
-验证记录请写在对应的 PR / Release 中，不要在本文件里记录带机器标识的部署细节。
+- **任务目录结构**：含候选 `server/`、`web/`、脚本副本、`job.json`（`root/service/node/nssm`）及 `baseline.json` / `expected.json`（仅健康检查参数，不落盘密钥）。
+- **执行流程**：先加 `-VerifyOnly` 校验基线，再正式更新；脚本有界停服、备份旧 `dist`、替换并校验 HTTPS / 版本 / Codex ready / Runner 在线 / 会话与前端资源，任一步失败自动回滚旧 `dist` 并复验，结果写入 `result.json`。
+- 实际发布验收记录请附在对应 PR / Release 中，勿在仓库文档记录机器特定信息。

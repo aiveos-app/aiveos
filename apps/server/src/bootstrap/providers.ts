@@ -3,11 +3,13 @@ import type { AgentNetworkProxyId } from '@aiveos/protocol'
 import { AgentNetworkProxyStore } from '../agents/networkProxy.js'
 import { AgentProfileError, AgentProfileStore } from '../agents/profiles.js'
 import { opencodeProfileEnv } from '../agents/profileRuntime.js'
+import { resolveCodexBin } from '../agents/runtime.js'
 import { AntigravityProvider } from '../antigravity/AntigravityProvider.js'
 import { nativeApiKeyConnection } from '../antigravity/connection.js'
 import { AntigravityNativeLoginManager } from '../antigravity/nativeLogin.js'
 import { ClaudeProvider } from '../claude/ClaudeProvider.js'
 import { CodexProvider } from '../codex/CodexProvider.js'
+import { CodexNativeLoginManager } from '../codex/nativeLogin.js'
 import type { Config } from '../config.js'
 import { OpencodeProvider } from '../opencode/OpencodeProvider.js'
 import { clearProviderModels } from '../providers/modelCache.js'
@@ -153,7 +155,26 @@ export async function bootstrapProviders(app: FastifyInstance, config: Config, d
     },
   })
 
-  app.addHook('preClose', async () => antigravityNativeLogin.close())
+  const codexNativeLogin = new CodexNativeLoginManager({
+    resolveCommand: () => resolveCodexBin({ bin: config.codex.bin, agentsDir: config.agentsDir }),
+    openProxy: () => agentNetworkProxies.openSavedProxy('codex'),
+    canChangeAuth: () => Boolean(agentProfiles.current('codex')) || !hasActiveConversationProvider('codex'),
+    onAuthChanged: async () => {
+      try {
+        if (!agentProfiles.current('codex') && !config.codex.attachUrl && !hasActiveConversationProvider('codex')) {
+          await codex.restartAppServer()
+        }
+      } finally {
+        clearProviderModels(codex)
+        probeCache.clear('codex')
+      }
+    },
+  })
+
+  app.addHook('preClose', async () => {
+    antigravityNativeLogin.close()
+    codexNativeLogin.close()
+  })
   app.addHook('onClose', async () => {
     await Promise.allSettled(registry.list().map((provider) => provider.stop()))
     await agentNetworkProxies.close()
@@ -167,6 +188,7 @@ export async function bootstrapProviders(app: FastifyInstance, config: Config, d
     opencode,
     antigravity,
     antigravityNativeLogin,
+    codexNativeLogin,
     networkProxyAvailability,
   }
 }

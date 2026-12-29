@@ -7,6 +7,7 @@ import { clearProviderSnapshot } from '../lib/providerSnapshot'
 import { agentProfileErrorLabel } from '../lib/agentProfileErrors'
 import { DEFAULT_NATIVE_PROFILE_LABEL, nativeProfileLabel } from '../lib/currentProvider'
 import AntigravityNativeLoginSheet from './AntigravityNativeLoginSheet'
+import CodexNativeLoginSheet from './CodexNativeLoginSheet'
 import { AGENT_NAMES, EMPTY_DATA, type Panel, editorSnapshot, isNative } from './agentProfiles/shared'
 import { ProfileListView } from './agentProfiles/ProfileListView'
 import { ProfileEditorSheet } from './agentProfiles/ProfileEditorSheet'
@@ -274,13 +275,24 @@ export default function AgentProfilesSection({
         onFetchCurrentModels={() => void fetchCurrentModels()}
       />
 
-      {panel?.kind === 'native-login' && (
+      {panel?.kind === 'native-login' && selected === 'antigravity' && (
         <AntigravityNativeLoginSheet
           title={nativeLabel}
           nativeActive={Boolean(native?.active)}
           onClose={() => setPanel(null)}
           onAuthChanged={() => {
             clearProviderSnapshot(runnerId, 'antigravity')
+            onChanged?.()
+          }}
+        />
+      )}
+      {panel?.kind === 'native-login' && selected === 'codex' && (
+        <CodexNativeLoginSheet
+          title={nativeLabel}
+          nativeActive={Boolean(native?.active)}
+          onClose={() => setPanel(null)}
+          onAuthChanged={() => {
+            clearProviderSnapshot(runnerId, 'codex')
             onChanged?.()
           }}
         />

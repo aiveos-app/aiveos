@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { faults, threadId } from './fixtures.mjs'
 import { routeHttp, routeSocket } from './routes.mjs'
+import { createCodexLoginMock, verifyCodexNativeLoginUI } from './settings-codex-login.mjs'
 
 export async function checkSettings(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: 'block' })
@@ -29,6 +30,7 @@ export async function checkSettings(browser, origin) {
   const agyAuthUrl = 'https://accounts.google.com/o/oauth2/auth?state=browser-fixture'
   let agyPending = null
   let agyAccount = null
+  const codexLogin = createCodexLoginMock()
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname, searchParams } = new URL(route.request().url())
@@ -143,10 +145,15 @@ export async function checkSettings(browser, origin) {
           json: {
             data: { codex: [], antigravity: [] },
             active: { codex: null, antigravity: null },
-            native: { antigravity: { id: 'native', name: '执行机现有配置', active: true } },
+            native: {
+              codex: { id: 'native', name: '执行机现有配置', active: true },
+              antigravity: { id: 'native', name: '执行机现有配置', active: true },
+            },
           },
         })
       }
+      const codexHandled = codexLogin.handle(pathname, route)
+      if (codexHandled) return codexHandled
       if (pathname === agyLogin) {
         return route.fulfill({
           json: { available: true, authenticated: Boolean(agyAccount), account: agyAccount, pending: agyPending },
@@ -235,6 +242,7 @@ export async function checkSettings(browser, origin) {
         await pluginsSheet.getByText('已启用', { exact: true }).waitFor()
         await pluginsSheet.getByRole('button', { name: '关闭', exact: true }).click()
 
+        await verifyCodexNativeLoginUI(page, dialog)
         await dialog.getByRole('button', { name: /^Hooks/ }).click()
         const hooksSheet = page.getByRole('dialog', { name: 'Hooks', exact: true })
         await hooksSheet.getByRole('button', { name: '启用 Hooks', exact: true }).click()

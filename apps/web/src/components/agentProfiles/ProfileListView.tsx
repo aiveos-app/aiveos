@@ -84,6 +84,11 @@ export function ProfileListView({
                       使用原生 agy 完成或复用 Google 账号登录
                     </span>
                   )}
+                  {selected === 'codex' && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      使用原生 Codex 完成或复用 ChatGPT 账号登录
+                    </span>
+                  )}
                 </button>
                 {selected === 'antigravity' && (
                   <Button
@@ -95,6 +100,18 @@ export function ProfileListView({
                     className="h-11 px-3 text-[13px] text-primary"
                   >
                     Google 登录
+                  </Button>
+                )}
+                {selected === 'codex' && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={onOpenNativeLogin}
+                    className="h-11 px-3 text-[13px] text-primary"
+                  >
+                    ChatGPT 登录
                   </Button>
                 )}
                 {!native.active && (

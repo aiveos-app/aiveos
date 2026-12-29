@@ -20,6 +20,10 @@ import type {
   CodexMcpDocument,
   CodexMcpSettings,
   CodexMcpStatus,
+  CodexNativeLoginMode,
+  CodexNativeLoginPending,
+  CodexNativeLoginStatus,
+  CodexNativeLoginSubmitRequest,
   CodexPluginChange,
   CodexPlugins,
   GlobalSettingsAgent,
@@ -88,6 +92,24 @@ export function createAgentsApi(request: RunnerRequestFn) {
       }),
     logoutAntigravityNativeLogin: () =>
       request<AntigravityNativeLoginStatus>('/api/agents/antigravity/native-login/logout', { method: 'POST' }),
+    codexNativeLogin: () => request<CodexNativeLoginStatus>('/api/agents/codex/native-login'),
+    startCodexNativeLogin: (mode: CodexNativeLoginMode = 'chatgpt') =>
+      request<CodexNativeLoginPending>('/api/agents/codex/native-login/start', {
+        method: 'POST',
+        body: JSON.stringify({ mode }),
+      }),
+    submitCodexNativeLogin: (body: CodexNativeLoginSubmitRequest) =>
+      request<CodexNativeLoginStatus>('/api/agents/codex/native-login/submit', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    cancelCodexNativeLogin: (loginId: string) =>
+      request<null>('/api/agents/codex/native-login/cancel', {
+        method: 'POST',
+        body: JSON.stringify({ loginId }),
+      }),
+    logoutCodexNativeLogin: () =>
+      request<CodexNativeLoginStatus>('/api/agents/codex/native-login/logout', { method: 'POST' }),
     agentProfiles: () => request<AgentProfilesResponse>('/api/agent-profiles'),
     globalSettings: {
       codex: globalSettings('codex'),

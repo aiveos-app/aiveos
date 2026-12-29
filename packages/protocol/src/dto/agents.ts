@@ -116,6 +116,43 @@ export interface AntigravityNativeLoginSubmitRequest {
   code: string
 }
 
+export type CodexNativeLoginMode = 'chatgpt' | 'chatgptDeviceCode'
+
+export interface CodexNativeLoginPending {
+  loginId: string
+  mode: CodexNativeLoginMode
+  /** Browser OAuth URL (mode === 'chatgpt') or verification URL (mode === 'chatgptDeviceCode'). */
+  authUrl: string
+  /** One-time code displayed for device code authorization. */
+  userCode?: string
+  expiresAt: number
+}
+
+export interface CodexNativeLoginStatus {
+  available: boolean
+  /** Null when Codex cannot verify saved credentials. */
+  authenticated: boolean | null
+  /** Active native auth mode reported by Codex, when signed in. */
+  authMode: 'chatgpt' | 'apiKey' | null
+  /** Account summary (email / workspace) when signed in via ChatGPT. */
+  account: string | null
+  /** Subscription plan reported by Codex (e.g. plus, pro, team, enterprise, free). */
+  planType: string | null
+  /** Active login session waiting for browser callback or device code approval. */
+  pending: CodexNativeLoginPending | null
+  /** Last asynchronous login failure reported by Codex, if any. */
+  lastError?: string | null
+}
+
+export interface CodexNativeLoginStartRequest {
+  mode?: CodexNativeLoginMode
+}
+
+export interface CodexNativeLoginSubmitRequest {
+  loginId: string
+  callbackUrl: string
+}
+
 export interface NativeAgentProvider {
   id: string
   name: string

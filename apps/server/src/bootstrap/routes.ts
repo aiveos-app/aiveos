@@ -46,6 +46,7 @@ import { registerAgentNetworkProxyRoutes } from '../routes/agentNetworkProxy.js'
 import { registerAgentProfileRoutes } from '../routes/agentProfiles.js'
 import { registerAgentRoutes } from '../routes/agents.js'
 import { registerAntigravityLoginRoutes } from '../routes/antigravityLogin.js'
+import { registerCodexLoginRoutes } from '../routes/codexLogin.js'
 import { registerAgentGlobalRoutes, registerCodexGlobalRoutes } from '../routes/codexGlobal.js'
 import { registerFileRoutes } from '../routes/files.js'
 import { registerGitRoutes } from '../routes/git.js'
@@ -136,6 +137,7 @@ export function bootstrapRuntimeRoutes(app: FastifyInstance, deps: RouteBootstra
     opencode,
     antigravity,
     antigravityNativeLogin,
+    codexNativeLogin,
     networkProxyAvailability,
   } = providers
 
@@ -158,6 +160,7 @@ export function bootstrapRuntimeRoutes(app: FastifyInstance, deps: RouteBootstra
     }
   })
   registerAntigravityLoginRoutes(app, config, antigravityNativeLogin)
+  registerCodexLoginRoutes(app, config, codexNativeLogin)
   registerAgentProfileRoutes(
     app,
     config,

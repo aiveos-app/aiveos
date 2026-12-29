@@ -403,6 +403,10 @@ class AgentSocket {
     return this.#command({ type: 'conversation.cancel', threadId, operationId })
   }
 
+  steerConversationTurn(threadId: string, operationId: string) {
+    return this.#command({ type: 'conversation.steer', threadId, operationId })
+  }
+
   confirmConversationSend(threadId: string, clientMessageId: string) {
     return this.#command({
       type: 'conversation.confirm',

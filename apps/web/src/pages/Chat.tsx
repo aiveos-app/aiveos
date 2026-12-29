@@ -194,6 +194,7 @@ function ChatView({
     visible,
     running,
     turnId,
+    turnStatus,
     turnTargets,
     operations,
     pendingOperation,
@@ -420,6 +421,7 @@ function ChatView({
         operations={operations}
         inlineDispatchHiddenIds={inlineDispatchHiddenIds}
         queueBusy={actions.queueBusy}
+        canSteerOperation={target.canSteerOperation}
         switchNotice={target.switchNotice}
         permissionNotice={target.permissionNotice}
         needsPermission={target.needsPermission}

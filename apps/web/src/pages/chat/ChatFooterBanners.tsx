@@ -17,6 +17,7 @@ export interface ChatFooterBannersProps {
   operations: ConversationOperationSummary[]
   inlineDispatchHiddenIds?: Set<string>
   queueBusy: boolean
+  canSteerOperation?: (operation: ConversationOperationSummary) => boolean
   switchNotice?: string
   permissionNotice?: string
   needsPermission: boolean
@@ -38,6 +39,7 @@ export function ChatFooterBanners({
   operations,
   inlineDispatchHiddenIds,
   queueBusy,
+  canSteerOperation,
   switchNotice,
   permissionNotice,
   needsPermission,
@@ -80,6 +82,7 @@ export function ChatFooterBanners({
           operations={operations}
           hiddenIds={inlineDispatchHiddenIds}
           busy={queueBusy}
+          canSteerOperation={canSteerOperation}
           onAction={onQueueAction}
         />
       )}

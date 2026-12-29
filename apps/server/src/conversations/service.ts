@@ -282,6 +282,24 @@ export class ConversationService {
     this.#schedule(id)
   }
 
+  async steerQueued(id: string, operationId: string): Promise<void> {
+    await this.#run(id, async () => {
+      const conversation = this.get(id)
+      if (!conversation || conversation.deleted) throw new SessionNotFoundError(id)
+      const operation = this.store.getOperation(id, operationId)
+      if (operation?.status !== 'queued') {
+        throw new Error('Only queued messages can steer the current turn')
+      }
+      const accepted = this.store.listOperations(id).find((op) => op.status === 'accepted' && op.turnId)
+      const activeTurnId = accepted?.turnId ?? this.store.listTurns(id, { limit: 1 })[0]?.turn.id
+      if (!activeTurnId) throw new Error('This turn is no longer active')
+      const route = this.nativeRoute(id, activeTurnId, operation.target)
+      await route.provider.steer(route.threadId, route.turnId, operation.input)
+      this.#update(operation, { status: 'completed', turnId: activeTurnId })
+    })
+    this.#schedule(id)
+  }
+
   async confirmSend(id: string, clientMessageId: string): Promise<ConversationOperationSummary | null> {
     if (typeof clientMessageId !== 'string' || !ID.test(clientMessageId))
       throw new Error('Invalid conversation message ID')
@@ -401,9 +419,12 @@ export class ConversationService {
     }
     if (turn.status !== 'inProgress' || binding.id !== conversation.activeBindingId)
       throw new Error('This turn is no longer active')
+    const activeModel = turn.model ?? conversation.summary.model
     if (
       target &&
-      (target.provider !== binding.provider || (target.model && target.model !== turn.model) || target.useDefaultModel)
+      (target.provider !== binding.provider ||
+        (target.model && activeModel && target.model !== activeModel) ||
+        target.useDefaultModel)
     ) {
       throw new Error('The selected agent or model changed. Queue this message for its intended target.')
     }

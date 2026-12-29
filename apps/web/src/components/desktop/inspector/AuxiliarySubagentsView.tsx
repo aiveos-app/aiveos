@@ -3,7 +3,7 @@ import { ArrowLeft, Bot, ExternalLink, LoaderCircle, MessageSquare, Network, Use
 import type { Transcript } from '@aiveos/protocol'
 import { useRunnerApi } from '../../../lib/api'
 import type { SubagentRun, SubagentStatus, SwarmOverview } from '../../../lib/auxiliary'
-import { useWorkbenchStore } from '../../../lib/workbench'
+import { useWorkbenchStore, useWorkbenchStoreApi } from '../../../lib/workbench'
 
 const STATUS_STYLE: Record<SubagentStatus, { label: string; dot: string; badge: string }> = {
   running: { label: '运行中', dot: 'bg-success motion-safe:animate-pulse', badge: 'text-success bg-success/12' },
@@ -15,6 +15,7 @@ const STATUS_STYLE: Record<SubagentStatus, { label: string; dot: string; badge: 
 
 function SubagentDetail({ run, runnerId, onBack }: { run: SubagentRun; runnerId?: string; onBack: () => void }) {
   const api = useRunnerApi()
+  const workbenchStore = useWorkbenchStoreApi()
   const openChatTab = useWorkbenchStore((s) => s.openChatTab)
   const [transcript, setTranscript] = useState<Transcript | null>(null)
   const [loading, setLoading] = useState(false)
@@ -74,7 +75,15 @@ function SubagentDetail({ run, runnerId, onBack }: { run: SubagentRun; runnerId?
       {childThreadId && (
         <button
           type="button"
-          onClick={() => openChatTab({ threadId: childThreadId, title: run.name, runnerId }, { inSecondary: true })}
+          onClick={() => {
+            const state = workbenchStore.getState()
+            const focusedTab = state.tabs.find((tab) => tab.id === state.paneIds[state.focusedPane])
+            const opts =
+              state.paneIds.length > 1 && focusedTab?.kind !== 'chat'
+                ? { targetPane: state.focusedPane }
+                : { inSecondary: true }
+            openChatTab({ threadId: childThreadId, title: run.name, runnerId }, opts)
+          }}
           className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary/18"
         >
           <ExternalLink className="size-3.5" />

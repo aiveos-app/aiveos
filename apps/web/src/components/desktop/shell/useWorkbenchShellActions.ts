@@ -187,6 +187,39 @@ export function useWorkbenchShellActions({
     [focusRunnerId, initialRunners, openChatTab],
   )
 
+  const handleSelectInspectorSession = useCallback(
+    (session: WorkbenchSession, sourceRunner?: string) => {
+      const runnerId = initialRunners ? (sourceRunner ?? session.runnerId ?? focusRunnerId) : undefined
+      setSessions((current) =>
+        current.some((item) => item.id === session.id && item.runnerId === runnerId)
+          ? current
+          : [...current, { ...session, runnerId }],
+      )
+      browsePane.current = undefined
+      openChatTab(
+        {
+          threadId: session.id,
+          title: session.title || '对话',
+          provider: session.provider,
+          status: session.status,
+          cwd: session.cwd,
+          runnerId,
+        },
+        { targetPane: savedPaneIds.length > 1 ? focusedPane : undefined },
+      )
+    },
+    [focusRunnerId, focusedPane, initialRunners, openChatTab, savedPaneIds.length, setSessions],
+  )
+
+  const handleSelectInspectorSessionId = useCallback(
+    (id: string, runnerId?: string) =>
+      openChatTab(
+        { threadId: id, runnerId: initialRunners ? (runnerId ?? focusRunnerId) : undefined },
+        { targetPane: savedPaneIds.length > 1 ? focusedPane : undefined },
+      ),
+    [focusRunnerId, focusedPane, initialRunners, openChatTab, savedPaneIds.length],
+  )
+
   const handleSplitSession = useCallback(
     (session: WorkbenchSession, sourceRunner?: string) => {
       openChatTab(
@@ -241,6 +274,8 @@ export function useWorkbenchShellActions({
     handleCloseAllTabs,
     handleSelectSession,
     handleSelectSessionId,
+    handleSelectInspectorSession,
+    handleSelectInspectorSessionId,
     handleSplitSession,
     handleSessionDeleted,
     handleOpenExplorerFile,

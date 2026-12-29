@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { faults, now, runners, sendEvent, sockets, summary, threadId } from './fixtures.mjs'
+import { faults, now, openFile, runners, sendEvent, sockets, summary, threadId } from './fixtures.mjs'
 import { routeHttp, routeSocket } from './routes.mjs'
 
 export async function checkInspectorSessionActivity(browser, origin) {
@@ -29,6 +29,10 @@ export async function checkInspectorSessionActivity(browser, origin) {
         }
         if (pathname === '/r/local/api/sessions') localLists++
       }
+      if (pathname === '/r/build/api/providers/antigravity/models') return route.fulfill({ json: { data: [] } })
+      if (pathname === `/r/build/api/sessions/${encodeURIComponent(agy.id)}/open`) return route.fulfill({ json: agy })
+      if (pathname === `/r/build/api/sessions/${encodeURIComponent(agy.id)}`)
+        return route.fulfill({ json: { session: agy, turns: [] } })
       return routeHttp(route)
     })
     await context.routeWebSocket(/\/r\/[^/]+\/ws$/, routeSocket)
@@ -57,6 +61,23 @@ export async function checkInspectorSessionActivity(browser, origin) {
     await activeAgy.waitFor({ state: 'hidden' })
     await recent.getByText(agy.title, { exact: true }).waitFor()
     assert.equal(buildLists, initialBuildLists + 1)
+
+    // In a 2-pane split (left chat, right file), selecting a session from Inspector
+    // while the right file pane is focused must open in the focused right pane.
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    await sidebar.getByTitle('会话 · 本机', { exact: true }).click()
+    const filePane = await openFile(page, sidebar, '本机', 'same.txt')
+    await filePane.getByRole('button', { name: '编辑文件' }).waitFor()
+    const slot = (index) => page.locator(`.workbench-pane[data-slot="${index}"]`)
+    await slot(1).click()
+    assert.equal(await slot(0).getAttribute('aria-label'), '会话 · 本机 · 本机')
+    assert.equal(await slot(1).getAttribute('aria-label'), 'same.txt · 本机')
+    assert.equal(await slot(1).getAttribute('data-focused'), 'true')
+    await recent.getByRole('button', { name: new RegExp(agy.title) }).click()
+    await slot(1).locator('textarea').waitFor()
+    assert.equal(await slot(0).getAttribute('aria-label'), '会话 · 本机 · 本机')
+    assert.equal(await slot(1).getAttribute('aria-label'), `${agy.title} · 构建机`)
+    assert.equal(await slot(1).getAttribute('data-focused'), 'true')
   } finally {
     await context.close()
   }

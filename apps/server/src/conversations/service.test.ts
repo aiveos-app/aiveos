@@ -320,4 +320,42 @@ describe('ConversationService', () => {
       await close()
     }
   })
+
+  it('steers a compatible queued message immediately while keeping other queued messages for idle dispatch', async () => {
+    const store = new ConversationStore()
+    const claude = new FakeProvider('claude')
+    const codex = new FakeProvider('codex')
+    const { service, close } = openService(store, claude, codex)
+    try {
+      const { id } = service.register(claude, await claude.createSession({ cwd: '/worktree' }))
+      await service.enqueue(send(id, 'op-1', 'claude', 'claude1', 'Initial running turn'))
+      await runQueue()
+      expect(store.getOperation(id, 'op-1')?.status).toBe('accepted')
+
+      await service.enqueue(send(id, 'op-steer', 'claude', 'claude1', 'Adjust direction now'))
+      await service.enqueue(send(id, 'op-switch', 'codex', 'gpt-6', 'Switch agent after idle'))
+      await service.enqueue(send(id, 'op-later', 'claude', 'claude1', 'Run after idle'))
+      await runQueue()
+
+      expect(store.getOperation(id, 'op-steer')?.status).toBe('queued')
+      expect(store.getOperation(id, 'op-switch')?.status).toBe('queued')
+      expect(store.getOperation(id, 'op-later')?.status).toBe('queued')
+
+      await expect(service.steerQueued(id, 'op-switch')).rejects.toThrow('intended target')
+      expect(store.getOperation(id, 'op-switch')?.status).toBe('queued')
+
+      await service.steerQueued(id, 'op-steer')
+      expect(claude.steers).toHaveLength(1)
+      expect(claude.steers[0]?.input).toEqual([{ type: 'text', text: 'Adjust direction now' }])
+      expect(store.getOperation(id, 'op-steer')?.status).toBe('completed')
+
+      // Finishing the active turn dispatches only the remaining queued messages, not the steered one.
+      claude.finish('Steered turn done')
+      await runQueue()
+      expect(codex.starts).toHaveLength(1)
+      expect(claude.starts).toHaveLength(1)
+    } finally {
+      await close()
+    }
+  })
 })

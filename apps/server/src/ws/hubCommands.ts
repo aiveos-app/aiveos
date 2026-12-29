@@ -125,6 +125,12 @@ export async function handleHubClientMessage(
       reply()
       return
     }
+    case 'conversation.steer': {
+      if (!conversations) throw new Error('Conversation switching is unavailable')
+      await conversations.steerQueued(msg.threadId, msg.operationId)
+      reply()
+      return
+    }
     case 'conversation.confirm': {
       if (!conversations) throw new Error('Conversation switching is unavailable')
       reply(await conversations.confirmSend(msg.threadId, msg.clientMessageId))

@@ -1,10 +1,16 @@
-import type { ConversationOperationSummary, ConversationTarget, ProviderStatus, SessionSummary } from '@aiveos/protocol'
+import type {
+  ConversationOperationSummary,
+  ConversationTarget,
+  ProviderStatus,
+  SessionSummary,
+  TurnStatus,
+} from '@aiveos/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type ComposerModelCatalog, effortDisplayName } from '../../components/ComposerModelPicker'
 import { ApiError } from '../../lib/api'
 import { agentLabel, conversationTargetLabel } from '../../lib/conversation'
 import { watchModels } from '../../lib/modelCache'
-import { PERMISSIONS, type PermissionCard, permissionCardFor, permissionCardsFor } from '../../lib/permission'
+import { type PermissionCard, permissionCardFor, permissionCardsFor } from '../../lib/permission'
 import { readProviderSnapshot } from '../../lib/providerSnapshot'
 import { EMPTY_MODELS } from './types'
 
@@ -18,6 +24,7 @@ export interface UseChatTargetOptions {
   visible: boolean
   running: boolean
   turnId: string | null
+  turnStatus: TurnStatus | null
   turnTargets: Record<string, { provider: string; model?: string | null }>
   operations: ConversationOperationSummary[]
   pendingOperation: ConversationOperationSummary | undefined
@@ -33,6 +40,7 @@ export function useChatTarget({
   visible,
   running,
   turnId,
+  turnStatus,
   turnTargets,
   operations,
   pendingOperation,
@@ -184,7 +192,6 @@ export function useChatTarget({
   const runningOperation = operations.find(
     (operation) => operation.status === 'accepted' && operation.turnId === turnId,
   )
-  const runningPermissions = runningOperation?.effectivePermissions
   const runningModelSwitch =
     managed &&
     running &&
@@ -193,14 +200,18 @@ export function useChatTarget({
       (runningTarget?.provider !== undefined && runningTarget.provider !== composerProvider) ||
       (turnModel !== undefined && model !== (runningTarget?.model ?? session?.model ?? '')) ||
       (turnEffort !== undefined && effort !== (runningOperation?.target.effort ?? session?.reasoningEffort ?? '')))
-  const queueOnSend = Boolean(
-    managed &&
-      (Boolean(pendingOperation) ||
-        runningModelSwitch ||
-        (running &&
-          runningPermissions &&
-          (runningPermissions.approvalPolicy !== PERMISSIONS[selectedPermission].approvalPolicy ||
-            runningPermissions.sandbox !== PERMISSIONS[selectedPermission].sandbox))),
+  const queueOnSend = Boolean(managed && (running || Boolean(pendingOperation)))
+  const canSteerOperation = useCallback(
+    (operation: ConversationOperationSummary) => {
+      if (!running || turnStatus !== 'inProgress' || !turnId || operation.status !== 'queued') return false
+      if (operation.target.useDefaultModel) return false
+      const activeProvider = runningTarget?.provider ?? session?.provider
+      if (activeProvider && operation.target.provider !== activeProvider) return false
+      const activeModel = runningTarget?.model ?? session?.model
+      if (operation.target.model && activeModel && operation.target.model !== activeModel) return false
+      return true
+    },
+    [running, turnStatus, turnId, runningTarget, session?.provider, session?.model],
   )
   const switchNotice =
     composerProvider && (runningModelSwitch || crossingAgent)
@@ -297,6 +308,7 @@ export function useChatTarget({
     model,
     effort,
     queueOnSend,
+    canSteerOperation,
     switchNotice,
     composerAgent,
     retryModels,

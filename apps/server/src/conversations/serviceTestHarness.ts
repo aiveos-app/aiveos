@@ -21,6 +21,7 @@ export class FakeProvider implements AgentProvider {
   readonly displayName: string
   readonly sessions = new Map<string, TestSession>()
   readonly starts: { sessionId: string; turnId: string; options?: TurnOptions }[] = []
+  readonly steers: { sessionId: string; turnId: string; input: AgentInput[] }[] = []
   readonly listeners = new Set<(event: AgentEvent) => void>()
   readonly pendingWork = new Set<string>()
   loseResponse = false
@@ -47,7 +48,9 @@ export class FakeProvider implements AgentProvider {
   }
   async renameSession() {}
   async deleteSession() {}
-  async steer() {}
+  async steer(sessionId: string, turnId: string, input: AgentInput[]) {
+    this.steers.push({ sessionId, turnId, input })
+  }
   async interrupt() {}
   async answerApproval() {}
   historyScope() {

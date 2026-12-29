@@ -106,6 +106,7 @@ export type ClientMessage =
       sandbox?: SandboxMode
     }
   | { type: 'conversation.cancel'; threadId: string; operationId: string }
+  | { type: 'conversation.steer'; threadId: string; operationId: string }
   | { type: 'conversation.confirm'; threadId: string; clientMessageId: string }
   | { type: 'conversation.resolve'; threadId: string; operationId: string; action: 'check' | 'discard' }
   | { type: 'conversation.retry'; threadId: string; operationId: string; clientMessageId: string }

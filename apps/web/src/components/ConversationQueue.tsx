@@ -3,10 +3,10 @@ import { conversationTargetLabel } from '../lib/conversation'
 import ProviderIcon from './ProviderIcon'
 import { Button } from './ui/button'
 
-export type QueueAction = 'cancel' | 'retry' | 'check' | 'discard'
+export type QueueAction = 'cancel' | 'steer' | 'retry' | 'check' | 'discard'
 
 const labels: Record<ConversationOperationSummary['status'], string> = {
-  queued: '排队中',
+  queued: '排队中 · 空闲后发送',
   dispatching: '正在启动',
   accepted: '执行中',
   completed: '已完成',
@@ -19,11 +19,13 @@ export default function ConversationQueue({
   operations,
   hiddenIds,
   busy,
+  canSteerOperation,
   onAction,
 }: {
   operations: ConversationOperationSummary[]
   hiddenIds?: ReadonlySet<string>
   busy: boolean
+  canSteerOperation?: (operation: ConversationOperationSummary) => boolean
   onAction: (operationId: string, action: QueueAction) => void
 }) {
   const visible = operations.filter(
@@ -52,21 +54,32 @@ export default function ConversationQueue({
             {operation.error && <div className="break-words text-muted-foreground">{operation.error}</div>}
           </div>
           {operation.status === 'failed' && operation.retryable && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'retry')}>
+            <Button size="xs" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'retry')}>
               重试
             </Button>
           )}
+          {operation.status === 'queued' && canSteerOperation?.(operation) && (
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={busy}
+              title="立即发送以引导当前任务"
+              onClick={() => onAction(operation.id, 'steer')}
+            >
+              引导
+            </Button>
+          )}
           {(operation.status === 'queued' || operation.status === 'failed') && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'cancel')}>
+            <Button size="xs" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'cancel')}>
               {operation.status === 'queued' ? '取消' : '跳过'}
             </Button>
           )}
           {operation.status === 'uncertain' && (
             <>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'check')}>
+              <Button size="xs" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'check')}>
                 核对
               </Button>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'discard')}>
+              <Button size="xs" variant="ghost" disabled={busy} onClick={() => onAction(operation.id, 'discard')}>
                 放弃
               </Button>
             </>

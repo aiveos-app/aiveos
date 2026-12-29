@@ -371,8 +371,8 @@ function WorkbenchShell({
                   loading={layout.sessionsLoading}
                   error={layout.sessionsError}
                   threadId={layout.visibleAgent?.threadId}
-                  onSelectSession={actions.handleSelectSession}
-                  onSelectSessionId={actions.handleSelectSessionId}
+                  onSelectSession={actions.handleSelectInspectorSession}
+                  onSelectSessionId={actions.handleSelectInspectorSessionId}
                 />
               </Suspense>
             </RunnerScopeContext.Provider>

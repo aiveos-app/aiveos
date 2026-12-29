@@ -328,6 +328,7 @@ export function useChatActions({
       setSendNotice(null)
       try {
         if (action === 'cancel') await socket.cancelConversationTurn(threadId, operationId)
+        else if (action === 'steer') await socket.steerConversationTurn(threadId, operationId)
         else if (action === 'retry') await socket.retryConversationTurn(threadId, operationId, conversationMessageId())
         else await socket.resolveConversationTurn(threadId, operationId, action)
       } catch (error) {

@@ -245,11 +245,18 @@ export async function checkModelPicker(browser, origin) {
   const base = '/r/build'
   const endpoint = `${base}/api/sessions/${session.id}`
   const modelRequests = new Map()
+  const queueCommands = []
   try {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname } = new URL(route.request().url())
       if (pathname === `${endpoint}/open`) return route.fulfill({ json: session })
-      if (pathname === endpoint) return route.fulfill({ json: { session, turns: [] } })
+      if (pathname === endpoint)
+        return route.fulfill({
+          json: {
+            session,
+            turns: [{ id: 'turn-running', status: 'inProgress', provider: 'codex', model: 'gpt-6.3-astra', items: [] }],
+          },
+        })
       if (pathname === `${base}/api/providers`) return route.fulfill({ json: { data: providers, default: 'codex' } })
       const match = pathname.match(/^\/r\/build\/api\/providers\/([^/]+)\/models$/)
       if (match) {
@@ -263,7 +270,47 @@ export async function checkModelPicker(browser, origin) {
     })
     await context.routeWebSocket(/\/r\/build\/ws$/, (route) => {
       route.onMessage((raw) => {
-        if (JSON.parse(raw).type === 'ping') route.send(JSON.stringify({ type: 'pong' }))
+        const msg = JSON.parse(raw)
+        if (msg.type === 'ping') {
+          route.send(JSON.stringify({ type: 'pong' }))
+          return
+        }
+        if (msg.type === 'conversation.send') {
+          queueCommands.push(msg)
+          const text = msg.input.find((part) => part.type === 'text')?.text ?? ''
+          sendEvent(route, {
+            kind: 'conversation.operation',
+            threadId: session.id,
+            operation: {
+              id: msg.clientMessageId,
+              target: msg.target,
+              status: 'queued',
+              preview: text,
+            },
+          })
+          route.send(
+            JSON.stringify({
+              type: 'ack',
+              requestId: msg.clientRequestId,
+              ok: true,
+              data: { operationId: msg.clientMessageId, status: 'queued' },
+            }),
+          )
+          return
+        }
+        if (msg.type === 'conversation.steer' || msg.type === 'conversation.cancel') {
+          queueCommands.push(msg)
+          sendEvent(route, {
+            kind: 'conversation.operation',
+            threadId: session.id,
+            operation: {
+              id: msg.operationId,
+              target: { provider: 'codex', model: 'gpt-6.3-astra' },
+              status: msg.type === 'conversation.steer' ? 'completed' : 'cancelled',
+            },
+          })
+          route.send(JSON.stringify({ type: 'ack', requestId: msg.clientRequestId, ok: true }))
+        }
       })
       route.send(JSON.stringify({ type: 'hello' }))
     })
@@ -325,6 +372,25 @@ export async function checkModelPicker(browser, origin) {
     assert.match(await picker.getAttribute('title'), /思考强度 自动/)
     await page.getByRole('button', { name: '撤销模型切换', exact: true }).click()
     await page.getByRole('button', { name: '选择模型 · Codex · GPT-6.3-Astra', exact: true }).waitFor()
+
+    // While the session is working, sending defaults to queueing with Steer (引导) and Cancel (取消) actions.
+    await draft.fill('先排队再引导')
+    const queueButton = page.getByRole('button', { name: '加入队列', exact: true })
+    await queueButton.click()
+    const queueList = page.getByRole('list', { name: '发送队列', exact: true })
+    await queueList.getByText('排队中 · 空闲后发送', { exact: true }).waitFor()
+    await queueList.getByText('先排队再引导', { exact: true }).waitFor()
+    await queueList.getByRole('button', { name: '引导', exact: true }).click()
+    await queueList.waitFor({ state: 'hidden' })
+    await draft.fill('先排队再取消')
+    await queueButton.click()
+    await queueList.getByText('先排队再取消', { exact: true }).waitFor()
+    await queueList.getByRole('button', { name: '取消', exact: true }).click()
+    await queueList.waitFor({ state: 'hidden' })
+    assert.deepEqual(
+      queueCommands.map((cmd) => cmd.type),
+      ['conversation.send', 'conversation.steer', 'conversation.send', 'conversation.cancel'],
+    )
 
     await page.reload()
     const quotaTrigger = page.getByRole('button', { name: /^账号剩余额度/ })

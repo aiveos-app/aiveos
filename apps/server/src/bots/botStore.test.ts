@@ -28,6 +28,8 @@ describe('wire bot peer path security', () => {
     expect(isBotPeerPath('/ws', true)).toBe(false)
 
     expect(allowedPath('/api/bot-grants', false)).toBe(true)
+    expect(allowedPath('/api/bots/bot_123/rotate-token', false)).toBe(true)
+    expect(allowedPath('/api/bots/bot_123/revoke-token', false)).toBe(true)
     expect(allowedPath('/api/bots/bot_123/targets/grant_1', false)).toBe(true)
     expect(allowedPath('/api/bot-peer/send', false)).toBe(true)
     expect(allowedPath('/api/bot-peer/models', false)).toBe(true)

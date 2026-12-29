@@ -244,6 +244,7 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
         await app.inject({ method: 'DELETE', url: `/api/bot-grants/${grantId}` })
       },
       mcpUrlForRunner: (_runnerId, mcpPath) => `http://127.0.0.1:5900${mcpPath}`,
+      verifyRunnerRelay: (runnerId, runnerToken) => runnerId === 'runner-b' && runnerToken === 'test-runner-b-token',
       createBotSessionOnRunner: async (_runnerId, payload) =>
         createIsolatedBotSession(config, { runnerId: 'runner-b', grantStore }, payload),
       deleteBotSessionOnRunner: async (_runnerId, sessionId) => {
@@ -277,22 +278,27 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
     vi.restoreAllMocks()
   })
 
-  async function mcpCall(token: string, method: string, params?: Record<string, unknown>) {
+  async function mcpCall(
+    token: string,
+    method: string,
+    params?: Record<string, unknown>,
+    extraHeaders?: Record<string, string>,
+  ) {
     const res = await app.inject({
       method: 'POST',
       url: '/api/bot-mcp',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${token}`, ...extraHeaders },
       payload: { jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) },
     })
     return { status: res.statusCode, body: res.body ? res.json() : undefined }
   }
 
   it('enforces scope, live 0-token mirror, anti-collision guards, and revocation over MCP', async () => {
-    // 1. Create bot
+    // 1. Create bot (external MCP explicitly enabled for external client test)
     const createdRes = await app.inject({
       method: 'POST',
       url: '/api/bots',
-      payload: { name: '全局监督助手', description: '管理多机 12 个会话' },
+      payload: { name: '全局监督助手', description: '管理多机 12 个会话', externalMcpEnabled: true },
     })
     expect(createdRes.statusCode).toBe(201)
     const { bot, mcpToken } = createdRes.json<CreateBotResponse>()
@@ -498,8 +504,14 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
     expect(grantStore.getBotSession('sess-allowed')).toBeUndefined()
     expect(grantStore.getBotSession(chat.session.id)?.mcp.name).toBe('aiveos-bot')
 
-    // 3. Dedicated session token authenticates /api/bot-mcp
-    const mcpWithSessionToken = await mcpCall(sessionBearer, 'tools/list')
+    // 3. Dedicated session token authenticates /api/bot-mcp only via its bound Runner relay
+    const runnerBHeaders = {
+      'x-aiveos-runner-id': 'runner-b',
+      'x-aiveos-runner-token': 'test-runner-b-token',
+    }
+    const unboundAttempt = await mcpCall(sessionBearer, 'tools/list')
+    expect(unboundAttempt.status).toBe(403)
+    const mcpWithSessionToken = await mcpCall(sessionBearer, 'tools/list', undefined, runnerBHeaders)
     expect(mcpWithSessionToken.status).toBe(200)
 
     // 4. Ordinary GET /api/sessions hides the Bot session; GET /api/bots/:id/chats lists it
@@ -513,16 +525,16 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
 
     // 5. Disabling the Bot immediately invalidates its per-session MCP token
     await app.inject({ method: 'PATCH', url: `/api/bots/${bot.id}`, payload: { enabled: false } })
-    const mcpWhileDisabled = await mcpCall(sessionBearer, 'tools/list')
+    const mcpWhileDisabled = await mcpCall(sessionBearer, 'tools/list', undefined, runnerBHeaders)
     expect(mcpWhileDisabled.status).toBe(401)
 
     // 6. Re-enabling works, deleting Bot chat revokes its session MCP token permanently
     await app.inject({ method: 'PATCH', url: `/api/bots/${bot.id}`, payload: { enabled: true } })
-    expect((await mcpCall(sessionBearer, 'tools/list')).status).toBe(200)
+    expect((await mcpCall(sessionBearer, 'tools/list', undefined, runnerBHeaders)).status).toBe(200)
 
     const delRes = await app.inject({ method: 'DELETE', url: `/api/bots/${bot.id}/chats/${chat.session.id}` })
     expect(delRes.statusCode).toBe(200)
-    expect((await mcpCall(sessionBearer, 'tools/list')).status).toBe(401)
+    expect((await mcpCall(sessionBearer, 'tools/list', undefined, runnerBHeaders)).status).toBe(401)
   })
 
   it('inherits existing full-access permissions on send, but blocks privilege elevation without user confirmation', async () => {

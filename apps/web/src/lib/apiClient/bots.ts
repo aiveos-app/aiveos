@@ -13,6 +13,9 @@ import type {
   CreateBotResponse,
   IssueBotGrantResponse,
   ListBotsResponse,
+  RevokeBotTokenRequest,
+  RevokeBotTokenResponse,
+  RotateBotTokenRequest,
   RotateBotTokenResponse,
   UpdateBotRequest,
   UpsertBotGrantRequest,
@@ -30,8 +33,18 @@ export function createBotsApi(request: RunnerRequestFn) {
         { method: 'PATCH', body: JSON.stringify(body) },
         { hub },
       ),
-    rotateBotToken: (id: string, hub = false) =>
-      request<RotateBotTokenResponse>(`/api/bots/${encodeURIComponent(id)}/rotate-token`, { method: 'POST' }, { hub }),
+    rotateBotToken: (id: string, body?: RotateBotTokenRequest, hub = false) =>
+      request<RotateBotTokenResponse>(
+        `/api/bots/${encodeURIComponent(id)}/rotate-token`,
+        { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) },
+        { hub },
+      ),
+    revokeBotToken: (id: string, body?: RevokeBotTokenRequest, hub = false) =>
+      request<RevokeBotTokenResponse>(
+        `/api/bots/${encodeURIComponent(id)}/revoke-token`,
+        { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) },
+        { hub },
+      ),
     deleteBot: (id: string, hub = false) =>
       request<{ ok: true }>(`/api/bots/${encodeURIComponent(id)}`, { method: 'DELETE' }, { hub }),
     bindBotTarget: (id: string, body: BindBotTargetRequest, hub = false) =>

@@ -66,9 +66,14 @@ export interface BotSummary {
   description?: string
   icon?: string
   enabled: boolean
+  externalMcpEnabled: boolean
   hostMode: BotHostMode
   hostRunnerId?: string
   mcpTokenPrefix: string
+  mcpTokenExpiresAt?: number
+  mcpTokenGraceUntil?: number
+  mcpLastUsedAt?: number
+  mcpLastIp?: string
   createdAt: number
   updatedAt: number
   targets: BotTargetBinding[]
@@ -85,6 +90,8 @@ export interface CreateBotRequest {
   description?: string
   icon?: string
   enabled?: boolean
+  externalMcpEnabled?: boolean
+  mcpTokenTtlMs?: number
 }
 
 export interface CreateBotResponse {
@@ -98,12 +105,41 @@ export interface UpdateBotRequest {
   description?: string
   icon?: string
   enabled?: boolean
+  externalMcpEnabled?: boolean
+}
+
+export interface RotateBotTokenRequest {
+  /** Token lifetime in ms (5 min .. 365 days). Defaults to 7 days. */
+  ttlMs?: number
+  /** Grace window in ms keeping the previous external token valid while clients update. 0 = revoke immediately. */
+  graceMs?: number
+  /** Also revoke all active built-in session tokens (`abs_...`) for this Bot. */
+  revokeSessionTokens?: boolean
 }
 
 export interface RotateBotTokenResponse {
   bot: BotSummary
   mcpToken: string
   mcpPath: string
+  expiresAt: number
+  graceUntil?: number
+}
+
+export interface RevokeBotTokenRequest {
+  /** Also revoke all active built-in session tokens (`abs_...`) for this Bot. */
+  revokeSessionTokens?: boolean
+}
+
+export interface RevokeBotTokenResponse {
+  bot: BotSummary
+  revokedSessions: number
+}
+
+export interface RefreshBotMcpTokenResponse {
+  mcpToken: string
+  mcpTokenPrefix: string
+  expiresAt: number
+  graceUntil?: number
 }
 
 export interface BindBotTargetRequest {

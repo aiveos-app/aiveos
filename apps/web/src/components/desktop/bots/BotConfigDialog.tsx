@@ -6,7 +6,7 @@ import { BotIconPicker } from '../../BotIcon'
 import ProviderIcon from '../../ProviderIcon'
 import { BotAdvancedSection } from './BotAdvancedSection'
 import { type BotProjectOption, BotProjectScopePicker } from './BotProjectScopePicker'
-import { PERMISSION_TIERS, type PermissionTier } from './botSidebarUtils'
+import { GRANT_TTL_OPTIONS, PERMISSION_TIERS, type PermissionTier } from './botSidebarUtils'
 import { BotSessionScopePicker } from './BotSessionScopePicker'
 
 export function BotConfigDialog({
@@ -20,6 +20,8 @@ export function BotConfigDialog({
   formProvider,
   formTier,
   formAllowCreate,
+  formGrantTtlDays,
+  externalTokenTtlDays,
   runnerOptions,
   formRunnerFilter,
   defaultRunnerId,
@@ -34,6 +36,7 @@ export function BotConfigDialog({
   advancedOpen,
   saving,
   resetting,
+  revoking,
   confirmDelete,
   revealedToken,
   copiedKey,
@@ -46,6 +49,8 @@ export function BotConfigDialog({
   onProviderChange,
   onTierChange,
   onAllowCreateChange,
+  onGrantTtlDaysChange,
+  onExternalTokenTtlDaysChange,
   onToggleProject,
   onAddCustomProject,
   onSelectAllSessions,
@@ -58,6 +63,7 @@ export function BotConfigDialog({
   onResetConversation,
   onToggleEnabled,
   onRotateToken,
+  onRevokeToken,
   onCopyText,
   onSetConfirmDelete,
   onDeleteBot,
@@ -73,6 +79,8 @@ export function BotConfigDialog({
   formProvider: string
   formTier: PermissionTier
   formAllowCreate: boolean
+  formGrantTtlDays: number | null
+  externalTokenTtlDays: number
   runnerOptions: { id: string; name: string; online: boolean }[]
   formRunnerFilter: string
   defaultRunnerId: string
@@ -87,8 +95,9 @@ export function BotConfigDialog({
   advancedOpen: boolean
   saving: boolean
   resetting: boolean
+  revoking: boolean
   confirmDelete: boolean
-  revealedToken: { token: string; url: string } | null
+  revealedToken: { token: string; url: string; expiresAt?: number; graceUntil?: number } | null
   copiedKey: string | null
   runnerName: (id?: string) => string | undefined
   sessionRunnerId: (s: WorkbenchSession) => string
@@ -99,6 +108,8 @@ export function BotConfigDialog({
   onProviderChange: (value: string) => void
   onTierChange: (value: PermissionTier) => void
   onAllowCreateChange: (value: boolean) => void
+  onGrantTtlDaysChange: (days: number | null) => void
+  onExternalTokenTtlDaysChange: (days: number) => void
   onToggleProject: (runnerId: string, cwd: string) => void
   onAddCustomProject: (runnerId: string, cwd: string) => void
   onSelectAllSessions: () => void
@@ -110,7 +121,8 @@ export function BotConfigDialog({
   onToggleAdvanced: () => void
   onResetConversation: () => void
   onToggleEnabled: () => void
-  onRotateToken: () => void
+  onRotateToken: (opts?: { immediate?: boolean }) => void
+  onRevokeToken: (revokeSessionTokens?: boolean) => void
   onCopyText: (key: string, value: string) => void
   onSetConfirmDelete: (value: boolean) => void
   onDeleteBot: () => void
@@ -194,7 +206,26 @@ export function BotConfigDialog({
 
             {/* 3-tier Permission Selector */}
             <div className="space-y-2">
-              <div className="text-sm text-muted-foreground">权限档位</div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm text-muted-foreground">权限档位</span>
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-muted-foreground">授权有效期：</span>
+                  {GRANT_TTL_OPTIONS.map((opt) => (
+                    <button
+                      key={String(opt.days)}
+                      type="button"
+                      onClick={() => onGrantTtlDaysChange(opt.days)}
+                      className={`h-6 rounded-md border px-2 text-[11px] transition-colors ${
+                        formGrantTtlDays === opt.days
+                          ? 'border-primary bg-primary/12 font-medium text-foreground'
+                          : 'border-input bg-secondary/40 text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 {PERMISSION_TIERS.map((tier) => {
                   const active = formTier === tier.id
@@ -255,13 +286,17 @@ export function BotConfigDialog({
                 editingBot={editingBot}
                 advancedOpen={advancedOpen}
                 resetting={resetting}
+                revoking={revoking}
+                externalTokenTtlDays={externalTokenTtlDays}
                 revealedToken={revealedToken}
                 copiedKey={copiedKey}
                 confirmDelete={confirmDelete}
                 onToggleAdvanced={onToggleAdvanced}
                 onResetConversation={onResetConversation}
                 onToggleEnabled={onToggleEnabled}
+                onExternalTokenTtlDaysChange={onExternalTokenTtlDaysChange}
                 onRotateToken={onRotateToken}
+                onRevokeToken={onRevokeToken}
                 onCopyText={onCopyText}
                 onSetConfirmDelete={onSetConfirmDelete}
                 onDeleteBot={onDeleteBot}

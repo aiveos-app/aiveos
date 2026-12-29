@@ -10,10 +10,13 @@ import type {
   BotSummary,
   BotTargetBinding,
   CreateBotRequest,
+  RotateBotTokenRequest,
   UpdateBotRequest,
 } from '@aiveos/protocol'
 import { BotGrantError, hashBotSecret, normalizeProjectPath } from './grantStore.js'
 import {
+  DEFAULT_EXTERNAL_MCP_TTL_MS,
+  DEFAULT_SESSION_TOKEN_TTL_MS,
   initBotStoreSchema,
   mapTarget,
   VALID_ACTIONS,
@@ -21,13 +24,25 @@ import {
   validateBotName,
   validateDescription,
   validateIcon,
+  validateTokenTtlMs,
   type BotChatRow,
   type BotRow,
   type StoredBotTarget,
   type TargetRow,
 } from './botStoreSchema.js'
+import {
+  isSessionTokenExpiring,
+  issueSessionTokenRow,
+  refreshExternalToken,
+  refreshSessionTokenRow,
+  revokeExternalToken,
+  rotateExternalToken,
+  verifyMcpTokenDetailed,
+  type VerifyMcpTokenContext,
+  type VerifyMcpTokenResult,
+} from './botTokens.js'
 
-export type { StoredBotTarget }
+export type { StoredBotTarget, VerifyMcpTokenContext, VerifyMcpTokenResult }
 
 export class BotStore {
   #sqlite: DatabaseSync
@@ -47,15 +62,25 @@ export class BotStore {
   }
 
   #formatSummary(row: BotRow, targets: BotTargetBinding[]): BotSummary {
+    const now = Date.now()
+    const graceActive =
+      row.prev_mcp_token_hash != null && row.prev_mcp_token_expires_at != null && row.prev_mcp_token_expires_at > now
     return {
       id: row.id,
       name: row.name,
       ...(row.description ? { description: row.description } : {}),
       ...(row.icon ? { icon: row.icon } : {}),
       enabled: row.enabled === 1,
+      externalMcpEnabled: row.external_mcp_enabled === 1,
       hostMode: row.host_mode,
       ...(row.host_runner_id ? { hostRunnerId: row.host_runner_id } : {}),
       mcpTokenPrefix: row.mcp_token_prefix,
+      ...(row.mcp_token_expires_at != null ? { mcpTokenExpiresAt: row.mcp_token_expires_at } : {}),
+      ...(graceActive && row.prev_mcp_token_expires_at != null
+        ? { mcpTokenGraceUntil: row.prev_mcp_token_expires_at }
+        : {}),
+      ...(row.mcp_last_used_at != null ? { mcpLastUsedAt: row.mcp_last_used_at } : {}),
+      ...(row.mcp_last_ip ? { mcpLastIp: row.mcp_last_ip } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       targets,
@@ -97,15 +122,18 @@ export class BotStore {
     const description = validateDescription(input?.description)
     const icon = validateIcon(input?.icon)
     const enabled = input?.enabled !== false
+    const externalMcpEnabled = input?.externalMcpEnabled === true
+    const ttlMs = validateTokenTtlMs(input?.mcpTokenTtlMs, DEFAULT_EXTERNAL_MCP_TTL_MS)
     const id = `bot_${crypto.randomBytes(8).toString('hex')}`
     const mcpToken = `abm_${crypto.randomBytes(32).toString('hex')}`
     const now = Date.now()
+    const expiresAt = externalMcpEnabled ? now + ttlMs : null
     this.#sqlite
       .prepare(
         `INSERT INTO bots (
-          id, name, description, icon, enabled, host_mode, host_runner_id,
-          mcp_token_hash, mcp_token_prefix, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, name, description, icon, enabled, external_mcp_enabled, host_mode, host_runner_id,
+          mcp_token_hash, mcp_token_prefix, mcp_token_expires_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -113,10 +141,12 @@ export class BotStore {
         description ?? null,
         icon ?? null,
         enabled ? 1 : 0,
+        externalMcpEnabled ? 1 : 0,
         this.hostMode,
         this.hostRunnerId ?? null,
         hashBotSecret(mcpToken),
         mcpToken.slice(0, 12),
+        expiresAt,
         now,
         now,
       )
@@ -133,22 +163,52 @@ export class BotStore {
       patch.description !== undefined ? validateDescription(patch.description) : (existing.description ?? undefined)
     const icon = patch.icon !== undefined ? validateIcon(patch.icon) : (existing.icon ?? undefined)
     const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled === 1
+    const externalMcpEnabled =
+      patch.externalMcpEnabled !== undefined ? Boolean(patch.externalMcpEnabled) : existing.external_mcp_enabled === 1
+    const now = Date.now()
+    // Enabling external access on a Bot whose token has no expiry assigns the default TTL.
+    const nextExpiresAt = externalMcpEnabled
+      ? (existing.mcp_token_expires_at ?? now + DEFAULT_EXTERNAL_MCP_TTL_MS)
+      : existing.mcp_token_expires_at
     this.#sqlite
-      .prepare('UPDATE bots SET name = ?, description = ?, icon = ?, enabled = ?, updated_at = ? WHERE id = ?')
-      .run(name, description ?? null, icon ?? null, enabled ? 1 : 0, Date.now(), id)
+      .prepare(
+        `UPDATE bots SET
+          name = ?, description = ?, icon = ?, enabled = ?, external_mcp_enabled = ?,
+          mcp_token_expires_at = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        name,
+        description ?? null,
+        icon ?? null,
+        enabled ? 1 : 0,
+        externalMcpEnabled ? 1 : 0,
+        nextExpiresAt ?? null,
+        now,
+        id,
+      )
     return this.getBot(id)
   }
 
-  rotateToken(id: string): { bot: BotSummary; mcpToken: string } | undefined {
-    const existing = this.#sqlite.prepare('SELECT id FROM bots WHERE id = ?').get(id)
-    if (!existing) return undefined
-    const mcpToken = `abm_${crypto.randomBytes(32).toString('hex')}`
-    this.#sqlite
-      .prepare('UPDATE bots SET mcp_token_hash = ?, mcp_token_prefix = ?, updated_at = ? WHERE id = ?')
-      .run(hashBotSecret(mcpToken), mcpToken.slice(0, 12), Date.now(), id)
-    const bot = this.getBot(id)
-    if (!bot) return undefined
-    return { bot, mcpToken }
+  rotateToken(
+    id: string,
+    opts?: RotateBotTokenRequest,
+  ): { bot: BotSummary; mcpToken: string; expiresAt: number; graceUntil?: number } | undefined {
+    return rotateExternalToken(this.#sqlite, (botId) => this.getBot(botId), id, opts)
+  }
+
+  revokeToken(
+    id: string,
+    opts?: { revokeSessionTokens?: boolean },
+  ): { bot: BotSummary; revokedSessions: number } | undefined {
+    return revokeExternalToken(this.#sqlite, (botId) => this.getBot(botId), id, opts)
+  }
+
+  refreshExternalToken(
+    rawToken: unknown,
+    opts?: { ttlMs?: number; graceMs?: number; clientIp?: string; now?: number },
+  ) {
+    return refreshExternalToken(this.#sqlite, (botId) => this.getBot(botId), rawToken, opts)
   }
 
   deleteBot(id: string): StoredBotTarget[] | undefined {
@@ -159,39 +219,31 @@ export class BotStore {
     return targets
   }
 
-  verifyMcpToken(rawToken: unknown): BotSummary | undefined {
-    if (typeof rawToken !== 'string' || rawToken.length < 32 || rawToken.length > 256) return undefined
-    const candidateHash = hashBotSecret(rawToken)
-    let row = this.#sqlite.prepare('SELECT * FROM bots WHERE mcp_token_hash = ?').get(candidateHash) as unknown as
-      | BotRow
-      | undefined
-    if (row) {
-      const expected = Buffer.from(row.mcp_token_hash, 'hex')
-      const supplied = Buffer.from(candidateHash, 'hex')
-      if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return undefined
-    } else {
-      const sessionToken = this.#sqlite
-        .prepare('SELECT bot_id, token_hash FROM bot_session_tokens WHERE token_hash = ?')
-        .get(candidateHash) as { bot_id: string; token_hash: string } | undefined
-      if (!sessionToken) return undefined
-      const expected = Buffer.from(sessionToken.token_hash, 'hex')
-      const supplied = Buffer.from(candidateHash, 'hex')
-      if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return undefined
-      row = this.#sqlite.prepare('SELECT * FROM bots WHERE id = ?').get(sessionToken.bot_id) as unknown as
-        | BotRow
-        | undefined
-    }
-    if (row?.enabled !== 1) return undefined
-    return this.#summary(row)
+  verifyMcpTokenDetailed(rawToken: unknown, ctx?: VerifyMcpTokenContext): VerifyMcpTokenResult {
+    return verifyMcpTokenDetailed(this.#sqlite, (row) => this.#summary(row), rawToken, {
+      hostRunnerId: this.hostRunnerId,
+      ...ctx,
+    })
   }
 
-  issueSessionToken(botId: string): string {
-    if (!this.getBot(botId)) throw new BotGrantError('bot_not_found', 404)
-    const token = `abs_${crypto.randomBytes(32).toString('hex')}`
-    this.#sqlite
-      .prepare('INSERT INTO bot_session_tokens (token_hash, bot_id, session_id, created_at) VALUES (?, ?, NULL, ?)')
-      .run(hashBotSecret(token), botId, Date.now())
-    return token
+  verifyMcpToken(rawToken: unknown, ctx?: VerifyMcpTokenContext): BotSummary | undefined {
+    const res = this.verifyMcpTokenDetailed(rawToken, ctx)
+    return res.ok ? res.bot : undefined
+  }
+
+  issueSessionToken(botId: string, runnerId?: string, ttlMs = DEFAULT_SESSION_TOKEN_TTL_MS): string {
+    return issueSessionTokenRow(this.#sqlite, botId, runnerId, ttlMs).token
+  }
+
+  refreshSessionToken(
+    rawToken: unknown,
+    ctx: { isStrictLoopback?: boolean; authenticatedRunnerId?: string; ttlMs?: number; now?: number },
+  ) {
+    return refreshSessionTokenRow(this.#sqlite, rawToken, { hostRunnerId: this.hostRunnerId, ...ctx })
+  }
+
+  isSessionTokenExpiring(rawToken: string, now?: number): boolean {
+    return isSessionTokenExpiring(this.#sqlite, rawToken, now)
   }
 
   bindSessionToken(rawToken: string, sessionId: string): void {

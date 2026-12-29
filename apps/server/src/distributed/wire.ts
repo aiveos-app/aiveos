@@ -67,7 +67,7 @@ export function allowedPath(value: string, ws = false): boolean {
   )
     return true
   if (
-    /^\/api\/bots(?:\/(?:attention|[a-zA-Z0-9_-]{1,128}(?:\/(?:rotate-token|sessions|attention|chat|chats(?:\/[a-zA-Z0-9_:-]{1,160})?|targets(?:\/[a-zA-Z0-9_-]{1,128})?))?))?$/.test(
+    /^\/api\/bots(?:\/(?:attention|[a-zA-Z0-9_-]{1,128}(?:\/(?:rotate-token|revoke-token|sessions|attention|chat|chats(?:\/[a-zA-Z0-9_:-]{1,160})?|targets(?:\/[a-zA-Z0-9_-]{1,128})?))?))?$/.test(
       pathname,
     )
   )

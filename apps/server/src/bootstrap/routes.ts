@@ -112,6 +112,7 @@ export interface RouteBootstrapDeps {
   lessonRecall: ReturnType<typeof createLessonRecall>
   botGrantStore: BotGrantStore
   resolveSessionMcp: (sessionId: string) => SessionMcpServer | undefined
+  onLocalBotStoreReady?: (store: BotStore) => void
   resolveAgyCli: () => string | undefined
   socketTracker: SocketSessionTracker | undefined
   providers: Awaited<ReturnType<typeof bootstrapProviders>>
@@ -125,6 +126,7 @@ export function bootstrapRuntimeRoutes(app: FastifyInstance, deps: RouteBootstra
     lessonRecall,
     botGrantStore,
     resolveSessionMcp,
+    onLocalBotStoreReady,
     resolveAgyCli,
     socketTracker,
     providers,
@@ -232,6 +234,7 @@ export function bootstrapRuntimeRoutes(app: FastifyInstance, deps: RouteBootstra
   })
 
   const runnerBotStore = new BotStore('runner', memoryRunner, config.stateDir)
+  onLocalBotStoreReady?.(runnerBotStore)
   const localBotTransport = new LocalBotTransport({
     selfRunnerId: memoryRunner,
     selfRunnerName: process.env.AIVEOS_RUNNER_NAME?.trim() || memoryRunner,

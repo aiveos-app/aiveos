@@ -8,6 +8,9 @@ import type {
   CreateBotResponse,
   IssueBotGrantResponse,
   ListBotsResponse,
+  RevokeBotTokenRequest,
+  RevokeBotTokenResponse,
+  RotateBotTokenRequest,
   RotateBotTokenResponse,
   SessionStatus,
   UpdateBotRequest,
@@ -18,7 +21,7 @@ import type { SessionMcpServer } from '../providers/types.js'
 import { requireAuth } from '../routes/guards.js'
 import type { BotStore } from './botStore.js'
 import { BotGrantError } from './grantStore.js'
-import { registerBotMcpRoutes } from './mcpServer.js'
+import { registerBotMcpRoutes } from './mcpHttpRoutes.js'
 import { type BotLiveMirror, paginateBotSessions } from './mirror.js'
 import type { BotPeerTransport } from './transport.js'
 
@@ -53,6 +56,7 @@ export interface BotRoutesOptions {
   deleteBotSessionOnRunner?: (runnerId: string, sessionId: string) => Promise<void>
   getBotSessionStatusesOnRunner?: (runnerId: string, sessionIds: string[]) => Promise<Record<string, SessionStatus>>
   mcpUrlForRunner?: (runnerId: string, mcpPath: string) => string
+  verifyRunnerRelay?: (runnerId: string, runnerToken: string) => boolean
 }
 
 function sendError(reply: FastifyReply, status: number, error: string) {
@@ -64,7 +68,11 @@ export function registerBotRoutes(app: FastifyInstance, config: Config, options:
   const mcpPath = options.mcpPath ?? '/api/bot-mcp'
   const auth = { preHandler: requireAuth(config) }
 
-  registerBotMcpRoutes(app, { botStore, mirror, transport }, mcpPath)
+  registerBotMcpRoutes(
+    app,
+    { botStore, mirror, transport, hostRunnerId, verifyRunnerRelay: options.verifyRunnerRelay },
+    mcpPath,
+  )
 
   app.get('/api/bots', auth, (_req, reply): ListBotsResponse => {
     reply.header('cache-control', 'no-store')
@@ -98,12 +106,32 @@ export function registerBotRoutes(app: FastifyInstance, config: Config, options:
     }
   })
 
-  app.post<{ Params: { id: string } }>('/api/bots/:id/rotate-token', auth, (req, reply) => {
-    const rotated = botStore.rotateToken(req.params.id)
-    if (!rotated) return sendError(reply, 404, 'bot_not_found')
-    const res: RotateBotTokenResponse = { ...rotated, mcpPath }
-    return reply.header('cache-control', 'no-store').send(res)
-  })
+  app.post<{ Params: { id: string }; Body?: RotateBotTokenRequest }>(
+    '/api/bots/:id/rotate-token',
+    auth,
+    (req, reply) => {
+      try {
+        const rotated = botStore.rotateToken(req.params.id, req.body ?? {})
+        if (!rotated) return sendError(reply, 404, 'bot_not_found')
+        const res: RotateBotTokenResponse = { ...rotated, mcpPath }
+        return reply.header('cache-control', 'no-store').send(res)
+      } catch (error) {
+        if (error instanceof BotGrantError) return sendError(reply, error.statusCode, error.message)
+        throw error
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body?: RevokeBotTokenRequest }>(
+    '/api/bots/:id/revoke-token',
+    auth,
+    (req, reply) => {
+      const revoked = botStore.revokeToken(req.params.id, req.body ?? {})
+      if (!revoked) return sendError(reply, 404, 'bot_not_found')
+      const res: RevokeBotTokenResponse = revoked
+      return reply.header('cache-control', 'no-store').send(res)
+    },
+  )
 
   app.delete<{ Params: { id: string } }>('/api/bots/:id', auth, async (req, reply) => {
     const chats = botStore.listBotChats(req.params.id)
@@ -282,7 +310,7 @@ export function registerBotRoutes(app: FastifyInstance, config: Config, options:
       }
       const targetRunnerId =
         typeof req.body?.runnerId === 'string' && req.body.runnerId.trim() ? req.body.runnerId.trim() : hostRunnerId
-      const sessionToken = botStore.issueSessionToken(bot.id)
+      const sessionToken = botStore.issueSessionToken(bot.id, targetRunnerId)
       const mcp: SessionMcpServer = {
         name: 'aiveos-bot',
         url: options.mcpUrlForRunner(targetRunnerId, mcpPath),

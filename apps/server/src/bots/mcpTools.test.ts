@@ -273,7 +273,7 @@ describe('Bot MCP full toolchain & compatibility', () => {
     baseUrl = addr
 
     try {
-      const { bot, mcpToken } = botStore.createBot({ name: 'Ops Bot' })
+      const { bot, mcpToken } = botStore.createBot({ name: 'Ops Bot', externalMcpEnabled: true })
       const issued = grantStore.issueGrant({
         botId: bot.id,
         botName: bot.name,

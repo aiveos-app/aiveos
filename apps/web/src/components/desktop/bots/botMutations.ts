@@ -9,6 +9,7 @@ export interface BotGrantOptions {
   formRunnerFilter: string
   formSessionsByRunner: Record<string, Set<string>>
   formProjectsByRunner?: Record<string, Set<string>>
+  formGrantExpiresAt?: number
 }
 
 export async function bindOrRevokeBotGrants({
@@ -69,6 +70,7 @@ export async function bindOrRevokeBotGrants({
         targetRunnerId: rId,
         scope,
         actions,
+        ...(options.formGrantExpiresAt ? { expiresAt: options.formGrantExpiresAt } : {}),
       })
       const res = await getRunnerApi(botApiScope).bindBotTarget(
         latestBot.id,
@@ -79,6 +81,7 @@ export async function bindOrRevokeBotGrants({
           grantToken: issued.token,
           scope: issued.grant.scope,
           actions: issued.grant.actions,
+          ...(issued.grant.expiresAt ? { expiresAt: issued.grant.expiresAt } : {}),
         },
         false,
       )
@@ -94,6 +97,7 @@ export async function bindOrRevokeBotGrants({
         targetRunnerName: runnerName(rId),
         scope,
         actions,
+        ...(options.formGrantExpiresAt ? { expiresAt: options.formGrantExpiresAt } : {}),
       },
       useHub,
     )

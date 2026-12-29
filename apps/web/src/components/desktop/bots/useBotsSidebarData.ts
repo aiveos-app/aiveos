@@ -366,15 +366,30 @@ export function useBotsSidebarData({
     }
   }
 
-  const rotateBotToken = async (targetBot: BotSummary) => {
+  const rotateBotToken = async (
+    targetBot: BotSummary,
+    opts?: { ttlMs?: number; graceMs?: number; revokeSessionTokens?: boolean },
+  ) => {
     setError(null)
     try {
-      const res = await getRunnerApi(botApiScope).rotateBotToken(targetBot.id, useHub)
+      const res = await getRunnerApi(botApiScope).rotateBotToken(targetBot.id, opts, useHub)
       setBots((prev) => prev.map((b) => (b.id === res.bot.id ? res.bot : b)))
       const url = isHosted ? `http://127.0.0.1:5901${res.mcpPath}` : `${window.location.origin}${res.mcpPath}`
-      return { token: res.mcpToken, url }
+      return { token: res.mcpToken, url, expiresAt: res.expiresAt, graceUntil: res.graceUntil }
     } catch (err) {
       setError(err instanceof Error ? err.message : '生成密钥失败')
+      return null
+    }
+  }
+
+  const revokeBotToken = async (targetBot: BotSummary, opts?: { revokeSessionTokens?: boolean }) => {
+    setError(null)
+    try {
+      const res = await getRunnerApi(botApiScope).revokeBotToken(targetBot.id, opts, useHub)
+      setBots((prev) => prev.map((b) => (b.id === res.bot.id ? res.bot : b)))
+      return res
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '吊销密钥失败')
       return null
     }
   }
@@ -432,6 +447,7 @@ export function useBotsSidebarData({
     resetBotConversation,
     toggleBotEnabled,
     rotateBotToken,
+    revokeBotToken,
     deleteBot,
   }
 }

@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import type { FastifyInstance } from 'fastify'
 import type {
   BotPeerCreateSessionResponse,
   BotPeerGitDiffResponse,
@@ -16,9 +15,9 @@ import { BOT_MCP_RESOURCES, BOT_MCP_TOOLS } from './mcpToolDefs.js'
 import { type BotLiveMirror, paginateBotSessions } from './mirror.js'
 import type { BotPeerTransport } from './transport.js'
 
-const MCP_PROTOCOL_VERSION = '2025-03-26'
+export const MCP_PROTOCOL_VERSION = '2025-03-26'
 
-interface JsonRpcRequest {
+export interface JsonRpcRequest {
   jsonrpc?: unknown
   id?: string | number | null
   method?: unknown
@@ -430,40 +429,4 @@ export async function handleBotMcpRpc(
         ? { status: 202 }
         : { status: 200, body: rpcErr(id, -32601, `Method not found: ${payload.method}`) }
   }
-}
-
-export function registerBotMcpRoutes(app: FastifyInstance, ctx: BotMcpContext, path = '/api/bot-mcp'): void {
-  const verifyBot = (authHeader: string | undefined) => {
-    if (!authHeader?.startsWith('Bearer ')) return undefined
-    return ctx.botStore.verifyMcpToken(authHeader.slice(7).trim())
-  }
-
-  app.post(path, { bodyLimit: 256 * 1024 }, async (req, reply) => {
-    const bot = verifyBot(req.headers.authorization)
-    if (!bot) return reply.header('cache-control', 'no-store').code(401).send({ error: 'invalid_bot_mcp_token' })
-    const body = req.body
-    reply.header('cache-control', 'no-store').header('mcp-protocol-version', MCP_PROTOCOL_VERSION)
-    if (Array.isArray(body)) {
-      const responses: unknown[] = []
-      for (const item of body) {
-        const res = await handleBotMcpRpc(ctx, bot, item as JsonRpcRequest)
-        if (res.body !== undefined) responses.push(res.body)
-      }
-      return responses.length ? reply.code(200).send(responses) : reply.code(202).send()
-    }
-    const res = await handleBotMcpRpc(ctx, bot, body as JsonRpcRequest)
-    return res.body === undefined ? reply.code(res.status).send() : reply.code(res.status).send(res.body)
-  })
-
-  app.get(path, (req, reply) => {
-    const bot = verifyBot(req.headers.authorization)
-    if (!bot) return reply.header('cache-control', 'no-store').code(401).send({ error: 'invalid_bot_mcp_token' })
-    return reply.header('cache-control', 'no-store').code(405).send({ error: 'use_post_streamable_http' })
-  })
-
-  app.delete(path, (req, reply) => {
-    const bot = verifyBot(req.headers.authorization)
-    if (!bot) return reply.header('cache-control', 'no-store').code(401).send({ error: 'invalid_bot_mcp_token' })
-    return reply.header('cache-control', 'no-store').code(204).send()
-  })
 }

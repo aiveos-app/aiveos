@@ -232,6 +232,8 @@ export default function DesktopBotsSidebar({
         formProvider={form.formProvider}
         formTier={form.formTier}
         formAllowCreate={form.formAllowCreate}
+        formGrantTtlDays={form.formGrantTtlDays}
+        externalTokenTtlDays={form.externalTokenTtlDays}
         runnerOptions={form.runnerOptions}
         formRunnerFilter={form.formRunnerFilter}
         defaultRunnerId={defaultRunnerId}
@@ -246,6 +248,7 @@ export default function DesktopBotsSidebar({
         advancedOpen={form.advancedOpen}
         saving={form.saving}
         resetting={form.resetting}
+        revoking={form.revoking}
         confirmDelete={form.confirmDelete}
         revealedToken={form.revealedToken}
         copiedKey={form.copiedKey}
@@ -258,6 +261,8 @@ export default function DesktopBotsSidebar({
         onProviderChange={form.setFormProvider}
         onTierChange={form.setFormTier}
         onAllowCreateChange={form.handleAllowCreateChange}
+        onGrantTtlDaysChange={form.setFormGrantTtlDays}
+        onExternalTokenTtlDaysChange={form.setExternalTokenTtlDays}
         onToggleProject={form.toggleProject}
         onAddCustomProject={form.addCustomProject}
         onSelectAllSessions={() => {
@@ -280,7 +285,8 @@ export default function DesktopBotsSidebar({
         onToggleEnabled={() => {
           if (form.editingBot) void data.toggleBotEnabled(form.editingBot)
         }}
-        onRotateToken={() => void form.handleRotateToken()}
+        onRotateToken={(opts) => void form.handleRotateToken(opts)}
+        onRevokeToken={(revokeSessions) => void form.handleRevokeToken(revokeSessions)}
         onCopyText={(key, value) => void form.copyText(key, value)}
         onSetConfirmDelete={form.setConfirmDelete}
         onDeleteBot={() => void form.handleDeleteBot()}

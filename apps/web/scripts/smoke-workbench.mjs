@@ -9,6 +9,7 @@ import { createServer } from 'vite'
 import { checkAdaptedFeatures } from './smoke-workbench/adapted-features.mjs'
 import { checkArtifactReview } from './smoke-workbench/artifacts.mjs'
 import { checkAuxiliaryPane } from './smoke-workbench/auxiliary.mjs'
+import { checkBotMcpSecurityUi } from './smoke-workbench/bot-security.mjs'
 import { checkChatSend, checkModelPicker } from './smoke-workbench/chat-composer.mjs'
 import { checkMobileChatPresentation, checkTurnFork } from './smoke-workbench/chat-presentation.mjs'
 import { faults, recordingReport, recordingReportPath } from './smoke-workbench/fixtures.mjs'
@@ -78,6 +79,7 @@ try {
   await checkNotifications(browser, origin)
   await checkArtifactReview(browser, origin)
   await checkAuxiliaryPane(browser, origin)
+  await checkBotMcpSecurityUi(browser, origin)
   await checkSettings(browser, origin)
   await checkRunnerUpdates(browser, origin, 1440)
   await checkRunnerUpdates(browser, origin, 390)

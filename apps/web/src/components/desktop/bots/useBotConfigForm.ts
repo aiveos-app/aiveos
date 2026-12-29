@@ -30,6 +30,9 @@ export function useBotConfigForm({
   const [formRunnerFilter, setFormRunnerFilter] = useState<string>(defaultRunnerId)
   const [formTier, setFormTier] = useState<PermissionTier>('read')
   const [formAllowCreate, setFormAllowCreate] = useState(false)
+  const [formGrantTtlDays, setFormGrantTtlDays] = useState<number | null>(30)
+  const [formGrantTtlDirty, setFormGrantTtlDirty] = useState(false)
+  const [externalTokenTtlDays, setExternalTokenTtlDays] = useState<number>(7)
   const [formSessionsByRunner, setFormSessionsByRunner] = useState<Record<string, Set<string>>>({})
   const [formProjectsByRunner, setFormProjectsByRunner] = useState<Record<string, Set<string>>>({})
   const [activeRecentDays, setActiveRecentDays] = useState<number | null>(null)
@@ -37,8 +40,14 @@ export function useBotConfigForm({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [resetting, setResetting] = useState(false)
+  const [revoking, setRevoking] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [revealedToken, setRevealedToken] = useState<{ token: string; url: string } | null>(null)
+  const [revealedToken, setRevealedToken] = useState<{
+    token: string
+    url: string
+    expiresAt?: number
+    graceUntil?: number
+  } | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   const editingBot = useMemo(
@@ -66,6 +75,9 @@ export function useBotConfigForm({
     setFormProjectsByRunner({})
     setFormTier('read')
     setFormAllowCreate(false)
+    setFormGrantTtlDays(30)
+    setFormGrantTtlDirty(true)
+    setExternalTokenTtlDays(7)
     setActiveRecentDays(null)
     setSessionFilter('')
     setAdvancedOpen(false)
@@ -96,6 +108,15 @@ export function useBotConfigForm({
     )
     setFormTier(tierFromActions(bot.targets.flatMap((t) => t.actions)))
     setFormAllowCreate(bot.targets.some((t) => t.actions.includes('create') || Boolean(t.scope.projects?.length)))
+    const existingExpiry = bot.targets.find((t) => t.expiresAt)?.expiresAt
+    if (existingExpiry) {
+      const remainingDays = Math.max(1, Math.round((existingExpiry - Date.now()) / DAY_MS))
+      setFormGrantTtlDays(remainingDays <= 2 ? 1 : remainingDays <= 10 ? 7 : remainingDays <= 45 ? 30 : 90)
+    } else {
+      setFormGrantTtlDays(null)
+    }
+    setFormGrantTtlDirty(false)
+    setExternalTokenTtlDays(7)
     setActiveRecentDays(null)
     setSessionFilter('')
     setAdvancedOpen(Boolean(opts?.openDelete))
@@ -236,6 +257,13 @@ export function useBotConfigForm({
     data.setError(null)
     try {
       const normalizedIcon = formIcon.trim() || DEFAULT_BOT_ICON
+      const existingTargetExpiry = editingBot?.targets.find((t) => t.expiresAt)?.expiresAt
+      const formGrantExpiresAt =
+        formGrantTtlDays === null
+          ? undefined
+          : formGrantTtlDirty || !existingTargetExpiry
+            ? Date.now() + formGrantTtlDays * DAY_MS
+            : existingTargetExpiry
       const grantOptions = {
         formName: trimmedName,
         formTier,
@@ -243,6 +271,7 @@ export function useBotConfigForm({
         formRunnerFilter,
         formSessionsByRunner,
         formProjectsByRunner,
+        formGrantExpiresAt,
       }
       if (dialogMode === 'create') {
         const created = await getRunnerApi(data.botApiScope).createBot(
@@ -319,10 +348,24 @@ export function useBotConfigForm({
     }
   }
 
-  const handleRotateToken = async () => {
+  const handleRotateToken = async (opts?: { immediate?: boolean }) => {
     if (!editingBot) return
-    const next = await data.rotateBotToken(editingBot)
+    const next = await data.rotateBotToken(editingBot, {
+      ttlMs: externalTokenTtlDays * DAY_MS,
+      graceMs: opts?.immediate ? 0 : 10 * 60_000,
+    })
     if (next) setRevealedToken(next)
+  }
+
+  const handleRevokeToken = async (revokeSessionTokens = false) => {
+    if (!editingBot) return
+    setRevoking(true)
+    try {
+      const res = await data.revokeBotToken(editingBot, { revokeSessionTokens })
+      if (res) setRevealedToken(null)
+    } finally {
+      setRevoking(false)
+    }
   }
 
   const handleDeleteBot = async () => {
@@ -353,6 +396,13 @@ export function useBotConfigForm({
     setFormTier,
     formAllowCreate,
     handleAllowCreateChange,
+    formGrantTtlDays,
+    setFormGrantTtlDays: (days: number | null) => {
+      setFormGrantTtlDays(days)
+      setFormGrantTtlDirty(true)
+    },
+    externalTokenTtlDays,
+    setExternalTokenTtlDays,
     formSessionsByRunner,
     formProjectsByRunner,
     availableProjects,
@@ -366,6 +416,7 @@ export function useBotConfigForm({
     setAdvancedOpen,
     saving,
     resetting,
+    revoking,
     confirmDelete,
     setConfirmDelete,
     revealedToken,
@@ -384,6 +435,7 @@ export function useBotConfigForm({
     handleSaveDialog,
     handleResetBotConversation,
     handleRotateToken,
+    handleRevokeToken,
     handleDeleteBot,
     copyText,
   }

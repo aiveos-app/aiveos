@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
@@ -265,6 +266,13 @@ export async function createHub(
       if (targetRunnerId === defaultRunner) return `${protocol}://127.0.0.1:${config.port}${mcpPath}`
       const origin = publicOrigins[0]
       return origin ? `${origin}${mcpPath}` : `${protocol}://127.0.0.1:${config.port}${mcpPath}`
+    },
+    verifyRunnerRelay: (runnerId, runnerToken) => {
+      const entry = entries.get(runnerId)
+      if (!entry || !runnerToken) return false
+      const actual = Buffer.from(tokenHash(runnerToken), 'hex')
+      const expected = Buffer.from(entry.spec.tokenHash, 'hex')
+      return actual.length === expected.length && crypto.timingSafeEqual(actual, expected)
     },
     createBotSessionOnRunner: async (targetRunnerId, payload) => {
       const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64')

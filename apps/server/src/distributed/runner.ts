@@ -20,7 +20,7 @@ if (!pairing) parseHubUrl(hubUrl)
 const ca = pairing ? undefined : loadRunnerCa(hubUrl)
 if (!pairing) {
   configureMemoryUplink({ hubUrl, runnerId, token, ca })
-  configureBotMcpUplink({ hubUrl, ca })
+  configureBotMcpUplink({ hubUrl, runnerId, token, ca })
 }
 const httpPort = port(process.env.AIVEOS_RUNNER_PORT, 5901)
 const codexPort = port(process.env.CODEX_PORT, 6900)

@@ -367,10 +367,17 @@ export default function GitPanel({
             <hr
               aria-orientation="horizontal"
               aria-label="调整提交图表高度"
+              aria-valuemin={15}
+              aria-valuemax={80}
+              aria-valuenow={Math.round(graphResize.ratio * 100)}
               title="拖拽调整图表高度，双击恢复默认 1/3"
               tabIndex={0}
               {...graphResize.handleProps}
-              className="relative z-10 -my-1 h-2 shrink-0 cursor-row-resize touch-none border-0 bg-transparent transition-colors hover:bg-primary/35 focus-visible:bg-primary/35"
+              className={`relative z-10 -my-1 mx-0 h-2 w-full shrink-0 cursor-row-resize touch-none border-0 bg-transparent select-none focus-visible:outline-none before:pointer-events-none before:absolute before:inset-x-0 before:top-1/2 before:-translate-y-1/2 before:transition-colors before:content-[''] ${
+                graphResize.dragging
+                  ? 'before:h-[3px] before:bg-primary'
+                  : 'before:h-[2px] before:bg-transparent hover:before:bg-primary focus-visible:before:bg-primary'
+              }`}
             />
           )}
 

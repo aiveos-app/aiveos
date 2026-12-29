@@ -31,8 +31,8 @@ export function useGitGraphResize() {
   const splitRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef<HTMLElement>(null)
   const [ratio, setRatio] = useState(readStoredRatio)
-  const drag = useRef<{ startY: number; startHeight: number; totalHeight: number } | null>(null)
-  const liveRatio = useRef<number | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const cleanupRef = useRef<(() => void) | null>(null)
   const frame = useRef<number | null>(null)
 
   const commitRatio = (next: number) => {
@@ -41,47 +41,66 @@ export function useGitGraphResize() {
     saveRatio(clamped)
   }
 
-  const finishDrag = (save: boolean) => {
-    const finalRatio = liveRatio.current
-    if (frame.current !== null) cancelAnimationFrame(frame.current)
-    frame.current = null
-    drag.current = null
-    liveRatio.current = null
-    splitRef.current?.style.removeProperty('--git-graph-live-height')
-    if (save && finalRatio !== null) commitRatio(finalRatio)
-  }
-
   useEffect(
     () => () => {
+      cleanupRef.current?.()
       if (frame.current !== null) cancelAnimationFrame(frame.current)
     },
     [],
   )
 
-  const onPointerDown = (event: PointerEvent<HTMLHRElement>) => {
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0) return
+    event.preventDefault()
     const totalHeight = splitRef.current?.getBoundingClientRect().height ?? 0
     const startHeight = graphRef.current?.getBoundingClientRect().height ?? totalHeight * ratio
     if (totalHeight <= 0) return
-    drag.current = { startY: event.clientY, startHeight, totalHeight }
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
 
-  const onPointerMove = (event: PointerEvent<HTMLHRElement>) => {
-    const state = drag.current
-    if (!state) return
-    const nextHeight = state.startHeight + (state.startY - event.clientY)
-    liveRatio.current = clampRatio(nextHeight / state.totalHeight)
-    if (frame.current !== null) return
-    frame.current = requestAnimationFrame(() => {
+    cleanupRef.current?.()
+    const startY = event.clientY
+    let liveRatio: number | null = null
+    setDragging(true)
+    const prevCursor = document.body.style.cursor
+    const prevSelect = document.body.style.userSelect
+    document.body.style.cursor = 'row-resize'
+    document.body.style.userSelect = 'none'
+
+    const finish = (save: boolean) => {
+      cleanupRef.current = null
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      if (frame.current !== null) cancelAnimationFrame(frame.current)
       frame.current = null
-      if (liveRatio.current !== null) {
-        splitRef.current?.style.setProperty('--git-graph-live-height', `${(liveRatio.current * 100).toFixed(2)}%`)
-      }
-    })
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevSelect
+      setDragging(false)
+      splitRef.current?.style.removeProperty('--git-graph-live-height')
+      if (save && liveRatio !== null) commitRatio(liveRatio)
+    }
+
+    const onMove = (moveEvent: globalThis.PointerEvent) => {
+      const nextHeight = startHeight + (startY - moveEvent.clientY)
+      liveRatio = clampRatio(nextHeight / totalHeight)
+      if (frame.current !== null) return
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null
+        if (liveRatio !== null) {
+          splitRef.current?.style.setProperty('--git-graph-live-height', `${(liveRatio * 100).toFixed(2)}%`)
+        }
+      })
+    }
+
+    const onUp = () => finish(true)
+    const onCancel = () => finish(false)
+
+    cleanupRef.current = () => finish(false)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLHRElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
     event.preventDefault()
     commitRatio(ratio + (event.key === 'ArrowUp' ? 0.05 : -0.05))
@@ -91,13 +110,10 @@ export function useGitGraphResize() {
     splitRef,
     graphRef,
     ratio,
+    dragging,
     resetRatio: () => commitRatio(DEFAULT_GRAPH_RATIO),
     handleProps: {
       onPointerDown,
-      onPointerMove,
-      onPointerUp: () => finishDrag(true),
-      onPointerCancel: () => finishDrag(false),
-      onLostPointerCapture: () => finishDrag(false),
       onDoubleClick: () => commitRatio(DEFAULT_GRAPH_RATIO),
       onKeyDown,
     },

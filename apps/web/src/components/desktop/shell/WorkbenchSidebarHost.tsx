@@ -277,7 +277,7 @@ export function WorkbenchSidebarHost({
         />
       </div>
       {sidebarTab === 'git' && (
-        <div className="min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col">
           <RunnerScopeContext.Provider value={explorerRunnerId}>
             <Suspense fallback={<PaneFallback />}>
               <GitPanel

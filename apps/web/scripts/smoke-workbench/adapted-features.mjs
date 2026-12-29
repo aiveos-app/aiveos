@@ -139,10 +139,18 @@ export async function checkAdaptedFeatures(browser, origin) {
     await graphResizer.waitFor()
     const graphSection = sidebar.getByRole('region', { name: '提交历史图表', exact: true })
     const initialGraphHeight = (await graphSection.boundingBox()).height
+    const resizerBox = await graphResizer.boundingBox()
+    assert.ok(resizerBox && resizerBox.width > 120, 'resizer spans sidebar width')
+    await page.mouse.move(resizerBox.x + resizerBox.width / 2, resizerBox.y + resizerBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(resizerBox.x + resizerBox.width / 2, resizerBox.y - 80, { steps: 6 })
+    await page.mouse.up()
+    const draggedGraphHeight = (await graphSection.boundingBox()).height
+    assert.ok(draggedGraphHeight > initialGraphHeight + 40, 'mouse drag resizes commit graph')
     await graphResizer.focus()
     await page.keyboard.press('ArrowUp')
     const tallerGraphHeight = (await graphSection.boundingBox()).height
-    assert.ok(tallerGraphHeight > initialGraphHeight + 10)
+    assert.ok(tallerGraphHeight > draggedGraphHeight + 10)
     await sidebar.getByRole('button', { name: '获取远端更新', exact: true }).click()
     await sidebar.getByText('获取远端更新成功', { exact: true }).waitFor()
     await sidebar.getByRole('button', { name: '拉取', exact: true }).click()

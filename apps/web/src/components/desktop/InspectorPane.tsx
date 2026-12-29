@@ -100,23 +100,25 @@ export default function InspectorPane({
       <div
         role="tablist"
         aria-label="辅助面板视图"
-        className="grid shrink-0 grid-cols-3 gap-1 border-b border-border/80 bg-background/30 p-1.5 text-[11px]"
+        className="grid shrink-0 grid-cols-3 gap-1 border-b border-border/80 bg-background/30 p-1"
       >
         <button
           type="button"
           role="tab"
           aria-selected={tab === 'overview'}
           onClick={() => setTab('overview')}
-          className={`flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${
+          className={`flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors ${
             tab === 'overview'
               ? 'bg-background text-foreground shadow-xs'
               : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Activity className="size-3" />
+          <Activity className="size-3 shrink-0" />
           总览
           {approvals.length > 0 && (
-            <span className="rounded-full bg-warning/20 px-1 text-[10px] text-warning">{approvals.length}</span>
+            <span className="rounded-full bg-warning/20 px-1 text-[10px] leading-tight text-warning">
+              {approvals.length}
+            </span>
           )}
         </button>
         <button
@@ -124,15 +126,15 @@ export default function InspectorPane({
           role="tab"
           aria-selected={tab === 'agents'}
           onClick={() => setTab('agents')}
-          className={`flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${
+          className={`flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors ${
             tab === 'agents' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Users className="size-3" />
+          <Users className="size-3 shrink-0" />
           代理
           {subagentTotal > 0 && (
             <span
-              className={`rounded-full px-1 text-[10px] ${
+              className={`rounded-full px-1 text-[10px] leading-tight ${
                 auxiliary.runningSubagentCount > 0 ? 'bg-success/20 text-success' : 'bg-secondary text-foreground'
               }`}
             >
@@ -145,15 +147,15 @@ export default function InspectorPane({
           role="tab"
           aria-selected={tab === 'tasks'}
           onClick={() => setTab('tasks')}
-          className={`flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${
+          className={`flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors ${
             tab === 'tasks' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Cpu className="size-3" />
+          <Cpu className="size-3 shrink-0" />
           任务
           {taskTotal > 0 && (
             <span
-              className={`rounded-full px-1 text-[10px] ${
+              className={`rounded-full px-1 text-[10px] leading-tight ${
                 auxiliary.runningTaskCount > 0 ? 'bg-success/20 text-success' : 'bg-secondary text-foreground'
               }`}
             >

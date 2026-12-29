@@ -337,7 +337,7 @@ export function GitHistoryGraph({
                                       relative: file.path,
                                     })
                                   }
-                                  className="flex h-6 w-full items-center gap-1.5 rounded px-1 text-left hover:bg-secondary/70"
+                                  className="flex h-6 w-full items-center gap-1.5 rounded px-1 text-left text-[11px] hover:bg-secondary/70"
                                 >
                                   <span className="truncate text-foreground">{name}</span>
                                   {dir && (

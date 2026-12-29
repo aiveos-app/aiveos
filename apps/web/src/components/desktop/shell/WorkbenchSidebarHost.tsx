@@ -18,11 +18,13 @@ const DesktopBotsSidebar = lazy(() => import('../DesktopBotsSidebar'))
 
 function DesktopFavoritesSidebar({
   activeTab,
+  visibleSessions,
   primaryRunner,
   runnerName,
   onSelectSession,
 }: {
   activeTab?: WorkbenchTab
+  visibleSessions: { threadId: string; runnerId: string }[]
   primaryRunner: string
   runnerName: (scope: string) => string | undefined
   onSelectSession: (session: SessionSummary, scope: string) => void
@@ -34,21 +36,26 @@ function DesktopFavoritesSidebar({
         <p className="px-2 py-8 text-center text-xs text-muted-foreground">在会话右键菜单中选择「收藏」</p>
       ) : (
         <ul className="space-y-0.5">
-          {favorites.map(({ scope, session }) => (
-            <CompactSessionRow
-              key={JSON.stringify([scope, session.id])}
-              scope={scope}
-              session={session}
-              selected={
-                activeTab?.kind === 'chat' &&
-                activeTab.threadId === session.id &&
-                (activeTab.runnerId ?? primaryRunner) === scope
-              }
-              runnerName={runnerName(scope)}
-              showDirectory
-              onSelect={() => onSelectSession(session, scope)}
-            />
-          ))}
+          {favorites.map(({ scope, session }) => {
+            const selected =
+              activeTab?.kind === 'chat' &&
+              activeTab.threadId === session.id &&
+              (activeTab.runnerId ?? primaryRunner) === scope
+            const secondary =
+              !selected && visibleSessions.some((entry) => entry.threadId === session.id && entry.runnerId === scope)
+            return (
+              <CompactSessionRow
+                key={JSON.stringify([scope, session.id])}
+                scope={scope}
+                session={session}
+                selected={selected}
+                secondary={secondary}
+                runnerName={runnerName(scope)}
+                showDirectory
+                onSelect={() => onSelectSession(session, scope)}
+              />
+            )
+          })}
         </ul>
       )}
     </section>
@@ -351,6 +358,7 @@ export function WorkbenchSidebarHost({
       {sidebarTab === 'favorites' && (
         <DesktopFavoritesSidebar
           activeTab={activeTab}
+          visibleSessions={visibleSessions}
           primaryRunner={primaryRunner}
           runnerName={(scope) => runnerName(scope) || scopedRunnerName}
           onSelectSession={onSelectSession}

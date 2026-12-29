@@ -23,6 +23,7 @@ export function AuxiliaryOverviewView({
   loading,
   error,
   threadId,
+  visibleSessions = [],
   onSelectSession,
   onSelectSessionId,
 }: {
@@ -38,6 +39,7 @@ export function AuxiliaryOverviewView({
   loading: boolean
   error: boolean
   threadId?: string
+  visibleSessions?: { threadId: string; runnerId: string }[]
   onSelectSession: (session: WorkbenchSession) => void
   onSelectSessionId: (id: string, runnerId?: string) => void
 }) {
@@ -110,32 +112,50 @@ export function AuxiliaryOverviewView({
           </p>
         ) : (
           <ul className="space-y-1">
-            {activeAgents.map((agent) => (
-              <li key={sessionKey(agent)}>
-                <DesktopSessionMenu
-                  showReveal
-                  scope={agent.runnerId}
-                  session={agent}
-                  trigger={
-                    <button
-                      type="button"
-                      onClick={() => onSelectSession(agent)}
-                      title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
-                      className="relative flex w-full min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-secondary"
-                    >
-                      <SessionMark id={agent.id} scope={agent.runnerId ?? scope} />
-                      <ProviderIcon provider={agent.provider} />
-                      <span className="min-w-0 flex-1 truncate text-xs text-foreground">{agent.title || '未命名'}</span>
-                      <span
-                        className={`size-2 shrink-0 rounded-full ${
-                          agent.status === 'working' ? 'motion-safe:animate-pulse bg-success' : 'bg-warning'
+            {activeAgents.map((agent) => {
+              const agentScope = agent.runnerId ?? scope
+              const selected = agent.id === threadId && agentScope === scope
+              const secondary =
+                !selected &&
+                visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
+              return (
+                <li key={sessionKey(agent)}>
+                  <DesktopSessionMenu
+                    showReveal
+                    scope={agent.runnerId}
+                    session={agent}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-current={selected || undefined}
+                        onClick={() => onSelectSession(agent)}
+                        title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
+                        className={`relative flex w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                          selected
+                            ? 'workbench-tree-current border-transparent text-foreground'
+                            : secondary
+                              ? 'workbench-tree-secondary border-transparent text-foreground/95'
+                              : 'border-border/60 bg-background/50 text-foreground/75 hover:bg-secondary hover:text-foreground'
                         }`}
-                      />
-                    </button>
-                  }
-                />
-              </li>
-            ))}
+                      >
+                        <SessionMark id={agent.id} scope={agentScope} edge={selected ? 'right' : 'left'} />
+                        <ProviderIcon provider={agent.provider} />
+                        <span
+                          className={`min-w-0 flex-1 truncate text-xs ${selected ? 'font-semibold text-foreground' : ''}`}
+                        >
+                          {agent.title || '未命名'}
+                        </span>
+                        <span
+                          className={`size-2 shrink-0 rounded-full ${
+                            agent.status === 'working' ? 'motion-safe:animate-pulse bg-success' : 'bg-warning'
+                          }`}
+                        />
+                      </button>
+                    }
+                  />
+                </li>
+              )
+            })}
           </ul>
         )}
       </section>
@@ -151,16 +171,24 @@ export function AuxiliaryOverviewView({
           </p>
         ) : (
           <ul className="space-y-0.5">
-            {recentAgents.map((agent) => (
-              <CompactSessionRow
-                key={sessionKey(agent)}
-                session={agent}
-                scope={agent.runnerId ?? scope}
-                selected={agent.id === threadId && (agent.runnerId ?? scope) === scope}
-                runnerName={runnerName(agent.runnerId)}
-                onSelect={() => onSelectSession(agent)}
-              />
-            ))}
+            {recentAgents.map((agent) => {
+              const agentScope = agent.runnerId ?? scope
+              const selected = agent.id === threadId && agentScope === scope
+              const secondary =
+                !selected &&
+                visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
+              return (
+                <CompactSessionRow
+                  key={sessionKey(agent)}
+                  session={agent}
+                  scope={agentScope}
+                  selected={selected}
+                  secondary={secondary}
+                  runnerName={runnerName(agent.runnerId)}
+                  onSelect={() => onSelectSession(agent)}
+                />
+              )
+            })}
           </ul>
         )}
       </section>

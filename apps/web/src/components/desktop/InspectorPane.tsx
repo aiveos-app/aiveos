@@ -21,6 +21,7 @@ export default function InspectorPane({
   loading,
   error,
   threadId,
+  visibleSessions,
   onSelectSession,
   onSelectSessionId,
 }: {
@@ -32,6 +33,7 @@ export default function InspectorPane({
   loading: boolean
   error: boolean
   threadId?: string
+  visibleSessions?: { threadId: string; runnerId: string }[]
   onSelectSession: (session: WorkbenchSession) => void
   onSelectSessionId: (id: string, runnerId?: string) => void
 }) {
@@ -184,6 +186,7 @@ export default function InspectorPane({
             loading={loading}
             error={error}
             threadId={threadId}
+            visibleSessions={visibleSessions}
             onSelectSession={onSelectSession}
             onSelectSessionId={onSelectSessionId}
           />

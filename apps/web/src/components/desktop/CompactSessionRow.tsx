@@ -11,6 +11,7 @@ export default function CompactSessionRow({
   session,
   scope,
   selected,
+  secondary = false,
   runnerName,
   showDirectory,
   onSelect,
@@ -18,6 +19,7 @@ export default function CompactSessionRow({
   session: SessionSummary
   scope: string
   selected: boolean
+  secondary?: boolean
   runnerName?: string
   showDirectory?: boolean
   onSelect: () => void
@@ -39,9 +41,15 @@ export default function CompactSessionRow({
               .filter(Boolean)
               .join(' · ')}
             aria-current={selected || undefined}
-            className={`relative flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${selected ? 'bg-secondary' : 'hover:bg-secondary/60'}`}
+            className={`relative flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+              selected
+                ? 'workbench-tree-current text-foreground'
+                : secondary
+                  ? 'workbench-tree-secondary text-foreground/95'
+                  : 'text-foreground/75 hover:bg-secondary/60 hover:text-foreground'
+            }`}
           >
-            <SessionMark id={session.id} scope={scope} />
+            <SessionMark id={session.id} scope={scope} edge={selected ? 'right' : 'left'} />
             <span className="relative shrink-0">
               <ProviderIcon provider={session.provider} className="size-4" />
               {showUnread && (
@@ -50,7 +58,9 @@ export default function CompactSessionRow({
             </span>
             <span className="min-w-0 flex-1">
               <span
-                className={`flex items-center gap-1.5 text-xs ${showUnread ? 'font-semibold text-foreground' : 'text-foreground/90'}`}
+                className={`flex items-center gap-1.5 text-xs ${
+                  selected || showUnread ? 'font-semibold text-foreground' : ''
+                }`}
               >
                 <span className="truncate">{sidebarSessionTitle(session)}</span>
                 {session.pinned && <Pin className="size-2.5 shrink-0" aria-label="已置顶" />}

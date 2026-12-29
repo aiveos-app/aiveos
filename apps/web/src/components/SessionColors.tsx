@@ -18,19 +18,23 @@ const palette: Record<SessionColor, [string, string]> = {
 
 type Target = { scope?: string; id: string }
 
-export function SessionMark({ scope, id, edge = 'left' }: Target & { edge?: 'top' | 'left' | 'bottom' }) {
+export function SessionMark({ scope, id, edge = 'left' }: Target & { edge?: 'top' | 'left' | 'right' | 'bottom' }) {
   const current = useRunnerId()
   const color = useSessionColor(scope ?? current, id)
   if (!color || !Object.hasOwn(palette, color)) return null
   const hex = palette[color][1]
+  const fillRow = edge === 'left' || edge === 'right'
   return (
     <span
       aria-hidden="true"
       data-session-color={color}
-      className={`pointer-events-none absolute rounded-[inherit] ${edge === 'left' ? 'inset-0 opacity-100' : edge === 'top' ? 'inset-x-1 top-0 h-0.5' : 'inset-x-0 bottom-0 h-0.5'}`}
+      className={`pointer-events-none absolute rounded-[inherit] ${fillRow ? 'inset-0 opacity-100' : edge === 'top' ? 'inset-x-1 top-0 h-0.5' : 'inset-x-0 bottom-0 h-0.5'}`}
       style={
-        edge === 'left'
-          ? { backgroundColor: `color-mix(in srgb, ${hex} 11%, transparent)`, boxShadow: `inset 3px 0 ${hex}` }
+        fillRow
+          ? {
+              backgroundColor: `color-mix(in srgb, ${hex} 10%, transparent)`,
+              boxShadow: `inset ${edge === 'right' ? '-3px' : '3px'} 0 ${hex}`,
+            }
           : { backgroundColor: hex }
       }
     />

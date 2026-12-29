@@ -42,11 +42,11 @@ export const DesktopSessionRow = memo(function DesktopSessionRow({
             selected
               ? 'workbench-tree-current text-foreground'
               : secondary
-                ? 'bg-secondary text-foreground'
-                : 'text-foreground/85 hover:bg-secondary/55'
+                ? 'workbench-tree-secondary text-foreground/95'
+                : 'text-foreground/75 hover:bg-secondary/55 hover:text-foreground'
           }`}
         >
-          <SessionMark id={session.id} scope={scope} />
+          <SessionMark id={session.id} scope={scope} edge={selected ? 'right' : 'left'} />
           <button
             type="button"
             ref={revealRef}
@@ -74,7 +74,7 @@ export const DesktopSessionRow = memo(function DesktopSessionRow({
             <span className="min-w-0 flex-1">
               <span
                 className={`line-clamp-2 text-[12.5px] leading-4 break-words ${
-                  showUnreadDot ? 'font-semibold text-foreground' : 'font-medium'
+                  selected || showUnreadDot ? 'font-semibold text-foreground' : 'font-medium'
                 }`}
               >
                 {sidebarSessionTitle(session)}

@@ -188,11 +188,11 @@ function initializeWorkbench(
       commit((state) => {
         const path = diff?.path
         const scope = scopeFor(diff?.runnerId)
-        const id = diffTabId(path, scope, diff?.git?.range)
+        const id = diffTabId(path, scope, diff?.git?.range, diff?.git?.commit)
         const title =
           diff?.title ||
           (diff?.git
-            ? scopeLabel(diff.git.range) + ' · ' + (path?.split(/[\\/]/).pop() || 'Git')
+            ? `${scopeLabel(diff.git.range, diff.git.commit)} · ${diff.git.commitSubject || path?.split(/[\\/]/).pop() || 'Git'}`
             : path
               ? `改动 · ${path.split(/[\\/]/).pop()}`
               : '工作区改动')

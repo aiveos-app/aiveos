@@ -9,10 +9,11 @@ export default function GitDiffActions({ git, diff, back }: { git: GitSelection;
     runnerId = useRunnerId()
   const [busy, setBusy] = useState(false),
     [feedback, setFeedback] = useState('')
-  const { relative, repo, range } = git
+  const { relative, repo, range, commit, commitSubject } = git
   const staged = range === 'staged'
+  const isHistorical = Boolean(commit)
   const act = async () => {
-    if (!relative || busy) return
+    if (!relative || busy || isHistorical) return
     setBusy(true)
     setFeedback('')
     try {
@@ -33,7 +34,7 @@ export default function GitDiffActions({ git, diff, back }: { git: GitSelection;
       threadId: git.threadId,
       text:
         '请审查以下' +
-        scopeLabel(range) +
+        scopeLabel(range, commit) +
         '差异，指出潜在问题和修改建议，不执行提交。' +
         (diff.length > 24000 ? '（内容已截断）' : '') +
         '\n\n' +
@@ -43,10 +44,16 @@ export default function GitDiffActions({ git, diff, back }: { git: GitSelection;
   }
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-y border-border bg-card px-3 py-1 text-xs">
-      <strong className="mr-auto">
-        {scopeLabel(range)}
+      <strong className="mr-auto truncate">
+        {scopeLabel(range, commit)}
         <span className="ml-2 hidden font-normal text-muted-foreground lg:inline">
-          {staged ? 'HEAD → 暂存区' : range ? '暂存区 → 工作文件' : 'HEAD → 工作文件'}
+          {isHistorical
+            ? commitSubject || '历史提交差异'
+            : staged
+              ? 'HEAD → 暂存区'
+              : range
+                ? '暂存区 → 工作文件'
+                : 'HEAD → 工作文件'}
         </span>
       </strong>
       {feedback && (
@@ -62,7 +69,7 @@ export default function GitDiffActions({ git, diff, back }: { git: GitSelection;
       >
         请 Agent 审查
       </button>
-      {relative && (
+      {relative && !isHistorical && (
         <button
           type="button"
           className="min-h-11 rounded-lg bg-primary px-3 font-medium text-primary-foreground disabled:opacity-40 md:min-h-8"

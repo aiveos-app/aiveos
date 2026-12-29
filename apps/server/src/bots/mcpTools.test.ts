@@ -27,6 +27,7 @@ class ToolFakeProvider extends EventEmitter implements AgentProvider {
   steers: { threadId: string; turnId: string; text: string }[] = []
   interrupts: { threadId: string; turnId: string }[] = []
   createdOpts: CreateSessionOptions[] = []
+  startedTurns: { id: string; opts?: TurnOptions }[] = []
 
   constructor(id = 'fake-mcp-tools') {
     super()
@@ -46,7 +47,15 @@ class ToolFakeProvider extends EventEmitter implements AgentProvider {
     return { id: this.id, displayName: this.displayName, available: true, authenticated: true }
   }
   async listModels() {
-    return []
+    return [
+      {
+        id: 'fake-model-pro',
+        displayName: 'Fake Model Pro',
+        defaultEffort: 'medium',
+        efforts: ['low', 'medium', 'high'],
+        contextWindow: 200000,
+      },
+    ]
   }
   async listProjects() {
     return []
@@ -88,7 +97,8 @@ class ToolFakeProvider extends EventEmitter implements AgentProvider {
   async deleteSession(id: string) {
     this.sessions.delete(id)
   }
-  async startTurn(id: string, _input: AgentInput[], _opts?: TurnOptions) {
+  async startTurn(id: string, _input: AgentInput[], opts?: TurnOptions) {
+    this.startedTurns.push({ id, opts })
     return { turnId: `turn_${id}` }
   }
   async steer(threadId: string, turnId: string, input: AgentInput[]) {
@@ -315,9 +325,25 @@ describe('Bot MCP full toolchain & compatibility', () => {
           'get_session_git_diff',
           'send_message',
           'interrupt_session',
+          'list_models',
           'create_session',
         ]),
       )
+
+      // 1b. list_models discovers available providers, models, and reasoning efforts
+      const modelsRes = await rpc('tools/call', {
+        name: 'list_models',
+        arguments: { runnerId: 'runner-main', provider: provider.id },
+      })
+      const modelsData = JSON.parse(modelsRes.result?.content?.[0]?.text ?? '{}')
+      expect(modelsData.providers).toHaveLength(1)
+      expect(modelsData.providers[0].id).toBe(provider.id)
+      expect(modelsData.providers[0].models[0]).toMatchObject({
+        id: 'fake-model-pro',
+        defaultEffort: 'medium',
+        efforts: ['low', 'medium', 'high'],
+        contextWindow: 200000,
+      })
 
       const resList = await rpc('resources/list')
       expect((resList.result?.resources ?? []).map((r) => r.uri)).toContain('aiveos://bot/projects')
@@ -385,11 +411,21 @@ describe('Bot MCP full toolchain & compatibility', () => {
 
       const createOk = await rpc('tools/call', {
         name: 'create_session',
-        arguments: { runnerId: 'runner-main', cwd: repoDir, provider: provider.id },
+        arguments: {
+          runnerId: 'runner-main',
+          cwd: repoDir,
+          provider: provider.id,
+          model: 'fake-model-pro',
+          effort: 'high',
+          initialPrompt: 'run checks',
+        },
       })
       expect(createOk.result?.isError).toBeUndefined()
       const created = JSON.parse(createOk.result?.content?.[0]?.text ?? '{}')
       expect(created.session.cwd).toBe(repoDir)
+      expect(created.dispatched).toBe(true)
+      expect(provider.startedTurns.at(-1)?.opts?.effort).toBe('high')
+      expect(provider.startedTurns.at(-1)?.opts?.model).toBe('fake-model-pro')
 
       // 8. list_attention works
       const attnRes = await rpc('tools/call', { name: 'list_attention', arguments: {} })

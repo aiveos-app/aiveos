@@ -56,6 +56,46 @@ export interface GitCommitResult {
   summary: string
 }
 
+export interface GitCommitRef {
+  name: string
+  kind: 'head' | 'branch' | 'remote' | 'tag'
+}
+
+export interface GitLogCommit {
+  hash: string
+  shortHash: string
+  parents: string[]
+  subject: string
+  author: string
+  email?: string
+  committedAt: number
+  refs: GitCommitRef[]
+}
+
+export interface GitLogResponse {
+  isRepo: boolean
+  repoRoot: string
+  commits: GitLogCommit[]
+  hasMore: boolean
+}
+
+export interface GitCommitFileChange {
+  path: string
+  origPath?: string
+  status: string
+}
+
+export interface GitCommitDiffResponse {
+  repoRoot: string
+  hash: string
+  subject: string
+  body?: string
+  author: string
+  committedAt: number
+  files: GitCommitFileChange[]
+  diff: string
+}
+
 export interface GitWorktree {
   path: string
   head: string

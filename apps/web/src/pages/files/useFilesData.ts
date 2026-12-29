@@ -98,7 +98,9 @@ export function useFilesData({
           if (!cancelled) setContent(res)
         } else {
           const res = await (view.git
-            ? api.gitDiff(view.git.repo, view.path, view.git.range ? view.git.range === 'staged' : undefined)
+            ? view.git.commit
+              ? api.gitCommitDiff(view.git.repo, view.git.commit, view.git.relative)
+              : api.gitDiff(view.git.repo, view.path, view.git.range ? view.git.range === 'staged' : undefined)
             : view.path
               ? api.fileDiff(view.directory ? view.path : parentPath(view.path), view.path)
               : api.fileDiff(defaultCwd))

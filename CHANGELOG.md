@@ -6,7 +6,13 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.158` / `web 0.1.275`。
+当前 workspace 版本：`server 0.1.159` / `web 0.1.276`。
+
+- Bot MCP 模型发现与创建会话增强：新增 `list_models` 工具与 `/api/bot-peer/models` 端点，返回目标执行机可用的代理引擎（`provider`）、模型列表、默认模型及思考强度档位（`reasoningEfforts`）；`create_session` 支持传 `effort` 并在工具说明中引导先查 `list_models`。
+
+- Git 源代码管理面板升级（参考 VS Code 紧凑布局 + 提交历史图表）：
+  - 新增 `GET /api/git/log` 与 `GET /api/git/commit-diff` 后端接口，支持提交分页、分支/远程/标签装饰及单提交与单文件历史 Diff 查看。
+  - 重构 Git 面板为紧凑的「更改（顶部提交框 + `Ctrl+Enter` 快捷提交 + 单行紧凑文件列表）+ 图表（时间线节点/分支徽章/自动与全部分支切换/点击展开查看改动文件与完整 Diff）」双折叠布局，同时保留移动端触控区与无障碍操作。
 
 - 全面补齐 Bot MCP 会话能力与跨引擎/多机兼容性：
   - 扩展 Bot MCP 至 10 项工具及只读 `resources`（新增 `get_session`、`list_attention`、`get_session_git_status`、`get_session_git_diff`、`interrupt_session`，增强 `send_message` 支持运行中 `steer` 与 `effort`，`list_sessions` 支持 `search` 筛选、`limit`/`cursor` 稳定游标翻页并返回 `authorizedProjects`）。

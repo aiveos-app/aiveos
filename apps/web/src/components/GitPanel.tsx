@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Check, LoaderCircle } from 'lucide-react'
+import { ChevronDown, ChevronRight, GitCompare, LoaderCircle } from 'lucide-react'
 import type { GitFileStatus } from '@aiveos/protocol'
 import { useRunnerId } from '../lib/runnerScope'
 import { gitChanged, gitDrafts, gitScroll, gitSelected, type GitSelection } from '../lib/gitReview'
 import { commitTitleFor, dismissCommitTitle, requestCommitTitle } from '../lib/commitSuggestion'
 import { requestComposerInsert } from '../lib/composerBridge'
 import { type GitConfirmState, friendlyGitError, gitBtn } from './git/gitStyles'
-import { GitChangesGroup, GitCommitFooter } from './git/GitChangesGroup'
+import { GitChangesGroup, GitCommitBox } from './git/GitChangesGroup'
 import { GitBranchTreeView } from './git/GitBranchTreeView'
+import { GitHistoryGraph } from './git/GitHistoryGraph'
 import { GitPanelHeader, GitPanelModals } from './git/GitPanelChrome'
 import { useGitPanelData } from './git/useGitPanelData'
 
@@ -32,6 +33,8 @@ export default function GitPanel({
 }: Props) {
   const runner = useRunnerId()
   const [mode, setMode] = useState<'changes' | 'branch' | 'tree'>('changes')
+  const [changesOpen, setChangesOpen] = useState(true)
+  const [graphOpen, setGraphOpen] = useState(true)
   const [branch, setBranch] = useState('')
   const [base, setBase] = useState('')
   const [path, setPath] = useState('')
@@ -75,8 +78,8 @@ export default function GitPanel({
   if (!root) return <p className="p-4 text-sm">请先选择工作目录</p>
   if (!status && loading)
     return (
-      <div role="status" className="flex items-center gap-2 p-4 text-xs">
-        <LoaderCircle className="size-4 animate-spin" />
+      <div role="status" className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
+        <LoaderCircle className="size-3.5 animate-spin" />
         正在读取改动…
       </div>
     )
@@ -119,6 +122,23 @@ export default function GitPanel({
     }
   }
 
+  const handlePush = () => {
+    if (!status?.upstream) return
+    const upstream = status.upstream
+    const ahead = status.ahead
+    setConfirmState({
+      title: '确认推送提交？',
+      description: `将本地 ${ahead} 条提交推送到 ${upstream}。`,
+      confirmLabel: '确认推送',
+      onConfirm: () => {
+        void action(async () => {
+          const r = await api.gitPush(repo)
+          setNotice(r.output)
+        })
+      },
+    })
+  }
+
   const handleDiscard = (file: GitFileStatus) => {
     setConfirmState({
       title: file.untracked ? '永久删除未跟踪文件？' : '放弃未暂存的修改？',
@@ -130,6 +150,14 @@ export default function GitPanel({
       },
     })
   }
+
+  const changesSectionClass = !changesOpen
+    ? 'shrink-0'
+    : !graphOpen
+      ? 'flex min-h-0 flex-1 flex-col'
+      : files.length > 0
+        ? 'flex min-h-0 max-h-[58%] flex-col'
+        : 'shrink-0'
 
   return (
     <div className="flex h-full min-h-0 flex-col text-sm md:text-xs">
@@ -150,15 +178,15 @@ export default function GitPanel({
           setBranch('')
           setError('')
         }}
+        onPush={handlePush}
         onRefresh={() => gitChanged(runner, repo)}
       />
       {(error || notice) && (
         <button
           type="button"
-          className={
-            'max-h-28 shrink-0 overflow-auto break-words border-b border-border p-3 text-left text-xs ' +
-            (error ? 'text-destructive' : 'text-muted-foreground')
-          }
+          className={`max-h-24 shrink-0 overflow-auto break-words border-b border-border px-2.5 py-1.5 text-left text-xs ${
+            error ? 'text-destructive' : 'text-muted-foreground'
+          }`}
           onClick={() => {
             setError('')
             setNotice('')
@@ -168,160 +196,173 @@ export default function GitPanel({
         </button>
       )}
       {status && !status.isRepo ? (
-        <p className="p-4 text-muted-foreground">当前目录不是 Git 仓库，请在文件页选择项目。</p>
+        <p className="p-4 text-xs text-muted-foreground">当前目录不是 Git 仓库，请在文件页选择项目。</p>
       ) : mode === 'changes' ? (
-        <>
-          <div
-            ref={list}
-            onScroll={(e) => gitScroll.set(draftKey, e.currentTarget.scrollTop)}
-            className="min-h-0 flex-1 overflow-y-auto"
-          >
-            {files.length ? (
-              <div className="flex flex-wrap items-center justify-between gap-1 border-b border-border px-2 py-1.5">
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* VS Code-style collapsible Changes section with compact Commit Box on top */}
+          <section aria-label="更改" className={changesSectionClass}>
+            <div className="flex h-7 shrink-0 items-center gap-1 px-1.5 select-none">
+              <button
+                type="button"
+                onClick={() => setChangesOpen((v) => !v)}
+                className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold tracking-wide text-muted-foreground hover:text-foreground"
+              >
+                {changesOpen ? (
+                  <ChevronDown className="size-3.5 shrink-0" />
+                ) : (
+                  <ChevronRight className="size-3.5 shrink-0" />
+                )}
+                <span>更改</span>
+                {files.length > 0 && <span className="font-normal opacity-75">({files.length})</span>}
+              </button>
+              {changesOpen && files.length > 0 && (
                 <button
                   type="button"
+                  title="查看全部改动"
                   className={gitBtn}
                   onClick={() => onOpenDiff(repo, true, { repo, cwd: root, threadId })}
                 >
-                  全部改动 · {files.length}
+                  <GitCompare className="size-3" />
+                  <span>全部</span>
                 </button>
-                {!selecting && staged.length > 0 && (
-                  <button
-                    type="button"
-                    className={gitBtn + ' text-primary'}
-                    onClick={() => onOpenDiff(repo, true, { repo, cwd: root, threadId, range: 'staged' })}
-                  >
-                    核对提交
-                  </button>
-                )}
-              </div>
-            ) : (
-              status && (
-                <div className="flex flex-col items-center gap-2 px-3 py-10 text-muted-foreground">
-                  <Check className="size-6 text-success" />
-                  工作区干净
-                </div>
-              )
+              )}
+              {changesOpen && !selecting && staged.length > 0 && (
+                <button
+                  type="button"
+                  className={`${gitBtn} text-primary`}
+                  onClick={() => onOpenDiff(repo, true, { repo, cwd: root, threadId, range: 'staged' })}
+                >
+                  核对提交
+                </button>
+              )}
+            </div>
+
+            {changesOpen && status?.isRepo && (
+              <GitCommitBox
+                status={status}
+                staged={staged}
+                selecting={selecting}
+                selected={selected}
+                busy={busy}
+                loading={loading}
+                message={message}
+                suggestion={suggestion}
+                onSetSelected={setSelected}
+                onStageSelected={() =>
+                  void action(async () => {
+                    await api.gitStage(repo, selected)
+                    setSelected()
+                  }, '已暂存所选改动，请核对提交范围。')
+                }
+                onEditMessage={edit}
+                onApplySuggestion={() =>
+                  void action(async () => {
+                    if (!suggestion) return
+                    const current = await api.gitStatus(repo)
+                    if (
+                      current.branch !== status.branch ||
+                      current.stagedRevision !== status.stagedRevision ||
+                      commitTitleFor(runner, current, threadId) !== suggestion
+                    ) {
+                      gitChanged(runner, repo)
+                      throw new Error('暂存区或建议已变化，请重新生成。')
+                    }
+                    if (gitDrafts.get(draftKey)?.trim()) {
+                      setConfirmState({
+                        title: '替换当前提交草稿？',
+                        description: suggestion,
+                        confirmLabel: '替换草稿',
+                        onConfirm: () => {
+                          edit(suggestion)
+                          dismissCommitTitle(runner, status)
+                        },
+                      })
+                      return
+                    }
+                    edit(suggestion)
+                    dismissCommitTitle(runner, status)
+                  })
+                }
+                onDismissSuggestion={() => {
+                  dismissCommitTitle(runner, status)
+                  redraw((n) => n + 1)
+                }}
+                onCommit={() =>
+                  void action(async () => {
+                    const current = await api.gitStatus(repo)
+                    if (
+                      current.branch !== status.branch ||
+                      current.stagedRevision !== status.stagedRevision ||
+                      JSON.stringify(current.files.filter((f) => f.staged)) !== JSON.stringify(staged)
+                    ) {
+                      gitChanged(runner, repo)
+                      throw new Error('暂存区已变化，请再次核对。')
+                    }
+                    const res = await api.gitCommit(repo, message.trim(), status.stagedRevision)
+                    dismissCommitTitle(runner, status)
+                    edit('')
+                    setNotice(`已提交 ${res.hash}`)
+                  })
+                }
+                onAskAgent={() => void ask()}
+              />
             )}
-            <GitChangesGroup
-              items={working}
-              range="working"
-              repo={repo}
-              root={root}
-              threadId={threadId}
-              busy={busy}
-              selecting={selecting}
-              selected={selected}
-              onSetSelected={setSelected}
-              onOpenDiff={onOpenDiff}
-              onStage={(paths) => void action(() => api.gitStage(repo, paths))}
-              onUnstage={(paths) => void action(() => api.gitUnstage(repo, paths))}
-              onDiscard={handleDiscard}
-            />
-            <GitChangesGroup
-              items={staged}
-              range="staged"
-              repo={repo}
-              root={root}
-              threadId={threadId}
-              busy={busy}
-              selecting={selecting}
-              selected={selected}
-              onSetSelected={setSelected}
-              onOpenDiff={onOpenDiff}
-              onStage={(paths) => void action(() => api.gitStage(repo, paths))}
-              onUnstage={(paths) => void action(() => api.gitUnstage(repo, paths))}
-              onDiscard={handleDiscard}
-            />
-          </div>
+
+            {changesOpen && (
+              <div
+                ref={list}
+                onScroll={(e) => gitScroll.set(draftKey, e.currentTarget.scrollTop)}
+                className="min-h-0 flex-1 overflow-y-auto"
+              >
+                {files.length === 0 && status && (
+                  <p className="px-3 py-2 text-[11px] text-muted-foreground">工作区干净，无待提交更改</p>
+                )}
+                <GitChangesGroup
+                  items={working}
+                  range="working"
+                  repo={repo}
+                  root={root}
+                  threadId={threadId}
+                  busy={busy}
+                  selecting={selecting}
+                  selected={selected}
+                  onSetSelected={setSelected}
+                  onOpenDiff={onOpenDiff}
+                  onStage={(paths) => void action(() => api.gitStage(repo, paths))}
+                  onUnstage={(paths) => void action(() => api.gitUnstage(repo, paths))}
+                  onDiscard={handleDiscard}
+                />
+                <GitChangesGroup
+                  items={staged}
+                  range="staged"
+                  repo={repo}
+                  root={root}
+                  threadId={threadId}
+                  busy={busy}
+                  selecting={selecting}
+                  selected={selected}
+                  onSetSelected={setSelected}
+                  onOpenDiff={onOpenDiff}
+                  onStage={(paths) => void action(() => api.gitStage(repo, paths))}
+                  onUnstage={(paths) => void action(() => api.gitUnstage(repo, paths))}
+                  onDiscard={handleDiscard}
+                />
+              </div>
+            )}
+          </section>
+
+          {/* VS Code-style collapsible Commit History Graph */}
           {status?.isRepo && (
-            <GitCommitFooter
-              status={status}
-              staged={staged}
-              working={working}
-              selecting={selecting}
-              selected={selected}
-              busy={busy}
-              loading={loading}
-              message={message}
-              suggestion={suggestion}
-              onSetSelected={setSelected}
-              onStageSelected={() =>
-                void action(async () => {
-                  await api.gitStage(repo, selected)
-                  setSelected()
-                }, '已暂存所选改动，请核对提交范围。')
-              }
-              onEditMessage={edit}
-              onApplySuggestion={() =>
-                void action(async () => {
-                  if (!suggestion) return
-                  const current = await api.gitStatus(repo)
-                  if (
-                    current.branch !== status.branch ||
-                    current.stagedRevision !== status.stagedRevision ||
-                    commitTitleFor(runner, current, threadId) !== suggestion
-                  ) {
-                    gitChanged(runner, repo)
-                    throw new Error('暂存区或建议已变化，请重新生成。')
-                  }
-                  if (gitDrafts.get(draftKey)?.trim()) {
-                    setConfirmState({
-                      title: '替换当前提交草稿？',
-                      description: suggestion,
-                      confirmLabel: '替换草稿',
-                      onConfirm: () => {
-                        edit(suggestion)
-                        dismissCommitTitle(runner, status)
-                      },
-                    })
-                    return
-                  }
-                  edit(suggestion)
-                  dismissCommitTitle(runner, status)
-                })
-              }
-              onDismissSuggestion={() => {
-                dismissCommitTitle(runner, status)
-                redraw((n) => n + 1)
-              }}
-              onCommit={() =>
-                void action(async () => {
-                  const current = await api.gitStatus(repo)
-                  if (
-                    current.branch !== status.branch ||
-                    current.stagedRevision !== status.stagedRevision ||
-                    JSON.stringify(current.files.filter((f) => f.staged)) !== JSON.stringify(staged)
-                  ) {
-                    gitChanged(runner, repo)
-                    throw new Error('暂存区已变化，请再次核对。')
-                  }
-                  const res = await api.gitCommit(repo, message.trim(), status.stagedRevision)
-                  dismissCommitTitle(runner, status)
-                  edit('')
-                  setNotice('已提交 ' + res.hash)
-                })
-              }
-              onAskAgent={() => void ask()}
-              onPush={() => {
-                const upstream = status.upstream
-                if (!upstream) return
-                const ahead = status.ahead
-                setConfirmState({
-                  title: '确认推送提交？',
-                  description: `将本地 ${ahead} 条提交推送到 ${upstream}。`,
-                  confirmLabel: '确认推送',
-                  onConfirm: () => {
-                    void action(async () => {
-                      const r = await api.gitPush(repo)
-                      setNotice(r.output)
-                    })
-                  },
-                })
-              }}
+            <GitHistoryGraph
+              repo={repo}
+              root={root}
+              threadId={threadId}
+              open={graphOpen}
+              onToggleOpen={() => setGraphOpen((v) => !v)}
+              onOpenDiff={onOpenDiff}
             />
           )}
-        </>
+        </div>
       ) : (
         <GitBranchTreeView
           mode={mode}
@@ -341,7 +382,7 @@ export default function GitPanel({
             void action(async () => {
               await api.gitCheckout(repo, b)
               setMode('changes')
-            }, '已切换到 ' + b)
+            }, `已切换到 ${b}`)
           }
           onSubmitForm={() => {
             if (!branch.trim() || busy) return

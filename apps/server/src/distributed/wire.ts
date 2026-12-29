@@ -43,7 +43,7 @@ export function isBotPeerPath(value: string, ws = false): boolean {
   if (value.length > 16_384 || /[\\#\r\n\0]/.test(value)) return false
   const pathname = value.split('?')[0]
   if (ws) return pathname === '/ws/bot-peer'
-  return /^\/api\/bot-peer\/(?:sessions|approvals|transcript|send|create-session|interrupt|session-detail|git-status|git-diff)$/.test(
+  return /^\/api\/bot-peer\/(?:sessions|approvals|transcript|send|create-session|interrupt|session-detail|git-status|git-diff|models)$/.test(
     pathname,
   )
 }
@@ -90,7 +90,7 @@ export function allowedPath(value: string, ws = false): boolean {
   )
     return true
   if (
-    /^\/api\/git\/(?:status|diff|stage|stage-hunk|worktree-target|unstage|discard|commit|push|branches|checkout|worktrees)$/.test(
+    /^\/api\/git\/(?:status|diff|log|commit-diff|stage|stage-hunk|worktree-target|unstage|discard|commit|push|branches|checkout|worktrees)$/.test(
       pathname,
     )
   )

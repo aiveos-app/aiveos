@@ -125,6 +125,11 @@ export async function checkAdaptedFeatures(browser, origin) {
       Array.from(document.querySelectorAll('textarea')).some((t) => t.value === 'fix: 核对会话提交范围'),
     )
     assert.equal(await titleField.inputValue(), 'fix: 核对会话提交范围')
+    // Verify VS Code-style commit history graph renders and opens historical commit diff
+    await sidebar.getByText('feat: initial commit history check').click()
+    await sidebar.getByRole('button', { name: '完整改动' }).click()
+    await page.getByText('+history-change', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '关闭 提交 a1b2c3d · feat: initial commit history check' }).click()
     assert.equal(sent.length, beforeSuggestion + 1)
     assert.equal(sent.at(-1).runner, 'build')
     assert.equal(turns.get('build').length, beforeTurns + 1)

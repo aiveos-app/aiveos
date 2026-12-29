@@ -1,4 +1,4 @@
-import { ArrowUp, Ellipsis, GitCommitHorizontal, Minus, Plus, Sparkles } from 'lucide-react'
+import { Check, Ellipsis, Minus, Plus, Sparkles } from 'lucide-react'
 import type { GitFileStatus, GitStatusResponse } from '@aiveos/protocol'
 import type { GitRange, GitSelection } from '../../lib/gitReview'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
@@ -12,6 +12,13 @@ const STATUS_LABELS: Record<string, string> = {
   C: '复制',
   U: '冲突',
   T: '类型变化',
+}
+
+function statusColor(code: string, untracked: boolean): string {
+  if (code === 'D') return 'text-destructive'
+  if (code === 'M') return 'text-amber-600 dark:text-amber-400'
+  if (code === 'R' || code === 'C') return 'text-sky-600 dark:text-sky-400'
+  return untracked ? 'text-success' : 'text-success'
 }
 
 export function GitChangesGroup({
@@ -46,20 +53,20 @@ export function GitChangesGroup({
   const ready = range === 'staged'
   if (!items.length) return null
   return (
-    <section className="pb-2">
-      <div className="flex items-center gap-1 px-3 py-1">
+    <section className="pb-1">
+      <div className="flex items-center gap-1 px-2 py-0.5">
         <span className={gitLabel}>
           {ready ? '已暂存' : '待处理'} · {items.length}
         </span>
         {!ready && !selecting && (
-          <button type="button" className={gitBtn + ' ml-auto'} disabled={busy} onClick={() => onSetSelected([])}>
+          <button type="button" className={`${gitBtn} ml-auto`} disabled={busy} onClick={() => onSetSelected([])}>
             多选
           </button>
         )}
         {(!selecting || !ready) && (
           <button
             type="button"
-            className={gitBtn + (ready || selecting ? ' ml-auto' : '')}
+            className={`${gitBtn}${ready || selecting ? ' ml-auto' : ''}`}
             disabled={busy}
             onClick={() =>
               selecting
@@ -75,17 +82,21 @@ export function GitChangesGroup({
       </div>
       {items.map((file) => {
         const i = file.path.lastIndexOf('/')
+        const fileName = file.path.slice(i + 1)
+        const dirPath = i >= 0 ? file.path.slice(0, i) : ''
         const code = file.untracked ? 'U' : ready ? file.index : file.working
         const partial = file.staged && file.unstaged
+        const statusWord = file.untracked ? '未跟踪' : (STATUS_LABELS[code] ?? code)
+        const accessibleName = `${fileName}${partial ? ' 部分暂存' : ''} ${statusWord}`
         return (
           <div
             key={file.path}
-            className="mx-1 flex items-center rounded-lg px-1 hover:bg-secondary/60 focus-within:bg-secondary/60"
+            className="group mx-1 flex items-center rounded-md px-1 hover:bg-secondary/60 focus-within:bg-secondary/60"
           >
             {!ready && selecting && (
-              <label className="grid size-11 shrink-0 place-items-center md:size-7">
+              <label className="grid size-11 shrink-0 place-items-center md:size-6">
                 <input
-                  aria-label={'选择 ' + file.path}
+                  aria-label={`选择 ${file.path}`}
                   disabled={busy}
                   type="checkbox"
                   className="size-4 md:size-3.5"
@@ -99,7 +110,8 @@ export function GitChangesGroup({
             <button
               type="button"
               title={file.path}
-              className="flex min-h-12 min-w-0 flex-1 items-center gap-1.5 px-1 py-1.5 text-left"
+              aria-label={accessibleName}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-1.5 px-1 py-1 text-left md:h-[26px] md:min-h-0 md:py-0"
               onClick={() =>
                 onOpenDiff(file.fullPath, false, {
                   repo,
@@ -113,47 +125,50 @@ export function GitChangesGroup({
                 })
               }
             >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium md:text-[13px]">{file.path.slice(i + 1)}</span>
-                {(i >= 0 || partial) && (
-                  <span className="block truncate text-xs text-muted-foreground md:text-[11px]">
-                    {partial && <span className="mr-1 text-amber-600 dark:text-amber-400">部分暂存</span>}
-                    {file.path.slice(0, i + 1)}
-                  </span>
-                )}
+              <span className="truncate text-sm font-medium text-foreground md:text-[12px] md:font-normal">
+                {fileName}
               </span>
+              {dirPath && (
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/80 md:text-[11px]">
+                  {dirPath}
+                </span>
+              )}
+              {!dirPath && <span className="flex-1" />}
+              {partial && (
+                <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] text-amber-600 dark:text-amber-400">
+                  部分
+                </span>
+              )}
               <span
-                className={
-                  'shrink-0 text-xs ' +
-                  (code === 'D'
-                    ? 'text-destructive'
-                    : code === 'M'
-                      ? 'text-amber-600 dark:text-amber-400'
-                      : 'text-success')
-                }
+                className={`shrink-0 font-mono text-[11px] font-semibold ${statusColor(code, file.untracked)}`}
+                aria-hidden="true"
               >
-                {file.untracked ? '未跟踪' : (STATUS_LABELS[code] ?? code)}
+                {code}
               </span>
             </button>
             {!selecting && (
               <button
                 type="button"
-                className={gitIcon}
+                className={`${gitIcon} md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100`}
                 disabled={busy}
-                aria-label={(ready ? '取消暂存 ' : '暂存 ') + file.path}
+                aria-label={`${ready ? '取消暂存 ' : '暂存 '}${file.path}`}
                 title={ready ? '取消暂存' : '暂存'}
                 onClick={() => (ready ? onUnstage(unstagePaths(file)) : onStage([file.path]))}
               >
-                {ready ? <Minus className="size-4" /> : <Plus className="size-4" />}
+                {ready ? <Minus className="size-3.5" /> : <Plus className="size-3.5" />}
               </button>
             )}
             {!ready && !selecting && (
               <DropdownMenu>
-                <DropdownMenuTrigger aria-label={file.path + ' 更多操作'} className={gitIcon} disabled={busy}>
-                  <Ellipsis className="size-4" />
+                <DropdownMenuTrigger
+                  aria-label={`${file.path} 更多操作`}
+                  className={`${gitIcon} md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100`}
+                  disabled={busy}
+                >
+                  <Ellipsis className="size-3.5" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem className="min-h-11 text-destructive" onSelect={() => onDiscard(file)}>
+                  <DropdownMenuItem className="min-h-10 text-destructive md:min-h-7" onSelect={() => onDiscard(file)}>
                     {file.untracked ? '永久删除文件' : '放弃未暂存修改'}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -166,10 +181,9 @@ export function GitChangesGroup({
   )
 }
 
-export function GitCommitFooter({
+export function GitCommitBox({
   status,
   staged,
-  working,
   selecting,
   selected,
   busy,
@@ -183,11 +197,9 @@ export function GitCommitFooter({
   onDismissSuggestion,
   onCommit,
   onAskAgent,
-  onPush,
 }: {
   status: GitStatusResponse
   staged: GitFileStatus[]
-  working: GitFileStatus[]
   selecting: boolean
   selected: string[]
   busy: boolean
@@ -201,21 +213,20 @@ export function GitCommitFooter({
   onDismissSuggestion: () => void
   onCommit: () => void
   onAskAgent: () => void
-  onPush: () => void
 }) {
   if (selecting) {
     return (
-      <div className="shrink-0 space-y-2 border-t border-border bg-card p-3">
+      <div className="shrink-0 space-y-1.5 border-b border-border/70 px-2 py-1.5">
         <p className={gitLabel} role="status">
           已选 {selected.length} 个文件，所选改动尚未暂存
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button type="button" className={gitBtn} disabled={busy} onClick={() => onSetSelected()}>
             取消
           </button>
           <button
             type="button"
-            className={gitPrimary + ' flex-1'}
+            className={`${gitPrimary} flex-1`}
             disabled={busy || loading || !selected.length}
             onClick={onStageSelected}
           >
@@ -226,20 +237,16 @@ export function GitCommitFooter({
     )
   }
 
-  const stagedPaths = staged.map((f) => f.path + (f.unstaged ? '（部分）' : '')).join('、')
+  const branchLabel = status.branch || 'HEAD'
+  const canCommit = !busy && !loading && Boolean(message.trim()) && staged.length > 0
 
   return (
-    <div className="shrink-0 space-y-2 border-t border-border bg-card p-3">
-      {staged.length > 0 && (
-        <p className="truncate text-xs text-muted-foreground" title={stagedPaths}>
-          将提交 {staged.length} 个文件 · {stagedPaths}
-        </p>
-      )}
+    <div className="shrink-0 space-y-1.5 px-2 py-1.5">
       {suggestion && (
-        <div className="flex items-center gap-1 rounded-lg bg-secondary px-2 text-xs">
+        <div className="flex items-center gap-1 rounded-md bg-secondary/70 px-1.5 py-0.5 text-xs">
           <button
             type="button"
-            className={gitBtn + ' min-w-0 flex-1 text-primary'}
+            className={`${gitBtn} min-w-0 flex-1 justify-start text-primary`}
             disabled={busy || loading}
             title={suggestion}
             onClick={onApplySuggestion}
@@ -252,21 +259,29 @@ export function GitCommitFooter({
         </div>
       )}
       <textarea
-        className={gitField + ' block resize-none'}
+        aria-label="提交信息"
+        className={`${gitField} block resize-none leading-snug`}
         disabled={busy}
         rows={2}
-        placeholder="提交信息"
+        placeholder={`消息 (Ctrl+Enter 在 "${branchLabel}" 提交)`}
         value={message}
         onChange={(e) => onEditMessage(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canCommit) {
+            e.preventDefault()
+            onCommit()
+          }
+        }}
       />
       <div className="flex items-center gap-1">
         <button
           type="button"
-          className={gitPrimary + ' flex-1'}
-          disabled={busy || loading || !message.trim() || !staged.length}
+          className={`${gitPrimary} flex-1`}
+          disabled={!canCommit}
+          title={staged.length ? `提交 ${staged.length} 个已暂存文件` : '请先点击文件旁的 + 暂存改动'}
           onClick={onCommit}
         >
-          <GitCommitHorizontal className="size-4" />
+          <Check className="size-3.5" />
           提交已暂存 ({staged.length})
         </button>
         <button
@@ -277,21 +292,9 @@ export function GitCommitFooter({
           title="请 Agent 拟提交信息"
           onClick={onAskAgent}
         >
-          <Sparkles className="size-4" />
+          <Sparkles className="size-3.5" />
         </button>
       </div>
-      {!staged.length && working.length > 0 && <p className={gitLabel}>点击文件旁的 ＋ 暂存，或选择多个文件。</p>}
-      {status.upstream && (
-        <button
-          type="button"
-          className={gitBtn + ' w-full border border-border'}
-          disabled={busy || !status.ahead}
-          onClick={onPush}
-        >
-          <ArrowUp className="size-4" />
-          推送 {status.ahead} 到 <span className="truncate">{status.upstream}</span>
-        </button>
-      )}
     </div>
   )
 }

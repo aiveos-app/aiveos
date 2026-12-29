@@ -31,5 +31,5 @@ registerLogoutCleanup(() => {
 export function viewKey(view: FilesView): string {
   if (view.kind === 'list') return `list:${view.path}`
   if (view.kind === 'file') return `file:${view.path}`
-  return `diff:${view.git?.range ?? ''}:${view.path ?? ''}`
+  return `diff:${view.git?.commit ?? ''}:${view.git?.range ?? ''}:${view.path ?? ''}`
 }

@@ -3,6 +3,8 @@ import type {
   BotPeerApprovalItem,
   BotPeerGitDiffResponse,
   BotPeerGitStatusResponse,
+  BotPeerModelsResponse,
+  BotPeerProviderModels,
   BotPeerSessionDetailResponse,
   BotPeerSessionItem,
   Transcript,
@@ -11,6 +13,8 @@ import type { Config } from '../config.js'
 import type { ConversationService } from '../conversations/service.js'
 import { gitFileDiff, gitStatus } from '../files/git.js'
 import { workspaceAccessRoots, WorkspaceError } from '../files/workspace.js'
+import { readProviderModels } from '../providers/modelCache.js'
+import { probeCache } from '../providers/probeCache.js'
 import { registry } from '../providers/registry.js'
 import type { BotGrantStore } from './grantStore.js'
 import type { BotPeerRuntime } from './peerRuntime.js'
@@ -198,6 +202,62 @@ export function registerBotPeerInspectRoutes(
         if (err instanceof WorkspaceError) return sendBotPeerError(reply, err.status, err.message)
         throw err
       }
+    },
+  )
+
+  app.post<{ Body: { grantToken?: string; provider?: string; refresh?: boolean } }>(
+    '/api/bot-peer/models',
+    { bodyLimit: 64 * 1024 },
+    async (req, reply) => {
+      const grant = readGrantFromBody(grantStore, req.body, reply)
+      if (!grant) return
+      if (
+        !grantStore.hasAction(grant, 'observe') &&
+        !grantStore.hasAction(grant, 'create') &&
+        !grantStore.hasAction(grant, 'send')
+      ) {
+        return sendBotPeerError(reply, 403, 'bot_action_forbidden')
+      }
+      const filterProvider =
+        typeof req.body?.provider === 'string' && req.body.provider.trim() ? req.body.provider.trim() : undefined
+      const refresh = req.body?.refresh === true
+      const targets = filterProvider ? registry.list().filter((p) => p.id === filterProvider) : registry.list()
+      const defaultProviderId = registry.default?.id ?? null
+
+      const providers: BotPeerProviderModels[] = await Promise.all(
+        targets.map(async (provider) => {
+          const status = await probeCache.probe(provider).catch(() => ({
+            id: provider.id,
+            displayName: provider.displayName,
+            available: false,
+            authenticated: false,
+          }))
+          const modelsRes = status.available
+            ? await readProviderModels(provider, undefined, refresh).catch(() => ({ data: [] }))
+            : { data: [] }
+          return {
+            id: provider.id,
+            displayName: status.displayName || provider.displayName,
+            available: Boolean(status.available),
+            ...(status.authenticated !== undefined ? { authenticated: status.authenticated } : {}),
+            ...(provider.id === defaultProviderId ? { isDefault: true } : {}),
+            models: modelsRes.data.map((m) => ({
+              id: m.id,
+              displayName: m.displayName || m.id,
+              ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
+              ...(m.efforts?.length ? { efforts: m.efforts } : {}),
+              ...(typeof m.contextWindow === 'number' ? { contextWindow: m.contextWindow } : {}),
+            })),
+          }
+        }),
+      )
+
+      const res: BotPeerModelsResponse = {
+        runnerId,
+        defaultProvider: defaultProviderId,
+        providers,
+      }
+      return reply.header('cache-control', 'no-store').send(res)
     },
   )
 }

@@ -1,4 +1,4 @@
-import { ChevronLeft, FolderGit2, GitBranch, RefreshCw } from 'lucide-react'
+import { ArrowUp, ChevronLeft, FolderGit2, GitBranch, RefreshCw } from 'lucide-react'
 import type { GitStatusResponse } from '@aiveos/protocol'
 import { useNavigate } from 'react-router-dom'
 import { runnerPath } from '../../lib/runner'
@@ -26,6 +26,7 @@ export function GitPanelHeader({
   loading,
   onToggleBranch,
   onToggleTree,
+  onPush,
   onRefresh,
 }: {
   mode: 'changes' | 'branch' | 'tree'
@@ -36,39 +37,67 @@ export function GitPanelHeader({
   loading: boolean
   onToggleBranch: () => void
   onToggleTree: () => void
+  onPush?: () => void
   onRefresh: () => void
 }) {
+  const repoTail = repo.split(/[\\/]/).filter(Boolean).at(-1) || repo
+  const syncText = status?.upstream ? `↑${status.ahead} ↓${status.behind}` : ''
+  const titleTip = `${runnerName ? `${runnerName} / ` : ''}${repo}${syncText ? ` · ${syncText}` : ''}`
+
   return (
-    <div className="shrink-0 border-b border-border px-2 py-1.5">
-      <div className="flex items-center gap-1">
+    <div className="flex shrink-0 items-center gap-0.5 border-b border-border px-1.5 py-1" title={titleTip}>
+      <button
+        type="button"
+        title="分支管理"
+        onClick={onToggleBranch}
+        className={`${gitBtn} min-w-0 flex-1 justify-start`}
+      >
+        {mode === 'changes' ? (
+          <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronLeft className="size-3.5 shrink-0" />
+        )}
+        <span className="truncate font-medium">{mode === 'changes' ? status?.branch || 'HEAD' : '返回改动'}</span>
+        {mode === 'changes' && (
+          <span className="hidden truncate text-[11px] font-normal text-muted-foreground sm:inline">
+            · {repoTail}
+            {syncText ? ` ${syncText}` : ''}
+          </span>
+        )}
+      </button>
+      {status?.upstream && status.ahead > 0 && onPush && (
         <button
           type="button"
-          title="分支管理"
-          onClick={onToggleBranch}
-          className={gitBtn + ' min-w-0 flex-1 justify-start'}
+          className={`${gitBtn} shrink-0 text-primary`}
+          disabled={busy}
+          title={`推送 ${status.ahead} 条提交到 ${status.upstream}`}
+          aria-label={`推送 ${status.ahead} 到 ${status.upstream}`}
+          onClick={onPush}
         >
-          {mode === 'changes' ? <GitBranch className="size-4 shrink-0" /> : <ChevronLeft className="size-4" />}
-          <span className="truncate">{mode === 'changes' ? status?.branch || 'HEAD' : '返回改动'}</span>
+          <ArrowUp className="size-3.5" />
+          <span className="text-[11px]">{status.ahead}</span>
         </button>
-        <button
-          type="button"
-          className={gitIcon}
-          title="工作树"
-          aria-label="工作树"
-          aria-pressed={mode === 'tree'}
-          onClick={onToggleTree}
-        >
-          <FolderGit2 className="size-4" />
-        </button>
-        <button type="button" title="刷新 Git 状态" disabled={busy || loading} className={gitIcon} onClick={onRefresh}>
-          <RefreshCw className={'size-4 ' + (loading ? 'animate-spin' : '')} />
-        </button>
-      </div>
-      <p className="truncate px-2 pb-1 text-xs text-muted-foreground" title={repo}>
-        {runnerName && runnerName + ' / '}
-        {repo.split(/[\\/]/).filter(Boolean).at(-1)}{' '}
-        {status?.upstream ? ' · ↑' + status.ahead + ' ↓' + status.behind : ' · 未关联上游'}
-      </p>
+      )}
+      <button
+        type="button"
+        className={gitIcon}
+        title="工作树"
+        aria-label="工作树"
+        aria-pressed={mode === 'tree'}
+        onClick={onToggleTree}
+      >
+        <FolderGit2 className="size-3.5" />
+      </button>
+      <button
+        type="button"
+        title="刷新 Git 状态"
+        aria-label="刷新 Git 状态"
+        disabled={busy || loading}
+        className={gitIcon}
+        onClick={onRefresh}
+      >
+        <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+      </button>
     </div>
   )
 }
@@ -98,7 +127,7 @@ export function GitPanelModals({
           onClose={onCloseSession}
           onCreated={(s) => {
             notifySessionCreated(runner, s)
-            navigate(runnerPath('/chat/' + encodeURIComponent(s.id), runner))
+            navigate(runnerPath(`/chat/${encodeURIComponent(s.id)}`, runner))
           }}
         />
       )}

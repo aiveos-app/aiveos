@@ -327,6 +327,7 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
       'get_session_git_diff',
       'send_message',
       'interrupt_session',
+      'list_models',
       'create_session',
     ])
 

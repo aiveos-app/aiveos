@@ -262,9 +262,34 @@ export interface BotPeerCreateSessionRequest {
   cwd: string
   provider?: string
   model?: string
+  effort?: string
   initialPrompt?: string
   sandbox?: SandboxMode
   approvalPolicy?: ApprovalPolicy
+}
+
+export interface BotPeerModelInfo {
+  id: string
+  displayName: string
+  defaultEffort?: string
+  efforts?: string[]
+  contextWindow?: number
+}
+
+export interface BotPeerProviderModels {
+  id: ProviderId
+  displayName: string
+  available: boolean
+  authenticated?: boolean
+  isDefault?: boolean
+  models: BotPeerModelInfo[]
+}
+
+export interface BotPeerModelsResponse {
+  runnerId: string
+  runnerName?: string
+  defaultProvider: ProviderId | null
+  providers: BotPeerProviderModels[]
 }
 
 export interface BotPeerCreateSessionResponse {

@@ -5,6 +5,7 @@ import type {
   BotPeerGitDiffResponse,
   BotPeerGitStatusResponse,
   BotPeerInterruptResponse,
+  BotPeerModelsResponse,
   BotPeerSendResponse,
   BotPeerSessionDetailResponse,
   BotPeerTranscriptSummary,
@@ -278,6 +279,28 @@ export async function executeBotMcpTool(
       return toolResult(res.body)
     }
 
+    case 'list_models': {
+      const runnerId = typeof args.runnerId === 'string' ? args.runnerId.trim() : ''
+      if (!runnerId) return toolResult({ error: 'runnerId is required' }, true)
+      const now = Date.now()
+      const target = ctx.botStore
+        .listStoredTargets(bot.id)
+        .find((t) => t.targetRunnerId === runnerId && (!t.expiresAt || t.expiresAt > now))
+      if (!target) return toolResult({ error: 'bot_runner_not_authorized', runnerId }, true)
+      const res = await ctx.transport.request<BotPeerModelsResponse | { error: string }>(
+        runnerId,
+        '/api/bot-peer/models',
+        {
+          grantToken: target.grantToken,
+          ...(typeof args.provider === 'string' && args.provider.trim() ? { provider: args.provider.trim() } : {}),
+          ...(args.refresh === true ? { refresh: true } : {}),
+        },
+      )
+      if (res.status !== 200) return toolResult({ status: res.status, ...res.body }, true)
+      const runnerName = ctx.transport.runnerName?.(runnerId) ?? target.targetRunnerName
+      return toolResult({ ...res.body, ...(runnerName ? { runnerName } : {}) })
+    }
+
     case 'create_session': {
       const runnerId = typeof args.runnerId === 'string' ? args.runnerId : ''
       const cwd = typeof args.cwd === 'string' ? args.cwd.trim() : ''
@@ -303,6 +326,7 @@ export async function executeBotMcpTool(
           cwd,
           ...(typeof args.provider === 'string' && args.provider ? { provider: args.provider } : {}),
           ...(typeof args.model === 'string' && args.model ? { model: args.model } : {}),
+          ...(typeof args.effort === 'string' && args.effort ? { effort: args.effort } : {}),
           ...(typeof args.initialPrompt === 'string' && args.initialPrompt
             ? { initialPrompt: args.initialPrompt }
             : {}),
@@ -371,7 +395,7 @@ export async function handleBotMcpRpc(
           },
           serverInfo: { name: 'aiveos-bot-mcp', version: '1.1.0' },
           instructions:
-            'You are a read-only AiveOS cross-session coordinator Bot. NEVER directly modify project files or run local fixes outside MCP; always delegate code edits, repo debugging, and command execution to authorized sessions via send_message (or create_session on authorizedProjects). Use list_sessions / get_session / list_attention to inspect status, read_session / get_session_git_status / get_session_git_diff to review work, and interrupt_session if a dispatched turn goes off-track.',
+            'You are a read-only AiveOS cross-session coordinator Bot. NEVER directly modify project files or run local fixes outside MCP; always delegate code edits, repo debugging, and command execution to authorized sessions via send_message (or create_session on authorizedProjects). Call list_models(runnerId) before specifying provider/model/effort in create_session or send_message. Use list_sessions / get_session / list_attention to inspect status, read_session / get_session_git_status / get_session_git_diff to review work, and interrupt_session if a dispatched turn goes off-track.',
         }),
       }
     }

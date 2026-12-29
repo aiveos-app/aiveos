@@ -18,6 +18,7 @@ describe('wire bot peer path security', () => {
     expect(isBotPeerPath('/api/bot-peer/session-detail', false)).toBe(true)
     expect(isBotPeerPath('/api/bot-peer/git-status', false)).toBe(true)
     expect(isBotPeerPath('/api/bot-peer/git-diff', false)).toBe(true)
+    expect(isBotPeerPath('/api/bot-peer/models', false)).toBe(true)
     expect(isBotPeerPath('/ws/bot-peer', true)).toBe(true)
 
     expect(isBotPeerPath('/api/sessions', false)).toBe(false)
@@ -29,6 +30,9 @@ describe('wire bot peer path security', () => {
     expect(allowedPath('/api/bot-grants', false)).toBe(true)
     expect(allowedPath('/api/bots/bot_123/targets/grant_1', false)).toBe(true)
     expect(allowedPath('/api/bot-peer/send', false)).toBe(true)
+    expect(allowedPath('/api/bot-peer/models', false)).toBe(true)
+    expect(allowedPath('/api/git/log', false)).toBe(true)
+    expect(allowedPath('/api/git/commit-diff', false)).toBe(true)
     expect(allowedPath('/ws/bot-peer', true)).toBe(true)
   })
 })

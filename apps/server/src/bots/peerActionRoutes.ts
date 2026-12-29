@@ -356,6 +356,7 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
 
       let dispatched = false
       const initialPrompt = typeof req.body?.initialPrompt === 'string' ? req.body.initialPrompt.trim() : ''
+      const effort = typeof req.body?.effort === 'string' && req.body.effort.trim() ? req.body.effort.trim() : undefined
       if (initialPrompt && initialPrompt.length <= MAX_SEND_TEXT) {
         const input = [{ type: 'text' as const, text: initialPrompt }]
         if (conversations?.supports(provider.id)) {
@@ -366,6 +367,7 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
             target: {
               provider: provider.id,
               ...(typeof req.body?.model === 'string' && req.body.model ? { model: req.body.model } : {}),
+              ...(effort ? { effort } : {}),
             },
             input,
             ...(sandbox ? { sandbox } : {}),
@@ -375,11 +377,13 @@ export function registerBotPeerActionRoutes(app: FastifyInstance, config: Config
           await (lessonRecall
             ? lessonRecall.startTurn(provider, registered.id, input, {
                 ...(typeof req.body?.model === 'string' && req.body.model ? { model: req.body.model } : {}),
+                ...(effort ? { effort } : {}),
                 ...(sandbox ? { sandbox } : {}),
                 approvalPolicy: safePolicy,
               })
             : provider.startTurn(registered.id, input, {
                 ...(typeof req.body?.model === 'string' && req.body.model ? { model: req.body.model } : {}),
+                ...(effort ? { effort } : {}),
                 ...(sandbox ? { sandbox } : {}),
                 approvalPolicy: safePolicy,
               }))

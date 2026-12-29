@@ -225,8 +225,8 @@ export const chatTabId = (threadId: string, scope?: string) => scopedTabId(`chat
 export const fileTabId = (path: string, scope?: string) => scopedTabId(`file:${path}`, scope)
 export const artifactTabId = (threadId: string, artifactId: string, scope?: string) =>
   scopedTabId(`artifact:${threadId}:${artifactId}`, scope)
-export const diffTabId = (path?: string, scope?: string, range?: string) =>
-  scopedTabId(`diff:${range ? range + ':' : ''}${path ?? 'workspace'}`, scope)
+export const diffTabId = (path?: string, scope?: string, range?: string, commit?: string) =>
+  scopedTabId(`diff:${commit ? `commit:${commit}:` : ''}${range ? `${range}:` : ''}${path ?? 'workspace'}`, scope)
 export const settingsTabId = (scope?: string) => (scope ? `settings:${scope}` : 'settings')
 
 export function isSettingsTabId(id: string | null) {

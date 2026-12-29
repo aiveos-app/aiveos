@@ -18,6 +18,7 @@ import {
   gitUnstage,
   gitWorktrees,
 } from '../files/git.js'
+import { gitCommitDiff, gitLog } from '../files/gitHistory.js'
 
 export function registerGitRoutes(app: FastifyInstance, config: Config): void {
   const auth = { preHandler: requireAuth(config) }
@@ -51,6 +52,29 @@ export function registerGitRoutes(app: FastifyInstance, config: Config): void {
         () => gitDiffSnapshot(accessRoots(), root, { path: req.query.path, staged, includeUntracked: staged !== true }),
         reply,
       )
+    },
+  )
+
+  app.get<{ Querystring: { root?: string; limit?: string; skip?: string; all?: string } }>(
+    '/api/git/log',
+    auth,
+    async (req, reply) => {
+      const root = req.query.root || defaultRoot()
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined
+      const skip = req.query.skip !== undefined ? Number(req.query.skip) : undefined
+      const all = req.query.all === 'true' || req.query.all === '1'
+      return wrap(() => gitLog(accessRoots(), root, { limit, skip, all }), reply)
+    },
+  )
+
+  app.get<{ Querystring: { root?: string; hash?: string; path?: string } }>(
+    '/api/git/commit-diff',
+    auth,
+    async (req, reply) => {
+      const root = req.query.root || defaultRoot()
+      const hash = req.query.hash?.trim()
+      if (!hash) return reply.code(400).send({ error: 'hash is required' })
+      return wrap(() => gitCommitDiff(accessRoots(), root, hash, req.query.path), reply)
     },
   )
 

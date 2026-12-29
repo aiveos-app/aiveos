@@ -222,6 +222,44 @@ export async function setupAdaptedRoutes(context) {
         },
       })
     }
+    if (endpoint === '/api/git/log') {
+      const repoRoot = searchParams.get('root')
+      return route.fulfill({
+        json: {
+          isRepo: true,
+          repoRoot,
+          hasMore: false,
+          commits: [
+            {
+              hash: 'a1b2c3d4e5f60001',
+              shortHash: 'a1b2c3d',
+              parents: ['9988776655443322'],
+              subject: 'feat: initial commit history check',
+              author: 'dev',
+              committedAt: Date.now() - 300_000,
+              refs: [
+                { name: 'main', kind: 'head' },
+                { name: 'origin/main', kind: 'remote' },
+              ],
+            },
+          ],
+        },
+      })
+    }
+    if (endpoint === '/api/git/commit-diff') {
+      const repoRoot = searchParams.get('root')
+      return route.fulfill({
+        json: {
+          repoRoot,
+          hash: searchParams.get('hash') || 'a1b2c3d4e5f60001',
+          subject: 'feat: initial commit history check',
+          author: 'dev',
+          committedAt: Date.now() - 300_000,
+          files: [{ path: 'same.txt', status: 'M' }],
+          diff: 'diff --git a/same.txt b/same.txt\n--- a/same.txt\n+++ b/same.txt\n@@ -1 +1 @@\n-prev\n+history-change\n',
+        },
+      })
+    }
     if (endpoint === '/api/preview/ports')
       return route.fulfill({ json: { data: [{ port: 5173, address: '127.0.0.1' }] } })
     return routeHttp(route)

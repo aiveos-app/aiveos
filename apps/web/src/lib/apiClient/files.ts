@@ -10,7 +10,9 @@ import type {
   FileUploadSource,
   FileUploadStatus,
   GitBranchesResponse,
+  GitCommitDiffResponse,
   GitCommitResult,
+  GitLogResponse,
   GitStatusResponse,
   GitWorktree,
   GitWorktreesResponse,
@@ -116,6 +118,17 @@ export function createFilesApi(request: RunnerRequestFn) {
       request<{ diff: string; repoRoot?: string }>(
         `/api/git/diff${qs({ root, path, staged: staged === undefined ? undefined : staged ? 'true' : 'false' })}`,
       ),
+    gitLog: (root?: string, opts?: { limit?: number; skip?: number; all?: boolean }) =>
+      request<GitLogResponse>(
+        `/api/git/log${qs({
+          root,
+          limit: opts?.limit,
+          skip: opts?.skip,
+          all: opts?.all ? 'true' : undefined,
+        })}`,
+      ),
+    gitCommitDiff: (root: string, hash: string, path?: string) =>
+      request<GitCommitDiffResponse>(`/api/git/commit-diff${qs({ root, hash, path })}`),
     gitStageHunk: (root: string, path: string, hunk: string) =>
       request<{ ok: true }>('/api/git/stage-hunk', { method: 'POST', body: JSON.stringify({ root, path, hunk }) }),
     gitWorktreeTarget: (root: string, branch: string, path?: string) =>

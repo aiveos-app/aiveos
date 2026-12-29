@@ -177,9 +177,9 @@ export const BOT_MCP_TOOLS: McpToolDefinition[] = [
           type: 'string',
           description: 'Optional idempotency key to prevent duplicate delivery on retry.',
         },
-        provider: { type: 'string', description: 'Optional provider override if supported.' },
-        model: { type: 'string', description: 'Optional model override.' },
-        effort: { type: 'string', description: 'Optional reasoning effort override.' },
+        provider: { type: 'string', description: 'Optional provider override (from list_models) if supported.' },
+        model: { type: 'string', description: 'Optional model override (from list_models).' },
+        effort: { type: 'string', description: 'Optional reasoning effort override (from list_models).' },
       },
       additionalProperties: false,
     },
@@ -200,9 +200,28 @@ export const BOT_MCP_TOOLS: McpToolDefinition[] = [
     },
   },
   {
+    name: 'list_models',
+    description:
+      'List available Agent providers (codex, claude, opencode, antigravity) and their selectable model IDs, default model, and supported reasoning effort values on a target Runner. Call this before passing provider/model/effort to create_session or send_message.',
+    annotations: READ_ONLY,
+    inputSchema: {
+      type: 'object',
+      required: ['runnerId'],
+      properties: {
+        runnerId: { type: 'string', description: 'Target Runner ID (from list_sessions or authorizedProjects).' },
+        provider: {
+          type: 'string',
+          description: 'Optional provider filter (e.g. codex, claude, opencode, antigravity).',
+        },
+        refresh: { type: 'boolean', description: 'Force refresh model catalog cache (default false).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'create_session',
     description:
-      'Create a new session in an explicitly authorized project directory on a target Runner (check authorizedProjects in list_sessions first).',
+      'Create a new session in an explicitly authorized project directory on a target Runner (check authorizedProjects in list_sessions first). Call list_models(runnerId) to discover valid provider, model, and effort values; omit them to use the Runner default.',
     annotations: WRITE,
     inputSchema: {
       type: 'object',
@@ -210,8 +229,15 @@ export const BOT_MCP_TOOLS: McpToolDefinition[] = [
       properties: {
         runnerId: { type: 'string', description: 'Target Runner ID.' },
         cwd: { type: 'string', description: 'Authorized project directory path on the target Runner.' },
-        provider: { type: 'string', description: 'Optional provider id (codex, claude, opencode, antigravity).' },
-        model: { type: 'string', description: 'Optional model id.' },
+        provider: {
+          type: 'string',
+          description: 'Optional provider id from list_models (e.g. codex, claude, opencode, antigravity).',
+        },
+        model: { type: 'string', description: 'Optional exact model id from list_models (omit for provider default).' },
+        effort: {
+          type: 'string',
+          description: 'Optional reasoning effort from list_models efforts (used when initialPrompt is sent).',
+        },
         initialPrompt: { type: 'string', description: 'Optional first prompt to dispatch immediately.' },
       },
       additionalProperties: false,

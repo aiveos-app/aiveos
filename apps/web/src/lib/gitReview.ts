@@ -8,6 +8,8 @@ export interface GitSelection {
   cwd?: string
   repo: string
   range?: GitRange
+  commit?: string
+  commitSubject?: string
   relative?: string
   renamedFrom?: string
   deleted?: boolean
@@ -21,8 +23,8 @@ registerLogoutCleanup(() => {
   gitSelected.clear()
   gitScroll.clear()
 })
-export const scopeLabel = (range?: GitRange) =>
-  range === 'staged' ? '将提交' : range === 'working' ? '未暂存' : '全部改动'
+export const scopeLabel = (range?: GitRange, commit?: string) =>
+  commit ? `提交 ${commit.slice(0, 7)}` : range === 'staged' ? '将提交' : range === 'working' ? '未暂存' : '全部改动'
 const changes = new EventTarget()
 export function gitChanged(runner: string, root: string) {
   changes.dispatchEvent(new CustomEvent('refresh', { detail: { runner, root } }))

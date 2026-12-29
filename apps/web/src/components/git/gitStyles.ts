@@ -1,15 +1,15 @@
 import type { GitFileStatus } from '@aiveos/protocol'
 
 const baseButton =
-  'inline-flex min-h-11 md:min-h-8 items-center justify-center rounded-lg px-2 gap-1.5 text-sm md:text-xs disabled:opacity-45'
+  'inline-flex min-h-10 md:min-h-6 items-center justify-center rounded-md px-2 md:px-1.5 gap-1 text-sm md:text-xs disabled:opacity-45'
 
-export const gitBtn = baseButton + ' hover:bg-secondary'
-export const gitPrimary = baseButton + ' bg-primary text-primary-foreground hover:bg-primary/90 font-medium'
+export const gitBtn = `${baseButton} hover:bg-secondary`
+export const gitPrimary = `${baseButton} bg-primary text-primary-foreground hover:bg-primary/90 font-medium`
 export const gitField =
-  'w-full min-w-0 rounded-lg border border-border bg-background px-2 py-2 text-base md:text-xs focus:border-primary'
+  'w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm md:text-xs outline-none focus:border-primary'
 export const gitIcon =
-  'grid size-11 md:size-8 shrink-0 place-items-center rounded-lg hover:bg-secondary disabled:opacity-40'
-export const gitLabel = 'text-xs font-medium text-muted-foreground'
+  'grid size-11 md:size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-40'
+export const gitLabel = 'text-[11px] font-medium text-muted-foreground'
 
 export interface GitConfirmState {
   title: string

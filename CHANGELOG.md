@@ -6,7 +6,15 @@ AiveOS 的后端和前端使用**独立版本号**，分别记录在
 
 ## Unreleased
 
-当前 workspace 版本：`server 0.1.159` / `web 0.1.276`。
+当前 workspace 版本：`server 0.1.164` / `web 0.1.286`。
+
+- Bot MCP 安全加固：强制回环会话令牌校验，支持令牌 TTL、平滑轮换与手动吊销。
+
+- Codex 原生登录：支持 Codex 原生 OAuth 与设备码登录流程。
+
+- Git 提交图表增强：支持鼠标/触控拖拽调整图表高度与 VS Code 风格高亮分割条，新增 Fetch / Pull / Push 快捷操作并修复文件行字号。
+
+- 工作台交互增强：资源管理器支持前往上级目录；终端支持选中即复制与右键粘贴；检查器点击会话在焦点分屏打开、显示项目目录并优化选中态辨识度；运行中发送自动排队支持插话（Steer）与取消（兼容旧版 Runner 回退）；过滤跨实例 Bot 会话。
 
 - Bot MCP 模型发现与创建会话增强：新增 `list_models` 工具与 `/api/bot-peer/models` 端点，返回目标执行机可用的代理引擎（`provider`）、模型列表、默认模型及思考强度档位（`reasoningEfforts`）；`create_session` 支持传 `effort` 并在工具说明中引导先查 `list_models`。
 

@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { ChatStore, TurnTime } from '../lib/store'
 import { formatClock } from '../lib/format'
 import { conversationTargetLabel } from '../lib/conversation'
-import { conversationText } from '../lib/exportMarkdown'
+import { finalAnswerText } from '../lib/exportMarkdown'
 import { isItemHidden, useDisplayPrefs } from '../lib/displayPrefs'
 import { collapseUnansweredRetries } from '../lib/retry'
 import { groupTaskCalls, type ToolItem } from '../lib/agyToolCards'
@@ -52,7 +52,7 @@ const ChatItemList = memo(function ChatItemList({
   /** Current active turn id when running, used to avoid marking the prior turn in progress before the new turn's first item flushes. */
   activeTurnId?: string | null
   onDownloadTurn: (turnId: string, items: AgentItem[]) => void
-  onSaveTurnMemo?: (turnId: string, items: AgentItem[]) => void
+  onSaveTurnMemo?: (answer: string) => void
   onForkTurn?: (turnId: string) => void
   forking: boolean
 } & TranscriptAppearance) {
@@ -147,12 +147,11 @@ const ChatItemList = memo(function ChatItemList({
             // the answer that just ended, and the top of a turn is where the
             // reading starts.
             <TurnActions
-              items={group.items}
-              chatStore={chatStore}
+              answer={finalAnswerText(group.items)}
               time={turnTimes[group.turnId]?.completedAt ?? null}
               target={target}
               onDownload={() => onDownloadTurn(group.turnId, group.items)}
-              onSaveMemo={onSaveTurnMemo ? () => onSaveTurnMemo(group.turnId, group.items) : undefined}
+              onSaveMemo={onSaveTurnMemo}
               onFork={onForkTurn ? () => onForkTurn(group.turnId) : undefined}
               forkDisabled={forking}
             />
@@ -231,14 +230,8 @@ const TranscriptItem = memo(function TranscriptItem({
   )
 })
 
-/**
- * Copy the dialogue of one turn, and export the whole turn.
- *
- * Read the delta buffers at click time so this row stays outside the live stream.
- */
 function TurnActions({
-  items,
-  chatStore,
+  answer,
   time,
   target,
   onDownload,
@@ -246,13 +239,12 @@ function TurnActions({
   onFork,
   forkDisabled,
 }: {
-  items: AgentItem[]
-  chatStore: ChatStore
+  answer: string
   /** When this turn ended; null when the backend did not report it. */
   time: number | null
   target?: ConversationAgent
   onDownload: () => void
-  onSaveMemo?: () => void
+  onSaveMemo?: (answer: string) => void
   onFork?: () => void
   forkDisabled: boolean
 }) {
@@ -272,13 +264,7 @@ function TurnActions({
           <GitFork aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
         </button>
       )}
-      <CopyButton
-        // Only messages: reasoning, commands, tool calls and diffs are
-        // deliberately left out of what lands on the clipboard.
-        getText={() => conversationText(items, chatStore.getState().streams)}
-        label="复制本轮对话"
-        className={button}
-      />
+      {answer && <CopyButton getText={() => answer} label="复制最终回答" className={button} />}
       <button
         type="button"
         onClick={onDownload}
@@ -288,10 +274,10 @@ function TurnActions({
       >
         <Download aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
       </button>
-      {onSaveMemo && (
+      {answer && onSaveMemo && (
         <button
           type="button"
-          onClick={onSaveMemo}
+          onClick={() => onSaveMemo(answer)}
           title="存为备忘录"
           aria-label="存为备忘录"
           className={`${button} hover:bg-secondary hover:text-foreground`}

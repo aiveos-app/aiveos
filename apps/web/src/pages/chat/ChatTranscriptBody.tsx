@@ -14,7 +14,6 @@ import { ThinkingIndicator } from '../../components/LoadingStates'
 import PlanCard from '../../components/PlanCard'
 import TurnReview from '../../components/TurnReview'
 import { conversationTargetLabel } from '../../lib/conversation'
-import { conversationText } from '../../lib/exportMarkdown'
 import type { FileRef } from '../../lib/fileLink'
 import { useMemoStore } from '../../lib/memos'
 import { useRunnerId } from '../../lib/runnerScope'
@@ -127,10 +126,8 @@ export function ChatTranscriptBody({
   )
 
   const handleSaveTurnMemo = useCallback(
-    (_turnId: string, turnItems: AgentItem[]) => {
+    (answer: string) => {
       if (!threadId) return
-      const text = conversationText(turnItems, chatStore.getState().streams).trim()
-      if (!text) return
       useMemoStore.getState().openCreateSheet({
         target: { type: 'session', runnerId, sessionId: threadId },
         targetSnapshot: {
@@ -138,10 +135,10 @@ export function ChatTranscriptBody({
           projectPath: session?.cwd || undefined,
           projectName: session?.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
         },
-        initialContent: text,
+        initialContent: answer,
       })
     },
-    [chatStore, runnerId, session?.cwd, session?.title, threadId],
+    [runnerId, session?.cwd, session?.title, threadId],
   )
 
   return (

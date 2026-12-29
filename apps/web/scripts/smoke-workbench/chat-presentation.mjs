@@ -10,7 +10,11 @@ export async function checkTurnFork(browser, origin, width) {
   const history = ['first', 'later'].map((id) => ({
     id: `turn-${id}`,
     status: 'completed',
-    items: [item(`prompt-${id}`, 'user', `问题 ${id}`), item(`reply-${id}`, 'assistant', `回应 ${id}`)],
+    items: [
+      item(`prompt-${id}`, 'user', `问题 ${id}`),
+      { ...item(`progress-${id}`, 'assistant', '正在检查'), phase: 'commentary' },
+      { ...item(`reply-${id}`, 'assistant', `回应 ${id}`), phase: 'final_answer' },
+    ],
   }))
   let requests = 0
   let releaseBranch
@@ -75,7 +79,7 @@ export async function checkTurnFork(browser, origin, width) {
     }
     assert.equal(
       await action.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
-      '复制本轮对话',
+      '复制最终回答',
     )
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { value: undefined })
@@ -84,15 +88,24 @@ export async function checkTurnFork(browser, origin, width) {
       document.body.append(target)
     })
     const pasteTarget = page.locator('#fixture-chat-paste-target')
-    await page.getByRole('button', { name: '复制本轮对话', exact: true }).first().click()
+    await page.getByRole('button', { name: '复制最终回答', exact: true }).first().click()
     await page.getByRole('button', { name: '已复制', exact: true }).waitFor()
     await pasteTarget.press('ControlOrMeta+v')
-    assert.equal(await pasteTarget.inputValue(), '**用户**\n\n问题 first\n\n**助手**\n\n回应 first\n')
+    assert.equal(await pasteTarget.inputValue(), '回应 first')
     await pasteTarget.fill('')
     await page.getByRole('button', { name: '复制消息', exact: true }).first().click()
     await pasteTarget.press('ControlOrMeta+v')
     assert.equal(await pasteTarget.inputValue(), '问题 first')
     await pasteTarget.evaluate((target) => target.remove())
+    await page.getByRole('button', { name: '存为备忘录', exact: true }).first().click()
+    // The mock vault is locked. Check the draft supplied to the sheet before unlocking.
+    const draft = await page.evaluate(async () => {
+      const { useMemoStore } = await import('/src/lib/memos.ts')
+      return useMemoStore.getState().sheet
+    })
+    assert.equal(draft.mode, 'create')
+    assert.equal(draft.initialContent, '回应 first')
+    await page.keyboard.press('Escape')
     const dialog = page.getByRole('dialog', { name: '创建会话分支', exact: true })
     const confirm = dialog.getByRole('button', { name: '确认创建', exact: true })
     await action.click()

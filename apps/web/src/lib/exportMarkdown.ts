@@ -34,22 +34,17 @@ export function sessionMarkdown(session: SessionSummary, turns: TranscriptTurn[]
   return finish(lines)
 }
 
-/**
- * Only the dialogue of a turn — user and assistant messages, no reasoning,
- * commands, tools, diffs or other cards. Used by the copy button, where the
- * user wants the conversation rather than a full export.
- */
-export function conversationText(items: AgentItem[], streams: Record<string, Stream> = {}): string {
-  const parts: string[] = []
-  for (const item of items) {
-    if (item.kind !== 'message') continue
-    const stream = streams[item.id]
-    const streamed = item.text.length === 0 && stream?.channel === 'text' ? stream.text : ''
-    const text = (item.text || streamed).trim()
-    if (!text) continue
-    parts.push(`${item.role === 'user' ? '**用户**' : '**助手**'}\n\n${text}`)
+/** Completed turns already have streamed text folded into their messages. */
+export function finalAnswerText(items: readonly AgentItem[]): string {
+  let fallback = ''
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.kind !== 'message' || item.role !== 'assistant') continue
+    if (item.phase === 'final_answer') return item.text.trim() ? item.text : ''
+    // Older transcripts and some providers don't label message phases.
+    if (!item.phase && !fallback && item.text.trim()) fallback = item.text
   }
-  return parts.length ? `${parts.join('\n\n')}\n` : ''
+  return fallback
 }
 
 /**
@@ -81,8 +76,6 @@ function meta(session: SessionSummary): string[] {
 function itemsMarkdown(items: AgentItem[], streams: Record<string, Stream> = {}, mode: ExportMode = 'full'): string[] {
   const out: string[] = []
   for (const item of items) {
-    // "Conversation" is the same filter the copy button uses: messages only,
-    // with no reasoning, commands, tools, diffs or other cards.
     if (mode === 'conversation' && item.kind !== 'message' && item.kind !== 'agentSwitch') continue
     switch (item.kind) {
       case 'message': {

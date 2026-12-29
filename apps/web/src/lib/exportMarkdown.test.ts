@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentItem, SessionSummary, TranscriptTurn } from '@aiveos/protocol'
-import { conversationText, markdownFilename, sessionMarkdown, turnMarkdown } from './exportMarkdown'
+import { finalAnswerText, markdownFilename, sessionMarkdown, turnMarkdown } from './exportMarkdown'
 
 const session: SessionSummary = {
   id: 'session-1',
@@ -107,25 +107,29 @@ describe('Markdown export', () => {
     expect(turn).not.toContain('内部推理')
   })
 
-  it('copies only the dialogue, not reasoning or tool calls', () => {
-    const reasoning: AgentItem = { kind: 'reasoning', id: 'r1', summary: ['内部推理'], content: [] }
-    const text = conversationText([user, reasoning, assistant, command, change])
-    expect(text).toContain('**用户**\n\n修一下构建')
-    expect(text).toContain('**助手**\n\n好的。')
-    expect(text).not.toContain('内部推理')
-    expect(text).not.toContain('npm test')
-    expect(text).not.toContain('@@ -1')
-  })
-
-  it('includes streamed assistant text while a turn is running', () => {
-    const live: AgentItem = { kind: 'message', id: 'live', role: 'assistant', text: '' }
-    expect(conversationText([live], { live: { text: '生成中', channel: 'text', hasText: true } })).toBe(
-      '**助手**\n\n生成中\n',
-    )
-  })
-
   it('builds a filesystem-safe filename', () => {
     expect(markdownFilename('a/b:c*d?', 'turn')).toMatch(/^a b c d-turn-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}\.md$/)
     expect(markdownFilename('', 'turn')).toMatch(/^session-turn-/)
+  })
+})
+
+describe('finalAnswerText', () => {
+  const commentary: AgentItem = { ...assistant, id: 'status', phase: 'commentary' }
+  const partial: AgentItem = { ...assistant, id: 'partial', phase: 'partial_answer' }
+  const text = '    npm test\n\n**构建通过**\n'
+  const final: AgentItem = { ...assistant, id: 'result', phase: 'final_answer', text }
+
+  it('prefers the explicit final answer and preserves its Markdown exactly', () => {
+    expect(finalAnswerText([user, commentary, command, partial, final, assistant, change])).toBe(text)
+  })
+
+  it('uses the last nonempty assistant message for providers without phases', () => {
+    const reply: AgentItem = { ...assistant, id: 'reply', text }
+    expect(finalAnswerText([user, assistant, command, reply, { ...assistant, id: 'empty', text: ' ' }])).toBe(text)
+  })
+
+  it('never substitutes a prompt, progress report or tool output for a missing answer', () => {
+    expect(finalAnswerText([user, commentary, command, partial, change])).toBe('')
+    expect(finalAnswerText([user, assistant, { ...final, text: '  ' }])).toBe('')
   })
 })

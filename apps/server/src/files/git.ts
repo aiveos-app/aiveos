@@ -275,6 +275,18 @@ export async function gitCommit(
   return { hash, summary }
 }
 
+export async function gitFetch(roots: string[], root: string): Promise<{ ok: true; output: string }> {
+  const repoRoot = await resolveRepoRoot(roots, root)
+  const output = await execGit(['fetch', '--all', '--prune'], repoRoot, GIT_PUSH_TIMEOUT_MS)
+  return { ok: true, output: output.trim() || '获取远端更新成功' }
+}
+
+export async function gitPull(roots: string[], root: string): Promise<{ ok: true; output: string }> {
+  const repoRoot = await resolveRepoRoot(roots, root)
+  const output = await execGit(['pull'], repoRoot, GIT_PUSH_TIMEOUT_MS)
+  return { ok: true, output: output.trim() || '拉取成功' }
+}
+
 export async function gitPush(roots: string[], root: string): Promise<{ ok: true; output: string }> {
   const repoRoot = await resolveRepoRoot(roots, root)
   const output = await execGit(['push'], repoRoot, GIT_PUSH_TIMEOUT_MS)

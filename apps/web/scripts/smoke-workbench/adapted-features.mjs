@@ -134,7 +134,19 @@ export async function checkAdaptedFeatures(browser, origin) {
       Array.from(document.querySelectorAll('textarea')).some((t) => t.value === 'fix: 核对会话提交范围'),
     )
     assert.equal(await titleField.inputValue(), 'fix: 核对会话提交范围')
-    // Verify VS Code-style commit history graph renders and opens historical commit diff
+    // Verify VS Code-style commit history graph resizer, fetch/pull actions, and commit diff
+    const graphResizer = sidebar.getByRole('separator', { name: '调整提交图表高度', exact: true })
+    await graphResizer.waitFor()
+    const graphSection = sidebar.getByRole('region', { name: '提交历史图表', exact: true })
+    const initialGraphHeight = (await graphSection.boundingBox()).height
+    await graphResizer.focus()
+    await page.keyboard.press('ArrowUp')
+    const tallerGraphHeight = (await graphSection.boundingBox()).height
+    assert.ok(tallerGraphHeight > initialGraphHeight + 10)
+    await sidebar.getByRole('button', { name: '获取远端更新', exact: true }).click()
+    await sidebar.getByText('获取远端更新成功', { exact: true }).waitFor()
+    await sidebar.getByRole('button', { name: '拉取', exact: true }).click()
+    await sidebar.getByText('拉取成功', { exact: true }).waitFor()
     await sidebar.getByText('feat: initial commit history check').click()
     await sidebar.getByRole('button', { name: '完整改动' }).click()
     await page.getByText('+history-change', { exact: true }).waitFor()

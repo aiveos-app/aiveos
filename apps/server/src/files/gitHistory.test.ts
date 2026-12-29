@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { allowedPath } from '../distributed/wire.js'
+import { gitFetch, gitPull } from './git.js'
 import { gitCommitDiff, gitLog } from './gitHistory.js'
 
 describe('gitHistory', () => {
@@ -61,4 +63,39 @@ describe('gitHistory', () => {
 
     await expect(gitCommitDiff([tmp], tmp, '--invalid')).rejects.toThrow(/哈希/)
   })
+
+  it('fetches and pulls updates from an upstream remote and exposes distributed allowlist paths', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aiveos-git-sync-'))
+    dirs.push(tmp)
+    const remote = path.join(tmp, 'remote.git')
+    const workA = path.join(tmp, 'work-a')
+    const workB = path.join(tmp, 'work-b')
+    execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' })
+    execFileSync('git', ['clone', remote, workA], { stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.email', 'dev@example.com'], { cwd: workA, stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.name', 'Dev User'], { cwd: workA, stdio: 'ignore' })
+    fs.writeFileSync(path.join(workA, 'file.txt'), 'v1\n', 'utf8')
+    execFileSync('git', ['add', 'file.txt'], { cwd: workA, stdio: 'ignore' })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: workA, stdio: 'ignore' })
+    execFileSync('git', ['push', '-u', 'origin', 'HEAD'], { cwd: workA, stdio: 'ignore' })
+
+    execFileSync('git', ['clone', remote, workB], { stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.email', 'dev@example.com'], { cwd: workB, stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.name', 'Dev User'], { cwd: workB, stdio: 'ignore' })
+
+    fs.writeFileSync(path.join(workA, 'file.txt'), 'v2\n', 'utf8')
+    execFileSync('git', ['add', 'file.txt'], { cwd: workA, stdio: 'ignore' })
+    execFileSync('git', ['commit', '-m', 'remote update'], { cwd: workA, stdio: 'ignore' })
+    execFileSync('git', ['push'], { cwd: workA, stdio: 'ignore' })
+
+    const fetched = await gitFetch([tmp], workB)
+    expect(fetched.ok).toBe(true)
+
+    const pulled = await gitPull([tmp], workB)
+    expect(pulled.ok).toBe(true)
+    expect(fs.readFileSync(path.join(workB, 'file.txt'), 'utf8').trim()).toBe('v2')
+
+    expect(allowedPath('/api/git/fetch')).toBe(true)
+    expect(allowedPath('/api/git/pull')).toBe(true)
+  }, 15_000)
 })

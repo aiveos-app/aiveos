@@ -9,6 +9,8 @@ import {
   gitCreateWorktree,
   gitDiscard,
   gitDiffSnapshot,
+  gitFetch,
+  gitPull,
   gitPush,
   gitRemoveWorktree,
   gitStage,
@@ -142,6 +144,16 @@ export function registerGitRoutes(app: FastifyInstance, config: Config): void {
       return wrap(() => gitCommit(accessRoots(), root, req.body.message!, req.body.stagedRevision), reply)
     },
   )
+
+  app.post<{ Body: { root?: string } }>('/api/git/fetch', auth, async (req, reply) => {
+    const root = req.body?.root || defaultRoot()
+    return wrap(() => gitFetch(accessRoots(), root), reply)
+  })
+
+  app.post<{ Body: { root?: string } }>('/api/git/pull', auth, async (req, reply) => {
+    const root = req.body?.root || defaultRoot()
+    return wrap(() => gitPull(accessRoots(), root), reply)
+  })
 
   app.post<{ Body: { root?: string } }>('/api/git/push', auth, async (req, reply) => {
     const root = req.body?.root || defaultRoot()

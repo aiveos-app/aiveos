@@ -144,6 +144,10 @@ export function createFilesApi(request: RunnerRequestFn) {
         method: 'POST',
         body: JSON.stringify({ root, message, stagedRevision }),
       }),
+    gitFetch: (root: string) =>
+      request<{ ok: true; output: string }>('/api/git/fetch', { method: 'POST', body: JSON.stringify({ root }) }),
+    gitPull: (root: string) =>
+      request<{ ok: true; output: string }>('/api/git/pull', { method: 'POST', body: JSON.stringify({ root }) }),
     gitPush: (root: string) =>
       request<{ ok: true; output: string }>('/api/git/push', { method: 'POST', body: JSON.stringify({ root }) }),
     gitBranches: (root?: string) => request<GitBranchesResponse>(`/api/git/branches${qs({ root })}`),

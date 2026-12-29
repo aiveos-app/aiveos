@@ -91,7 +91,7 @@ export function allowedPath(value: string, ws = false): boolean {
   )
     return true
   if (
-    /^\/api\/git\/(?:status|diff|log|commit-diff|stage|stage-hunk|worktree-target|unstage|discard|commit|push|branches|checkout|worktrees)$/.test(
+    /^\/api\/git\/(?:status|diff|log|commit-diff|stage|stage-hunk|worktree-target|unstage|discard|commit|fetch|pull|push|branches|checkout|worktrees)$/.test(
       pathname,
     )
   )

@@ -207,9 +207,9 @@ export async function setupAdaptedRoutes(context) {
           repoRoot,
           branch: 'main',
           stagedRevision: 'fixture-index-one',
-          upstream: null,
+          upstream: 'origin/main',
           ahead: 0,
-          behind: 0,
+          behind: 1,
           files: [
             {
               path: 'same.txt',
@@ -232,6 +232,12 @@ export async function setupAdaptedRoutes(context) {
           diff: `diff --git a/same.txt b/same.txt\n--- a/same.txt\n+++ b/same.txt\n@@ -1 +1 @@\n-old\n+${added}\n`,
         },
       })
+    }
+    if (endpoint === '/api/git/fetch') {
+      return route.fulfill({ json: { ok: true, output: '获取远端更新成功' } })
+    }
+    if (endpoint === '/api/git/pull') {
+      return route.fulfill({ json: { ok: true, output: '拉取成功' } })
     }
     if (endpoint === '/api/git/log') {
       const repoRoot = searchParams.get('root')

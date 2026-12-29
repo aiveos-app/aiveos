@@ -10,6 +10,7 @@ import { GitChangesGroup, GitCommitBox } from './git/GitChangesGroup'
 import { GitBranchTreeView } from './git/GitBranchTreeView'
 import { GitHistoryGraph } from './git/GitHistoryGraph'
 import { GitPanelHeader, GitPanelModals } from './git/GitPanelChrome'
+import { useGitGraphResize } from './git/useGitGraphResize'
 import { useGitPanelData } from './git/useGitPanelData'
 
 interface Props {
@@ -42,6 +43,7 @@ export default function GitPanel({
   const [confirmState, setConfirmState] = useState<GitConfirmState | null>(null)
   const [, redraw] = useState(0)
   const list = useRef<HTMLDivElement>(null)
+  const graphResize = useGitGraphResize()
 
   const {
     api,
@@ -122,13 +124,28 @@ export default function GitPanel({
     }
   }
 
+  const handleFetch = () => {
+    void action(async () => {
+      const r = await api.gitFetch(repo)
+      setNotice(r.output)
+    })
+  }
+
+  const handlePull = () => {
+    if (!status?.upstream) return
+    void action(async () => {
+      const r = await api.gitPull(repo)
+      setNotice(r.output)
+    })
+  }
+
   const handlePush = () => {
     if (!status?.upstream) return
     const upstream = status.upstream
     const ahead = status.ahead
     setConfirmState({
       title: '确认推送提交？',
-      description: `将本地 ${ahead} 条提交推送到 ${upstream}。`,
+      description: ahead > 0 ? `将本地 ${ahead} 条提交推送到 ${upstream}。` : `将当前分支推送到 ${upstream}。`,
       confirmLabel: '确认推送',
       onConfirm: () => {
         void action(async () => {
@@ -151,13 +168,7 @@ export default function GitPanel({
     })
   }
 
-  const changesSectionClass = !changesOpen
-    ? 'shrink-0'
-    : !graphOpen
-      ? 'flex min-h-0 flex-1 flex-col'
-      : files.length > 0
-        ? 'flex min-h-0 max-h-[58%] flex-col'
-        : 'shrink-0'
+  const changesSectionClass = !changesOpen ? 'shrink-0' : 'flex min-h-0 flex-1 flex-col'
 
   return (
     <div className="flex h-full min-h-0 flex-col text-sm md:text-xs">
@@ -198,7 +209,7 @@ export default function GitPanel({
       {status && !status.isRepo ? (
         <p className="p-4 text-xs text-muted-foreground">当前目录不是 Git 仓库，请在文件页选择项目。</p>
       ) : mode === 'changes' ? (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div ref={graphResize.splitRef} className="flex min-h-0 flex-1 flex-col">
           {/* VS Code-style collapsible Changes section with compact Commit Box on top */}
           <section aria-label="更改" className={changesSectionClass}>
             <div className="flex h-7 shrink-0 items-center gap-1 px-1.5 select-none">
@@ -351,14 +362,35 @@ export default function GitPanel({
             )}
           </section>
 
+          {/* VS Code-style draggable divider between Changes and Commit Graph */}
+          {status?.isRepo && changesOpen && graphOpen && (
+            <hr
+              aria-orientation="horizontal"
+              aria-label="调整提交图表高度"
+              title="拖拽调整图表高度，双击恢复默认 1/3"
+              tabIndex={0}
+              {...graphResize.handleProps}
+              className="relative z-10 -my-1 h-2 shrink-0 cursor-row-resize touch-none border-0 bg-transparent transition-colors hover:bg-primary/35 focus-visible:bg-primary/35"
+            />
+          )}
+
           {/* VS Code-style collapsible Commit History Graph */}
           {status?.isRepo && (
             <GitHistoryGraph
               repo={repo}
               root={root}
               threadId={threadId}
+              status={status}
+              busy={busy}
               open={graphOpen}
+              fillHeight={!changesOpen}
+              sectionRef={graphResize.graphRef}
+              sectionStyle={{ height: `var(--git-graph-live-height, ${(graphResize.ratio * 100).toFixed(2)}%)` }}
               onToggleOpen={() => setGraphOpen((v) => !v)}
+              onFetch={handleFetch}
+              onPull={handlePull}
+              onPush={handlePush}
+              onRefreshAll={() => gitChanged(runner, repo)}
               onOpenDiff={onOpenDiff}
             />
           )}

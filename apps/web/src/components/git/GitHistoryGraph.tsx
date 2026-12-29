@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Cloud, FileDiff, GitBranch, LoaderCircle, RefreshCw, Tag } from 'lucide-react'
-import type { GitCommitDiffResponse, GitCommitRef, GitLogCommit } from '@aiveos/protocol'
+import { type CSSProperties, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  CloudDownload,
+  FileDiff,
+  GitBranch,
+  LoaderCircle,
+  RefreshCw,
+  Tag,
+} from 'lucide-react'
+import type { GitCommitDiffResponse, GitCommitRef, GitLogCommit, GitStatusResponse } from '@aiveos/protocol'
 import { useRunnerApi } from '../../lib/api'
 import { type GitSelection, useGitRefresh } from '../../lib/gitReview'
 import { friendlyGitError, gitIcon } from './gitStyles'
@@ -88,15 +100,33 @@ export function GitHistoryGraph({
   repo,
   root,
   threadId,
+  status,
+  busy,
   open,
+  fillHeight = false,
+  sectionRef,
+  sectionStyle,
   onToggleOpen,
+  onFetch,
+  onPull,
+  onPush,
+  onRefreshAll,
   onOpenDiff,
 }: {
   repo: string
   root: string
   threadId?: string
+  status?: GitStatusResponse
+  busy?: boolean
   open: boolean
+  fillHeight?: boolean
+  sectionRef?: RefObject<HTMLElement | null>
+  sectionStyle?: CSSProperties
   onToggleOpen: () => void
+  onFetch?: () => void
+  onPull?: () => void
+  onPush?: () => void
+  onRefreshAll?: () => void
   onOpenDiff: (path: string, directory: boolean, git: GitSelection) => void
 }) {
   const api = useRunnerApi()
@@ -173,10 +203,12 @@ export function GitHistoryGraph({
 
   return (
     <section
+      ref={sectionRef}
+      style={open && !fillHeight ? sectionStyle : undefined}
       aria-label="提交历史图表"
-      className={`flex min-h-0 flex-col border-t border-border ${open ? 'flex-1' : 'shrink-0'}`}
+      className={`flex min-h-0 flex-col border-t border-border ${open ? (fillHeight ? 'flex-1' : 'shrink-0') : 'shrink-0'}`}
     >
-      <div className="flex h-7 shrink-0 items-center gap-1 px-1.5 select-none">
+      <div className="flex h-7 shrink-0 items-center gap-0.5 px-1.5 select-none">
         <button
           type="button"
           onClick={onToggleOpen}
@@ -206,13 +238,62 @@ export function GitHistoryGraph({
               <GitBranch className="size-3" />
               <span>{allBranches ? '全部' : '自动'}</span>
             </button>
+            {onFetch && (
+              <button
+                type="button"
+                title="获取远端更新 (git fetch --all --prune)"
+                aria-label="获取远端更新"
+                disabled={busy}
+                className={gitIcon}
+                onClick={onFetch}
+              >
+                <CloudDownload className="size-3" />
+              </button>
+            )}
+            {onPull && (
+              <button
+                type="button"
+                title={
+                  status?.upstream
+                    ? `拉取 ${status.upstream}${status.behind > 0 ? ` (↓${status.behind})` : ''}`
+                    : '当前分支未关联远程上游分支'
+                }
+                aria-label="拉取"
+                disabled={busy || !status?.upstream}
+                className={`${gitIcon} ${status?.behind ? 'w-auto gap-0.5 px-1 text-primary' : ''}`}
+                onClick={onPull}
+              >
+                <ArrowDown className="size-3" />
+                {status && status.behind > 0 && <span className="text-[10px] font-medium">{status.behind}</span>}
+              </button>
+            )}
+            {onPush && (
+              <button
+                type="button"
+                title={
+                  status?.upstream
+                    ? `推送到 ${status.upstream}${status.ahead > 0 ? ` (↑${status.ahead})` : ''}`
+                    : '当前分支未关联远程上游分支'
+                }
+                aria-label="推送"
+                disabled={busy || !status?.upstream}
+                className={`${gitIcon} ${status?.ahead ? 'w-auto gap-0.5 px-1 text-primary' : ''}`}
+                onClick={onPush}
+              >
+                <ArrowUp className="size-3" />
+                {status && status.ahead > 0 && <span className="text-[10px] font-medium">{status.ahead}</span>}
+              </button>
+            )}
             <button
               type="button"
               title="刷新提交历史"
               aria-label="刷新提交历史"
-              disabled={loading}
+              disabled={loading || busy}
               className={gitIcon}
-              onClick={() => void loadLog()}
+              onClick={() => {
+                onRefreshAll?.()
+                void loadLog()
+              }}
             >
               <RefreshCw className={`size-3 ${loading ? 'animate-spin' : ''}`} />
             </button>

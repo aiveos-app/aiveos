@@ -62,7 +62,7 @@ function scopePersistedTabs(parsed: Partial<PersistedWorkbench>, scope: string):
   const ids = new Map<string, string>()
   const tabs = Array.isArray(parsed.tabs)
     ? parsed.tabs.map((tab) => {
-        if (tab.runnerId) return tab
+        if (tab.runnerId || tab.kind === 'memo') return tab
         const id = tab.kind === 'settings' ? settingsTabId(scope) : scopedTabId(tab.id, scope)
         ids.set(tab.id, id)
         return { ...tab, id, runnerId: scope }
@@ -146,6 +146,7 @@ export function loadPersisted(storageKey: string, scope?: string): PersistedWork
         parsed.sidebarTab === 'git' ||
         parsed.sidebarTab === 'files' ||
         parsed.sidebarTab === 'favorites' ||
+        parsed.sidebarTab === 'memos' ||
         parsed.sidebarTab === 'bots'
           ? parsed.sidebarTab
           : 'agents',

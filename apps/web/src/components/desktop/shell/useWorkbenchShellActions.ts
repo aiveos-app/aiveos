@@ -1,5 +1,5 @@
 import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
-import type { Project, SessionSummary } from '@aiveos/protocol'
+import { deriveMemoTitle, type MemoItem, type Project, type SessionSummary } from '@aiveos/protocol'
 import { matchesFilePath } from '../../../lib/fileLink'
 import type { WorkbenchRunnerSnapshot } from '../../../lib/runtime'
 import { type SidebarTab, useWorkbenchStore, type WorkbenchTab } from '../../../lib/workbench'
@@ -38,6 +38,7 @@ export function useWorkbenchShellActions({
 }) {
   const openChatTab = useWorkbenchStore((s) => s.openChatTab)
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
+  const openMemoTab = useWorkbenchStore((s) => s.openMemoTab)
   const closeTabs = useWorkbenchStore((s) => s.closeTabs)
   const closeChatTab = useWorkbenchStore((s) => s.closeChatTab)
   const setSidebarTab = useWorkbenchStore((s) => s.setSidebarTab)
@@ -49,6 +50,7 @@ export function useWorkbenchShellActions({
   const [creatingSession, setCreatingSession] = useState(false)
   const [filesVisited, setFilesVisited] = useState(sidebarTab === 'files')
   const [botsVisited, setBotsVisited] = useState(sidebarTab === 'bots')
+  const [memosVisited, setMemosVisited] = useState(sidebarTab === 'memos')
   const [revealTarget, setRevealTarget] = useState<{ runnerId: string; threadId: string }>()
   const [botRevealTarget, setBotRevealTarget] = useState<{ threadId: string; seq: number }>()
   const [fileRevealTarget, setFileRevealTarget] = useState<{ runnerId: string; path: string; seq: number }>()
@@ -74,6 +76,7 @@ export function useWorkbenchShellActions({
   useEffect(() => {
     if (sidebarTab === 'files') setFilesVisited(true)
     if (sidebarTab === 'bots') setBotsVisited(true)
+    if (sidebarTab === 'memos') setMemosVisited(true)
   }, [sidebarTab])
 
   const revealSession = useCallback(
@@ -251,6 +254,37 @@ export function useWorkbenchShellActions({
     [openFileTab],
   )
 
+  const handleOpenMemoTab = useCallback(
+    (item: MemoItem, split = false) => {
+      openMemoTab(
+        { memoId: item.id, title: deriveMemoTitle(item.content, item.title) },
+        split ? { split: true } : undefined,
+      )
+    },
+    [openMemoTab],
+  )
+
+  const handleNavigateMemoTarget = useCallback(
+    (item: MemoItem) => {
+      if (item.target.type === 'session') {
+        openChatTab({
+          threadId: item.target.sessionId,
+          title: item.targetSnapshot?.sessionTitle || '会话',
+          cwd: item.targetSnapshot?.projectPath,
+          runnerId: initialRunners ? item.target.runnerId : undefined,
+        })
+        revealSession(item.target.sessionId, item.target.runnerId)
+      } else if (item.target.type === 'project') {
+        setExplorerLocation(false, item.target.runnerId, item.target.projectPath)
+        setFilesVisited(true)
+        setSidebarTab('files')
+      } else if (item.target.type === 'runner') {
+        setSidebarTab('agents')
+      }
+    },
+    [initialRunners, openChatTab, revealSession, setExplorerLocation, setSidebarTab],
+  )
+
   return {
     gitCount,
     setGitCount,
@@ -260,6 +294,7 @@ export function useWorkbenchShellActions({
     setCreatingSession,
     filesVisited,
     botsVisited,
+    memosVisited,
     revealTarget,
     botRevealTarget,
     fileRevealTarget,
@@ -279,5 +314,7 @@ export function useWorkbenchShellActions({
     handleSplitSession,
     handleSessionDeleted,
     handleOpenExplorerFile,
+    handleOpenMemoTab,
+    handleNavigateMemoTarget,
   }
 }

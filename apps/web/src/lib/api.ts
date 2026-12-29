@@ -29,6 +29,7 @@ import type {
 import { createAgentsApi } from './apiClient/agents'
 import { createBotsApi } from './apiClient/bots'
 import { createFilesApi } from './apiClient/files'
+import { createMemosApi } from './apiClient/memos'
 import { ApiError, qs, type RequestOptions, requestForRunner, requestHub, requestRunnerHttp } from './apiClient/http'
 import { type RunnerInfo, runnerId, runnerPath } from './runner'
 import { useRunnerId } from './runnerScope'
@@ -210,6 +211,7 @@ function createRunnerApi(scope: string) {
     ...createAgentsApi(request),
     ...createFilesApi(request),
     ...createBotsApi(request),
+    ...createMemosApi(request),
   }
 }
 

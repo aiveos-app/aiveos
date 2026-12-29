@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef } from 'react'
 import { Link2, Unlink2 } from 'lucide-react'
-import type { RunnerInfo, SessionStatus, SessionSummary } from '@aiveos/protocol'
+import type { MemoItem, RunnerInfo, SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { RunnerScopeContext } from '../../../lib/runnerScope'
 import type { WorkbenchRunnerSnapshot } from '../../../lib/runtime'
 import { SIDEBAR_MAX, SIDEBAR_MIN, type SidebarTab, type WorkbenchTab } from '../../../lib/workbench'
@@ -15,6 +15,7 @@ import { PaneFallback, SIDEBAR_LABELS } from './WorkbenchChrome'
 const GitPanel = lazy(() => import('../../GitPanel'))
 const DesktopFileSidebar = lazy(() => import('../DesktopFileSidebar'))
 const DesktopBotsSidebar = lazy(() => import('../DesktopBotsSidebar'))
+const DesktopMemosSidebar = lazy(() => import('../DesktopMemosSidebar'))
 
 function DesktopFavoritesSidebar({
   activeTab,
@@ -86,6 +87,7 @@ export function WorkbenchSidebarHost({
   fileRevealTarget,
   filesVisited,
   botsVisited,
+  memosVisited,
   explorerFollowSession,
   explorerRunnerId,
   explorerRoot,
@@ -110,6 +112,8 @@ export function WorkbenchSidebarHost({
   onSelectSession,
   onRunnerRenamed,
   onOpenExplorerFile,
+  onOpenMemoTab,
+  onNavigateMemoTarget,
 }: {
   sidebarOpen: boolean
   sidebarTab: SidebarTab
@@ -134,6 +138,7 @@ export function WorkbenchSidebarHost({
   fileRevealTarget?: { runnerId: string; path: string; seq: number }
   filesVisited: boolean
   botsVisited: boolean
+  memosVisited: boolean
   explorerFollowSession: boolean
   explorerRunnerId: string
   explorerRoot: string
@@ -182,6 +187,8 @@ export function WorkbenchSidebarHost({
   onSelectSession: (session: WorkbenchSession, sourceRunner?: string) => void
   onRunnerRenamed: (id: string, name: string) => void
   onOpenExplorerFile: (path: string, name: string, line?: number) => void
+  onOpenMemoTab: (item: MemoItem, split?: boolean) => void
+  onNavigateMemoTarget: (item: MemoItem) => void
 }) {
   const sidebarRef = useRef<HTMLElement>(null)
   const sidebarDrag = useRef<{ x: number; width: number; next: number } | null>(null)
@@ -364,6 +371,28 @@ export function WorkbenchSidebarHost({
           onSelectSession={onSelectSession}
         />
       )}
+      <div hidden={sidebarTab !== 'memos'} className="min-h-0 flex-1 overflow-hidden">
+        {(memosVisited || sidebarTab === 'memos') && (
+          <Suspense fallback={<PaneFallback />}>
+            <DesktopMemosSidebar
+              visible={sidebarOpen && sidebarTab === 'memos'}
+              runners={enabledRunners ?? snapshot?.data.filter((runner) => runner.workbenchEnabled !== false)}
+              activeMemoId={activeTab?.kind === 'memo' ? activeTab.memoId : null}
+              menuContainer={portalContainer}
+              focusContext={{
+                runnerId: focusRunnerId,
+                runnerName: runnerName(focusRunnerId) || scopedRunnerName,
+                projectPath: explorerRoot || undefined,
+                sessionId: activeTab?.kind === 'chat' ? activeTab.threadId : undefined,
+                sessionTitle: activeTab?.kind === 'chat' ? activeTab.title : undefined,
+              }}
+              runnerName={(id) => runnerName(id) || scopedRunnerName}
+              onOpenMemoTab={onOpenMemoTab}
+              onNavigateTarget={onNavigateMemoTarget}
+            />
+          </Suspense>
+        )}
+      </div>
       <div hidden={sidebarTab !== 'files'} className="min-h-0 flex-1 overflow-hidden">
         {(filesVisited || sidebarTab === 'files') && (
           <RunnerScopeContext.Provider value={explorerRunnerId}>

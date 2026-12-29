@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, ChevronRight, Folder, FolderOpen, Pencil, Plus } from 'lucide-react'
+import { Bot, ChevronRight, Folder, FolderOpen, Pencil, Plus, StickyNote } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useStore } from 'zustand'
 import { getRunnerApi } from '../../../lib/api'
 import { groupSessionsByWorkspace, type WorkspaceSessionGroup } from '../../../lib/desktopSessions'
+import { useMemoStore } from '../../../lib/memos'
 import { runnerStorageKey } from '../../../lib/runner'
 import { useRunnerId } from '../../../lib/runnerScope'
 import {
@@ -20,6 +21,7 @@ import { useRunnerUnreadSet } from '../../../lib/sessionUnread'
 import { getRunnerWorkspaceStore, isPathInside } from '../../../lib/workspace'
 import { acquireRunnerSocket, getRunnerSocket } from '../../../lib/ws'
 import { SessionListSkeleton } from '../../LoadingStates'
+import { MemoCountBadge } from '../../memos/memoUiUtils'
 import WorkbenchContextMenu, { MENU_ITEM } from '../WorkbenchContextMenu'
 import { RenameProjectSheet } from './AgentRenameSheets'
 import {
@@ -382,6 +384,12 @@ export function DesktopRunnerSessions({
                       {!expanded && containsOpenSession && (
                         <span className="size-1.5 shrink-0 rounded-full bg-primary" title="已打开会话" />
                       )}
+                      {group.cwd && (
+                        <MemoCountBadge
+                          target={{ type: 'project', runnerId: scope, projectPath: group.cwd }}
+                          label={group.name}
+                        />
+                      )}
                       <span
                         className={`shrink-0 text-[10px] tabular-nums ${group.attention ? 'text-warning' : group.working ? 'text-success' : unreadCount ? 'text-unread font-medium' : 'text-muted-foreground'}`}
                         title={projectCounts}
@@ -406,6 +414,21 @@ export function DesktopRunnerSessions({
                   >
                     <Pencil aria-hidden="true" className="size-3.5" />
                     重命名项目
+                  </ContextMenu.Item>
+                  <ContextMenu.Item
+                    className={MENU_ITEM}
+                    disabled={!group.cwd}
+                    onSelect={() =>
+                      useMemoStore
+                        .getState()
+                        .openTargetSheet(
+                          { type: 'project', runnerId: scope, projectPath: group.cwd },
+                          { projectName: group.name, projectPath: group.cwd },
+                        )
+                    }
+                  >
+                    <StickyNote aria-hidden="true" className="size-3.5" />
+                    项目备忘录
                   </ContextMenu.Item>
                 </WorkbenchContextMenu>
               </h3>

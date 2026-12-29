@@ -48,6 +48,12 @@ export type WorkbenchTab = { runnerId?: string } & (
     }
   | {
       id: string
+      kind: 'memo'
+      memoId: string
+      title: string
+    }
+  | {
+      id: string
       kind: 'settings'
       title: string
     }
@@ -64,7 +70,7 @@ export interface TerminalTab {
   cwd?: string
 }
 
-export type SidebarTab = 'agents' | 'files' | 'favorites' | 'git' | 'bots'
+export type SidebarTab = 'agents' | 'files' | 'favorites' | 'memos' | 'git' | 'bots'
 export type AgentPanePosition = 'start' | 'end'
 export type PaneCount = 1 | 2 | 3 | 4
 export const MAX_PANES = 4
@@ -154,6 +160,8 @@ export interface WorkbenchState extends PersistedWorkbench {
     artifact: { threadId: string; artifactId: string; title?: string; cwd?: string; runnerId?: string },
     opts?: OpenTabOptions,
   ) => void
+  openMemoTab: (memo: { memoId: string; title?: string }, opts?: OpenTabOptions) => void
+  updateMemoTabTitle: (memoId: string, title: string) => void
   openDiffTab: (
     diff?: { git?: GitSelection; path?: string; title?: string; directory?: boolean; runnerId?: string },
     opts?: OpenTabOptions,
@@ -225,6 +233,7 @@ export const chatTabId = (threadId: string, scope?: string) => scopedTabId(`chat
 export const fileTabId = (path: string, scope?: string) => scopedTabId(`file:${path}`, scope)
 export const artifactTabId = (threadId: string, artifactId: string, scope?: string) =>
   scopedTabId(`artifact:${threadId}:${artifactId}`, scope)
+export const memoTabId = (memoId: string) => `memo:${memoId}`
 export const diffTabId = (path?: string, scope?: string, range?: string, commit?: string) =>
   scopedTabId(`diff:${commit ? `commit:${commit}:` : ''}${range ? `${range}:` : ''}${path ?? 'workspace'}`, scope)
 export const settingsTabId = (scope?: string) => (scope ? `settings:${scope}` : 'settings')

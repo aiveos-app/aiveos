@@ -4,10 +4,12 @@ import type { SessionSummary } from '@aiveos/protocol'
 import BottomNav from '../components/BottomNav'
 import { PaneLoadingBar } from '../components/LoadingStates'
 import { useUpdateBadge } from '../components/UpdateBadge'
+import { useMemoStore } from '../lib/memos'
 import { workbenchRuntime } from '../lib/runtime'
 
 const Sessions = lazy(() => import('./Sessions'))
 const MobilePreviewHost = lazy(() => import('../components/PortPreviewSheet'))
+const MemoSheetHost = lazy(() => import('../components/memos/MemoSheetHost'))
 const Chat = lazy(() => import('./Chat'))
 const Bots = memo(lazy(() => import('./Bots')))
 const Files = memo(lazy(() => import('./Files')))
@@ -57,6 +59,10 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
           : [threadId, ...previous.filter((id) => id !== threadId)].slice(0, MAX_MOBILE_CHATS),
       )
   }, [threadId])
+  useEffect(() => {
+    void useMemoStore.getState().loadIndex()
+  }, [])
+
   useEffect(() => {
     if (pathname === '/bots') {
       setBotsVisited(true)
@@ -114,6 +120,15 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
       </main>
       <Suspense fallback={null}>
         <MobilePreviewHost />
+      </Suspense>
+      <Suspense fallback={null}>
+        <MemoSheetHost
+          onNavigateTarget={(item) => {
+            if (item.target.type === 'session') {
+              navigateRef.current(`/chat/${encodeURIComponent(item.target.sessionId)}`)
+            }
+          }}
+        />
       </Suspense>
       {!threadId && <BottomNav settingsSection={pathname === '/settings' ? null : lastSettingsSection} />}
     </div>

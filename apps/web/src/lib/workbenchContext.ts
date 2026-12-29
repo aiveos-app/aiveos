@@ -17,6 +17,7 @@ export function paneWorkingDirectory(tab: WorkbenchTab | undefined, workspace: s
       if (tab.directory === true) return tab.path
       if (tab.directory === false) return parentPath(tab.path)
       return workspaceRootFor(projects, tab.path)?.path ?? parentPath(tab.path)
+    case 'memo':
     case 'settings':
       return undefined
   }
@@ -33,6 +34,7 @@ export function paneEngine(tab: WorkbenchTab | undefined): string {
   if (tab?.kind === 'chat') return tab.provider ? (ENGINE_NAMES[tab.provider] ?? tab.provider) : 'Agent'
   if (tab?.kind === 'preview') return '应用预览'
   if (tab?.kind === 'artifact') return '方案审阅'
+  if (tab?.kind === 'memo') return '备忘录'
   if (tab?.kind === 'file') return '文件'
   if (tab?.kind === 'diff') return 'Git'
   if (tab?.kind === 'settings') return '设置'

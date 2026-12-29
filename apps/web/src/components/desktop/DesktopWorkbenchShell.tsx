@@ -1,5 +1,6 @@
 import { type ComponentType, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { setNotificationFocusResolver, subscribeNotificationNavigate } from '../../lib/notifications'
+import { useMemoStore } from '../../lib/memos'
 import type { SettingsRunnerTarget, TerminalPageProps } from '../../lib/pageContracts'
 import { RunnerScopeContext } from '../../lib/runnerScope'
 import { workbenchNamespace, type WorkbenchRunnerSnapshot } from '../../lib/runtime'
@@ -25,6 +26,7 @@ import { useWorkbenchShellActions } from './shell/useWorkbenchShellActions'
 import './workbench.css'
 
 const InspectorPane = lazy(() => import('./InspectorPane'))
+const MemoSheetHost = lazy(() => import('../memos/MemoSheetHost'))
 
 export interface DesktopWorkbenchPages extends WorkbenchPanePages {
   Terminal: ComponentType<TerminalPageProps>
@@ -143,6 +145,11 @@ function WorkbenchShell({
   })
 
   const activeSessions = useMemo(() => layout.sessions.filter((session) => !session.archived), [layout.sessions])
+  const openMemosCount = useMemoStore((s) => s.open)
+
+  useEffect(() => {
+    void useMemoStore.getState().loadIndex()
+  }, [])
 
   useEffect(() => {
     setNotificationFocusResolver(() => {
@@ -202,6 +209,7 @@ function WorkbenchShell({
             activeTab={layout.activeTab}
             pendingApprovals={layout.pendingApprovals}
             hasUnreadSessions={layout.hasUnreadSessions}
+            openMemosCount={openMemosCount}
             explorerRoot={layout.explorerRoot}
             gitCount={actions.gitCount}
             onSelectSidebarTab={setSidebarTab}
@@ -268,6 +276,7 @@ function WorkbenchShell({
             fileRevealTarget={actions.fileRevealTarget}
             filesVisited={actions.filesVisited}
             botsVisited={actions.botsVisited}
+            memosVisited={actions.memosVisited}
             explorerFollowSession={layout.explorerFollowSession}
             explorerRunnerId={layout.explorerRunnerId}
             explorerRoot={layout.explorerRoot}
@@ -294,6 +303,8 @@ function WorkbenchShell({
             onOpenExplorerFile={(path, name, line) =>
               actions.handleOpenExplorerFile(path, name, line, layout.explorerTabRunner)
             }
+            onOpenMemoTab={actions.handleOpenMemoTab}
+            onNavigateMemoTarget={actions.handleNavigateMemoTarget}
           />
 
           <div className="workbench-editor flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -409,6 +420,20 @@ function WorkbenchShell({
           mod={mod}
           container={portalContainer}
         />
+
+        <Suspense fallback={null}>
+          <MemoSheetHost
+            desktop
+            runnerName={(id) => layout.runnerName(id) || layout.scopedRunnerName}
+            activeContext={{
+              runnerId: layout.focusRunnerId,
+              cwd: layout.focusCwd,
+              threadId: layout.visibleAgent?.threadId,
+            }}
+            onOpenMemoTab={actions.handleOpenMemoTab}
+            onNavigateTarget={actions.handleNavigateMemoTarget}
+          />
+        </Suspense>
       </DesktopSessionActionsProvider>
     </div>
   )

@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react'
 import type { AgentItem, ConversationAgent } from '@aiveos/protocol'
-import { Download, GitFork } from 'lucide-react'
+import { Download, GitFork, StickyNote } from 'lucide-react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { ChatStore, TurnTime } from '../lib/store'
@@ -39,6 +39,7 @@ const ChatItemList = memo(function ChatItemList({
   onOpenFile,
   onOpenArtifact,
   onDownloadTurn,
+  onSaveTurnMemo,
   onForkTurn,
   forking,
 }: {
@@ -51,6 +52,7 @@ const ChatItemList = memo(function ChatItemList({
   /** Current active turn id when running, used to avoid marking the prior turn in progress before the new turn's first item flushes. */
   activeTurnId?: string | null
   onDownloadTurn: (turnId: string, items: AgentItem[]) => void
+  onSaveTurnMemo?: (turnId: string, items: AgentItem[]) => void
   onForkTurn?: (turnId: string) => void
   forking: boolean
 } & TranscriptAppearance) {
@@ -150,6 +152,7 @@ const ChatItemList = memo(function ChatItemList({
               time={turnTimes[group.turnId]?.completedAt ?? null}
               target={target}
               onDownload={() => onDownloadTurn(group.turnId, group.items)}
+              onSaveMemo={onSaveTurnMemo ? () => onSaveTurnMemo(group.turnId, group.items) : undefined}
               onFork={onForkTurn ? () => onForkTurn(group.turnId) : undefined}
               forkDisabled={forking}
             />
@@ -177,6 +180,7 @@ const ChatItemList = memo(function ChatItemList({
     onOpenFile,
     onOpenArtifact,
     onDownloadTurn,
+    onSaveTurnMemo,
     onForkTurn,
     forking,
     desktop,
@@ -238,6 +242,7 @@ function TurnActions({
   time,
   target,
   onDownload,
+  onSaveMemo,
   onFork,
   forkDisabled,
 }: {
@@ -247,6 +252,7 @@ function TurnActions({
   time: number | null
   target?: ConversationAgent
   onDownload: () => void
+  onSaveMemo?: () => void
   onFork?: () => void
   forkDisabled: boolean
 }) {
@@ -282,6 +288,17 @@ function TurnActions({
       >
         <Download aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
       </button>
+      {onSaveMemo && (
+        <button
+          type="button"
+          onClick={onSaveMemo}
+          title="存为备忘录"
+          aria-label="存为备忘录"
+          className={`${button} hover:bg-secondary hover:text-foreground`}
+        >
+          <StickyNote aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
+        </button>
+      )}
       {time !== null && (
         <span className="ml-1 text-[11px] leading-none text-muted-foreground/70">{formatClock(time)}</span>
       )}

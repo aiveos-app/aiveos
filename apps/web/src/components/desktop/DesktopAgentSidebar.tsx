@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Plus, Server } from 'lucide-react'
+import { ChevronRight, Plus, Server, StickyNote } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { ProviderStatus, RunnerInfo } from '@aiveos/protocol'
 import { useStore } from 'zustand'
 import { readProviderSnapshot } from '../../lib/providerSnapshot'
+import { useMemoStore } from '../../lib/memos'
 import { RunnerScopeContext, useRunnerId } from '../../lib/runnerScope'
 import { getRunnerSnapshot } from '../../lib/runnerSnapshot'
 import { notifySessionCreated } from '../../lib/sessionLists'
@@ -11,6 +12,7 @@ import { useHasAnyUnread, useSessionUnreadStore } from '../../lib/sessionUnread'
 import { getRunnerWorkspaceStore } from '../../lib/workspace'
 import { getRunnerSocket } from '../../lib/ws'
 import { RunnerConnectionDetails } from '../RunnerConnectionStatus'
+import { MemoCountBadge } from '../memos/memoUiUtils'
 import SessionCreationSheet from '../SessionCreationSheet'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
 import { RenameRunnerSheet } from './agents/AgentRenameSheets'
@@ -275,6 +277,15 @@ export default memo(function DesktopAgentSidebar(props: AgentSidebarProps) {
                     {status}
                   </span>
                 </button>
+                <MemoCountBadge
+                  target={{ type: 'runner', runnerId: runner.id }}
+                  label={runner.name}
+                  onClick={() =>
+                    useMemoStore
+                      .getState()
+                      .openTargetSheet({ type: 'runner', runnerId: runner.id }, { runnerName: runner.name })
+                  }
+                />
                 <button
                   type="button"
                   title={`在 ${runner.name} 新建会话`}
@@ -289,16 +300,26 @@ export default memo(function DesktopAgentSidebar(props: AgentSidebarProps) {
             )
             return (
               <RunnerScopeContext.Provider key={runner.id} value={runner.id}>
-                {showRunnerHeadings &&
-                  (runner.managed || runner.id === defaultRunnerId ? (
-                    <WorkbenchContextMenu label="Runner 操作" trigger={heading} container={props.menuContainer}>
+                {showRunnerHeadings && (
+                  <WorkbenchContextMenu label="Runner 操作" trigger={heading} container={props.menuContainer}>
+                    <ContextMenu.Item
+                      className={MENU_ITEM}
+                      onSelect={() =>
+                        useMemoStore
+                          .getState()
+                          .openTargetSheet({ type: 'runner', runnerId: runner.id }, { runnerName: runner.name })
+                      }
+                    >
+                      <StickyNote aria-hidden="true" className="size-3.5" />
+                      机器备忘录
+                    </ContextMenu.Item>
+                    {(runner.managed || runner.id === defaultRunnerId) && (
                       <ContextMenu.Item className={MENU_ITEM} onSelect={() => setRenamingRunner(runner)}>
                         重命名 Runner
                       </ContextMenu.Item>
-                    </WorkbenchContextMenu>
-                  ) : (
-                    heading
-                  ))}
+                    )}
+                  </WorkbenchContextMenu>
+                )}
                 <div
                   id={projectsId}
                   hidden={!expanded}

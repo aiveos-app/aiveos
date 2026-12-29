@@ -39,6 +39,7 @@ import {
   isSettingsTabId,
   LEGACY_STORAGE_KEY,
   MAX_PANES,
+  memoTabId,
   type PaneCount,
   SIDEBAR_DEFAULT,
   SIDEBAR_MAX,
@@ -64,6 +65,7 @@ export {
   flushWorkbenchPersistence,
   isSettingsTabId,
   MAX_PANES,
+  memoTabId,
   type PaneCount,
   resizeColumnWidths,
   SIDEBAR_DEFAULT,
@@ -182,6 +184,22 @@ function initializeWorkbench(
           { id, kind: 'artifact', runnerId: scope, threadId, artifactId, title: resolvedTitle, cwd },
           opts,
         )
+      }),
+
+    openMemoTab: ({ memoId, title }, opts) =>
+      commit((state) => {
+        const id = memoTabId(memoId)
+        const existing = state.tabs.find((t) => t.id === id)
+        const resolvedTitle = title || (existing?.kind === 'memo' ? existing.title : '备忘录')
+        return openOrFocusTab(state, { id, kind: 'memo', memoId, title: resolvedTitle }, opts)
+      }),
+
+    updateMemoTabTitle: (memoId, title) =>
+      commit((state) => {
+        const id = memoTabId(memoId)
+        const target = state.tabs.find((t) => t.id === id && t.kind === 'memo')
+        if (!target || target.title === title) return {}
+        return { tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)) }
       }),
 
     openDiffTab: (diff, opts) =>

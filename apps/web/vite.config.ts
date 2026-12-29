@@ -118,6 +118,15 @@ export default defineConfig(({ command }) => ({
           if (pkg === '@xterm/xterm' || pkg === '@xterm/addon-fit') {
             return 'vendor-xterm'
           }
+          if (
+            pkg.startsWith('@codemirror/') ||
+            pkg.startsWith('@lezer/') ||
+            pkg === 'style-mod' ||
+            pkg === 'w3c-keyname' ||
+            pkg === 'crelt'
+          ) {
+            return 'vendor-codemirror'
+          }
           return undefined
         },
       },

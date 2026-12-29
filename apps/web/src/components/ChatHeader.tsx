@@ -1,10 +1,12 @@
 import { SessionMark } from './SessionColors'
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
-import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info } from 'lucide-react'
+import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info, StickyNote } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'
+import { useMemoStore, useMemoTargetCount } from '../lib/memos'
+import { useRunnerId } from '../lib/runnerScope'
 import DisplaySettings from './DisplaySettings'
 import SessionInfoDetails from './SessionInfo'
 import Sheet from './Sheet'
@@ -59,6 +61,21 @@ export default function ChatHeader({
 }) {
   // The live plan block behaves like a `plan` item for this preference.
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
+  const runnerId = useRunnerId()
+  const sessionMemoCount = useMemoTargetCount(session?.id ? { type: 'session', runnerId, sessionId: session.id } : null)
+  const openSessionMemos = () => {
+    if (!session?.id) return
+    useMemoStore.getState().openTargetSheet(
+      { type: 'session', runnerId, sessionId: session.id },
+      {
+        runnerName,
+        sessionTitle: session.title || '会话',
+        projectPath: session.cwd || undefined,
+        projectName: session.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
+      },
+      { runnerId, projectPath: session.cwd || undefined, sessionId: session.id },
+    )
+  }
   const [showSessionInfo, setShowSessionInfo] = useState(false)
   const [settings, setSettings] = useState(false)
   const isBot = /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')
@@ -137,6 +154,25 @@ export default function ChatHeader({
           <GitFork aria-hidden="true" strokeWidth={1.8} />
         </Button>
       )}
+      {session?.id && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={openSessionMemos}
+          className={
+            compact
+              ? 'relative size-6 shrink-0 rounded-md text-muted-foreground [&_svg]:size-3.5'
+              : 'tap relative shrink-0 rounded-xl text-muted-foreground [&_svg]:size-5'
+          }
+          aria-label="会话备忘录"
+          title={sessionMemoCount.total > 0 ? `会话备忘录（${sessionMemoCount.total}）` : '会话备忘录'}
+        >
+          <StickyNote aria-hidden="true" strokeWidth={1.8} />
+          {sessionMemoCount.total > 0 && (
+            <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-amber-400" />
+          )}
+        </Button>
+      )}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button
@@ -160,6 +196,12 @@ export default function ChatHeader({
           <DropdownMenuItem className={menuItem} onSelect={() => setShowSessionInfo(true)}>
             <Info aria-hidden="true" /> 会话运行信息
           </DropdownMenuItem>
+          {session?.id && (
+            <DropdownMenuItem className={menuItem} onSelect={openSessionMemos}>
+              <StickyNote aria-hidden="true" /> 会话备忘录
+              {sessionMemoCount.total > 0 ? ` (${sessionMemoCount.total})` : ''}
+            </DropdownMenuItem>
+          )}
           {!compact && hasDiff && (
             <DropdownMenuItem className={menuItem} onSelect={onShowDiff}>
               <GitFork aria-hidden="true" /> 查看改动

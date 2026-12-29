@@ -31,6 +31,8 @@ import { ConversationService } from '../conversations/service.js'
 import { ConversationStore } from '../conversations/store.js'
 import { resolveNativeDirectory, workspaceAccessRoots } from '../files/workspace.js'
 import { ImageStore } from '../images/store.js'
+import { registerMemoRoutes } from '../memos/routes.js'
+import { MemoStore } from '../memos/store.js'
 import { startMemoryPack } from '../memory/pack.js'
 import { createLessonRecall, createMemorySource } from '../memory/runtime.js'
 import { MemorySettings } from '../memory/settings.js'
@@ -304,12 +306,16 @@ export function bootstrapRuntimeRoutes(app: FastifyInstance, deps: RouteBootstra
     },
   })
 
+  const memoStore = serviceToken ? undefined : new MemoStore(config.stateDir)
+  if (memoStore) registerMemoRoutes(app, config, memoStore)
+
   app.addHook('onClose', async () => {
     socketTracker?.dispose()
     runnerBotMirror.close()
     if (runnerBotTransport instanceof HostedWebRtcBotTransport) runnerBotTransport.close()
     runnerBotStore.close()
     botGrantStore.close()
+    memoStore?.close()
     await conversations.close()
   })
 

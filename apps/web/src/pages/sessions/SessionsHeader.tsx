@@ -1,6 +1,7 @@
 import type { Project, ProviderStatus } from '@aiveos/protocol'
-import { Archive, CheckCheck, ChevronDown, Ellipsis, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Archive, CheckCheck, ChevronDown, Ellipsis, RefreshCw, StickyNote, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useMemoStore } from '../../lib/memos'
 import ProviderIcon from '../../components/ProviderIcon'
 import RunnerSelector from '../../components/RunnerSelector'
 import ToolbarRow from '../../components/ToolbarRow'
@@ -56,6 +57,7 @@ export function SessionsHeader({
   onSelectProject,
   unavailable,
 }: SessionsHeaderProps) {
+  const openMemosCount = useMemoStore((s) => s.open)
   return (
     <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
       {/* Keep the runner and provider selectors in the same header row. */}
@@ -116,10 +118,21 @@ export function SessionsHeader({
 
         <button
           type="button"
+          onClick={() => useMemoStore.getState().openAllSheet()}
+          className="tap relative ml-auto rounded-xl text-muted-foreground active:bg-white/5"
+          aria-label="备忘录"
+          title="备忘录"
+        >
+          <StickyNote aria-hidden="true" className="size-5" strokeWidth={1.7} />
+          {openMemosCount > 0 && (
+            <span aria-hidden="true" className="absolute top-2.5 right-2.5 size-1.5 rounded-full bg-amber-400" />
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={onToggleSearch}
-          className={`tap ml-auto rounded-xl active:bg-white/5 ${
-            searchOpen ? 'text-foreground' : 'text-muted-foreground'
-          }`}
+          className={`tap rounded-xl active:bg-white/5 ${searchOpen ? 'text-foreground' : 'text-muted-foreground'}`}
           aria-label={searchOpen ? '关闭搜索' : '搜索会话'}
           aria-expanded={searchOpen}
         >

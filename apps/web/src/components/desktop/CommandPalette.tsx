@@ -9,11 +9,13 @@ import {
   PanelRight,
   Plus,
   Settings,
+  StickyNote,
   Terminal,
 } from 'lucide-react'
-import type { FileFindEntry, RunnerInfo } from '@aiveos/protocol'
+import { deriveMemoTitle, type FileFindEntry, type MemoItem, type RunnerInfo } from '@aiveos/protocol'
 import { chatTabId, useWorkbenchStore } from '../../lib/workbench'
-import { getRunnerApi } from '../../lib/api'
+import { api, getRunnerApi } from '../../lib/api'
+import { useMemoStore } from '../../lib/memos'
 import { SessionMark } from '../SessionColors'
 import { useRunnerId } from '../../lib/runnerScope'
 import type { WorkbenchSession } from '../../lib/workbenchRunners'
@@ -60,11 +62,13 @@ export default function CommandPalette({
   const openFileTab = useWorkbenchStore((s) => s.openFileTab)
   const openPreviewTab = useWorkbenchStore((s) => s.openPreviewTab)
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
+  const openMemoTab = useWorkbenchStore((s) => s.openMemoTab)
   const openSettingsTab = useWorkbenchStore((s) => s.openSettingsTab)
 
   const [query, setQuery] = useState('')
   const [remote, setRemote] = useState<{ query: string; sessions: WorkbenchSession[]; error?: boolean } | null>(null)
   const [fileMatches, setFileMatches] = useState<{ query: string; files: FileFindEntry[] } | null>(null)
+  const [memoMatches, setMemoMatches] = useState<{ query: string; memos: MemoItem[] } | null>(null)
   const needle = query.trim().toLocaleLowerCase()
   const scope = useRunnerId()
   const unified = Boolean(runners)
@@ -132,10 +136,33 @@ export default function CommandPalette({
   }, [open, needle, diffRoot, diffRunnerId, scope])
 
   useEffect(() => {
+    if (!open || !needle) {
+      setMemoMatches(null)
+      return
+    }
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => {
+      void api
+        .memos({ q: needle, limit: 10 }, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) setMemoMatches({ query: needle, memos: res.data })
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setMemoMatches({ query: needle, memos: [] })
+        })
+    }, 200)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timeout)
+    }
+  }, [open, needle])
+
+  useEffect(() => {
     if (!open) return
     setQuery('')
     setRemote(null)
     setFileMatches(null)
+    setMemoMatches(null)
   }, [open])
 
   const items = useMemo<CommandItem[]>(() => {
@@ -152,6 +179,26 @@ export default function CommandPalette({
         label: '浏览工作区文件',
         icon: <FolderOpen className="size-4 text-muted-foreground" strokeWidth={1.5} />,
         run: () => setSidebarTab('files'),
+      },
+      {
+        id: 'cmd:memos',
+        label: '打开总备忘录',
+        icon: <StickyNote className="size-4 text-amber-300" strokeWidth={1.6} />,
+        run: () => setSidebarTab('memos'),
+      },
+      {
+        id: 'cmd:new-memo',
+        label: '新建备忘录',
+        icon: <Plus className="size-4 text-amber-300" strokeWidth={1.7} />,
+        run: () =>
+          useMemoStore.getState().openCreateSheet({
+            target: diffRoot
+              ? { type: 'project', runnerId: diffRunnerId ?? scope, projectPath: diffRoot }
+              : { type: 'runner', runnerId: runnerId ?? scope },
+            targetSnapshot: diffRoot
+              ? { projectPath: diffRoot, projectName: diffRoot.split(/[\\/]/).filter(Boolean).pop() }
+              : undefined,
+          }),
       },
       {
         id: 'cmd:toggle-terminal',
@@ -254,7 +301,21 @@ export default function CommandPalette({
           }))
         : []
 
-    const all = [...sessionItems, ...fileItems, ...actions]
+    const memoItems: CommandItem[] =
+      memoMatches?.query === needle
+        ? memoMatches.memos.map((entry) => {
+            const title = deriveMemoTitle(entry.content, entry.title)
+            return {
+              id: `memo:${entry.id}`,
+              label: title,
+              hint: entry.tags.length ? `备忘 · ${entry.tags.map((t) => `#${t}`).join(' ')}` : '备忘录',
+              icon: <StickyNote className="size-4 text-amber-300" strokeWidth={1.6} />,
+              run: () => openMemoTab({ memoId: entry.id, title }),
+            }
+          })
+        : []
+
+    const all = [...sessionItems, ...memoItems, ...fileItems, ...actions]
     if (!needle) return [...actions.slice(0, 4), ...sessionItems.slice(0, 6), ...actions.slice(4)]
     return all
       .filter(
@@ -266,6 +327,7 @@ export default function CommandPalette({
     needle,
     remote,
     fileMatches,
+    memoMatches,
     mod,
     toggleSidebar,
     setSidebarTab,
@@ -275,6 +337,7 @@ export default function CommandPalette({
     toggleInspector,
     openFileTab,
     openDiffTab,
+    openMemoTab,
     openPreviewTab,
     diffRoot,
     diffRunnerId,
@@ -284,6 +347,7 @@ export default function CommandPalette({
     onFocusComposer,
     runners,
     runnerId,
+    scope,
     terminalCwd,
   ])
 

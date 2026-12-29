@@ -14,6 +14,7 @@ export const SIDEBAR_LABELS = {
   agents: '会话',
   files: '资源管理器',
   favorites: '收藏',
+  memos: '备忘录',
   git: '源代码管理',
   bots: 'Bots',
 }

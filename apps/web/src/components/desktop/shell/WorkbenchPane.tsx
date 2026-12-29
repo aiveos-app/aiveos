@@ -20,6 +20,7 @@ import { PaneFallback } from './WorkbenchChrome'
 
 const PreviewPane = lazy(() => import('../../PortPreviewSheet').then((mod) => ({ default: mod.PreviewPane })))
 const ArtifactPane = lazy(() => import('../../ArtifactPane'))
+const MemoPane = lazy(() => import('../../memos/MemoPane'))
 
 export interface WorkbenchSettingsTarget {
   runners: readonly RunnerInfo[]
@@ -270,6 +271,17 @@ export const WorkbenchPane = memo(function WorkbenchPane({
               fallbackTitle={tab.title}
               desktop
               onOpenFile={openChatFile}
+            />
+          ) : tab.kind === 'memo' ? (
+            <MemoPane
+              memoId={tab.memoId}
+              runnerName={runnerName}
+              activeContext={{ runnerId: contextRunner ?? defaultScope, cwd: contextPath }}
+              onNavigateTarget={(item) => {
+                if (item.target.type === 'session') onRevealSession(item.target.sessionId, item.target.runnerId)
+                else if (item.target.type === 'project') onRevealFile(item.target.projectPath, item.target.runnerId)
+              }}
+              onClose={() => closeTab(tab.id)}
             />
           ) : fixedView ? (
             <Files

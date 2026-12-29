@@ -150,6 +150,7 @@ export async function checkSessionFavorites(browser, origin) {
       '标为未读',
       '重命名',
       '收藏',
+      '备忘录',
       '置顶',
       '归档',
       '删除会话',

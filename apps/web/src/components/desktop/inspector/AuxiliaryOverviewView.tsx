@@ -7,6 +7,7 @@ import { useWorkbenchStore } from '../../../lib/workbench'
 import PlanCard from '../../PlanCard'
 import ProviderIcon from '../../ProviderIcon'
 import { SessionMark } from '../../SessionColors'
+import { MemoCascadeSection } from '../../memos/MemoCascadeSection'
 import CompactSessionRow from '../CompactSessionRow'
 import { DesktopSessionMenu } from '../DesktopSessionActions'
 
@@ -55,6 +56,10 @@ export function AuxiliaryOverviewView({
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8)
 
+  const activeSession = threadId
+    ? sessions.find((session) => session.id === threadId && (session.runnerId ?? scope) === scope)
+    : undefined
+
   return (
     <>
       <section className="space-y-2">
@@ -78,6 +83,7 @@ export function AuxiliaryOverviewView({
                 (session) => session.id === item.threadId && (session.runnerId ?? scope) === runnerId,
               )
               const baseDir = sessionBaseDir(matched?.cwd)
+
               return (
                 <li key={`${runnerId}:${item.requestId}`} className="rounded-lg border border-warning/35 bg-warning/8">
                   <button
@@ -132,6 +138,7 @@ export function AuxiliaryOverviewView({
                 !selected &&
                 visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
               const baseDir = sessionBaseDir(agent.cwd)
+
               return (
                 <li key={sessionKey(agent)}>
                   <DesktopSessionMenu
@@ -197,6 +204,7 @@ export function AuxiliaryOverviewView({
               const secondary =
                 !selected &&
                 visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
+
               return (
                 <CompactSessionRow
                   key={sessionKey(agent)}
@@ -274,6 +282,17 @@ export function AuxiliaryOverviewView({
           </ul>
         </section>
       )}
+
+      <MemoCascadeSection
+        runnerId={scope}
+        runnerLabel={runnerName(scope)}
+        projectPath={activeSession?.cwd || diffRoot || undefined}
+        sessionId={threadId}
+        sessionTitle={activeSession?.title}
+        onNavigateTarget={(item) => {
+          if (item.target.type === 'session') onSelectSessionId(item.target.sessionId, item.target.runnerId)
+        }}
+      />
 
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">

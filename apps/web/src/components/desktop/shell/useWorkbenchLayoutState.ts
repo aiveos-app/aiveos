@@ -68,7 +68,10 @@ export function useWorkbenchLayoutState(initialRunners?: WorkbenchRunnerSnapshot
   const tabs = useMemo(
     () =>
       knownRunnerIds
-        ? savedTabs.filter((tab) => tab.kind === 'settings' || knownRunnerIds.has(tab.runnerId ?? primaryRunner))
+        ? savedTabs.filter(
+            (tab) =>
+              tab.kind === 'settings' || tab.kind === 'memo' || knownRunnerIds.has(tab.runnerId ?? primaryRunner),
+          )
         : savedTabs,
     [knownRunnerIds, primaryRunner, savedTabs],
   )

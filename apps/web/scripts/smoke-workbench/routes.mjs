@@ -93,6 +93,58 @@ export async function routeHttp(route, mode = 'multi', settings) {
   if (pathname === '/api/system/update') {
     return route.fulfill({ json: { scope: mode === 'standalone' ? 'standalone' : 'hub', supported: false } })
   }
+  if (pathname === '/api/memos/index') {
+    return route.fulfill({ json: { byTargetKey: {}, total: 0, open: 0 } })
+  }
+  if (pathname === '/api/memos/cascade') {
+    return route.fulfill({ json: { session: [], project: [], runner: [] } })
+  }
+  if (pathname === '/api/memos') {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() ?? {}
+      const now = Date.now()
+      return route.fulfill({
+        status: 201,
+        json: {
+          memo: {
+            id: 'memo_smoke_1',
+            target: body.target ?? { type: 'global' },
+            targetKey: 'global',
+            targetSnapshot: body.targetSnapshot,
+            title: body.title,
+            content: body.content ?? '',
+            tags: [],
+            pinned: Boolean(body.pinned),
+            done: Boolean(body.done),
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      })
+    }
+    return route.fulfill({ json: { data: [], total: 0 } })
+  }
+  if (/^\/api\/memos\/[^/]+$/.test(pathname)) {
+    if (route.request().method() === 'DELETE') return route.fulfill({ json: { ok: true } })
+    const now = Date.now()
+    const body = route.request().method() === 'PATCH' ? (route.request().postDataJSON() ?? {}) : {}
+    return route.fulfill({
+      json: {
+        memo: {
+          id: pathname.split('/').pop(),
+          target: body.target ?? { type: 'global' },
+          targetKey: 'global',
+          title: body.title ?? undefined,
+          content: body.content ?? '',
+          tags: [],
+          pinned: Boolean(body.pinned),
+          done: Boolean(body.done),
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    })
+  }
 
   const [, id, endpoint] =
     mode === 'standalone' ? ['', 'local', pathname] : (/^\/r\/([^/]+)(\/api\/.*)$/.exec(pathname) ?? [])

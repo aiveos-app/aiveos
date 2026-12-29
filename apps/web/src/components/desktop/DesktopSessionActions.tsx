@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactElement, ReactNode } from 'react'
 import type { SessionFavorite, SessionFavoriteInput, SessionSummary } from '@aiveos/protocol'
 import { ApiError, getRunnerApi } from '../../lib/api'
+import { useMemoStore } from '../../lib/memos'
 import { workbenchNamespace } from '../../lib/runtime'
 import { useSessionFavorites } from '../../lib/sessionFavorites'
 import { notifySessionMutated, onSessionMutated, onSessionRenamed, type SessionMutation } from '../../lib/sessionLists'
@@ -395,6 +396,22 @@ export function DesktopSessionMenu({
       </ContextMenu.Item>
       <ContextMenu.Item className={MENU_ITEM} onSelect={() => actions.toggleFavorite(target)}>
         {favored ? '取消收藏' : '收藏'}
+      </ContextMenu.Item>
+      <ContextMenu.Item
+        className={MENU_ITEM}
+        onSelect={() =>
+          useMemoStore.getState().openTargetSheet(
+            { type: 'session', runnerId: scope, sessionId: session.id },
+            {
+              sessionTitle: session.title || '未命名会话',
+              projectPath: session.cwd || undefined,
+              projectName: session.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
+            },
+            { runnerId: scope, projectPath: session.cwd || undefined, sessionId: session.id },
+          )
+        }
+      >
+        备忘录
       </ContextMenu.Item>
       <ContextMenu.Item
         className={MENU_ITEM}

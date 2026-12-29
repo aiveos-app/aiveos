@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { useRunnerApi } from '../lib/api'
+import { useMemoStore } from '../lib/memos'
 import { useRunnerId } from '../lib/runnerScope'
 import { useSessionUnread } from '../lib/sessionUnread'
 import { getRunnerSocket } from '../lib/ws'
@@ -133,6 +134,23 @@ export default function SessionActions({
         <div className="space-y-2">
           <Action disabled={busy} onClick={() => setMode('rename')}>
             重命名
+          </Action>
+          <Action
+            disabled={busy}
+            onClick={() => {
+              onClose()
+              useMemoStore.getState().openTargetSheet(
+                { type: 'session', runnerId, sessionId: session.id },
+                {
+                  sessionTitle: session.title || '未命名会话',
+                  projectPath: session.cwd || undefined,
+                  projectName: session.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
+                },
+                { runnerId, projectPath: session.cwd || undefined, sessionId: session.id },
+              )
+            }}
+          >
+            会话备忘录
           </Action>
           <Action
             disabled={busy}

@@ -14,7 +14,9 @@ import { ThinkingIndicator } from '../../components/LoadingStates'
 import PlanCard from '../../components/PlanCard'
 import TurnReview from '../../components/TurnReview'
 import { conversationTargetLabel } from '../../lib/conversation'
+import { conversationText } from '../../lib/exportMarkdown'
 import type { FileRef } from '../../lib/fileLink'
+import { useMemoStore } from '../../lib/memos'
 import { useRunnerId } from '../../lib/runnerScope'
 import type { ChatStore, TurnTime } from '../../lib/store'
 import { useWorkbenchStoreApi } from '../../lib/workbench'
@@ -124,6 +126,24 @@ export function ChatTranscriptBody({
     [compact, runnerId, session?.cwd, threadId, workbench],
   )
 
+  const handleSaveTurnMemo = useCallback(
+    (_turnId: string, turnItems: AgentItem[]) => {
+      if (!threadId) return
+      const text = conversationText(turnItems, chatStore.getState().streams).trim()
+      if (!text) return
+      useMemoStore.getState().openCreateSheet({
+        target: { type: 'session', runnerId, sessionId: threadId },
+        targetSnapshot: {
+          sessionTitle: session?.title || '未命名会话',
+          projectPath: session?.cwd || undefined,
+          projectName: session?.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
+        },
+        initialContent: text,
+      })
+    },
+    [chatStore, runnerId, session?.cwd, session?.title, threadId],
+  )
+
   return (
     <div className="relative min-h-0 flex-1">
       <div
@@ -178,6 +198,7 @@ export function ChatTranscriptBody({
             onOpenFile={onOpenFile}
             onOpenArtifact={threadId ? handleOpenArtifact : undefined}
             onDownloadTurn={onDownloadTurn}
+            onSaveTurnMemo={threadId ? handleSaveTurnMemo : undefined}
             onForkTurn={canForkFromTurn ? onForkTurn : undefined}
             forking={forking}
             desktop={compact}

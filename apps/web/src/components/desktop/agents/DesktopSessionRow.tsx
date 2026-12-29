@@ -6,6 +6,7 @@ import { relativeTime } from '../../../lib/format'
 import { useSessionUnread } from '../../../lib/sessionUnread'
 import ProviderIcon from '../../ProviderIcon'
 import { SessionMark } from '../../SessionColors'
+import { MemoCountBadge } from '../../memos/memoUiUtils'
 import { DesktopSessionMenu, useDesktopSessionActions } from '../DesktopSessionActions'
 import { AGENT_ROW_ACTION, PROVIDER_NAMES, SESSION_STATUS } from './agentSidebarUtils'
 
@@ -82,6 +83,7 @@ export const DesktopSessionRow = memo(function DesktopSessionRow({
               <span className="mt-0.5 flex min-h-5 items-center gap-1.5 pr-12 text-[10px] leading-3.5 text-muted-foreground">
                 {session.pinned && <Pin className="size-3 shrink-0" strokeWidth={1.6} aria-label="已置顶" />}
                 {showUnreadDot && <span className="shrink-0 font-medium text-unread">未读</span>}
+                <MemoCountBadge target={{ type: 'session', runnerId: scope, sessionId: session.id }} label={title} />
                 {time && <span className="truncate">{time}</span>}
               </span>
             </span>

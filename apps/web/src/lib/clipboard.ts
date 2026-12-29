@@ -1,9 +1,12 @@
+let lastCopiedText = ''
+
 export async function copyText(text: string, trigger: HTMLElement): Promise<boolean> {
   const document = trigger.ownerDocument
   try {
     const clipboard = document.defaultView?.navigator.clipboard
     if (clipboard?.writeText) {
       await clipboard.writeText(text)
+      lastCopiedText = text
       return true
     }
   } catch {
@@ -41,7 +44,9 @@ export async function copyText(text: string, trigger: HTMLElement): Promise<bool
     field.setSelectionRange(0, field.value.length)
     if (document.activeElement !== field || field.selectionStart === field.selectionEnd) return false
     // The command can return true without copying from the field.
-    return document.execCommand('copy') && copyEvent?.defaultPrevented === false
+    const copied = document.execCommand('copy') && copyEvent?.defaultPrevented === false
+    if (copied) lastCopiedText = text
+    return copied
   } catch {
     return false
   } finally {
@@ -52,4 +57,17 @@ export async function copyText(text: string, trigger: HTMLElement): Promise<bool
       for (const range of ranges) selection.addRange(range)
     }
   }
+}
+
+export async function readClipboardText(trigger: HTMLElement): Promise<string | null> {
+  const clipboard = trigger.ownerDocument.defaultView?.navigator.clipboard
+  if (clipboard?.readText) {
+    try {
+      return await clipboard.readText()
+    } catch {
+      // Fall back to the last text copied in this window when clipboard read
+      // is unavailable or denied (e.g., plain HTTP on a LAN address).
+    }
+  }
+  return lastCopiedText || null
 }

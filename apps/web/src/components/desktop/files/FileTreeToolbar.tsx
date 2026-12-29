@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { Ellipsis, FilePlus2, FolderOpen, FolderPlus, GitBranch, RefreshCw, Upload } from 'lucide-react'
+import { ArrowUp, Ellipsis, FilePlus2, FolderOpen, FolderPlus, GitBranch, RefreshCw, Upload } from 'lucide-react'
 import { FileTreeSkeleton } from '../../LoadingStates'
 import {
   DropdownMenu,
@@ -30,7 +30,11 @@ export function DirectoryFeedback({
         <span className="truncate" role="status">
           无法读取{root ? '工作区' : '目录'}
         </span>
-        <button type="button" className="shrink-0 rounded px-1 underline focus-visible:outline" onClick={onRetry}>
+        <button
+          type="button"
+          className="shrink-0 rounded px-1 text-xs underline focus-visible:outline"
+          onClick={onRetry}
+        >
           重试
         </button>
       </div>
@@ -45,10 +49,14 @@ export function FileTreeToolbar({
   rootPath,
   workspaceName,
   diffDirectory,
+  followSession,
+  parentDirectory,
+  canGoUp,
   loading,
   creationDisabled,
   showHidden,
   newFileButtonRef,
+  onGoUp,
   onStartCreateFile,
   onStartCreateDirectory,
   onRefresh,
@@ -61,10 +69,14 @@ export function FileTreeToolbar({
   rootPath: string
   workspaceName: string
   diffDirectory: string
+  followSession: boolean
+  parentDirectory: string
+  canGoUp: boolean
   loading?: boolean
   creationDisabled: boolean
   showHidden: boolean
   newFileButtonRef: RefObject<HTMLButtonElement | null>
+  onGoUp: () => void
   onStartCreateFile: () => void
   onStartCreateDirectory: () => void
   onRefresh: () => void
@@ -75,7 +87,19 @@ export function FileTreeToolbar({
   onUploadFolder: () => void
 }) {
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1.5 px-2.5">
+    <div className="flex h-9 shrink-0 items-center gap-1 px-2.5">
+      {!followSession && (
+        <button
+          type="button"
+          onClick={onGoUp}
+          disabled={!canGoUp}
+          title={canGoUp ? `返回上一级 · ${parentDirectory}` : '已在顶层目录'}
+          aria-label="返回上一级目录"
+          className={FILE_TOOLBAR_BUTTON}
+        >
+          <ArrowUp className="size-3.5" strokeWidth={1.6} />
+        </button>
+      )}
       <span title={rootPath} className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
         {workspaceName}
       </span>

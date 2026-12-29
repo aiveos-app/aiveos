@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { runAdaptedMobileChecks } from './adapted-mobile.mjs'
 import { setupAdaptedRoutes } from './adapted-routes.mjs'
-import { sent, threadId, turns } from './fixtures.mjs'
+import { cwd, sent, threadId, turns } from './fixtures.mjs'
 
 export async function checkAdaptedFeatures(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
@@ -85,6 +85,8 @@ export async function checkAdaptedFeatures(browser, origin) {
     await task79.waitFor()
     await page.getByRole('button', { name: /任务管理.*task-80.*已完成/ }).click()
     await page.getByRole('button', { name: '复制日志路径' }).waitFor()
+    const goUp = sidebar.getByRole('button', { name: '返回上一级目录', exact: true })
+    assert.equal(await goUp.count(), 0)
     await follow.click()
     await page.getByRole('tab').filter({ hasText: '会话 · 构建机' }).click()
     await root(sessionRoots.local).waitFor()
@@ -94,8 +96,15 @@ export async function checkAdaptedFeatures(browser, origin) {
     })
     await sidebar.getByRole('button', { name: '刷新文件树' }).click()
     await pinnedRequest
+    await goUp.waitFor()
+    assert.equal(await goUp.isDisabled(), false)
+    await goUp.click()
+    await root(cwd).waitFor()
+    await row('worktree-a').waitFor()
+    assert.equal(await goUp.isDisabled(), true)
     await follow.click()
     await root(sessionRoots.build).waitFor()
+    assert.equal(await goUp.count(), 0)
     await row('scratch').waitFor()
     const diffRequest = page.waitForRequest((request) => {
       const url = new URL(request.url())

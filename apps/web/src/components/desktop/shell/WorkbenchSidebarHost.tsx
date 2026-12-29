@@ -362,6 +362,7 @@ export function WorkbenchSidebarHost({
             <Suspense fallback={<PaneFallback />}>
               <DesktopFileSidebar
                 rootPath={explorerRoot}
+                followSession={explorerFollowSession}
                 runnerName={runnerName(explorerRunnerId) || scopedRunnerName}
                 waitingForSession={explorerFollowSession && Boolean(explorerAgent) && !explorerRoot}
                 onChangeRoot={(path) => setExplorerLocation(false, explorerRunnerId, path)}

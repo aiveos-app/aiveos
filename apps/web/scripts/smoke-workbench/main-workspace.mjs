@@ -56,6 +56,16 @@ export async function runMainWorkspaceFlows(page, origin, { sidebar, local, buil
   await page.waitForFunction(() => Object.values(sessionStorage).includes('terminal-build'))
   assert.equal(await followPane.getAttribute('aria-pressed'), 'true')
   await expectTerminalInput('b', 'build')
+  // Verify terminal selection auto-copies and right-click auto-pastes into the PTY.
+  const xtermScreen = terminal.locator('.xterm:visible .xterm-screen')
+  const screenBox = await xtermScreen.boundingBox()
+  assert.ok(screenBox)
+  await page.mouse.dblclick(screenBox.x + 18, screenBox.y + 8)
+  const [[pastedInput]] = await Promise.all([
+    once(terminalEvents, 'input', { signal: AbortSignal.timeout(8000) }),
+    xtermScreen.click({ button: 'right', position: { x: 40, y: 24 } }),
+  ])
+  assert.deepEqual(pastedInput, { runner: 'build', data: 'copytoken' })
   await expectTerminalConnection(() => localFile.getByText('本机已编辑').click(), {
     runner: 'local',
     cwd,

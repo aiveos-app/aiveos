@@ -14,6 +14,9 @@ import { useFileTreeState } from './useFileTreeState'
 export function WorkspaceFileTree({
   rootPath,
   projects,
+  followSession,
+  parentDirectory,
+  canGoUp,
   activeFilePath,
   visible = true,
   revealTarget,
@@ -22,8 +25,17 @@ export function WorkspaceFileTree({
   onOpenFile,
   onSplitFile,
   onOpenDiff,
+  onGoUp,
   onChooseDirectory,
-}: FileSidebarProps & { rootPath: string; projects: Project[]; onChooseDirectory: () => void }) {
+}: FileSidebarProps & {
+  rootPath: string
+  projects: Project[]
+  followSession: boolean
+  parentDirectory: string
+  canGoUp: boolean
+  onGoUp: () => void
+  onChooseDirectory: () => void
+}) {
   const upload = useFileUploadPicker(runnerName)
   const createAfterMenu = useRef<FileEntry['type'] | null>(null)
   const state = useFileTreeState({ rootPath, activeFilePath, visible, revealTarget, onOpenFile })
@@ -160,10 +172,14 @@ export function WorkspaceFileTree({
         rootPath={rootPath}
         workspaceName={workspaceName}
         diffDirectory={diffDirectory}
+        followSession={followSession}
+        parentDirectory={parentDirectory}
+        canGoUp={canGoUp}
         loading={root?.loading}
         creationDisabled={state.creation !== null}
         showHidden={state.showHidden}
         newFileButtonRef={state.newFileButton}
+        onGoUp={onGoUp}
         onStartCreateFile={() => state.startCreation(diffDirectory, 'file')}
         onStartCreateDirectory={() => state.startCreation(diffDirectory, 'directory')}
         onRefresh={state.refreshTree}

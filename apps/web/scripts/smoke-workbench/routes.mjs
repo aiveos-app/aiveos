@@ -297,7 +297,7 @@ export function routeSocket(route) {
         attached: Boolean(attachment),
       }),
     )
-    route.send(JSON.stringify({ type: 'snapshot', data: '' }))
+    route.send(JSON.stringify({ type: 'snapshot', data: 'copytoken\r\n' }))
     return
   }
   sockets.set(runner.id, route)

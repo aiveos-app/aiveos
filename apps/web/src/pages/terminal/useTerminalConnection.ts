@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { findPreviewLink, previewTarget, rememberService } from '../../lib/preview'
 import { openRunnerSocket, type RunnerSocket } from '../../lib/runtime'
 import { MAX_ATTEMPTS, MAX_BACKOFF, type ServerMessage, type TerminalStatus } from './constants'
+import { bindTerminalClipboard } from './terminalClipboard'
 
 export interface UseTerminalConnectionOptions {
   runnerId: string
@@ -180,6 +181,15 @@ export function useTerminalConnection({
       sendInput(data)
     })
 
+    const clipboardSub = bindTerminalClipboard({
+      term,
+      container,
+      canSendInput,
+      onBeforePaste: () => {
+        if (ctrlArmedRef.current) setCtrl(false)
+      },
+    })
+
     const observer = new ResizeObserver(syncSize)
     observer.observe(container)
     window.addEventListener('orientationchange', syncSize)
@@ -197,6 +207,7 @@ export function useTerminalConnection({
       if (sizeFrame !== null) cancelAnimationFrame(sizeFrame)
       observer.disconnect()
       window.removeEventListener('orientationchange', syncSize)
+      clipboardSub.dispose()
       dataSub.dispose()
       term.dispose()
       termRef.current = null

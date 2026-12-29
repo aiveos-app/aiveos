@@ -164,6 +164,17 @@ export async function setupAdaptedRoutes(context) {
       const path = searchParams.get('path')
       if (moveRequests.length === 1 && path === `${sessionRoots.build}/scripts`) await sourceRefresh.promise
       const added = createdEntries[runner].get(path) ?? []
+      if (path === cwd) {
+        return route.fulfill({
+          json: {
+            data: [
+              { name: 'worktree-a', path: sessionRoots.local, type: 'directory' },
+              { name: 'worktree-b', path: sessionRoots.build, type: 'directory' },
+              ...added,
+            ],
+          },
+        })
+      }
       if (path === sessionRoots[runner]) {
         return route.fulfill({
           json: {

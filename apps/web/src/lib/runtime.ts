@@ -54,6 +54,7 @@ export interface WorkbenchRuntime {
   preferUnifiedWorkbench?: boolean
   hubUpdates?: boolean
   memoryCenter?: boolean
+  secureMemosOnly?: boolean
   offlineMessage?: string
   revokeSessionsMessage?: string
   runnerInstallation?: {
@@ -87,6 +88,13 @@ export interface WorkbenchRuntime {
 
 let runtime: WorkbenchRuntime = {}
 let namespace = ''
+const namespaceListeners = new Set<() => void>()
+
+export function subscribeWorkbenchNamespace(listener: () => void) {
+  namespaceListeners.add(listener)
+  return () => namespaceListeners.delete(listener)
+}
+
 const logoutCleanups = new Set<() => void>()
 
 export function registerLogoutCleanup(fn: () => void): () => void {
@@ -166,6 +174,7 @@ export function workbenchNamespace() {
 
 export function setWorkbenchNamespace(value: string) {
   if (value === namespace) return
+  for (const listener of namespaceListeners) listener()
   namespace = value
   runtime.onSessionChange?.(value)
 }

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef } from 'react'
 import { Link2, Unlink2 } from 'lucide-react'
-import type { MemoItem, RunnerInfo, SessionStatus, SessionSummary } from '@aiveos/protocol'
+import type { MemoItem, MemoSummary, RunnerInfo, SessionStatus, SessionSummary } from '@aiveos/protocol'
 import { RunnerScopeContext } from '../../../lib/runnerScope'
 import type { WorkbenchRunnerSnapshot } from '../../../lib/runtime'
 import { SIDEBAR_MAX, SIDEBAR_MIN, type SidebarTab, type WorkbenchTab } from '../../../lib/workbench'
@@ -187,8 +187,8 @@ export function WorkbenchSidebarHost({
   onSelectSession: (session: WorkbenchSession, sourceRunner?: string) => void
   onRunnerRenamed: (id: string, name: string) => void
   onOpenExplorerFile: (path: string, name: string, line?: number) => void
-  onOpenMemoTab: (item: MemoItem, split?: boolean) => void
-  onNavigateMemoTarget: (item: MemoItem) => void
+  onOpenMemoTab: (item: MemoItem | MemoSummary, split?: boolean) => void
+  onNavigateMemoTarget: (item: MemoItem | MemoSummary) => void
 }) {
   const sidebarRef = useRef<HTMLElement>(null)
   const sidebarDrag = useRef<{ x: number; width: number; next: number } | null>(null)

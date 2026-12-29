@@ -3,17 +3,22 @@ import {
   deriveMemoTitle,
   memoTargetKey,
   type MemoItem,
+  type MemoSummary,
   type MemoTarget,
   type MemoTargetSnapshot,
   type MemoTargetType,
 } from '@aiveos/protocol'
-import { ArrowLeft, Plus, Search, StickyNote } from 'lucide-react'
+import { ArrowLeft, CloudOff, Lock, Plus, Search, Shield, StickyNote } from 'lucide-react'
 import { api } from '../../lib/api'
-import { useMemoStore } from '../../lib/memos'
+import { filterMemoSummaries, sortMemoSummaries } from '../../lib/memoStoreHelpers'
+import { isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import Sheet from '../Sheet'
-import { MemoCard } from './MemoCard'
+import { MemoCard, type MemoCardItem } from './MemoCard'
 import { MemoEditor, type TargetChoice } from './MemoEditor'
+import { MemoSecuritySheet } from './MemoSecuritySheet'
+import { MemoVaultLockView } from './MemoVaultLockView'
 import { MemoTargetBadge, resolveMemoTargetLabel } from './memoUiUtils'
+import { VirtualMemoList } from './VirtualMemoList'
 
 export default function MemoSheetHost({
   desktop = false,
@@ -25,26 +30,34 @@ export default function MemoSheetHost({
   desktop?: boolean
   runnerName?: (id?: string) => string | undefined
   activeContext?: { runnerId?: string; cwd?: string; threadId?: string }
-  onOpenMemoTab?: (item: MemoItem, split?: boolean) => void
-  onNavigateTarget?: (item: MemoItem) => void
+  onOpenMemoTab?: (item: MemoCardItem, split?: boolean) => void
+  onNavigateTarget?: (item: MemoCardItem) => void
 }) {
   const sheet = useMemoStore((s) => s.sheet)
   const closeSheet = useMemoStore((s) => s.closeSheet)
-  const revision = useMemoStore((s) => s.revision)
+  const summaries = useMemoStore((s) => s.summaries)
+  const indexLoaded = useMemoStore((s) => s.indexLoaded)
+  const vault = useMemoStore((s) => s.vault)
+  const syncState = useMemoStore((s) => s.syncState)
+  const pendingOpsCount = useMemoStore((s) => s.pendingOpsCount)
+  const loadIndex = useMemoStore((s) => s.loadIndex)
+  const syncDelta = useMemoStore((s) => s.syncDelta)
+  const flushOutbox = useMemoStore((s) => s.flushOutbox)
+  const loadMemo = useMemoStore((s) => s.loadMemo)
+  const lockVault = useMemoStore((s) => s.lockVault)
+  const markVaultLocked = useMemoStore((s) => s.markVaultLocked)
+  const openSecuritySheet = useMemoStore((s) => s.openSecuritySheet)
   const createMemo = useMemoStore((s) => s.createMemo)
-  const rememberMemos = useMemoStore((s) => s.rememberMemos)
 
-  const [items, setItems] = useState<MemoItem[]>([])
-  const [loading, setLoading] = useState(false)
   const [editingMemo, setEditingMemo] = useState<MemoItem | null>(null)
+  const [loadingMemo, setLoadingMemo] = useState(false)
   const [quickDraft, setQuickDraft] = useState('')
   const [savingQuick, setSavingQuick] = useState(false)
 
-  // Filters for `all` mode (mobile)
   const [allType, setAllType] = useState<MemoTargetType | 'all'>('all')
   const [allQuery, setAllQuery] = useState('')
+  const [deepMatches, setDeepMatches] = useState<MemoSummary[]>([])
 
-  // Creation state for `create` mode
   const [createChoiceIdx, setCreateChoiceIdx] = useState(0)
   const [createTitle, setCreateTitle] = useState('')
   const [createContent, setCreateContent] = useState('')
@@ -82,7 +95,6 @@ export default function MemoSheetHost({
     return base
   }, [sheet, runnerName])
 
-  // Reset local state when sheet request changes
   useEffect(() => {
     if (!sheet) {
       setEditingMemo(null)
@@ -92,6 +104,9 @@ export default function MemoSheetHost({
       setCreateChoiceIdx(0)
       return
     }
+    if (!indexLoaded) void loadIndex()
+    else if (!vault.locked) void syncDelta()
+
     if (sheet.mode === 'memo') {
       setEditingMemo(sheet.initialMemo ?? useMemoStore.getState().cache[sheet.memoId] ?? null)
     } else if (sheet.mode === 'create') {
@@ -102,70 +117,82 @@ export default function MemoSheetHost({
     } else {
       setEditingMemo(null)
     }
-  }, [sheet])
+  }, [sheet, indexLoaded, vault.locked, loadIndex, syncDelta])
 
-  // Fetch data for current sheet mode
+  // Load full body on demand when opening a specific memo
   useEffect(() => {
-    if (!sheet || revision < 0) return
+    if (sheet?.mode !== 'memo' || vault.locked) return
     const controller = new AbortController()
-    if (sheet.mode === 'memo') {
-      setLoading(!sheet.initialMemo)
-      void api
-        .memo(sheet.memoId, controller.signal)
-        .then(({ memo }) => {
-          if (!controller.signal.aborted) {
-            setEditingMemo(memo)
-            rememberMemos([memo])
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false)
-        })
-      return () => controller.abort()
+    setLoadingMemo(!sheet.initialMemo && !useMemoStore.getState().cache[sheet.memoId])
+    void loadMemo(sheet.memoId, controller.signal)
+      .then((memo) => {
+        if (!controller.signal.aborted) setEditingMemo(memo)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingMemo(false)
+      })
+    return () => controller.abort()
+  }, [sheet, vault.locked, loadMemo])
+
+  // Stop downloading encrypted batches as soon as the user changes the search.
+  useEffect(() => {
+    if (sheet?.mode !== 'all' || vault.locked || !allQuery.trim()) {
+      setDeepMatches([])
+      return
     }
-    if (sheet.mode === 'target') {
-      const targetKey = memoTargetKey(sheet.target)
-      setLoading(true)
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
       void api
-        .memos({ targetKey, limit: 100 }, controller.signal)
-        .then(({ data }) => {
-          if (!controller.signal.aborted) {
-            setItems(data)
-            rememberMemos(data)
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false)
-        })
-      return () => controller.abort()
-    }
-    if (sheet.mode === 'all') {
-      setLoading(true)
-      void api
-        .memos(
-          {
-            type: allType === 'all' ? undefined : allType,
-            q: allQuery.trim() || undefined,
-            limit: 100,
-          },
+        .memoSummaries(
+          { type: allType === 'all' ? undefined : allType, q: allQuery.trim(), limit: 100 },
           controller.signal,
         )
         .then(({ data }) => {
-          if (!controller.signal.aborted) {
-            setItems(data)
-            rememberMemos(data)
-          }
+          if (!controller.signal.aborted) setDeepMatches(data)
         })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false)
+        .catch((err: unknown) => {
+          if (isMemoVaultLockedError(err)) markVaultLocked()
         })
-      return () => controller.abort()
+    }, 260)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
     }
-    return () => controller.abort()
-  }, [sheet, revision, allType, allQuery, rememberMemos])
+  }, [sheet?.mode, vault.locked, allType, allQuery, markVaultLocked])
+
+  const items = useMemo(() => {
+    if (!sheet || vault.locked) return []
+    if (sheet.mode === 'target') {
+      return filterMemoSummaries(summaries, { targetKey: memoTargetKey(sheet.target) })
+    }
+    if (sheet.mode === 'all') {
+      const local = filterMemoSummaries(summaries, { type: allType, q: allQuery.trim() || undefined })
+      if (!allQuery.trim() || deepMatches.length === 0) return local
+      const seen = new Set(local.map((m) => m.id))
+      const merged = [...local, ...deepMatches.filter((m) => !seen.has(m.id))]
+      merged.sort(sortMemoSummaries)
+      return merged
+    }
+    return []
+  }, [sheet, vault.locked, summaries, allType, allQuery, deepMatches])
+
+  const handleOpenEntry = useCallback(
+    async (entry: MemoCardItem) => {
+      if ('content' in entry) {
+        setEditingMemo(entry)
+        return
+      }
+      setLoadingMemo(true)
+      try {
+        const full = await loadMemo(entry.id)
+        setEditingMemo(full)
+      } finally {
+        setLoadingMemo(false)
+      }
+    },
+    [loadMemo],
+  )
 
   const handleQuickAdd = useCallback(async () => {
     const trimmed = quickDraft.trim()
@@ -174,9 +201,8 @@ export default function MemoSheetHost({
     const snapshot = sheet.mode === 'target' ? sheet.targetSnapshot : undefined
     setSavingQuick(true)
     try {
-      const created = await createMemo({ target, targetSnapshot: snapshot, content: trimmed })
+      await createMemo({ target, targetSnapshot: snapshot, content: trimmed })
       setQuickDraft('')
-      setItems((prev) => [created, ...prev])
     } finally {
       setSavingQuick(false)
     }
@@ -200,226 +226,261 @@ export default function MemoSheetHost({
     }
   }, [createChoiceIdx, createChoices, createContent, createMemo, createTitle, savingQuick])
 
-  if (!sheet) return null
-
   const openInTab = onOpenMemoTab
-    ? (item: MemoItem, split?: boolean) => {
+    ? (item: MemoCardItem, split?: boolean) => {
         onOpenMemoTab(item, split)
         closeSheet()
       }
     : undefined
 
   const navigateAndClose = onNavigateTarget
-    ? (item: MemoItem) => {
+    ? (item: MemoCardItem) => {
         onNavigateTarget(item)
         closeSheet()
       }
     : undefined
 
-  const title = editingMemo
-    ? deriveMemoTitle(editingMemo.content, editingMemo.title)
-    : sheet.mode === 'target'
-      ? `备忘录 · ${resolveMemoTargetLabel(sheet.target, sheet.targetSnapshot, runnerName)}`
-      : sheet.mode === 'create'
-        ? '新建备忘录'
-        : sheet.mode === 'all'
-          ? '全部备忘录'
-          : '备忘录'
+  const title = !sheet
+    ? ''
+    : editingMemo
+      ? deriveMemoTitle(editingMemo.content, editingMemo.title)
+      : sheet.mode === 'target'
+        ? `备忘录 · ${resolveMemoTargetLabel(sheet.target, sheet.targetSnapshot, runnerName)}`
+        : sheet.mode === 'create'
+          ? '新建备忘录'
+          : sheet.mode === 'all'
+            ? '全部备忘录'
+            : '备忘录'
 
   return (
-    <Sheet title={title} closeLabel="关闭" wide={Boolean(editingMemo && desktop)} onClose={closeSheet}>
-      {editingMemo ? (
-        <div className="flex h-[min(70dvh,38rem)] flex-col">
-          {sheet.mode !== 'memo' && (
-            <div className="flex shrink-0 items-center border-b border-border/60 px-3 py-1.5">
-              <button
-                type="button"
-                onClick={() => setEditingMemo(null)}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
-              >
-                <ArrowLeft className="size-3.5" />
-                返回列表
-              </button>
-            </div>
-          )}
-          <div className="min-h-0 flex-1">
-            <MemoEditor
-              memo={editingMemo}
-              runnerName={runnerName}
-              activeContext={activeContext}
-              allowSplitMode={desktop}
-              autoFocus
-              onSaved={(updated) => {
-                setEditingMemo(updated)
-                setItems((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
-              }}
-              onDeleted={(id) => {
-                setItems((prev) => prev.filter((m) => m.id !== id))
-                if (sheet.mode === 'memo' || sheet.mode === 'create') closeSheet()
-                else setEditingMemo(null)
-              }}
-              onOpenInTab={openInTab}
-              onNavigateTarget={navigateAndClose}
-            />
-          </div>
-        </div>
-      ) : sheet.mode === 'create' ? (
-        <div className="space-y-3 p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted-foreground">关联到：</span>
-            <div className="flex flex-wrap gap-1.5">
-              {createChoices.map((choice, idx) => (
-                <button
-                  key={memoTargetKey(choice.target)}
-                  type="button"
-                  onClick={() => setCreateChoiceIdx(idx)}
-                  className={`rounded-md border px-2 py-1 text-xs transition-colors ${
-                    createChoiceIdx === idx
-                      ? 'border-primary bg-primary/15 font-medium text-foreground'
-                      : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {choice.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <input
-            type="text"
-            value={createTitle}
-            onChange={(e) => setCreateTitle(e.target.value)}
-            placeholder="可选标题（默认取正文首行）"
-            className="w-full rounded-lg border border-border bg-secondary/40 px-3 py-2 text-sm font-medium text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
-          />
-          <textarea
-            // biome-ignore lint/a11y/noAutofocus: explicit user action opened the create memo dialog
-            autoFocus
-            rows={8}
-            value={createContent}
-            onChange={(e) => setCreateContent(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault()
-                void handleCreateSubmit()
-              }
-            }}
-            placeholder="使用 Markdown 编写备忘，支持 #标签、- [ ] 待办、代码块…"
-            className="w-full resize-y rounded-lg border border-border bg-secondary/40 p-3 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
-          />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-muted-foreground">支持 Markdown (.md) · ⌘/Ctrl + Enter 快速保存</span>
-            <button
-              type="button"
-              disabled={savingQuick || (!createContent.trim() && !createTitle.trim())}
-              onClick={() => void handleCreateSubmit()}
-              className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
-            >
-              {savingQuick ? '保存中…' : '创建并编辑'}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-3 p-4">
-          {sheet.mode === 'target' && (
-            <div className="flex items-center gap-2">
-              <MemoTargetBadge target={sheet.target} snapshot={sheet.targetSnapshot} runnerName={runnerName} />
-              <span className="text-xs text-muted-foreground">共 {items.length} 条</span>
-            </div>
-          )}
-
-          {sheet.mode === 'all' && (
-            <div className="space-y-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  type="search"
-                  value={allQuery}
-                  onChange={(e) => setAllQuery(e.target.value)}
-                  placeholder="搜索全部备忘录…"
-                  className="h-9 w-full rounded-lg border border-border bg-secondary/50 pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
-                />
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {(
-                  [
-                    ['all', '全部'],
-                    ['session', '会话'],
-                    ['project', '项目'],
-                    ['runner', '机器'],
-                    ['global', '全局'],
-                  ] as const
-                ).map(([value, label]) => (
+    <>
+      <MemoSecuritySheet />
+      {sheet && (
+        <Sheet title={title} closeLabel="关闭" wide={Boolean(editingMemo && desktop)} onClose={closeSheet}>
+          {vault.locked ? (
+            <MemoVaultLockView compact />
+          ) : loadingMemo && !editingMemo ? (
+            <p className="py-12 text-center text-xs text-muted-foreground">正在加载备忘录正文…</p>
+          ) : editingMemo ? (
+            <div className="flex h-[min(70dvh,38rem)] flex-col">
+              {sheet.mode !== 'memo' && (
+                <div className="flex shrink-0 items-center border-b border-border/60 px-3 py-1.5">
                   <button
-                    key={value}
                     type="button"
-                    onClick={() => setAllType(value)}
-                    className={`rounded-md px-2 py-1 text-xs transition-colors ${
-                      allType === value
-                        ? 'bg-primary/15 font-medium text-primary'
-                        : 'bg-secondary/50 text-muted-foreground hover:text-foreground'
-                    }`}
+                    onClick={() => setEditingMemo(null)}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
                   >
-                    {label}
+                    <ArrowLeft className="size-3.5" />
+                    返回列表
                   </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Quick Flomo-style inline capture */}
-          <div className="rounded-lg border border-border bg-secondary/35 p-2">
-            <textarea
-              rows={2}
-              value={quickDraft}
-              onChange={(e) => setQuickDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault()
-                  void handleQuickAdd()
-                }
-              }}
-              placeholder="快速记一条 Markdown 备忘…（⌘/Ctrl+Enter 保存）"
-              className="w-full resize-none bg-transparent text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-            />
-            <div className="mt-1 flex items-center justify-between">
-              <span className="text-[10px] text-muted-foreground">支持 #标签 与 - [ ] 待办</span>
-              <button
-                type="button"
-                disabled={!quickDraft.trim() || savingQuick}
-                onClick={() => void handleQuickAdd()}
-                className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
-              >
-                <Plus className="size-3" />
-                添加
-              </button>
-            </div>
-          </div>
-
-          {loading && items.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">正在加载备忘录…</p>
-          ) : items.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-8 text-center text-xs text-muted-foreground">
-              <StickyNote className="size-5 opacity-55" strokeWidth={1.5} />
-              <span>暂无备忘录，在上方快速记录一条吧</span>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {items.map((item) => (
-                <MemoCard
-                  key={item.id}
-                  item={item}
-                  showTarget={sheet.mode === 'all'}
+                </div>
+              )}
+              <div className="min-h-0 flex-1">
+                <MemoEditor
+                  memo={editingMemo}
                   runnerName={runnerName}
                   activeContext={activeContext}
-                  onOpen={(entry) => setEditingMemo(entry)}
-                  onOpenTab={openInTab}
+                  allowSplitMode={desktop}
+                  autoFocus
+                  onSaved={(updated) => setEditingMemo(updated)}
+                  onDeleted={() => {
+                    if (sheet.mode === 'memo' || sheet.mode === 'create') closeSheet()
+                    else setEditingMemo(null)
+                  }}
+                  onOpenInTab={openInTab}
                   onNavigateTarget={navigateAndClose}
                 />
-              ))}
+              </div>
+            </div>
+          ) : sheet.mode === 'create' ? (
+            <div className="space-y-3 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">关联到：</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {createChoices.map((choice, idx) => (
+                    <button
+                      key={memoTargetKey(choice.target)}
+                      type="button"
+                      onClick={() => setCreateChoiceIdx(idx)}
+                      className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                        createChoiceIdx === idx
+                          ? 'border-primary bg-primary/15 font-medium text-foreground'
+                          : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                type="text"
+                value={createTitle}
+                onChange={(e) => setCreateTitle(e.target.value)}
+                placeholder="可选标题（默认取正文首行）"
+                className="w-full rounded-lg border border-border bg-secondary/40 px-3 py-2 text-sm font-medium text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
+              />
+              <textarea
+                // biome-ignore lint/a11y/noAutofocus: explicit user action opened the create memo dialog
+                autoFocus
+                rows={8}
+                value={createContent}
+                onChange={(e) => setCreateContent(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault()
+                    void handleCreateSubmit()
+                  }
+                }}
+                placeholder="使用 Markdown 编写备忘，支持 #标签、- [ ] 待办、代码块…"
+                className="w-full resize-y rounded-lg border border-border bg-secondary/40 p-3 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-muted-foreground">支持 Markdown (.md) · ⌘/Ctrl + Enter 快速保存</span>
+                <button
+                  type="button"
+                  disabled={savingQuick || (!createContent.trim() && !createTitle.trim())}
+                  onClick={() => void handleCreateSubmit()}
+                  className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  {savingQuick ? '保存中…' : '创建并编辑'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3 p-4">
+              {sheet.mode === 'target' && (
+                <div className="flex items-center gap-2">
+                  <MemoTargetBadge target={sheet.target} snapshot={sheet.targetSnapshot} runnerName={runnerName} />
+                  <span className="text-xs text-muted-foreground">共 {items.length} 条</span>
+                </div>
+              )}
+
+              {sheet.mode === 'all' && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative min-w-0 flex-1">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                      <input
+                        type="search"
+                        value={allQuery}
+                        onChange={(e) => setAllQuery(e.target.value)}
+                        placeholder="搜索全部备忘录…"
+                        className="h-9 w-full rounded-lg border border-border bg-secondary/50 pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      title="锁定备忘录保险库"
+                      aria-label="锁定备忘录保险库"
+                      onClick={() => void lockVault()}
+                      className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs text-amber-300 hover:bg-amber-500/20"
+                    >
+                      <Lock className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="数据安全与回收站"
+                      aria-label="数据安全与回收站"
+                      onClick={() => openSecuritySheet('vault')}
+                      className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary/50 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <Shield className="size-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        ['all', '全部'],
+                        ['session', '会话'],
+                        ['project', '项目'],
+                        ['runner', '机器'],
+                        ['global', '全局'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setAllType(value)}
+                        className={`rounded-md px-2 py-1 text-xs transition-colors ${
+                          allType === value
+                            ? 'bg-primary/15 font-medium text-primary'
+                            : 'bg-secondary/50 text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    {(syncState === 'offline' || pendingOpsCount > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => void flushOutbox().then(() => syncDelta())}
+                        className="ml-auto inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] text-amber-200"
+                      >
+                        <CloudOff className="size-3" />
+                        {pendingOpsCount > 0 ? `待同步 ${pendingOpsCount}` : '离线'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-lg border border-border bg-secondary/35 p-2">
+                <textarea
+                  rows={2}
+                  value={quickDraft}
+                  onChange={(e) => setQuickDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault()
+                      void handleQuickAdd()
+                    }
+                  }}
+                  placeholder="快速记一条 Markdown 备忘…（⌘/Ctrl+Enter 保存）"
+                  className="w-full resize-none bg-transparent text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+                />
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-[10px] text-muted-foreground">支持 #标签 与 - [ ] 待办 · 弱网离线可用</span>
+                  <button
+                    type="button"
+                    disabled={!quickDraft.trim() || savingQuick}
+                    onClick={() => void handleQuickAdd()}
+                    className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
+                  >
+                    <Plus className="size-3" />
+                    添加
+                  </button>
+                </div>
+              </div>
+
+              {items.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 py-8 text-center text-xs text-muted-foreground">
+                  <StickyNote className="size-5 opacity-55" strokeWidth={1.5} />
+                  <span>暂无备忘录，在上方快速记录一条吧</span>
+                </div>
+              ) : (
+                <VirtualMemoList
+                  items={items}
+                  getKey={(item) => item.id}
+                  renderItem={(item) => (
+                    <div className="py-1">
+                      <MemoCard
+                        item={item}
+                        showTarget={sheet.mode === 'all'}
+                        runnerName={runnerName}
+                        activeContext={activeContext}
+                        onOpen={(entry) => void handleOpenEntry(entry)}
+                        onOpenTab={openInTab}
+                        onNavigateTarget={navigateAndClose}
+                      />
+                    </div>
+                  )}
+                />
+              )}
             </div>
           )}
-        </div>
+        </Sheet>
       )}
-    </Sheet>
+    </>
   )
 }

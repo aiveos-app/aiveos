@@ -7,6 +7,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    readonly details?: Record<string, unknown>,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -95,7 +96,7 @@ async function performRequest<T>(
     const error = typeof details?.error === 'string' ? details.error : undefined
     const code = typeof details?.code === 'string' ? details.code : error
     const message = typeof details?.message === 'string' ? details.message : (error ?? code ?? `HTTP ${res.status}`)
-    throw new ApiError(message, res.status, code)
+    throw new ApiError(message, res.status, code, details)
   }
   return body as T
 }

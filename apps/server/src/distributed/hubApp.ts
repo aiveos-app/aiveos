@@ -13,8 +13,7 @@ import { BotLiveMirror } from '../bots/mirror.js'
 import { registerBotRoutes } from '../bots/routes.js'
 import type { Config } from '../config.js'
 import { registerCompression, staticAssetHeaders } from '../http/compression.js'
-import { registerMemoRoutes } from '../memos/routes.js'
-import { MemoStore } from '../memos/store.js'
+import { registerCommunityMemos } from '../memos/community.js'
 import { startMemoryPack } from '../memory/pack.js'
 import { MemorySettings } from '../memory/settings.js'
 import { signSkillAction, type SkillInstallAction } from '../memory/skillInstall.js'
@@ -164,7 +163,9 @@ export async function createHub(
 
   const webPush = new WebPushService(config.stateDir)
   const revokePreview = registerPreviewGateway(app, config, (runner) => tunnelFor(runner))
+  const revokeMemos = registerCommunityMemos(app, config)
   registerAuthRoutes(app, config, (session, all, revokedSid) => {
+    revokeMemos(all, revokedSid)
     revokePreview(session, all)
     if (all) webPush.clearAll()
     const revokedMatch = (s: string | undefined) => {
@@ -193,8 +194,6 @@ export async function createHub(
   )
 
   const auth = { preHandler: requireAuth(config) }
-  const memoStore = new MemoStore(config.stateDir)
-  registerMemoRoutes(app, config, memoStore)
   const hubBotStore = new BotStore('hub', defaultRunner, config.stateDir)
   const hubBotTransport = new HubTunnelTransport({
     getTunnel: (runner) => entries.get(runner)?.tunnel,
@@ -338,7 +337,6 @@ export async function createHub(
   app.addHook('onClose', async () => {
     hubBotMirror.close()
     hubBotStore.close()
-    memoStore.close()
     for (const entry of entries.values()) {
       entry.reconnect.finish()
       entry.tunnel?.socket.terminate()

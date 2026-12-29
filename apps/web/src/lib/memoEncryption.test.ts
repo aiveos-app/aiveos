@@ -1,0 +1,269 @@
+import type { MemoChallenge, MemoIndexResponse, MemoEnvelope, SealedMemoRow } from '@aiveos/protocol'
+import { memoProofMessage } from '@aiveos/protocol/memos'
+import { argon2id } from 'hash-wasm'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { ApiError, type RunnerRequestFn } from './apiClient/http'
+import { decode, encode, webCipher, type Bytes } from './memoCipher'
+import { openMemo, prepareMemoProof, sealMemo } from './memoCrypto'
+import { httpCipher } from './memoHttpCipher'
+import { acknowledgeMemoHttp, applyMemoPolicy, authorizeMemo, clearMemoSecrets } from './memoProtection'
+import { configureWorkbench } from './runtime'
+import { createSealedMemos } from './sealedMemos'
+import { extractMemoConflict } from './memoStoreHelpers'
+
+const random = (length = 32) => crypto.getRandomValues(new Uint8Array(length))
+const challenge = (envelope?: MemoEnvelope): MemoChallenge => ({ nonce: encode(random()), envelope: envelope ?? null })
+const signal = new AbortController().signal
+const passphrase = 'Fixture-Autumn-2026'
+const rotated = 'Fourth-Language-2026'
+
+class KdfWorker {
+  onmessage?: (event: { data: Bytes }) => void
+  async postMessage({ passphrase, salt }: { passphrase: string; salt: Bytes }) {
+    const data = await argon2id({
+      password: passphrase,
+      salt,
+      parallelism: 4,
+      iterations: 3,
+      memorySize: 65536,
+      hashLength: 32,
+      outputType: 'binary',
+    })
+    this.onmessage?.({ data: new Uint8Array(data) })
+  }
+  terminate() {}
+}
+
+beforeEach(() => vi.stubGlobal('Worker', KdfWorker))
+afterEach(() => {
+  clearMemoSecrets(true)
+  configureWorkbench({})
+  vi.unstubAllGlobals()
+})
+
+describe('one client-encrypted vault', () => {
+  it('supports both directions, recovery, key rotation and authenticated record boundaries', async () => {
+    const initial = await prepareMemoProof(webCipher, challenge(), 'setup', '', passphrase, signal)
+    const original = initial.proof.next
+    if (!original) throw new Error('missing envelope')
+    expect(JSON.stringify(initial.proof)).not.toContain(passphrase)
+    expect(JSON.stringify(initial.proof)).not.toContain(initial.recoveryKey)
+    const ref = { id: 'memo_A', version: 3 }
+    const text = '私人内容 🧩'
+    const ct = await sealMemo(initial.keys, ref, 'body', text)
+    const other = await prepareMemoProof(httpCipher, challenge(original), 'unlock', passphrase, '', signal)
+    const key = await crypto.subtle.importKey(
+      'raw',
+      decode(original.publicKey),
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify'],
+    )
+    const valid = await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      key,
+      decode(other.proof.signature),
+      new TextEncoder().encode(memoProofMessage(other.proof.nonce)),
+    )
+    expect(valid).toBe(true)
+    expect(await openMemo(other.keys, ref, 'body', ct)).toBe(text)
+    expect(await sealMemo(other.keys, ref, 'body', text)).not.toBe(ct)
+    for (const changed of [
+      { ...ref, id: 'memo_B' },
+      { ...ref, version: 4 },
+    ]) {
+      await expect(openMemo(other.keys, changed, 'body', ct)).rejects.toMatchObject({ code: 'invalid_memo_ciphertext' })
+    }
+    await expect(openMemo(other.keys, ref, 'summary', ct)).rejects.toMatchObject({ code: 'invalid_memo_ciphertext' })
+    const corrupted = decode(ct)
+    corrupted[13] ^= 1
+    await expect(openMemo(initial.keys, ref, 'body', encode(corrupted))).rejects.toMatchObject({
+      code: 'invalid_memo_ciphertext',
+    })
+    const reset = await prepareMemoProof(
+      httpCipher,
+      challenge(original),
+      'recover',
+      initial.recoveryKey,
+      rotated,
+      signal,
+    )
+    expect(reset.proof.next?.publicKey).not.toBe(original.publicKey)
+    expect(reset.proof.next?.vaultId).toBe(original.vaultId)
+    const unlocked = await prepareMemoProof(webCipher, challenge(reset.proof.next), 'unlock', rotated, '', signal)
+    expect(await openMemo(unlocked.keys, ref, 'body', ct)).toBe(text)
+    await expect(
+      prepareMemoProof(webCipher, challenge(reset.proof.next), 'unlock', passphrase, '', signal),
+    ).rejects.toMatchObject({ code: 'invalid_passphrase' })
+    await expect(
+      prepareMemoProof(webCipher, challenge(reset.proof.next), 'recover', initial.recoveryKey, rotated, signal),
+    ).rejects.toMatchObject({ code: 'invalid_recovery_key' })
+    const changed = await prepareMemoProof(
+      webCipher,
+      challenge(reset.proof.next),
+      'change',
+      rotated,
+      passphrase,
+      signal,
+    )
+    const restored = await prepareMemoProof(httpCipher, challenge(changed.proof.next), 'unlock', passphrase, '', signal)
+    expect(await openMemo(restored.keys, ref, 'body', ct)).toBe(text)
+  }, 15000)
+
+  it.each([
+    'http://192.168.1.10:4600/',
+    'http://memos.example.test/',
+    'http://203.0.113.15:4600',
+    'http://[2001:db8::10]:4600',
+  ])('requires acknowledgement at %s and never falls back for secure-only hosts', async (url) => {
+    vi.stubGlobal('isSecureContext', false)
+    vi.stubGlobal('location', new URL(url))
+    const res: MemoIndexResponse = {
+      vault: {
+        state: 'uninitialized',
+        encryption: 'e2ee',
+        httpCompat: true,
+        locked: true,
+        initialized: false,
+        hasRecoveryKey: false,
+      },
+      total: 0,
+      open: 0,
+      byTargetKey: {},
+      trashed: 0,
+      latestSeq: 0,
+    }
+    const request = vi.fn().mockRejectedValue(new Error('test_challenge'))
+    expect(applyMemoPolicy(res).vault).toMatchObject({ httpCompat: true, blocked: undefined })
+    await expect(authorizeMemo(request, 'setup', '', passphrase)).rejects.toMatchObject({
+      code: 'memo_encryption_mismatch',
+    })
+    expect(request).not.toHaveBeenCalled()
+    acknowledgeMemoHttp()
+    await expect(authorizeMemo(request, 'setup', '', passphrase)).rejects.toThrow('test_challenge')
+    expect(request).toHaveBeenCalledExactlyOnceWith('/api/memos/sealed/challenge', { method: 'POST' })
+    configureWorkbench({ secureMemosOnly: true })
+    expect(applyMemoPolicy(res).vault.blocked).toBe('secure_context_required')
+    acknowledgeMemoHttp()
+    await expect(authorizeMemo(request, 'unlock', passphrase)).rejects.toMatchObject({
+      code: 'memo_encryption_mismatch',
+    })
+    vi.stubGlobal('isSecureContext', true)
+    expect(applyMemoPolicy(res).vault.blocked).toBe('secure_context_required')
+    configureWorkbench({})
+    expect(applyMemoPolicy({ ...res, vault: { ...res.vault, httpCompat: false } }).vault.blocked).toBe(
+      'secure_context_required',
+    )
+    expect(applyMemoPolicy(res).vault.httpCompat).toBe(true)
+    vi.stubGlobal('crypto', { getRandomValues: undefined })
+    expect(applyMemoPolicy(res).vault.blocked).toBe('secure_context_required')
+  })
+
+  it.each(['https://example.org/', 'http://localhost/', 'http://127.0.0.1/', 'http://[::1]/'])(
+    'keeps Web Crypto at %s and requires local keys',
+    (url) => {
+      vi.stubGlobal('isSecureContext', true)
+      vi.stubGlobal('location', new URL(url))
+      const res: MemoIndexResponse = {
+        vault: {
+          state: 'locked',
+          encryption: 'e2ee',
+          httpCompat: true,
+          initialized: true,
+          locked: true,
+          hasRecoveryKey: true,
+        },
+        total: 0,
+        open: 0,
+        byTargetKey: {},
+        trashed: 0,
+        latestSeq: 0,
+      }
+      expect(applyMemoPolicy(res).vault).toMatchObject({ httpCompat: false, blocked: undefined })
+      expect(
+        applyMemoPolicy({
+          ...res,
+          vault: { ...res.vault, locked: false, state: 'unlocked', initialized: true, vaultEpoch: 'foreign' },
+        }).vault.locked,
+      ).toBe(true)
+      expect(applyMemoPolicy({ ...res, vault: { ...res.vault, encryption: undefined } }).vault.blocked).toBe(
+        'untrusted_origin',
+      )
+    },
+  )
+
+  it('handles deep search, target filters, conflicts, trash, import deduplication and JSONL export without plaintext requests', async () => {
+    const requests: string[] = []
+    let seq = 0
+    const rows = new Map<string, SealedMemoRow>()
+    const transport: RunnerRequestFn = async <T>(path: string, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(path, 'https://hub.example')
+      requests.push(path + (init?.body ?? ''))
+      const body = JSON.parse(String(init?.body ?? '{}'))
+      switch (pathname.split('/').pop()) {
+        case 'sync':
+          return {
+            changes: [...rows.values()].filter((row) => row.syncSeq > Number(searchParams.get('sinceSeq'))),
+            hasMore: false,
+            latestSeq: seq,
+            vaultEpoch: 'session',
+          } as T
+        case 'read':
+          return { rows: body.ids.flatMap((id: string) => rows.get(id) ?? []) } as T
+        case 'write':
+          return {
+            saved: body.rows.map((row: SealedMemoRow) => {
+              const current = rows.get(row.id)
+              if (current && current.version !== row.version - 1)
+                throw new ApiError('conflict', 409, 'memo_version_conflict', { current })
+              const syncSeq = ++seq
+              rows.set(row.id, { ...row, syncSeq, deletedAt: null })
+              return { id: row.id, syncSeq }
+            }),
+          } as T
+        case 'trash': {
+          const current = rows.get(body.id)
+          if (current)
+            rows.set(current.id, { ...current, deletedAt: body.action === 'restore' ? null : 123, syncSeq: ++seq })
+          return { ok: true } as T
+        }
+        default:
+          throw new Error('unexpected_memo_request')
+      }
+    }
+    const master = random()
+    const http = createSealedMemos(
+      transport,
+      { vaultId: 'id', data: await httpCipher.aes(master), cipher: httpCipher },
+      'session',
+    )
+    const web = createSealedMemos(
+      transport,
+      { vaultId: 'id', data: await webCipher.aes(master), cipher: webCipher },
+      'session',
+    )
+    const target = { type: 'project' as const, runnerId: 'private-runner', projectPath: '/private-project' }
+    const content = `Intro\n${'more '.repeat(500)}deep-needle #private-tag`
+    const { memo } = await http.createMemo({
+      target,
+      title: 'secret-title',
+      content,
+      targetSnapshot: { projectName: 'snapshot-secret' },
+    })
+    expect((await web.memoSummaries({ q: 'deep-needle', tag: 'private-tag' })).total).toBe(1)
+    expect((await web.cascadeMemos(target)).project[0]).toEqual(memo)
+    expect((await web.importMemos({ memos: [{ content, title: 'secret-title', target }] })).skipped).toBe(1)
+    expect((await web.importMemos({ memos: [{ content: 'another-secret' }] })).imported).toBe(1)
+    const edited = await http.updateMemo(memo.id, { title: 'edited-private', expectedVersion: 1 })
+    const error = await web.updateMemo(memo.id, { done: true, expectedVersion: 1 }).catch((err: unknown) => err)
+    expect(extractMemoConflict(error)).toEqual(edited.memo)
+    await web.deleteMemo(memo.id)
+    expect((await http.memos({ trashed: true })).data[0].title).toBe('edited-private')
+    expect((await http.exportMemos()).memos).toHaveLength(1)
+    await http.restoreMemo(memo.id)
+    const jsonl = await (await web.exportJsonl()).text()
+    expect(jsonl).toContain('edited-private')
+    expect(jsonl).toContain('another-secret')
+    expect(requests.join('')).not.toMatch(/private|secret|deep-needle/)
+  })
+})

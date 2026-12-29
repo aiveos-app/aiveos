@@ -1,16 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   deriveMemoTitle,
-  type CascadeMemosResponse,
-  type MemoItem,
+  memoTargetKey,
+  type MemoSummary,
   type MemoTarget,
   type MemoTargetSnapshot,
 } from '@aiveos/protocol'
-import { ChevronRight, Folder, MessageCircleMore, Plus, Server, StickyNote } from 'lucide-react'
-import { api } from '../../lib/api'
+import { ChevronRight, Folder, Lock, MessageCircleMore, Plus, Server, StickyNote } from 'lucide-react'
+import { sortMemoSummaries } from '../../lib/memoStoreHelpers'
 import { useMemoStore } from '../../lib/memos'
 import { useWorkbenchStore } from '../../lib/workbench'
-import { MemoCard } from './MemoCard'
+import { MemoCard, type MemoCardItem } from './MemoCard'
 
 export function MemoCascadeSection({
   runnerId,
@@ -25,47 +25,73 @@ export function MemoCascadeSection({
   projectPath?: string
   sessionId?: string
   sessionTitle?: string
-  onNavigateTarget?: (item: MemoItem) => void
+  onNavigateTarget?: (item: MemoCardItem) => void
 }) {
-  const revision = useMemoStore((s) => s.revision)
+  const summaries = useMemoStore((s) => s.summaries)
+  const vault = useMemoStore((s) => s.vault)
+  const openSecuritySheet = useMemoStore((s) => s.openSecuritySheet)
   const openCreateSheet = useMemoStore((s) => s.openCreateSheet)
   const openMemoSheet = useMemoStore((s) => s.openMemoSheet)
-  const rememberMemos = useMemoStore((s) => s.rememberMemos)
   const openMemoTab = useWorkbenchStore((s) => s.openMemoTab)
 
-  const [data, setData] = useState<CascadeMemosResponse>({ session: [], project: [], runner: [] })
-  const [loading, setLoading] = useState(false)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
 
-  useEffect(() => {
-    if (!runnerId || revision < 0) return
-    const controller = new AbortController()
-    setLoading(true)
-    void api
-      .cascadeMemos(
-        { runnerId, projectPath: projectPath || undefined, sessionId: sessionId || undefined },
-        controller.signal,
-      )
-      .then((res) => {
-        if (controller.signal.aborted) return
-        setData(res)
-        rememberMemos([...res.session, ...res.project, ...res.runner])
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setData({ session: [], project: [], runner: [] })
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [runnerId, projectPath, sessionId, revision, rememberMemos])
+  // Derived in 0ms from local synced summaries (0 HTTP requests when switching sessions on 4G!)
+  const data = useMemo(() => {
+    const out: { session: MemoSummary[]; project: MemoSummary[]; runner: MemoSummary[] } = {
+      session: [],
+      project: [],
+      runner: [],
+    }
+    if (!runnerId || vault.locked) return out
+    const runnerKey = memoTargetKey({ type: 'runner', runnerId })
+    const projectKey = projectPath ? memoTargetKey({ type: 'project', runnerId, projectPath }) : undefined
+    const sessionKey = sessionId ? memoTargetKey({ type: 'session', runnerId, sessionId }) : undefined
+    for (const item of Object.values(summaries)) {
+      if (item.deletedAt != null) continue
+      if (sessionKey && item.targetKey === sessionKey) out.session.push(item)
+      else if (projectKey && item.targetKey === projectKey) out.project.push(item)
+      else if (item.targetKey === runnerKey) out.runner.push(item)
+    }
+    out.session.sort(sortMemoSummaries)
+    out.project.sort(sortMemoSummaries)
+    out.runner.sort(sortMemoSummaries)
+    return out
+  }, [runnerId, projectPath, sessionId, summaries, vault.locked])
+
+  if (vault.locked) {
+    const isSetup = vault.state === 'uninitialized'
+    return (
+      <section className="space-y-2" aria-label="上下文关联备忘录">
+        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <Lock className="size-3.5 text-amber-300" strokeWidth={1.6} />
+            关联备忘录
+          </span>
+          <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+            {isSetup ? '待初始化' : '已锁定'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-2.5 py-2">
+          <span className="text-[11px] text-muted-foreground">{isSetup ? '请先设置加密口令' : '加密保险库已锁定'}</span>
+          <button
+            type="button"
+            onClick={() => openSecuritySheet('vault')}
+            className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30"
+          >
+            {isSetup ? '设置口令' : '解锁查看'}
+          </button>
+        </div>
+      </section>
+    )
+  }
 
   const projectName = projectPath?.split(/[\\/]/).filter(Boolean).pop()
   const tiers: {
     key: 'session' | 'project' | 'runner'
     label: string
     icon: typeof Server
-    items: MemoItem[]
+    items: MemoSummary[]
     target?: MemoTarget
     snapshot?: MemoTargetSnapshot
   }[] = [
@@ -114,7 +140,7 @@ export function MemoCascadeSection({
           关联备忘录
         </span>
         <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-foreground tabular-nums">
-          {loading && totalCount === 0 ? '…' : totalCount}
+          {totalCount}
         </span>
       </div>
 
@@ -147,13 +173,8 @@ export function MemoCascadeSection({
                         type="button"
                         title={`给「${tier.label}」添加备忘录`}
                         aria-label={`给「${tier.label}」添加备忘录`}
-                        onClick={() =>
-                          openCreateSheet({
-                            target,
-                            targetSnapshot: tier.snapshot,
-                          })
-                        }
-                        className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+                        onClick={() => openCreateSheet({ target, targetSnapshot: tier.snapshot })}
+                        className="flex size-5 shrink-0 items-center justify-center rounded text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
                       >
                         <Plus className="size-3" strokeWidth={1.8} />
                       </button>
@@ -169,10 +190,13 @@ export function MemoCascadeSection({
                       showTarget={false}
                       compact
                       activeContext={activeContext}
-                      onOpen={(entry) => openMemoSheet(entry.id, entry)}
+                      onOpen={(entry) => openMemoSheet(entry.id)}
                       onOpenTab={(entry, split) =>
                         openMemoTab(
-                          { memoId: entry.id, title: deriveMemoTitle(entry.content, entry.title) },
+                          {
+                            memoId: entry.id,
+                            title: 'content' in entry ? deriveMemoTitle(entry.content, entry.title) : entry.title,
+                          },
                           split ? { split: true } : undefined,
                         )
                       }

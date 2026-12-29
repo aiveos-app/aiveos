@@ -1,5 +1,5 @@
 import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
-import { deriveMemoTitle, type MemoItem, type Project, type SessionSummary } from '@aiveos/protocol'
+import { deriveMemoTitle, type MemoItem, type MemoSummary, type Project, type SessionSummary } from '@aiveos/protocol'
 import { matchesFilePath } from '../../../lib/fileLink'
 import type { WorkbenchRunnerSnapshot } from '../../../lib/runtime'
 import { type SidebarTab, useWorkbenchStore, type WorkbenchTab } from '../../../lib/workbench'
@@ -255,9 +255,9 @@ export function useWorkbenchShellActions({
   )
 
   const handleOpenMemoTab = useCallback(
-    (item: MemoItem, split = false) => {
+    (item: MemoItem | MemoSummary, split = false) => {
       openMemoTab(
-        { memoId: item.id, title: deriveMemoTitle(item.content, item.title) },
+        { memoId: item.id, title: 'content' in item ? deriveMemoTitle(item.content, item.title) : item.title },
         split ? { split: true } : undefined,
       )
     },
@@ -265,7 +265,7 @@ export function useWorkbenchShellActions({
   )
 
   const handleNavigateMemoTarget = useCallback(
-    (item: MemoItem) => {
+    (item: MemoItem | MemoSummary) => {
       if (item.target.type === 'session') {
         openChatTab({
           threadId: item.target.sessionId,

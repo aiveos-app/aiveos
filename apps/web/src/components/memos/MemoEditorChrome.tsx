@@ -1,5 +1,6 @@
 import type { MemoItem } from '@aiveos/protocol'
 import {
+  AlertTriangle,
   Bold,
   Check,
   CheckSquare,
@@ -357,6 +358,54 @@ export function MemoEditorFooter({
         <span className="hidden text-muted-foreground/70 md:inline">输入 / 插入块</span>
         <span>{contentLength} 字</span>
         <span className="hidden sm:inline">Markdown (.md)</span>
+      </div>
+    </div>
+  )
+}
+
+export function MemoEditorBanners({
+  conflictMemo,
+  onAcceptServerVersion,
+  onForceOverwrite,
+  onSaveConflictCopy,
+}: {
+  conflictMemo: MemoItem | null
+  onAcceptServerVersion: (serverMemo: MemoItem) => void
+  onForceOverwrite: () => void
+  onSaveConflictCopy: () => void
+}) {
+  if (!conflictMemo) return null
+  return (
+    <div
+      role="alert"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/12 px-4 py-2 text-xs text-amber-200"
+    >
+      <span className="inline-flex items-center gap-1.5">
+        <AlertTriangle className="size-3.5 shrink-0 text-amber-400" />
+        该备忘录已在别处更新（v{conflictMemo.version}），请选择处理方式：
+      </span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => onAcceptServerVersion(conflictMemo)}
+          className="rounded-md border border-border bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+        >
+          加载最新版本
+        </button>
+        <button
+          type="button"
+          onClick={onForceOverwrite}
+          className="rounded-md bg-amber-500/25 px-2 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/35"
+        >
+          覆盖服务端
+        </button>
+        <button
+          type="button"
+          onClick={onSaveConflictCopy}
+          className="rounded-md border border-border bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+        >
+          另存为副本
+        </button>
       </div>
     </div>
   )

@@ -14,6 +14,7 @@ import { ensureBotWorkspace } from './bots/workspace.js'
 import { loadConfig } from './config.js'
 import type { ConversationService } from './conversations/service.js'
 import { registerCompression } from './http/compression.js'
+import { registerCommunityMemos } from './memos/community.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerDeviceRoutes } from './routes/devices.js'
 import { registerHealthRoutes } from './routes/health.js'
@@ -129,7 +130,9 @@ if (unsubscribePush) app.addHook('onClose', async () => unsubscribePush())
 const revokePreview = serviceToken ? undefined : registerPreviewGateway(app, config)
 const socketTracker = serviceToken ? undefined : new SocketSessionTracker()
 socketTracker?.startSweep(config)
-registerAuthRoutes(app, config, (session, all) => {
+const revokeMemos = serviceToken ? undefined : registerCommunityMemos(app, config)
+registerAuthRoutes(app, config, (session, all, revokedSid) => {
+  revokeMemos?.(all, revokedSid)
   revokePreview?.(session, all)
   if (all) webPush?.clearAll()
   if (!socketTracker) return

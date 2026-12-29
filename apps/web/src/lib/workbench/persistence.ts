@@ -218,8 +218,11 @@ export function savePersisted(storageKey: string, state: PersistedWorkbench, imm
 
 export function pickPersisted(s: WorkbenchState): PersistedWorkbench {
   return {
-    // Do not persist preview URLs or auto-open services on restore.
-    tabs: s.tabs.map((tab) => (tab.kind === 'preview' ? { ...tab, target: undefined, title: '应用预览' } : tab)),
+    // The layout is plaintext. Keep vault titles and preview URLs out of persistent storage.
+    tabs: s.tabs.map((tab) => {
+      if (tab.kind === 'memo') return { ...tab, title: '备忘录' }
+      return tab.kind === 'preview' ? { ...tab, target: undefined, title: '应用预览' } : tab
+    }),
     activeTabId: s.activeTabId,
     secondaryTabId: s.secondaryTabId,
     paneIds: s.paneIds,

@@ -89,7 +89,10 @@ export function registerNativeCors(app: FastifyInstance): void {
     reply.header('Vary', 'Origin')
     reply.header('Access-Control-Allow-Origin', origin)
     reply.header('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS')
-    reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-AiveOS-Auth, X-AiveOS-Client')
+    reply.header(
+      'Access-Control-Allow-Headers',
+      'Authorization, Content-Type, X-AiveOS-Auth, X-AiveOS-Client, X-AiveOS-Memo-Scope',
+    )
     reply.header('Access-Control-Max-Age', '86400')
     if (req.method === 'OPTIONS') {
       return reply.code(204).send()

@@ -11,6 +11,7 @@
     "./constants": "./src/constants.mjs",
     "./file-upload": "./src/fileUpload.mjs",
     "./hosted": "./src/hosted.mjs",
+    "./memo-domain": "./src/memoDomain.mjs",
     "./memos": "./src/memoHelpers.mjs",
     "./generated/*": "./src/generated/*"
   }

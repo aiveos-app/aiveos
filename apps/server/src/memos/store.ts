@@ -1,414 +1,255 @@
-import crypto from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { ensureDailyMemoBackup, tightenFilePermissions } from './backup.js'
 import type {
-  CascadeMemosQuery,
-  CascadeMemosResponse,
-  CreateMemoRequest,
-  ListMemosQuery,
-  ListMemosResponse,
-  MemoIndexEntry,
   MemoIndexResponse,
-  MemoItem,
-  MemoTarget,
-  MemoTargetSnapshot,
-  MemoTargetType,
-  UpdateMemoRequest,
+  SealedMemoRow,
+  SealedMemoWrite,
+  SealedMemoChange,
+  SealedMemoSync,
 } from '@aiveos/protocol'
-import { extractMemoTags, memoTargetKey, normalizeMemoPath } from '@aiveos/protocol/memos'
+import type { MemoSession } from './grants.js'
+import { MemoStoreError } from '@aiveos/protocol/memo-domain'
+import { isEncoded, SealedMemoVault } from './vault.js'
 
-const MAX_MEMOS = 5000
-const MAX_CONTENT_BYTES = 64 * 1024
-const MAX_TITLE_LEN = 200
-const MAX_ID_LEN = 256
-const MAX_PATH_LEN = 2048
-const MAX_LIMIT = 200
-const DEFAULT_LIMIT = 100
-const VALID_TYPES = new Set<MemoTargetType>(['runner', 'project', 'session', 'global'])
+const MAX_MEMOS = 50_000
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const TOMBSTONE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
 
-interface MemoRow {
-  id: string
-  target_type: MemoTargetType
-  runner_id: string | null
-  project_path: string | null
-  session_id: string | null
-  target_key: string
-  target_snapshot_json: string | null
-  title: string | null
-  content: string
-  tags_json: string
-  pinned: number
-  done: number
-  created_at: number
-  updated_at: number
+function validId(id: unknown): id is string {
+  return typeof id === 'string' && /^memo_[a-f0-9]{32}$/.test(id)
 }
 
-export class MemoStoreError extends Error {
-  constructor(
-    message: string,
-    readonly statusCode = 400,
-  ) {
-    super(message)
-    this.name = 'MemoStoreError'
-  }
+function validateWrite(value: SealedMemoWrite) {
+  if (
+    !validId(value?.id) ||
+    !Number.isSafeInteger(value.version) ||
+    value.version <= 0 ||
+    !isEncoded(value.summary, 29, 48 * 1024) ||
+    !isEncoded(value.body, 29, 448 * 1024) ||
+    Object.keys(value).length !== 4
+  )
+    throw new MemoStoreError('invalid_sealed_memo')
 }
 
-function validateTarget(raw: unknown): MemoTarget {
-  if (!raw || typeof raw !== 'object') throw new MemoStoreError('invalid_memo_target')
-  const candidate = raw as Record<string, unknown>
-  const type = candidate.type
-  if (typeof type !== 'string' || !VALID_TYPES.has(type as MemoTargetType)) {
-    throw new MemoStoreError('invalid_memo_target_type')
-  }
-  if (type === 'global') return { type: 'global' }
-  const runnerId = typeof candidate.runnerId === 'string' ? candidate.runnerId.trim() : ''
-  if (!runnerId || runnerId.length > MAX_ID_LEN) throw new MemoStoreError('invalid_memo_runner_id')
-  if (type === 'runner') return { type: 'runner', runnerId }
-  if (type === 'project') {
-    const projectPath = typeof candidate.projectPath === 'string' ? candidate.projectPath.trim() : ''
-    if (!projectPath || projectPath.length > MAX_PATH_LEN) throw new MemoStoreError('invalid_memo_project_path')
-    return { type: 'project', runnerId, projectPath }
-  }
-  const sessionId = typeof candidate.sessionId === 'string' ? candidate.sessionId.trim() : ''
-  if (!sessionId || sessionId.length > MAX_ID_LEN) throw new MemoStoreError('invalid_memo_session_id')
-  return { type: 'session', runnerId, sessionId }
-}
+const fields = 'id, version, sync_seq AS syncSeq, deleted_at AS deletedAt, summary'
 
-function validateSnapshot(raw: unknown): MemoTargetSnapshot | undefined {
-  if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== 'object') throw new MemoStoreError('invalid_memo_snapshot')
-  const candidate = raw as Record<string, unknown>
-  const out: MemoTargetSnapshot = {}
-  const pick = (key: keyof MemoTargetSnapshot, max: number) => {
-    const value = candidate[key]
-    if (typeof value === 'string' && value.trim()) out[key] = value.trim().slice(0, max)
-  }
-  pick('runnerName', 120)
-  pick('projectName', 200)
-  pick('projectPath', MAX_PATH_LEN)
-  pick('sessionTitle', 300)
-  return Object.keys(out).length ? out : undefined
-}
-
-function validateTitle(raw: unknown): string | undefined {
-  if (raw === undefined || raw === null || raw === '') return undefined
-  if (typeof raw !== 'string') throw new MemoStoreError('invalid_memo_title')
-  const trimmed = raw.trim()
-  if (!trimmed) return undefined
-  if (trimmed.length > MAX_TITLE_LEN) throw new MemoStoreError('memo_title_too_long')
-  return trimmed
-}
-
-function validateContent(raw: unknown): string {
-  if (typeof raw !== 'string') throw new MemoStoreError('invalid_memo_content')
-  if (Buffer.byteLength(raw, 'utf8') > MAX_CONTENT_BYTES) throw new MemoStoreError('memo_content_too_large')
-  return raw
-}
-
-function rowToMemo(row: MemoRow): MemoItem {
-  let target: MemoTarget
-  switch (row.target_type) {
-    case 'runner':
-      target = { type: 'runner', runnerId: row.runner_id ?? '' }
-      break
-    case 'project':
-      target = { type: 'project', runnerId: row.runner_id ?? '', projectPath: row.project_path ?? '' }
-      break
-    case 'session':
-      target = { type: 'session', runnerId: row.runner_id ?? '', sessionId: row.session_id ?? '' }
-      break
-    default:
-      target = { type: 'global' }
-      break
-  }
-  let targetSnapshot: MemoTargetSnapshot | undefined
-  if (row.target_snapshot_json) {
-    try {
-      targetSnapshot = JSON.parse(row.target_snapshot_json) as MemoTargetSnapshot
-    } catch {
-      targetSnapshot = undefined
-    }
-  }
-  let tags: string[] = []
-  try {
-    const parsed = JSON.parse(row.tags_json) as unknown
-    if (Array.isArray(parsed)) tags = parsed.filter((t): t is string => typeof t === 'string')
-  } catch {
-    tags = []
-  }
-  return {
-    id: row.id,
-    target,
-    targetKey: row.target_key,
-    ...(targetSnapshot ? { targetSnapshot } : {}),
-    ...(row.title ? { title: row.title } : {}),
-    content: row.content,
-    tags,
-    pinned: row.pinned === 1,
-    done: row.done === 1,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  }
-}
-
+/** Only the opaque record id, revision, synchronization order and trash state are visible to the Hub. */
 export class MemoStore {
-  #sqlite: DatabaseSync
+  readonly vault = new SealedMemoVault(
+    () => this.#db,
+    () => this.#backup(true),
+  )
+  #connection?: DatabaseSync
+  #file?: string
+  #closed = false
+  #lastBackupDay = ''
 
-  constructor(stateDir?: string) {
-    if (stateDir) mkdirSync(stateDir, { recursive: true })
-    this.#sqlite = new DatabaseSync(stateDir ? join(stateDir, 'memos.sqlite') : ':memory:')
-    this.#initSchema()
+  constructor(private readonly stateDir?: string) {
+    if (stateDir) {
+      mkdirSync(stateDir, { recursive: true })
+      this.#file = join(stateDir, 'memos.sqlite')
+    }
   }
 
-  #initSchema(): void {
-    this.#sqlite.exec(`
-      PRAGMA busy_timeout = 5000;
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      PRAGMA temp_store = MEMORY;
-      CREATE TABLE IF NOT EXISTS memos (
-        id TEXT PRIMARY KEY,
-        target_type TEXT NOT NULL,
-        runner_id TEXT,
-        project_path TEXT,
-        session_id TEXT,
-        target_key TEXT NOT NULL,
-        target_snapshot_json TEXT,
-        title TEXT,
-        content TEXT NOT NULL,
-        tags_json TEXT NOT NULL,
-        pinned INTEGER NOT NULL DEFAULT 0,
-        done INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_memos_target_key ON memos(target_key, pinned DESC, updated_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_memos_type_updated ON memos(target_type, pinned DESC, updated_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_memos_runner_id ON memos(runner_id, updated_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_memos_updated ON memos(pinned DESC, updated_at DESC);
-    `)
+  get #db() {
+    if (this.#closed) throw new Error('memo_store_closed')
+    if (this.#connection) return this.#connection
+    const db = new DatabaseSync(this.#file ?? ':memory:')
+    try {
+      db.exec(`
+        PRAGMA busy_timeout = 5000;
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA temp_store = MEMORY;
+        CREATE TABLE IF NOT EXISTS sealed_vault (
+          id INTEGER PRIMARY KEY CHECK (id=1), envelope TEXT NOT NULL, updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sealed_memos (
+          id TEXT PRIMARY KEY, version INTEGER NOT NULL, sync_seq INTEGER NOT NULL UNIQUE,
+          deleted_at INTEGER, summary TEXT, body TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_sealed_active ON sealed_memos(deleted_at) WHERE body IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sealed_purged ON sealed_memos(deleted_at) WHERE body IS NULL;
+      `)
+      if (this.#file) tightenFilePermissions(this.#file)
+      this.#connection = db
+      return db
+    } catch (err) {
+      db.close()
+      throw err
+    }
   }
 
-  close(): void {
-    this.#sqlite.close()
+  #backup(force = false) {
+    this.#lastBackupDay = ensureDailyMemoBackup(this.#db, this.stateDir, this.#lastBackupDay, force)
   }
 
-  getIndex(): MemoIndexResponse {
-    const rows = this.#sqlite
-      .prepare(
-        `SELECT target_key, COUNT(*) AS total, SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) AS open_count
-         FROM memos
-         GROUP BY target_key`,
+  get hasGrants() {
+    return this.vault.grants.active || this.vault.hasPending
+  }
+
+  revokeSession(id: string) {
+    this.vault.revoke(id)
+  }
+
+  revokeAll() {
+    this.vault.revoke()
+  }
+
+  suspend() {
+    if (!this.#file || this.#closed) return false
+    this.#connection?.close()
+    this.#connection = undefined
+    return true
+  }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.revokeAll()
+    this.#connection?.close()
+    this.#connection = undefined
+  }
+
+  #latest() {
+    return Number(this.#db.prepare('SELECT COALESCE(MAX(sync_seq),0) AS seq FROM sealed_memos').get()?.seq)
+  }
+
+  #transaction<T>(run: (db: DatabaseSync) => T) {
+    const db = this.#db
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = run(db)
+      db.exec('COMMIT')
+      return result
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+  }
+
+  index(session: MemoSession): MemoIndexResponse {
+    const db = this.#db
+    const active = this.vault.grants.epoch(session)
+    if (active) {
+      const now = Date.now()
+      const cutoff = now - TRASH_RETENTION_MS
+      if (db.prepare('SELECT 1 FROM sealed_memos WHERE deleted_at < ? AND body IS NOT NULL LIMIT 1').get(cutoff))
+        this.emptyTrash(session, cutoff)
+      db.prepare('DELETE FROM sealed_memos WHERE body IS NULL AND deleted_at < ? AND sync_seq < ?').run(
+        now - TOMBSTONE_RETENTION_MS,
+        this.#latest(),
       )
-      .all() as unknown as { target_key: string; total: number; open_count: number }[]
-    const byTargetKey: Record<string, MemoIndexEntry> = {}
-    let total = 0
-    let open = 0
+    }
+    const vault = this.vault.status(session)
+    const total = active
+      ? Number(
+          db.prepare('SELECT COUNT(*) AS n FROM sealed_memos WHERE deleted_at IS NULL AND body IS NOT NULL').get()?.n,
+        )
+      : 0
+    return {
+      vault,
+      byTargetKey: {},
+      total,
+      open: 0,
+      trashed: vault.trashedCount,
+      latestSeq: active ? this.#latest() : 0,
+    }
+  }
+
+  sync(session: MemoSession, since: number, limit: number): SealedMemoSync {
+    const vaultEpoch = this.vault.assertUnlocked(session)
+    if (!Number.isSafeInteger(since) || since < 0 || !Number.isInteger(limit) || limit < 1 || limit > 500)
+      throw new MemoStoreError('invalid_memo_cursor')
+    const changes: SealedMemoChange[] = []
+    let hasMore = false
+    let bytes = 0
+    const rows = this.#db
+      .prepare(`SELECT ${fields} FROM sealed_memos WHERE sync_seq > ? ORDER BY sync_seq LIMIT ?`)
+      .iterate(since, limit + 1)
     for (const row of rows) {
-      const entry = { total: Number(row.total) || 0, open: Number(row.open_count) || 0 }
-      byTargetKey[row.target_key] = entry
-      total += entry.total
-      open += entry.open
+      if (changes.length >= limit || bytes >= 1024 * 1024) {
+        hasMore = true
+        break
+      }
+      const item = row as unknown as SealedMemoChange
+      changes.push(item)
+      bytes += item.summary?.length ?? 0
     }
-    return { byTargetKey, total, open }
+    return { latestSeq: changes.at(-1)?.syncSeq ?? since, hasMore, vaultEpoch, changes }
   }
 
-  get(id: string): MemoItem | undefined {
-    const row = this.#sqlite.prepare('SELECT * FROM memos WHERE id = ?').get(id) as unknown as MemoRow | undefined
-    return row ? rowToMemo(row) : undefined
-  }
-
-  list(query: ListMemosQuery = {}): ListMemosResponse {
-    const where: string[] = []
-    const params: (string | number)[] = []
-
-    if (query.targetKey) {
-      where.push('target_key = ?')
-      params.push(query.targetKey)
-    } else {
-      if (query.type && VALID_TYPES.has(query.type)) {
-        where.push('target_type = ?')
-        params.push(query.type)
-      }
-      if (query.runnerId) {
-        where.push('runner_id = ?')
-        params.push(query.runnerId)
-      }
-      if (query.projectPath && query.runnerId) {
-        where.push('target_key = ?')
-        params.push(`project:${query.runnerId}:${normalizeMemoPath(query.projectPath)}`)
-      }
-      if (query.sessionId) {
-        where.push('session_id = ?')
-        params.push(query.sessionId)
-      }
-    }
-    if (query.pinned !== undefined) {
-      where.push('pinned = ?')
-      params.push(query.pinned ? 1 : 0)
-    }
-    if (query.done !== undefined) {
-      where.push('done = ?')
-      params.push(query.done ? 1 : 0)
-    }
-    if (query.tag) {
-      const normalizedTag = query.tag.trim().replace(/^#/, '').toLocaleLowerCase('en-US')
-      if (normalizedTag) {
-        where.push('tags_json LIKE ?')
-        params.push(`%"${normalizedTag.replace(/["%_\\]/g, '')}"%`)
-      }
-    }
-    if (query.q?.trim()) {
-      const needle = `%${query.q.trim().toLocaleLowerCase('en-US')}%`
-      where.push(
-        "(LOWER(COALESCE(title, '')) LIKE ? OR LOWER(content) LIKE ? OR LOWER(COALESCE(target_snapshot_json, '')) LIKE ? OR LOWER(tags_json) LIKE ?)",
-      )
-      params.push(needle, needle, needle, needle)
-    }
-
-    const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : ''
-    const totalRow = this.#sqlite
-      .prepare(`SELECT COUNT(*) AS count FROM memos ${whereClause}`)
-      .get(...params) as unknown as { count: number }
-    const limit = Math.min(MAX_LIMIT, Math.max(1, Number(query.limit) || DEFAULT_LIMIT))
-    const offset = Math.max(0, Number(query.offset) || 0)
-
-    const rows = this.#sqlite
+  read(session: MemoSession, ids: string[]): SealedMemoRow[] {
+    this.vault.assertUnlocked(session)
+    if (!Array.isArray(ids) || !ids.length || ids.length > 32 || !ids.every(validId))
+      throw new MemoStoreError('invalid_memo_ids')
+    return this.#db
       .prepare(
-        `SELECT * FROM memos ${whereClause}
-         ORDER BY pinned DESC, done ASC, updated_at DESC
-         LIMIT ? OFFSET ?`,
+        `SELECT ${fields}, body FROM sealed_memos WHERE id IN (SELECT value FROM json_each(?)) AND body IS NOT NULL`,
       )
-      .all(...params, limit, offset) as unknown as MemoRow[]
-
-    return { data: rows.map(rowToMemo), total: Number(totalRow?.count) || 0 }
+      .all(JSON.stringify(ids)) as unknown as SealedMemoRow[]
   }
 
-  listCascade(query: CascadeMemosQuery): CascadeMemosResponse {
-    const runnerId = query.runnerId?.trim()
-    if (!runnerId) throw new MemoStoreError('invalid_memo_runner_id')
-    const keys: string[] = [memoTargetKey({ type: 'runner', runnerId })]
-    const sessionKey = query.sessionId?.trim()
-      ? memoTargetKey({ type: 'session', runnerId, sessionId: query.sessionId.trim() })
-      : undefined
-    const projectKey = query.projectPath?.trim()
-      ? memoTargetKey({ type: 'project', runnerId, projectPath: query.projectPath.trim() })
-      : undefined
-    if (projectKey) keys.push(projectKey)
-    if (sessionKey) keys.push(sessionKey)
-
-    const placeholders = keys.map(() => '?').join(', ')
-    const rows = this.#sqlite
-      .prepare(
-        `SELECT * FROM memos WHERE target_key IN (${placeholders})
-         ORDER BY pinned DESC, done ASC, updated_at DESC`,
+  write(session: MemoSession, rows: SealedMemoWrite[]) {
+    this.vault.assertUnlocked(session)
+    if (!Array.isArray(rows) || !rows.length || rows.length > 100) throw new MemoStoreError('invalid_sealed_memo')
+    for (const row of rows) validateWrite(row)
+    const saved = this.#transaction((db) => {
+      const add = rows.filter((row) => row.version === 1).length
+      if (
+        add &&
+        Number(db.prepare('SELECT COUNT(*) AS n FROM sealed_memos WHERE body IS NOT NULL').get()?.n) + add > MAX_MEMOS
       )
-      .all(...keys) as unknown as MemoRow[]
-
-    const result: CascadeMemosResponse = { session: [], project: [], runner: [] }
-    for (const row of rows) {
-      const item = rowToMemo(row)
-      if (row.target_key === sessionKey) result.session.push(item)
-      else if (row.target_key === projectKey) result.project.push(item)
-      else result.runner.push(item)
-    }
-    return result
+        throw new MemoStoreError('memo_limit_reached', 409)
+      let seq = this.#latest()
+      const insert = db.prepare(
+        'INSERT INTO sealed_memos(id,version,sync_seq,summary,body) VALUES(?,1,?,?,?) ON CONFLICT(id) DO NOTHING',
+      )
+      const update = db.prepare(
+        'UPDATE sealed_memos SET version=?,sync_seq=?,summary=?,body=? WHERE id=? AND version=? AND deleted_at IS NULL',
+      )
+      return rows.map(({ id, version, summary, body }) => {
+        seq += 1
+        const result =
+          version === 1 ? insert.run(id, seq, summary, body) : update.run(version, seq, summary, body, id, version - 1)
+        if (!result.changes) {
+          const [current] = this.read(session, [id])
+          if (!current || current.deletedAt) throw new MemoStoreError('memo_not_found', 404)
+          throw new MemoStoreError('memo_version_conflict', 409, { current })
+        }
+        return { id, syncSeq: seq }
+      })
+    })
+    this.#backup()
+    return { saved }
   }
 
-  create(input: Partial<CreateMemoRequest>): MemoItem {
-    const countRow = this.#sqlite.prepare('SELECT COUNT(*) AS count FROM memos').get() as unknown as { count: number }
-    if ((Number(countRow?.count) || 0) >= MAX_MEMOS) throw new MemoStoreError('memo_limit_reached', 409)
-
-    const target = validateTarget(input?.target)
-    const targetKey = memoTargetKey(target)
-    const snapshot = validateSnapshot(input?.targetSnapshot)
-    const title = validateTitle(input?.title)
-    const content = validateContent(input?.content ?? '')
-    const tags = extractMemoTags(content)
-    const pinned = input?.pinned === true
-    const done = input?.done === true
-    const now = Date.now()
-    const id = `memo_${crypto.randomBytes(8).toString('hex')}`
-
-    this.#sqlite
-      .prepare(
-        `INSERT INTO memos (
-          id, target_type, runner_id, project_path, session_id, target_key,
-          target_snapshot_json, title, content, tags_json, pinned, done, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        target.type,
-        target.type === 'global' ? null : target.runnerId,
-        target.type === 'project' ? target.projectPath : null,
-        target.type === 'session' ? target.sessionId : null,
-        targetKey,
-        snapshot ? JSON.stringify(snapshot) : null,
-        title ?? null,
-        content,
-        JSON.stringify(tags),
-        pinned ? 1 : 0,
-        done ? 1 : 0,
-        now,
-        now,
-      )
-    const created = this.get(id)
-    if (!created) throw new MemoStoreError('memo_create_failed', 500)
-    return created
+  trash(session: MemoSession, id: string, action: 'delete' | 'restore' | 'purge') {
+    this.vault.assertUnlocked(session)
+    if (!validId(id)) throw new MemoStoreError('invalid_memo_id')
+    const syncSeq = this.#latest() + 1
+    const sql = action === 'purge' ? 'body=NULL, summary=NULL, ' : ''
+    const result = this.#db
+      .prepare(`UPDATE sealed_memos SET ${sql} deleted_at=?,sync_seq=? WHERE id=? AND body IS NOT NULL`)
+      .run(action === 'restore' ? null : Date.now(), syncSeq, id)
+    if (!result.changes) throw new MemoStoreError('memo_not_found', 404)
+    this.#backup()
+    return { ok: true }
   }
 
-  update(id: string, patch: Partial<UpdateMemoRequest>): MemoItem {
-    const existing = this.get(id)
-    if (!existing) throw new MemoStoreError('memo_not_found', 404)
-
-    const target = patch.target !== undefined ? validateTarget(patch.target) : existing.target
-    const targetKey = memoTargetKey(target)
-    const snapshot =
-      patch.targetSnapshot !== undefined
-        ? validateSnapshot(patch.targetSnapshot)
-        : patch.target !== undefined
-          ? undefined
-          : existing.targetSnapshot
-    const title =
-      patch.title === null ? undefined : patch.title !== undefined ? validateTitle(patch.title) : existing.title
-    const content = patch.content !== undefined ? validateContent(patch.content) : existing.content
-    const tags = patch.content !== undefined ? extractMemoTags(content) : existing.tags
-    const pinned = patch.pinned !== undefined ? Boolean(patch.pinned) : existing.pinned
-    const done = patch.done !== undefined ? Boolean(patch.done) : existing.done
-    const updatedAt = Date.now()
-
-    this.#sqlite
-      .prepare(
-        `UPDATE memos
-         SET target_type = ?, runner_id = ?, project_path = ?, session_id = ?, target_key = ?,
-             target_snapshot_json = ?, title = ?, content = ?, tags_json = ?,
-             pinned = ?, done = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
-        target.type,
-        target.type === 'global' ? null : target.runnerId,
-        target.type === 'project' ? target.projectPath : null,
-        target.type === 'session' ? target.sessionId : null,
-        targetKey,
-        snapshot ? JSON.stringify(snapshot) : null,
-        title ?? null,
-        content,
-        JSON.stringify(tags),
-        pinned ? 1 : 0,
-        done ? 1 : 0,
-        updatedAt,
-        id,
-      )
-    const updated = this.get(id)
-    if (!updated) throw new MemoStoreError('memo_not_found', 404)
-    return updated
-  }
-
-  delete(id: string): boolean {
-    const result = this.#sqlite.prepare('DELETE FROM memos WHERE id = ?').run(id)
-    return Number(result.changes) > 0
+  emptyTrash(session: MemoSession, cutoff = Number.MAX_SAFE_INTEGER) {
+    this.vault.assertUnlocked(session)
+    const deleted = this.#transaction((db) => {
+      const records = db.prepare('SELECT id FROM sealed_memos WHERE deleted_at < ? AND body IS NOT NULL').all(cutoff)
+      const purge = db.prepare('UPDATE sealed_memos SET body=NULL,summary=NULL,deleted_at=?,sync_seq=? WHERE id=?')
+      const now = Date.now()
+      let seq = this.#latest()
+      for (const row of records) purge.run(now, ++seq, row.id)
+      return records.length
+    })
+    if (deleted) this.#backup()
+    return { ok: true, deleted }
   }
 }

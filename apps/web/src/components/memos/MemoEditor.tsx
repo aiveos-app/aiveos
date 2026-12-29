@@ -10,10 +10,12 @@ import {
 import { requestComposerInsert } from '../../lib/composerBridge'
 import { downloadBlob } from '../../lib/download'
 import { relativeTime } from '../../lib/format'
-import { useMemoStore } from '../../lib/memos'
+import { memoSessionSignal } from '../../lib/memoSession'
+import { setMemoDirtyState } from '../../lib/memoDrafts'
+import { extractMemoConflict, formatMemoError, useMemoStore } from '../../lib/memos'
 import Markdown from '../Markdown'
 import type { CodeMirrorEditorHandle } from './CodeMirrorMarkdownEditor'
-import { MemoEditorFooter, type MemoEditorMode, MemoEditorToolbar } from './MemoEditorChrome'
+import { MemoEditorBanners, MemoEditorFooter, type MemoEditorMode, MemoEditorToolbar } from './MemoEditorChrome'
 import { extractMarkdownOutline } from './MemoFloatingMenus'
 import { insertMemoToComposer, MemoTargetBadge } from './memoUiUtils'
 
@@ -50,6 +52,8 @@ export function MemoEditor({
   onOpenInTab?: (item: MemoItem, split?: boolean) => void
   onNavigateTarget?: (item: MemoItem) => void
 }) {
+  const session = memoSessionSignal()
+  const createMemo = useMemoStore((s) => s.createMemo)
   const updateMemo = useMemoStore((s) => s.updateMemo)
   const deleteMemo = useMemoStore((s) => s.deleteMemo)
 
@@ -58,69 +62,95 @@ export function MemoEditor({
   const [mode, setMode] = useState<MemoEditorMode>('live')
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [conflictMemo, setConflictMemo] = useState<MemoItem | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [insertedNotice, setInsertedNotice] = useState(false)
   const [copiedNotice, setCopiedNotice] = useState(false)
 
   const editorRef = useRef<CodeMirrorEditorHandle>(null)
-  const lastSavedRef = useRef({ title: memo.title ?? '', content: memo.content })
+  const lastSavedRef = useRef({ title: memo.title ?? '', content: memo.content, version: memo.version })
   const latestDraftRef = useRef({ title: memo.title ?? '', content: memo.content })
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const memoIdRef = useRef(memo.id)
+  const hydratedIdRef = useRef<string | null>(null)
 
   useEffect(() => {
-    if (memoIdRef.current !== memo.id) {
-      memoIdRef.current = memo.id
+    if (hydratedIdRef.current === memo.id) return
+    if (hydratedIdRef.current) setMemoDirtyState(hydratedIdRef.current, false)
+    hydratedIdRef.current = memo.id
+    memoIdRef.current = memo.id
+
+    const serverTitle = memo.title ?? ''
+    lastSavedRef.current = { title: serverTitle, content: memo.content, version: memo.version }
+    latestDraftRef.current = { title: serverTitle, content: memo.content }
+    setTitle(serverTitle)
+    setContent(memo.content)
+    setMemoDirtyState(memo.id, false)
+    setSaveState('idle')
+    setSaveError(null)
+    setConflictMemo(null)
+    setConfirmDelete(false)
+  }, [memo.id, memo.title, memo.content, memo.version])
+
+  useEffect(() => {
+    if (memoIdRef.current !== memo.id) return
+    const isClean =
+      latestDraftRef.current.title === lastSavedRef.current.title &&
+      latestDraftRef.current.content === lastSavedRef.current.content
+    if (isClean && (memo.content !== lastSavedRef.current.content || memo.version !== lastSavedRef.current.version)) {
       setTitle(memo.title ?? '')
       setContent(memo.content)
-      lastSavedRef.current = { title: memo.title ?? '', content: memo.content }
+      lastSavedRef.current = { title: memo.title ?? '', content: memo.content, version: memo.version }
       latestDraftRef.current = { title: memo.title ?? '', content: memo.content }
-      setSaveState('idle')
+    }
+  }, [memo.id, memo.title, memo.content, memo.version])
+
+  const flushSave = useCallback(
+    async (forceOverwrite = false) => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      if (session.aborted || useMemoStore.getState().vault.locked) return
+      const id = memoIdRef.current
+      const draft = latestDraftRef.current
+      const last = lastSavedRef.current
+      if (!forceOverwrite && draft.title === last.title && draft.content === last.content) {
+        setMemoDirtyState(id, false)
+        return
+      }
+      setSaveState('saving')
       setSaveError(null)
-      setConfirmDelete(false)
-    }
-  }, [memo.id, memo.title, memo.content])
-
-  useEffect(() => {
-    if (
-      memoIdRef.current === memo.id &&
-      latestDraftRef.current.content === lastSavedRef.current.content &&
-      memo.content !== lastSavedRef.current.content
-    ) {
-      setContent(memo.content)
-      lastSavedRef.current.content = memo.content
-      latestDraftRef.current.content = memo.content
-    }
-  }, [memo.id, memo.content])
-
-  const flushSave = useCallback(async () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    const id = memoIdRef.current
-    const draft = latestDraftRef.current
-    const last = lastSavedRef.current
-    if (draft.title === last.title && draft.content === last.content) return
-    setSaveState('saving')
-    setSaveError(null)
-    try {
-      const updated = await updateMemo(id, {
-        title: draft.title.trim() ? draft.title.trim() : null,
-        content: draft.content,
-      })
-      lastSavedRef.current = { title: draft.title, content: draft.content }
-      setSaveState('saved')
-      onSaved?.(updated)
-    } catch (err) {
-      setSaveState('error')
-      setSaveError(err instanceof Error ? err.message : '保存失败')
-    }
-  }, [onSaved, updateMemo])
+      try {
+        const updated = await updateMemo(id, {
+          title: draft.title.trim() ? draft.title.trim() : null,
+          content: draft.content,
+          expectedVersion: forceOverwrite ? undefined : last.version,
+        })
+        lastSavedRef.current = { title: draft.title, content: draft.content, version: updated.version }
+        setMemoDirtyState(id, false)
+        setConflictMemo(null)
+        setSaveState('saved')
+        onSaved?.(updated)
+      } catch (err) {
+        const conflict = extractMemoConflict(err)
+        if (conflict) {
+          setConflictMemo(conflict)
+          setSaveState('error')
+          setSaveError('版本冲突')
+          return
+        }
+        setSaveState('error')
+        setSaveError(formatMemoError(err, '保存失败'))
+      }
+    },
+    [onSaved, updateMemo, session],
+  )
 
   const scheduleSave = useCallback(
     (nextTitle: string, nextContent: string) => {
       latestDraftRef.current = { title: nextTitle, content: nextContent }
+      setMemoDirtyState(memoIdRef.current, true)
       if (timerRef.current) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
         void flushSave()
@@ -131,10 +161,12 @@ export function MemoEditor({
 
   useEffect(
     () => () => {
+      const id = memoIdRef.current
       if (timerRef.current) {
         clearTimeout(timerRef.current)
         void flushSave()
       }
+      setMemoDirtyState(id, false)
     },
     [flushSave],
   )
@@ -147,6 +179,32 @@ export function MemoEditor({
   const handleContentChange = (next: string) => {
     setContent(next)
     scheduleSave(title, next)
+  }
+
+  const handleAcceptServerVersion = (serverMemo: MemoItem) => {
+    setMemoDirtyState(memo.id, false)
+    const serverTitle = serverMemo.title ?? ''
+    setTitle(serverTitle)
+    setContent(serverMemo.content)
+    lastSavedRef.current = { title: serverTitle, content: serverMemo.content, version: serverMemo.version }
+    latestDraftRef.current = { title: serverTitle, content: serverMemo.content }
+    setConflictMemo(null)
+    setSaveError(null)
+    setSaveState('saved')
+    onSaved?.(serverMemo)
+  }
+
+  const handleSaveConflictCopy = async () => {
+    if (!conflictMemo) return
+    const copyTitle = `${deriveMemoTitle(content, title)} (冲突副本)`
+    const created = await createMemo({
+      target: memo.target,
+      targetSnapshot: memo.targetSnapshot,
+      title: copyTitle,
+      content,
+    })
+    handleAcceptServerVersion(conflictMemo)
+    onOpenInTab?.(created, false)
   }
 
   const handleInsertComposer = () => {
@@ -186,6 +244,7 @@ export function MemoEditor({
     const choice = targetChoices?.[choiceIndex]
     if (!choice) return
     const updated = await updateMemo(memo.id, { target: choice.target, targetSnapshot: choice.snapshot })
+    lastSavedRef.current.version = updated.version
     onSaved?.(updated)
   }
 
@@ -210,6 +269,13 @@ export function MemoEditor({
         onScrollToLine={(line) => editorRef.current?.scrollToLine(line)}
         onCopyMarkdown={handleCopyMarkdown}
         onExportMarkdown={handleExportMarkdown}
+      />
+
+      <MemoEditorBanners
+        conflictMemo={conflictMemo}
+        onAcceptServerVersion={handleAcceptServerVersion}
+        onForceOverwrite={() => void flushSave(true)}
+        onSaveConflictCopy={() => void handleSaveConflictCopy()}
       />
 
       <div className="shrink-0 px-7 pt-5 pb-2">
@@ -326,14 +392,25 @@ export function MemoEditor({
         insertedNotice={insertedNotice}
         confirmDelete={confirmDelete}
         canOpenInTab={Boolean(onOpenInTab)}
-        onToggleDone={() => void updateMemo(memo.id, { done: !memo.done }).then((u) => onSaved?.(u))}
-        onTogglePin={() => void updateMemo(memo.id, { pinned: !memo.pinned }).then((u) => onSaved?.(u))}
+        onToggleDone={() =>
+          void updateMemo(memo.id, { done: !memo.done }).then((u) => {
+            lastSavedRef.current.version = u.version
+            onSaved?.(u)
+          })
+        }
+        onTogglePin={() =>
+          void updateMemo(memo.id, { pinned: !memo.pinned }).then((u) => {
+            lastSavedRef.current.version = u.version
+            onSaved?.(u)
+          })
+        }
         onInsertComposer={handleInsertComposer}
         onOpenInTab={
           onOpenInTab ? () => onOpenInTab({ ...memo, title: title.trim() || undefined, content }, true) : undefined
         }
         onRequestDelete={() => setConfirmDelete(true)}
         onConfirmDelete={async () => {
+          setMemoDirtyState(memo.id, false)
           await deleteMemo(memo.id)
           onDeleted?.(memo.id)
         }}

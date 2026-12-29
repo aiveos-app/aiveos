@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { memoChecklistStats, type MemoItem } from '@aiveos/protocol'
+import { memoChecklistStats, type MemoItem, type MemoSummary } from '@aiveos/protocol'
 import { Check, Columns2, Ellipsis, LocateFixed, Pin, Send, Trash2 } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { relativeTime } from '../../lib/format'
@@ -20,6 +20,12 @@ import {
   resolveMemoTargetTitleAttr,
 } from './memoUiUtils'
 
+export type MemoCardItem = MemoSummary | MemoItem
+
+function isSummary(item: MemoCardItem): item is MemoSummary {
+  return 'snippet' in item
+}
+
 export const MemoCard = memo(function MemoCard({
   item,
   runnerName,
@@ -33,28 +39,42 @@ export const MemoCard = memo(function MemoCard({
   onNavigateTarget,
   onSelectTag,
 }: {
-  item: MemoItem
+  item: MemoCardItem
   runnerName?: (id?: string) => string | undefined
   showTarget?: boolean
   compact?: boolean
   selected?: boolean
   menuContainer?: HTMLElement | null
   activeContext?: { runnerId?: string; cwd?: string; threadId?: string }
-  onOpen: (item: MemoItem) => void
-  onOpenTab?: (item: MemoItem, split?: boolean) => void
-  onNavigateTarget?: (item: MemoItem) => void
+  onOpen: (item: MemoCardItem) => void
+  onOpenTab?: (item: MemoCardItem, split?: boolean) => void
+  onNavigateTarget?: (item: MemoCardItem) => void
   onSelectTag?: (tag: string) => void
 }) {
   const updateMemo = useMemoStore((s) => s.updateMemo)
   const deleteMemo = useMemoStore((s) => s.deleteMemo)
+  const loadMemo = useMemoStore((s) => s.loadMemo)
 
-  const preview = extractCardPreview(item.content, item.title)
-  const checklist = memoChecklistStats(item.content)
+  const summaryMode = isSummary(item)
+  const preview = summaryMode
+    ? { title: item.title, snippet: item.snippet }
+    : extractCardPreview(item.content, item.title)
+  const checklist = summaryMode ? item.checklist : memoChecklistStats(item.content)
   const time = relativeTime(item.updatedAt)
   const targetMeta = MEMO_TARGET_META[item.target.type]
   const TargetIcon = targetMeta.icon
   const targetLabel = resolveMemoTargetLabel(item.target, item.targetSnapshot, runnerName)
   const targetTitle = resolveMemoTargetTitleAttr(item.target, item.targetSnapshot, runnerName)
+
+  const handleInsertComposer = () => {
+    if (!summaryMode) {
+      insertMemoToComposer(item, activeContext)
+      return
+    }
+    void loadMemo(item.id)
+      .then((full) => insertMemoToComposer(full, activeContext))
+      .catch(() => {})
+  }
 
   const cardBody = (
     <article
@@ -77,7 +97,7 @@ export const MemoCard = memo(function MemoCard({
         type="button"
         aria-current={selected || undefined}
         onClick={() => onOpen(item)}
-        className="block w-full text-left focus-visible:outline-2 focus-visible:outline-ring"
+        className="block w-full text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
       >
         <div className="flex items-center gap-1.5">
           {item.pinned && <Pin aria-label="已置顶" className="size-3 shrink-0 text-primary" strokeWidth={1.8} />}
@@ -149,7 +169,6 @@ export const MemoCard = memo(function MemoCard({
         ))}
       </div>
 
-      {/* Minimal hover affordance (Linear / Apple Notes calm style) */}
       <div
         className={`absolute right-1.5 bottom-1.5 flex items-center gap-0.5 transition-opacity duration-100 group-focus-within:opacity-100 group-hover:opacity-100 ${selected ? 'opacity-100' : 'opacity-0'}`}
       >
@@ -162,7 +181,7 @@ export const MemoCard = memo(function MemoCard({
               e.stopPropagation()
               onOpenTab(item, true)
             }}
-            className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+            className="flex size-5 items-center justify-center rounded text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
           >
             <Columns2 className="size-3" strokeWidth={1.7} />
           </button>
@@ -174,7 +193,7 @@ export const MemoCard = memo(function MemoCard({
               title="更多操作"
               aria-label="更多操作"
               onClick={(e) => e.stopPropagation()}
-              className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+              className="flex size-5 items-center justify-center rounded text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
             >
               <Ellipsis className="size-3.5" strokeWidth={1.7} />
             </button>
@@ -192,7 +211,7 @@ export const MemoCard = memo(function MemoCard({
                 定位所属对象
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem className="text-xs" onSelect={() => insertMemoToComposer(item, activeContext)}>
+            <DropdownMenuItem className="text-xs" onSelect={handleInsertComposer}>
               <Send className="size-3.5" />
               发给当前会话
             </DropdownMenuItem>
@@ -233,7 +252,7 @@ export const MemoCard = memo(function MemoCard({
           定位所属对象
         </ContextMenu.Item>
       )}
-      <ContextMenu.Item className={MENU_ITEM} onSelect={() => insertMemoToComposer(item, activeContext)}>
+      <ContextMenu.Item className={MENU_ITEM} onSelect={handleInsertComposer}>
         <Send aria-hidden="true" className="size-3.5" />
         发给当前会话
       </ContextMenu.Item>

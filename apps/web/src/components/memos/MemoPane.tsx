@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { deriveMemoTitle, type MemoItem } from '@aiveos/protocol'
 import { StickyNote } from 'lucide-react'
-import { api } from '../../lib/api'
-import { useMemoStore } from '../../lib/memos'
+import { formatMemoError, isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import { useWorkbenchStore } from '../../lib/workbench'
 import { MemoEditor } from './MemoEditor'
+import { MemoVaultLockView } from './MemoVaultLockView'
 
 export default function MemoPane({
   memoId,
@@ -19,8 +19,12 @@ export default function MemoPane({
   onNavigateTarget?: (item: MemoItem) => void
   onClose?: () => void
 }) {
-  const cached = useMemoStore((s) => s.cache[memoId])
-  const rememberMemos = useMemoStore((s) => s.rememberMemos)
+  const resolvedId = useMemoStore((s) => s.idAliases[memoId] ?? memoId)
+  const cached = useMemoStore((s) => s.cache[resolvedId])
+  const indexLoaded = useMemoStore((s) => s.indexLoaded)
+  const vaultLocked = useMemoStore((s) => s.vault.locked)
+  const loadIndex = useMemoStore((s) => s.loadIndex)
+  const loadMemo = useMemoStore((s) => s.loadMemo)
   const updateMemoTabTitle = useWorkbenchStore((s) => s.updateMemoTabTitle)
 
   const [memo, setMemo] = useState<MemoItem | null>(cached ?? null)
@@ -28,29 +32,47 @@ export default function MemoPane({
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (cached) setMemo(cached)
-  }, [cached])
+    if (!indexLoaded) void loadIndex()
+  }, [indexLoaded, loadIndex])
 
   useEffect(() => {
+    if (vaultLocked) {
+      setMemo(null)
+      return
+    }
+    if (cached) setMemo(cached)
+  }, [cached, vaultLocked])
+
+  useEffect(() => {
+    if (!indexLoaded || vaultLocked) return
     const controller = new AbortController()
-    setLoading(!useMemoStore.getState().cache[memoId])
+    setLoading(!useMemoStore.getState().cache[resolvedId])
     setError(null)
-    void api
-      .memo(memoId, controller.signal)
-      .then(({ memo: loaded }) => {
+    void loadMemo(resolvedId, controller.signal)
+      .then((loaded) => {
         if (controller.signal.aborted) return
         setMemo(loaded)
-        rememberMemos([loaded])
         updateMemoTabTitle(memoId, deriveMemoTitle(loaded.content, loaded.title))
       })
       .catch((err: Error) => {
-        if (!controller.signal.aborted) setError(err.message || '加载备忘录失败')
+        if (controller.signal.aborted || isMemoVaultLockedError(err)) return
+        setError(formatMemoError(err, '加载备忘录失败'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [memoId, rememberMemos, updateMemoTabTitle])
+  }, [memoId, resolvedId, indexLoaded, vaultLocked, loadMemo, updateMemoTabTitle])
+
+  if (!indexLoaded) {
+    return (
+      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在检查保险库状态…</div>
+    )
+  }
+
+  if (vaultLocked) {
+    return <MemoVaultLockView />
+  }
 
   if (loading && !memo) {
     return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载备忘录…</div>
@@ -60,7 +82,7 @@ export default function MemoPane({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-xs text-muted-foreground">
         <StickyNote className="size-6 opacity-50" strokeWidth={1.5} />
-        <p>{error === 'memo_not_found' ? '该备忘录已被删除' : error || '备忘录不存在'}</p>
+        <p>{error || '备忘录不存在'}</p>
         {onClose && (
           <button
             type="button"
@@ -83,7 +105,7 @@ export default function MemoPane({
       autoFocus={!memo.content && !memo.title}
       onSaved={(updated) => {
         setMemo(updated)
-        updateMemoTabTitle(updated.id, deriveMemoTitle(updated.content, updated.title))
+        updateMemoTabTitle(memoId, deriveMemoTitle(updated.content, updated.title))
       }}
       onDeleted={() => onClose?.()}
       onNavigateTarget={onNavigateTarget}

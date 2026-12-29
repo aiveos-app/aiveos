@@ -149,7 +149,14 @@ function WorkbenchShell({
 
   useEffect(() => {
     void useMemoStore.getState().loadIndex()
-  }, [])
+    return useMemoStore.subscribe((current, previous) => {
+      if (!current.vault.locked || previous.vault.locked) return
+      const { tabs } = workbenchStore.getState()
+      if (tabs.some((tab) => tab.kind === 'memo')) {
+        workbenchStore.setState({ tabs: tabs.map((tab) => (tab.kind === 'memo' ? { ...tab, title: '备忘录' } : tab)) })
+      }
+    })
+  }, [workbenchStore])
 
   useEffect(() => {
     setNotificationFocusResolver(() => {

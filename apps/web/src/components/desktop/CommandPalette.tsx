@@ -12,7 +12,7 @@ import {
   StickyNote,
   Terminal,
 } from 'lucide-react'
-import { deriveMemoTitle, type FileFindEntry, type MemoItem, type RunnerInfo } from '@aiveos/protocol'
+import type { FileFindEntry, MemoSummary, RunnerInfo } from '@aiveos/protocol'
 import { chatTabId, useWorkbenchStore } from '../../lib/workbench'
 import { api, getRunnerApi } from '../../lib/api'
 import { useMemoStore } from '../../lib/memos'
@@ -68,7 +68,8 @@ export default function CommandPalette({
   const [query, setQuery] = useState('')
   const [remote, setRemote] = useState<{ query: string; sessions: WorkbenchSession[]; error?: boolean } | null>(null)
   const [fileMatches, setFileMatches] = useState<{ query: string; files: FileFindEntry[] } | null>(null)
-  const [memoMatches, setMemoMatches] = useState<{ query: string; memos: MemoItem[] } | null>(null)
+  const [memoMatches, setMemoMatches] = useState<{ query: string; memos: MemoSummary[] } | null>(null)
+  const vaultLocked = useMemoStore((s) => s.vault.locked)
   const needle = query.trim().toLocaleLowerCase()
   const scope = useRunnerId()
   const unified = Boolean(runners)
@@ -136,14 +137,14 @@ export default function CommandPalette({
   }, [open, needle, diffRoot, diffRunnerId, scope])
 
   useEffect(() => {
-    if (!open || !needle) {
+    if (!open || !needle || vaultLocked) {
       setMemoMatches(null)
       return
     }
     const controller = new AbortController()
     const timeout = window.setTimeout(() => {
       void api
-        .memos({ q: needle, limit: 10 }, controller.signal)
+        .memoSummaries({ q: needle, limit: 10 }, controller.signal)
         .then((res) => {
           if (!controller.signal.aborted) setMemoMatches({ query: needle, memos: res.data })
         })
@@ -155,7 +156,7 @@ export default function CommandPalette({
       controller.abort()
       window.clearTimeout(timeout)
     }
-  }, [open, needle])
+  }, [open, needle, vaultLocked])
 
   useEffect(() => {
     if (!open) return
@@ -303,16 +304,13 @@ export default function CommandPalette({
 
     const memoItems: CommandItem[] =
       memoMatches?.query === needle
-        ? memoMatches.memos.map((entry) => {
-            const title = deriveMemoTitle(entry.content, entry.title)
-            return {
-              id: `memo:${entry.id}`,
-              label: title,
-              hint: entry.tags.length ? `备忘 · ${entry.tags.map((t) => `#${t}`).join(' ')}` : '备忘录',
-              icon: <StickyNote className="size-4 text-amber-300" strokeWidth={1.6} />,
-              run: () => openMemoTab({ memoId: entry.id, title }),
-            }
-          })
+        ? memoMatches.memos.map((entry) => ({
+            id: `memo:${entry.id}`,
+            label: entry.title,
+            hint: entry.tags.length ? `备忘 · ${entry.tags.map((t) => `#${t}`).join(' ')}` : '备忘录',
+            icon: <StickyNote className="size-4 text-amber-300" strokeWidth={1.6} />,
+            run: () => openMemoTab({ memoId: entry.id, title: entry.title }),
+          }))
         : []
 
     const all = [...sessionItems, ...memoItems, ...fileItems, ...actions]

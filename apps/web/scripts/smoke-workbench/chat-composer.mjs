@@ -275,31 +275,33 @@ export async function checkModelPicker(browser, origin) {
           route.send(JSON.stringify({ type: 'pong' }))
           return
         }
+        const ack = (extra) =>
+          route.send(JSON.stringify({ type: 'ack', requestId: msg.clientRequestId, ok: true, ...extra }))
         if (msg.type === 'conversation.send') {
           queueCommands.push(msg)
           const text = msg.input.find((part) => part.type === 'text')?.text ?? ''
           sendEvent(route, {
             kind: 'conversation.operation',
             threadId: session.id,
-            operation: {
-              id: msg.clientMessageId,
-              target: msg.target,
-              status: 'queued',
-              preview: text,
-            },
+            operation: { id: msg.clientMessageId, target: msg.target, status: 'queued', preview: text },
           })
-          route.send(
-            JSON.stringify({
-              type: 'ack',
-              requestId: msg.clientRequestId,
-              ok: true,
-              data: { operationId: msg.clientMessageId, status: 'queued' },
-            }),
-          )
-          return
+          return ack({ data: { operationId: msg.clientMessageId, status: 'queued' } })
         }
         if (msg.type === 'conversation.steer' || msg.type === 'conversation.cancel') {
           queueCommands.push(msg)
+          if (
+            msg.type === 'conversation.steer' &&
+            queueCommands.filter((c) => c.type === 'conversation.steer').length === 2
+          ) {
+            return route.send(
+              JSON.stringify({
+                type: 'nack',
+                requestId: msg.clientRequestId,
+                ok: false,
+                error: `unknown message type: ${JSON.stringify(msg)}`,
+              }),
+            )
+          }
           sendEvent(route, {
             kind: 'conversation.operation',
             threadId: session.id,
@@ -309,7 +311,11 @@ export async function checkModelPicker(browser, origin) {
               status: msg.type === 'conversation.steer' ? 'completed' : 'cancelled',
             },
           })
-          route.send(JSON.stringify({ type: 'ack', requestId: msg.clientRequestId, ok: true }))
+          return ack()
+        }
+        if (msg.type === 'steer') {
+          queueCommands.push(msg)
+          return ack()
         }
       })
       route.send(JSON.stringify({ type: 'hello' }))
@@ -374,23 +380,36 @@ export async function checkModelPicker(browser, origin) {
     await page.getByRole('button', { name: '选择模型 · Codex · GPT-6.3-Astra', exact: true }).waitFor()
 
     // While the session is working, sending defaults to queueing with Steer (引导) and Cancel (取消) actions.
-    await draft.fill('先排队再引导')
     const queueButton = page.getByRole('button', { name: '加入队列', exact: true })
-    await queueButton.click()
     const queueList = page.getByRole('list', { name: '发送队列', exact: true })
-    await queueList.getByText('排队中 · 空闲后发送', { exact: true }).waitFor()
-    await queueList.getByText('先排队再引导', { exact: true }).waitFor()
-    await queueList.getByRole('button', { name: '引导', exact: true }).click()
-    await queueList.waitFor({ state: 'hidden' })
-    await draft.fill('先排队再取消')
-    await queueButton.click()
-    await queueList.getByText('先排队再取消', { exact: true }).waitFor()
-    await queueList.getByRole('button', { name: '取消', exact: true }).click()
-    await queueList.waitFor({ state: 'hidden' })
+    const queueAndAct = async (text, action) => {
+      await draft.fill(text)
+      await queueButton.click()
+      await queueList.getByText('排队中 · 空闲后发送', { exact: true }).waitFor()
+      await queueList.getByText(text, { exact: true }).waitFor()
+      await queueList.getByRole('button', { name: action, exact: true }).click()
+      await queueList.waitFor({ state: 'hidden' })
+    }
+    await queueAndAct('先排队再引导', '引导')
+    await queueAndAct('先排队再取消', '取消')
+    // Older Runner without `conversation.steer` falls back to `steer` + `conversation.cancel`.
+    await queueAndAct('旧执行机兼容引导', '引导')
     assert.deepEqual(
       queueCommands.map((cmd) => cmd.type),
-      ['conversation.send', 'conversation.steer', 'conversation.send', 'conversation.cancel'],
+      [
+        'conversation.send',
+        'conversation.steer',
+        'conversation.send',
+        'conversation.cancel',
+        'conversation.send',
+        'conversation.steer',
+        'steer',
+        'conversation.cancel',
+      ],
     )
+    assert.deepEqual(queueCommands.find((cmd) => cmd.type === 'steer')?.input, [
+      { type: 'text', text: '旧执行机兼容引导' },
+    ])
 
     await page.reload()
     const quotaTrigger = page.getByRole('button', { name: /^账号剩余额度/ })

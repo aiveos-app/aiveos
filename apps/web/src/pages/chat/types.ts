@@ -12,6 +12,11 @@ export function isStaleTurnError(error: unknown): boolean {
   return /this turn is no longer active|回合已结束|no active turn/i.test(message)
 }
 
+export function isUnsupportedConversationSteerError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /unknown message type/i.test(message) && message.includes('conversation.steer')
+}
+
 export type SessionRename = { threadId: string; title: string }
 export type SendNotice = { kind: 'error' | 'unconfirmed'; message: string }
 export type OptimisticInput = { text: string; images: string[]; at: number }

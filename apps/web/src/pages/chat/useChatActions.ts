@@ -24,8 +24,16 @@ import { PERMISSIONS, type PermissionCard } from '../../lib/permission'
 import { retryInput } from '../../lib/retry'
 import type { ChatStore } from '../../lib/store'
 import { CommandOutcomeUnknownError, useRunnerSocket } from '../../lib/ws'
-import { AGY_SEND_NOTICE_DELAY_MS, isStaleTurnError, type OptimisticInput, type SendNotice } from './types'
+import {
+  AGY_SEND_NOTICE_DELAY_MS,
+  isStaleTurnError,
+  isUnsupportedConversationSteerError,
+  type OptimisticInput,
+  type SendNotice,
+} from './types'
 import { useChatExportAndFork } from './useChatExportAndFork'
+
+const MAX_QUEUED_COMMANDS = 64
 
 export interface UseChatActionsOptions {
   runnerId: string
@@ -106,6 +114,7 @@ export function useChatActions({
 
   const busy = useRef(false)
   const queueFlight = useRef<string | null>(null)
+  const queuedCommands = useRef(new Map<string, { input: AgentInput[]; target?: ConversationTarget }>())
 
   const exportAndFork = useChatExportAndFork({
     runnerId,
@@ -119,6 +128,7 @@ export function useChatActions({
   useLayoutEffect(
     () => () => {
       optimisticInputs.current.clear()
+      queuedCommands.current.clear()
     },
     [threadId, optimisticInputs],
   )
@@ -218,8 +228,16 @@ export function useChatActions({
               at: Date.now(),
             })
             rememberConversationSend(draftId, command, canConfirmSends)
-            await socket.sendConversationTurn(command)
+            const sent = await socket.sendConversationTurn(command)
             forgetConversationSend(draftId, command.clientMessageId)
+            const opId = sent?.operationId ?? command.clientMessageId
+            if (opId) {
+              if (queuedCommands.current.size >= MAX_QUEUED_COMMANDS) {
+                const oldest = queuedCommands.current.keys().next().value
+                if (oldest) queuedCommands.current.delete(oldest)
+              }
+              queuedCommands.current.set(opId, { input: command.input, target: command.target })
+            }
           } else {
             await socket.startTurn(threadId, input, {
               ...opts,
@@ -327,10 +345,33 @@ export function useChatActions({
       setQueueBusy(true)
       setSendNotice(null)
       try {
-        if (action === 'cancel') await socket.cancelConversationTurn(threadId, operationId)
-        else if (action === 'steer') await socket.steerConversationTurn(threadId, operationId)
-        else if (action === 'retry') await socket.retryConversationTurn(threadId, operationId, conversationMessageId())
-        else await socket.resolveConversationTurn(threadId, operationId, action)
+        if (action === 'cancel') {
+          await socket.cancelConversationTurn(threadId, operationId)
+          queuedCommands.current.delete(operationId)
+        } else if (action === 'steer') {
+          try {
+            await socket.steerConversationTurn(threadId, operationId)
+            queuedCommands.current.delete(operationId)
+          } catch (steerError) {
+            if (!isUnsupportedConversationSteerError(steerError)) throw steerError
+            const activeTurnId = chatStore.getState().turnId
+            if (!activeTurnId) throw new Error('当前回合已结束，无法继续引导。')
+            const cached = queuedCommands.current.get(operationId)
+            if (!cached) {
+              throw new Error('当前执行机版本较旧，无法直接引导刷新前排队的旧消息；请升级该执行机，或先取消后再发送。')
+            }
+            // Older Runner (< 0.1.160) lacks `conversation.steer` but already supports
+            // `steer` + `conversation.cancel`. Steer first so a failure keeps the queue intact.
+            await socket.steer(threadId, activeTurnId, cached.input, canConfirmSends ? cached.target : undefined)
+            queuedCommands.current.delete(operationId)
+            await socket.cancelConversationTurn(threadId, operationId).catch(() => undefined)
+          }
+        } else if (action === 'retry') {
+          await socket.retryConversationTurn(threadId, operationId, conversationMessageId())
+        } else {
+          await socket.resolveConversationTurn(threadId, operationId, action)
+          if (action === 'discard') queuedCommands.current.delete(operationId)
+        }
       } catch (error) {
         if (loadedThread.current === threadId) showSendFailure(error)
       } finally {
@@ -338,7 +379,7 @@ export function useChatActions({
         if (loadedThread.current === threadId) setQueueBusy(false)
       }
     },
-    [loadedThread, readOnly, showSendFailure, socket, threadId],
+    [canConfirmSends, chatStore, loadedThread, readOnly, showSendFailure, socket, threadId],
   )
 
   const stop = useCallback(async () => {

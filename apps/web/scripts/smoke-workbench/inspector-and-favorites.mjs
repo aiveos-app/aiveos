@@ -45,13 +45,18 @@ export async function checkInspectorSessionActivity(browser, origin) {
     const active = inspector.getByRole('region', { name: '活跃 Agent' })
     const recent = inspector.getByRole('region', { name: '最近 Agent' })
     await recent.getByText('较早的会话 1', { exact: true }).waitFor()
+    await recent
+      .getByRole('button', { name: /较早的会话 1/ })
+      .getByText('same-path', { exact: true })
+      .waitFor()
     assert.equal(await recent.getByRole('listitem').count(), 8)
     const initialBuildLists = buildLists
     const initialLocalLists = localLists
     discovered = true
     sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'working' })
-    const activeAgy = active.getByRole('button', { name: agy.title, exact: true })
+    const activeAgy = active.getByRole('button', { name: new RegExp(`^${agy.title}`) })
     await activeAgy.locator('img[src*="antigravity.png"]').waitFor()
+    await activeAgy.getByText('same-path', { exact: true }).waitFor()
     await activeAgy.click({ button: 'right' })
     await page.getByRole('menuitem', { name: '在左侧定位会话', exact: true }).waitFor()
     await page.keyboard.press('Escape')

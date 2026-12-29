@@ -28,7 +28,7 @@ import { BotStore } from './botStore.js'
 import { BotLiveMirror } from './mirror.js'
 import { registerBotRoutes } from './routes.js'
 import type { BotPeerTransport } from './transport.js'
-import { isBotWorkspacePath } from './workspace.js'
+import { isAnyBotWorkspacePath, isBotWorkspacePath } from './workspace.js'
 
 function makeConfig(stateDir = ''): Config {
   return {
@@ -627,5 +627,24 @@ describe('End-to-end Bot Peer Routes + LiveMirror + MCP Server', () => {
 
     botRuntime.onEvent({ kind: 'session.status', threadId: chat.session.id, status: 'idle' })
     expect(await readStatus()).toBe('idle')
+  })
+
+  it('hides cross-stateDir Bot sessions from ordinary listings while keeping access checks strict', async () => {
+    const foreignBotCwd = join(tmpdir(), 'other-aiveos-state', 'bot-workspaces', 'bot_6d7b132f0e9ed2d0')
+    expect(isBotWorkspacePath(tempStateDir, foreignBotCwd)).toBe(false)
+    expect(isAnyBotWorkspacePath(tempStateDir, foreignBotCwd)).toBe(true)
+    expect(
+      isAnyBotWorkspacePath(tempStateDir, 'C:\\Users\\Administrator\\.aiveos\\bot-workspaces\\bot_6d7b132f0e9ed2d0'),
+    ).toBe(true)
+    expect(isAnyBotWorkspacePath(tempStateDir, '/workspace/bot-workspaces/ordinary-repo')).toBe(false)
+
+    const foreign = await provider.createSession({ cwd: foreignBotCwd })
+    const ordinaryList = await app.inject({ method: 'GET', url: '/api/sessions?provider=all' })
+    expect(ordinaryList.statusCode).toBe(200)
+    expect(ordinaryList.json<{ data: SessionSummary[] }>().data.map((s) => s.id)).not.toContain(foreign.id)
+
+    const withBotsList = await app.inject({ method: 'GET', url: '/api/sessions?provider=all&includeBots=true' })
+    expect(withBotsList.statusCode).toBe(200)
+    expect(withBotsList.json<{ data: SessionSummary[] }>().data.map((s) => s.id)).toContain(foreign.id)
   })
 })

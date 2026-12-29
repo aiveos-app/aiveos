@@ -12,7 +12,7 @@ import { SessionInUseError, SessionNotFoundError, SessionProviderMismatchError }
 import { requireAuth } from './guards.js'
 import { resolveDirectory, workspaceAccessRoots, WorkspaceError } from '../files/workspace.js'
 import type { AgentProfileStore } from '../agents/profiles.js'
-import { isBotWorkspacePath } from '../bots/workspace.js'
+import { isAnyBotWorkspacePath } from '../bots/workspace.js'
 import { registerProviderAndProjectRoutes } from './sessionProviders.js'
 
 /**
@@ -72,7 +72,7 @@ export function registerSessionRoutes(
   const hideBotSessions = (items: SessionSummary[], includeBots: boolean) =>
     includeBots
       ? items
-      : items.filter((item) => !isBotSession?.(item.id) && !isBotWorkspacePath(config.stateDir, item.cwd))
+      : items.filter((item) => !isBotSession?.(item.id) && !isAnyBotWorkspacePath(config.stateDir, item.cwd))
 
   registerProviderAndProjectRoutes(app, config, auth, profiles, conversations)
 

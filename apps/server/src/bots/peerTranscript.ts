@@ -19,7 +19,7 @@ import type { SessionMcpServer } from '../providers/types.js'
 import type { BotGrantStore } from './grantStore.js'
 import { hasBotMcpUplink } from './hubMcpRelay.js'
 import type { BotPeerRuntime } from './peerRuntime.js'
-import { ensureBotWorkspace, isBotWorkspacePath } from './workspace.js'
+import { ensureBotWorkspace, isAnyBotWorkspacePath } from './workspace.js'
 
 export const DEFAULT_HUMAN_GUARD_MS = 60_000
 export const DEFAULT_TAIL_TURNS = 3
@@ -279,7 +279,7 @@ export async function listAllLocalSessions(
   )
   const native = lists.flat().sort((a, b) => b.updatedAt - a.updatedAt)
   const merged = conversations?.mergeList(native, { provider: 'all', archived: false }) ?? native
-  return merged.filter((item) => !grantStore?.isBotSession(item.id) && !isBotWorkspacePath(stateDir, item.cwd))
+  return merged.filter((item) => !grantStore?.isBotSession(item.id) && !isAnyBotWorkspacePath(stateDir, item.cwd))
 }
 
 export async function resolveSessionSummary(

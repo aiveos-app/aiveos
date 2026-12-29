@@ -1,6 +1,6 @@
 import type { SessionSummary } from '@aiveos/protocol'
 import { describe, expect, it } from 'vitest'
-import { groupSessionsByWorkspace, sidebarSessionTitle } from './desktopSessions'
+import { groupSessionsByWorkspace, isBotWorkspaceCwd, sessionBaseDir, sidebarSessionTitle } from './desktopSessions'
 
 function session(id: string, cwd: string, overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -69,5 +69,24 @@ describe('desktop session groups', () => {
       'General Conversation refactoring',
     )
     expect(sidebarSessionTitle({ ...item, title: '修复\n日志解析' })).toBe('修复 日志解析')
+  })
+
+  it('extracts the basedir leaf name across POSIX, Windows, root, and empty paths', () => {
+    expect(sessionBaseDir('D:\\code\\dyb\\vibemobile')).toBe('vibemobile')
+    expect(sessionBaseDir('D:\\code\\dyb\\vibemobile\\')).toBe('vibemobile')
+    expect(sessionBaseDir('/workspace/nb/')).toBe('nb')
+    expect(sessionBaseDir('/')).toBe('/')
+    expect(sessionBaseDir('D:\\')).toBe('D:')
+    expect(sessionBaseDir('')).toBeUndefined()
+    expect(sessionBaseDir('   ')).toBeUndefined()
+    expect(sessionBaseDir(undefined)).toBeUndefined()
+  })
+
+  it('identifies isolated Bot workspace paths across POSIX and Windows state directories', () => {
+    expect(isBotWorkspaceCwd('C:\\Users\\Administrator\\.aiveos\\bot-workspaces\\bot_6d7b132f0e9ed2d0')).toBe(true)
+    expect(isBotWorkspaceCwd('/home/dev/.aiveos/bot-workspaces/bot_abc123/')).toBe(true)
+    expect(isBotWorkspaceCwd('/home/dev/bot-workspaces/normal-project')).toBe(false)
+    expect(isBotWorkspaceCwd('D:\\code\\dyb\\vibemobile')).toBe(false)
+    expect(isBotWorkspaceCwd(undefined)).toBe(false)
   })
 })

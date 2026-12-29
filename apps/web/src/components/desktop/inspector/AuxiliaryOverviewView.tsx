@@ -1,7 +1,7 @@
-import { Activity, AlertTriangle, Clock3, FileText, GitBranch } from 'lucide-react'
+import { Activity, AlertTriangle, Clock3, FileText, Folder, GitBranch } from 'lucide-react'
 import type { PlanStep } from '@aiveos/protocol'
 import type { SessionArtifact } from '../../../lib/artifacts'
-import { isActiveSessionStatus } from '../../../lib/desktopSessions'
+import { isActiveSessionStatus, isBotWorkspaceCwd, sessionBaseDir } from '../../../lib/desktopSessions'
 import type { WorkbenchApproval, WorkbenchSession } from '../../../lib/workbenchRunners'
 import { useWorkbenchStore } from '../../../lib/workbench'
 import PlanCard from '../../PlanCard'
@@ -46,11 +46,12 @@ export function AuxiliaryOverviewView({
   const openDiffTab = useWorkbenchStore((s) => s.openDiffTab)
   const openArtifactTab = useWorkbenchStore((s) => s.openArtifactTab)
 
-  const activeAgents = sessions.filter((session) => !session.archived && isActiveSessionStatus(session.status))
+  const visiblePool = sessions.filter((session) => !session.archived && !isBotWorkspaceCwd(session.cwd))
+  const activeAgents = visiblePool.filter((session) => isActiveSessionStatus(session.status))
   const sessionKey = (session: WorkbenchSession) => `${session.runnerId ?? scope}:${session.id}`
   const activeIds = new Set(activeAgents.map(sessionKey))
-  const recentAgents = sessions
-    .filter((session) => !session.archived && !activeIds.has(sessionKey(session)))
+  const recentAgents = visiblePool
+    .filter((session) => !activeIds.has(sessionKey(session)))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8)
 
@@ -72,26 +73,38 @@ export function AuxiliaryOverviewView({
           </p>
         ) : (
           <ul className="space-y-1.5">
-            {approvals.map(({ approval: item, runnerId }) => (
-              <li key={`${runnerId}:${item.requestId}`} className="rounded-lg border border-warning/35 bg-warning/8">
-                <button
-                  type="button"
-                  onClick={() => onSelectSessionId(item.threadId, runnerId)}
-                  title={runnerName(runnerId)}
-                  className="relative block w-full rounded-lg px-2.5 py-2 text-left text-xs hover:bg-warning/10"
-                >
-                  <SessionMark id={item.threadId} scope={runnerId} />
-                  <span className="block truncate font-medium text-warning">
-                    {sessions.find(
-                      (session) => session.id === item.threadId && (session.runnerId ?? scope) === runnerId,
-                    )?.title || '打开待审批会话'}
-                  </span>
-                  <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                    {item.reason || '等待授权'}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {approvals.map(({ approval: item, runnerId }) => {
+              const matched = sessions.find(
+                (session) => session.id === item.threadId && (session.runnerId ?? scope) === runnerId,
+              )
+              const baseDir = sessionBaseDir(matched?.cwd)
+              return (
+                <li key={`${runnerId}:${item.requestId}`} className="rounded-lg border border-warning/35 bg-warning/8">
+                  <button
+                    type="button"
+                    onClick={() => onSelectSessionId(item.threadId, runnerId)}
+                    title={
+                      [matched?.title, runnerName(runnerId), matched?.cwd].filter(Boolean).join(' · ') || undefined
+                    }
+                    className="relative block w-full rounded-lg px-2.5 py-2 text-left text-xs hover:bg-warning/10"
+                  >
+                    <SessionMark id={item.threadId} scope={runnerId} />
+                    <span className="block truncate font-medium text-warning">
+                      {matched?.title || '打开待审批会话'}
+                    </span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      {baseDir && (
+                        <span className="inline-flex max-w-[55%] shrink-0 items-center gap-1 font-mono text-[10px] text-foreground/75">
+                          <Folder className="size-2.5 shrink-0 opacity-75" strokeWidth={1.6} />
+                          <span className="truncate">{baseDir}</span>
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{item.reason || '等待授权'}</span>
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         )}
       </section>
@@ -118,6 +131,7 @@ export function AuxiliaryOverviewView({
               const secondary =
                 !selected &&
                 visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
+              const baseDir = sessionBaseDir(agent.cwd)
               return (
                 <li key={sessionKey(agent)}>
                   <DesktopSessionMenu
@@ -129,7 +143,7 @@ export function AuxiliaryOverviewView({
                         type="button"
                         aria-current={selected || undefined}
                         onClick={() => onSelectSession(agent)}
-                        title={[agent.title, runnerName(agent.runnerId)].filter(Boolean).join(' · ')}
+                        title={[agent.title, runnerName(agent.runnerId), agent.cwd].filter(Boolean).join(' · ')}
                         className={`relative flex w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
                           selected
                             ? 'workbench-tree-current border-transparent text-foreground'
@@ -140,10 +154,16 @@ export function AuxiliaryOverviewView({
                       >
                         <SessionMark id={agent.id} scope={agentScope} edge={selected ? 'right' : 'left'} />
                         <ProviderIcon provider={agent.provider} />
-                        <span
-                          className={`min-w-0 flex-1 truncate text-xs ${selected ? 'font-semibold text-foreground' : ''}`}
-                        >
-                          {agent.title || '未命名'}
+                        <span className="min-w-0 flex-1">
+                          <span className={`block truncate text-xs ${selected ? 'font-semibold text-foreground' : ''}`}>
+                            {agent.title || '未命名'}
+                          </span>
+                          {baseDir && (
+                            <span className="mt-0.5 flex items-center gap-1 text-[10px] leading-tight text-muted-foreground">
+                              <Folder className="size-2.5 shrink-0 opacity-75" strokeWidth={1.6} />
+                              <span className="truncate font-mono">{baseDir}</span>
+                            </span>
+                          )}
                         </span>
                         <span
                           className={`size-2 shrink-0 rounded-full ${
@@ -185,6 +205,7 @@ export function AuxiliaryOverviewView({
                   selected={selected}
                   secondary={secondary}
                   runnerName={runnerName(agent.runnerId)}
+                  showDirectory
                   onSelect={() => onSelectSession(agent)}
                 />
               )

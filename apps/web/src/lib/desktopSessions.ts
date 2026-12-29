@@ -12,8 +12,22 @@ export interface WorkspaceSessionGroup {
   working: number
 }
 
+const BOT_WORKSPACE_SEGMENT = /(?:^|[\\/])bot-workspaces[\\/]bot_[a-zA-Z0-9_-]+(?:[\\/]|$)/i
+
 export function isActiveSessionStatus(status: SessionStatus | undefined) {
   return status === 'working' || status === 'waitingApproval' || status === 'waitingInput'
+}
+
+/** Detect an AiveOS Bot isolated workspace path, including cross-instance stateDirs. */
+export function isBotWorkspaceCwd(cwd?: string): boolean {
+  return Boolean(cwd && BOT_WORKSPACE_SEGMENT.test(cwd.trim()))
+}
+
+/** Return the leaf directory name (basedir) of a session working directory. */
+export function sessionBaseDir(cwd?: string): string | undefined {
+  const trimmed = cwd?.trim()
+  if (!trimmed) return undefined
+  return trimmed.split(/[\\/]/).filter(Boolean).at(-1) || trimmed
 }
 
 function sessionPriority(session: SessionSummary) {

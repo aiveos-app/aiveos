@@ -1,7 +1,7 @@
 import { SessionMark } from '../SessionColors'
-import { Pin } from 'lucide-react'
+import { Folder, Pin } from 'lucide-react'
 import type { SessionSummary } from '@aiveos/protocol'
-import { sidebarSessionTitle } from '../../lib/desktopSessions'
+import { sessionBaseDir, sidebarSessionTitle } from '../../lib/desktopSessions'
 import { relativeTime } from '../../lib/format'
 import { useSessionUnread } from '../../lib/sessionUnread'
 import ProviderIcon from '../ProviderIcon'
@@ -24,7 +24,7 @@ export default function CompactSessionRow({
   showDirectory?: boolean
   onSelect: () => void
 }) {
-  const directory = showDirectory ? session.cwd.split(/[\\/]/).filter(Boolean).at(-1) || session.cwd : undefined
+  const directory = showDirectory ? sessionBaseDir(session.cwd) : undefined
   const unread = useSessionUnread(scope, session.id)
   const showUnread = unread && session.status === 'idle'
   return (
@@ -65,9 +65,14 @@ export default function CompactSessionRow({
                 <span className="truncate">{sidebarSessionTitle(session)}</span>
                 {session.pinned && <Pin className="size-2.5 shrink-0" aria-label="已置顶" />}
               </span>
-              <span className="flex items-center gap-1.5 text-[10px] leading-tight text-muted-foreground">
+              <span className="mt-0.5 flex items-center gap-1.5 text-[10px] leading-tight text-muted-foreground">
                 {showUnread && <span className="shrink-0 font-medium text-unread">未读</span>}
-                {directory && <span className="truncate">{directory}</span>}
+                {directory && (
+                  <span className="inline-flex min-w-0 items-center gap-1 font-mono text-muted-foreground">
+                    <Folder className="size-2.5 shrink-0 opacity-75" strokeWidth={1.6} />
+                    <span className="truncate">{directory}</span>
+                  </span>
+                )}
                 {session.archived && <span className="shrink-0">已归档</span>}
                 <span className="shrink-0">{relativeTime(session.updatedAt)}</span>
               </span>

@@ -7,7 +7,7 @@ import { readProviderModels } from '../providers/modelCache.js'
 import type { AgentProfileStore } from '../agents/profiles.js'
 import { isAgentRuntimeId } from '../agents/manifest.js'
 import { OPENCODE_PROFILE_PROVIDER, opencodeProfileModelId } from '../agents/profileRuntime.js'
-import { isBotWorkspacePath } from '../bots/workspace.js'
+import { isAnyBotWorkspacePath } from '../bots/workspace.js'
 import { ProjectNameStore, projectNameKey } from '../providers/projectNames.js'
 
 type ProviderModelsRequest = { Params: { provider: string }; Querystring: { model?: string; refresh?: string } }
@@ -109,7 +109,7 @@ export function registerProviderAndProjectRoutes(
   app.get('/api/projects', auth, async (req) => {
     const provider = registry.default
     const projects = (provider ? await provider.listProjects() : []).filter(
-      (project) => !isBotWorkspacePath(config.stateDir, project.path),
+      (project) => !isAnyBotWorkspacePath(config.stateDir, project.path),
     )
     const names = (() => {
       try {

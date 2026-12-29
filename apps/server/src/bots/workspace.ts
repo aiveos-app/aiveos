@@ -3,6 +3,7 @@ import { join, normalize, resolve } from 'node:path'
 import type { SessionMcpServer } from '../providers/types.js'
 
 const SAFE_BOT_ID = /^[a-zA-Z0-9_-]{1,128}$/
+const ANY_BOT_WORKSPACE_SEGMENT = /(?:^|[\\/])bot-workspaces[\\/]bot_[a-zA-Z0-9_-]+(?:[\\/]|$)/i
 const INSTRUCTIONS_FILE = 'BOT_INSTRUCTIONS.md'
 
 function norm(value: string): string {
@@ -25,6 +26,17 @@ export function isBotWorkspacePath(stateDir: string | undefined, cwd: string | u
   const candidate = norm(cwd)
   const sep = process.platform === 'win32' ? '\\' : '/'
   return candidate === root || candidate.startsWith(`${root}${sep}`)
+}
+
+/**
+ * Broad classifier for hiding Bot sessions/projects from ordinary listings, including sessions
+ * created under another AiveOS instance's `stateDir` that share a global CLI store (e.g. ~/.codex).
+ * Never use this to bypass workspace directory access controls — use strict `isBotWorkspacePath` there.
+ */
+export function isAnyBotWorkspacePath(stateDir: string | undefined, cwd: string | undefined): boolean {
+  if (!cwd) return false
+  if (isBotWorkspacePath(stateDir, cwd)) return true
+  return ANY_BOT_WORKSPACE_SEGMENT.test(cwd.trim())
 }
 
 const SHARED_BOT_INSTRUCTIONS = [

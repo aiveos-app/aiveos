@@ -37,10 +37,10 @@ export function createLocalMemoId(): string {
 }
 
 export function isNetworkLikeError(err: unknown): boolean {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
   if (err instanceof ApiError) {
     return err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
   if (err instanceof TypeError) return true
   if (err instanceof Error && /network|fetch|offline|timeout/i.test(err.message)) return true
   return false

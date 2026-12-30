@@ -105,9 +105,8 @@ export default function MemoSheetHost({
     if (!indexLoaded) void loadIndex()
     else if (!vault.locked) void syncDelta()
 
-    if (sheet.mode === 'memo') {
-      setEditingMemo(sheet.initialMemo ?? useMemoStore.getState().cache[sheet.memoId] ?? null)
-    } else if (sheet.mode === 'create') {
+    if (sheet.mode === 'memo') return
+    if (sheet.mode === 'create') {
       setEditingMemo(null)
       setCreateChoiceIdx(0)
       setCreateTitle(sheet.initialTitle ?? '')
@@ -121,7 +120,8 @@ export default function MemoSheetHost({
   useEffect(() => {
     if (sheet?.mode !== 'memo' || vault.locked) return
     const controller = new AbortController()
-    setLoadingMemo(!sheet.initialMemo && !useMemoStore.getState().cache[sheet.memoId])
+    setEditingMemo(null)
+    setLoadingMemo(true)
     void loadMemo(sheet.memoId, controller.signal)
       .then((memo) => {
         if (!controller.signal.aborted) setEditingMemo(memo)

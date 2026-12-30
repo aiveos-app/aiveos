@@ -109,6 +109,44 @@ async function checkMemoSave(page) {
   await page.keyboard.press('ArrowRight')
 }
 
+async function checkMemoConflict(page) {
+  await page.evaluate(async () => {
+    const { useMemoStore } = await import('/src/lib/memos.ts')
+    const { ApiError } = await import('/src/lib/apiClient/http.ts')
+    window.saveVersions = []
+    useMemoStore.setState({
+      updateMemo: async (id, patch) => {
+        window.saveVersions.push(patch.expectedVersion)
+        const memo = { ...window.savedMemo, id, pinned: true, updatedAt: Date.now() }
+        if (patch.expectedVersion === 1) {
+          throw new ApiError('conflict', 409, 'memo_version_conflict', { memo: { ...memo, version: 2 } })
+        }
+        if (patch.expectedVersion === 3) {
+          throw new ApiError('conflict', 409, 'memo_version_conflict', {
+            memo: { ...memo, title: '草稿', content: '其他正文', version: 4 },
+          })
+        }
+        return { ...memo, ...patch, version: patch.expectedVersion + 1 }
+      },
+    })
+  })
+  const title = page.getByRole('textbox', { name: '备忘录标题' })
+  await title.fill('草稿')
+  await title.press('Control+s')
+  await page.getByText('已保存', { exact: true }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.saveVersions), [1, 2])
+  await title.fill('我的草稿')
+  await title.press('Control+s')
+  const alert = page.getByRole('alert').filter({ hasText: 'v4' })
+  await alert.waitFor()
+  await title.press('Control+s')
+  assert.equal(await title.inputValue(), '我的草稿')
+  assert.deepEqual(await page.evaluate(() => window.saveVersions), [1, 2, 3])
+  await alert.getByRole('button', { name: '覆盖服务端' }).click()
+  await alert.waitFor({ state: 'hidden' })
+  assert.deepEqual(await page.evaluate(() => window.saveVersions), [1, 2, 3, 4])
+}
+
 async function checkMemoDeletion(page, sidebar, list) {
   await page.evaluate(async () => {
     const { api } = await import('/src/lib/api.ts')
@@ -281,6 +319,7 @@ export async function checkMemoDraft(page, width, source) {
   const saved = await page.evaluate(() => window.savedMemo)
   assert.equal(saved.target.type, 'project')
   assert.equal(saved.content, edited)
+  if (width === 1440) await checkMemoConflict(page)
   await page.keyboard.press('Escape')
   if (width === 1440) {
     const inspector = page.getByRole('complementary', { name: '检查器' })

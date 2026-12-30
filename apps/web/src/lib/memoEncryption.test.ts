@@ -6,6 +6,7 @@ import { ApiError, type RunnerRequestFn } from './apiClient/http'
 import { decode, encode, webCipher, type Bytes } from './memoCipher'
 import { openMemo, prepareMemoProof, sealMemo } from './memoCrypto'
 import { httpCipher } from './memoHttpCipher'
+import { saveMemoDraft } from './memoDrafts'
 import { acknowledgeMemoHttp, applyMemoPolicy, authorizeMemo, clearMemoSecrets } from './memoProtection'
 import { configureWorkbench } from './runtime'
 import { createSealedMemos } from './sealedMemos'
@@ -190,8 +191,9 @@ describe('one client-encrypted vault', () => {
     },
   )
 
-  it('handles deep search, target filters, conflicts, trash, import deduplication and JSONL export without plaintext requests', async () => {
+  async function vaultFixture() {
     const requests: string[] = []
+    let loseResponse = false
     let seq = 0
     const rows = new Map<string, SealedMemoRow>()
     const transport: RunnerRequestFn = async <T>(path: string, init?: RequestInit) => {
@@ -208,8 +210,8 @@ describe('one client-encrypted vault', () => {
           } as T
         case 'read':
           return { rows: body.ids.flatMap((id: string) => rows.get(id) ?? []) } as T
-        case 'write':
-          return {
+        case 'write': {
+          const result = {
             saved: body.rows.map((row: SealedMemoRow) => {
               const current = rows.get(row.id)
               if (current && current.version !== row.version - 1)
@@ -218,7 +220,13 @@ describe('one client-encrypted vault', () => {
               rows.set(row.id, { ...row, syncSeq, deletedAt: null })
               return { id: row.id, syncSeq }
             }),
-          } as T
+          }
+          if (loseResponse) {
+            loseResponse = false
+            throw new TypeError('Failed to fetch')
+          }
+          return result as T
+        }
         case 'trash': {
           const current = rows.get(body.id)
           if (current)
@@ -240,6 +248,76 @@ describe('one client-encrypted vault', () => {
       { vaultId: 'id', data: await webCipher.aes(master), cipher: webCipher },
       'session',
     )
+    return { web, http, requests, dropNextResponse: () => (loseResponse = true) }
+  }
+
+  it('serializes an autosave and pin on one client without reverting the text', async () => {
+    const { web } = await vaultFixture()
+    const { memo } = await web.createMemo({ target: { type: 'global' }, content: 'before' })
+    await Promise.all([
+      web.updateMemo(memo.id, { content: 'after', expectedVersion: 1 }),
+      web.updateMemo(memo.id, { pinned: true }),
+    ])
+    expect((await web.memo(memo.id)).memo).toMatchObject({ content: 'after', pinned: true, version: 3 })
+  })
+
+  it('recognizes an already committed autosave on retry without writing another version', async () => {
+    const { web, requests } = await vaultFixture()
+    const { memo } = await web.createMemo({ target: { type: 'global' }, content: 'before' })
+    const patch = { title: null, content: 'after', expectedVersion: 1 }
+    const saved = await web.updateMemo(memo.id, patch)
+    await expect(web.updateMemo(memo.id, patch)).resolves.toEqual(saved)
+    expect(requests.filter((request) => request.startsWith('/api/memos/sealed/write'))).toHaveLength(2)
+  })
+
+  it('recovers a lost write response and keeps typing on the acknowledged version', async () => {
+    const { web, dropNextResponse } = await vaultFixture()
+    const { memo } = await web.createMemo({ target: { type: 'global' }, content: 'before' })
+    const patch = { title: 'draft', content: 'after', expectedVersion: 1 }
+    dropNextResponse()
+    await expect(web.updateMemo(memo.id, patch)).rejects.toThrow('Failed to fetch')
+    await expect(web.updateMemo(memo.id, patch)).resolves.toMatchObject({ memo: { version: 2, content: 'after' } })
+    const saved = await web.updateMemo(memo.id, { ...patch, content: 'more', expectedVersion: 2 })
+    expect(saved.memo).toMatchObject({ content: 'more', version: 3 })
+  })
+
+  it('retries a draft after a pin but never replaces different text or a newer explicit resolution', async () => {
+    const { web, http } = await vaultFixture()
+    const { memo } = await web.createMemo({ target: { type: 'global' }, content: 'before' })
+    const update = async (...args: Parameters<typeof web.updateMemo>) => (await web.updateMemo(...args)).memo
+    const base = { title: '', content: 'before', version: 1 }
+    const draft = { title: 'note', content: 'after' }
+    await web.updateMemo(memo.id, { pinned: true })
+    const saved = await saveMemoDraft(update, memo.id, base, draft)
+    expect(saved).toMatchObject({ ...draft, pinned: true, version: 3 })
+    await http.updateMemo(memo.id, { title: 'other', expectedVersion: 3 })
+    await expect(saveMemoDraft(update, memo.id, { ...draft, version: 3 }, base)).rejects.toMatchObject({
+      details: { memo: { title: 'other', version: 4 } },
+    })
+    await http.updateMemo(memo.id, { title: 'note', expectedVersion: 4 })
+    await expect(saveMemoDraft(update, memo.id, { ...draft, version: 3 }, base, 4)).rejects.toMatchObject({
+      details: { memo: { title: 'note', version: 5 } },
+    })
+    expect((await http.memo(memo.id)).memo).toMatchObject({ ...draft, version: 5 })
+  })
+
+  it('retains the conflicting version for explicit resolution without overwriting a later edit', async () => {
+    const { web, http } = await vaultFixture()
+    const { memo } = await web.createMemo({ target: { type: 'global' }, content: 'before' })
+    await http.updateMemo(memo.id, { content: 'elsewhere', pinned: true, expectedVersion: 1 })
+    await expect(web.updateMemo(memo.id, { content: 'draft', expectedVersion: 1 })).rejects.toMatchObject({
+      details: { memo: { version: 2, content: 'elsewhere' } },
+    })
+    await http.updateMemo(memo.id, { content: 'newer', expectedVersion: 2 })
+    await expect(web.updateMemo(memo.id, { content: 'draft', expectedVersion: 2 })).rejects.toMatchObject({
+      details: { memo: { version: 3, content: 'newer' } },
+    })
+    const accepted = await web.updateMemo(memo.id, { content: 'draft', expectedVersion: 3 })
+    expect(accepted.memo).toMatchObject({ content: 'draft', pinned: true, version: 4 })
+  })
+
+  it('handles deep search, target filters, conflicts, trash, import deduplication and JSONL export without plaintext requests', async () => {
+    const { web, http, requests } = await vaultFixture()
     const target = { type: 'project' as const, runnerId: 'private-runner', projectPath: '/private-project' }
     const content = `Intro\n${'more '.repeat(500)}deep-needle #private-tag`
     const { memo } = await http.createMemo({

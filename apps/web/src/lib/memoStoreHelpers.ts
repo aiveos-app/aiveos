@@ -73,7 +73,7 @@ export function formatMemoError(err: unknown, fallback = '操作失败'): string
       case 'memo_vault_already_enabled':
         return '已初始化加密保险库'
       case 'memo_version_conflict':
-        return '该备忘录已在其他设备或标签页被更新'
+        return '当前备忘录与服务端版本不一致'
       case 'memo_not_found':
         return '备忘录不存在或已被彻底删除'
       case 'too_many_attempts': {

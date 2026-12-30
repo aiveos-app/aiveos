@@ -23,7 +23,7 @@ import {
 import { ApiError, qs, type RunnerRequestFn } from './apiClient/http'
 import { openMemo, sealMemo, type MemoSecrets } from './memoCrypto'
 import { memoSessionSignal } from './memoSession'
-import { buildOptimisticMemo, applyOptimisticMemoPatch } from './memoStoreHelpers'
+import { buildOptimisticMemo, applyOptimisticMemoPatch, extractMemoConflict } from './memoStoreHelpers'
 
 type Entry = MemoSummary & { fingerprint: string }
 const path = '/api/memos/sealed/'
@@ -50,13 +50,31 @@ function conflict(memo: MemoItem) {
   return new ApiError('memo_version_conflict', 409, 'memo_version_conflict', { memo })
 }
 
+// A write may have reached the Hub even when its response never reached the editor.
+function alreadySaved(item: MemoItem, patch: UpdateMemoRequest) {
+  return (
+    patch.expectedVersion !== undefined &&
+    item.version > patch.expectedVersion &&
+    patch.content !== undefined &&
+    item.content === patch.content &&
+    patch.title !== undefined &&
+    (item.title ?? '') === (patch.title?.trim() ?? '') &&
+    (patch.pinned === undefined || item.pinned === patch.pinned) &&
+    patch.target === undefined &&
+    patch.targetSnapshot === undefined
+  )
+}
+
 export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, epoch: string) {
   // Keep only compact projections and a bounded body cache for repeated local searches.
   const index = new Map<string, Entry>()
   const bodies = new Map<string, MemoItem>()
+  const updates = new Map<string, Promise<{ memo: MemoItem }>>()
   let cursor = 0
 
   function remember(item: MemoItem) {
+    const cached = bodies.get(item.id)
+    if (cached && cached.syncSeq > item.syncSeq) return cached
     bodies.delete(item.id)
     if (bodies.size >= 100) {
       const oldest = bodies.keys().next().value
@@ -206,8 +224,11 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
       return items.map((item, i) => {
         if (saved[i]?.id !== item.id) throw new Error('invalid_memo_response')
         const syncSeq = saved[i].syncSeq
-        index.set(item.id, { ...summaries[i], syncSeq })
-        return remember({ ...item, syncSeq })
+        // A newer read may already have completed while this acknowledgement was in transit.
+        const latest = remember({ ...item, syncSeq })
+        if (latest.version !== item.version) throw conflict(latest)
+        if ((index.get(item.id)?.syncSeq ?? 0) <= syncSeq) index.set(item.id, { ...summaries[i], syncSeq })
+        return latest
       })
     } catch (err) {
       if (err instanceof ApiError && err.code === 'memo_version_conflict' && err.details?.current)
@@ -220,15 +241,16 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     return { memo: (await write([toMemo(input)]))[0] }
   }
 
-  async function updateMemo(id: string, patch: UpdateMemoRequest) {
+  async function applyUpdate(id: string, patch: UpdateMemoRequest) {
     const session = memoSessionSignal()
     let current = bodies.get(id) ?? (await memo(id)).memo
     session.throwIfAborted()
     if (patch.expectedVersion !== undefined && patch.expectedVersion !== current.version) {
       const remote = (await memo(id)).memo
+      session.throwIfAborted()
+      if (alreadySaved(remote, patch)) return { memo: remote }
       if (remote.version !== patch.expectedVersion) throw conflict(remote)
       current = remote
-      session.throwIfAborted()
     }
     const next = applyOptimisticMemoPatch(current, undefined, patch)?.item
     if (!next) throw new ApiError('memo_not_found', 404, 'memo_not_found')
@@ -237,7 +259,33 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     next.title = validateTitle(next.title)
     next.content = validateContent(next.content)
     next.targetSnapshot = validateSnapshot(patch.target && !patch.targetSnapshot ? undefined : next.targetSnapshot)
-    return { memo: (await write([next]))[0] }
+    try {
+      return { memo: (await write([next]))[0] }
+    } catch (err) {
+      session.throwIfAborted()
+      const remote = extractMemoConflict(err)
+      if (!remote || remote.id !== id) throw err
+      const latest = remember(remote)
+      if (alreadySaved(latest, patch)) return { memo: latest }
+      throw conflict(latest)
+    }
+  }
+
+  // Pinning, outbox retries and editor saves all share the same version counter.
+  async function updateMemo(id: string, patch: UpdateMemoRequest) {
+    const session = memoSessionSignal()
+    const previous = updates.get(id)
+    const run = () => {
+      session.throwIfAborted()
+      return applyUpdate(id, patch)
+    }
+    const task = previous ? previous.then(run, run) : run()
+    updates.set(id, task)
+    try {
+      return await task
+    } finally {
+      if (updates.get(id) === task) updates.delete(id)
+    }
   }
 
   async function trash(id: string, action: 'delete' | 'purge' | 'restore') {
@@ -329,6 +377,7 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     exportJsonl,
     dispose() {
       keys.data.dispose()
+      updates.clear()
       bodies.clear()
       index.clear()
     },

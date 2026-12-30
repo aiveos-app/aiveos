@@ -10,7 +10,7 @@ import {
 import { downloadBlob } from '../../lib/download'
 import { relativeTime } from '../../lib/format'
 import { memoSessionSignal } from '../../lib/memoSession'
-import { setMemoDirtyState } from '../../lib/memoDrafts'
+import { saveMemoDraft, setMemoDirtyState, trackMemoSave } from '../../lib/memoDrafts'
 import { extractMemoConflict, formatMemoError, useMemoStore } from '../../lib/memos'
 import Markdown from '../Markdown'
 import type { CodeMirrorEditorHandle } from './CodeMirrorMarkdownEditor'
@@ -97,7 +97,12 @@ export function MemoEditor({
     const isClean =
       latestDraftRef.current.title === lastSavedRef.current.title &&
       latestDraftRef.current.content === lastSavedRef.current.content
-    if (isClean && (memo.content !== lastSavedRef.current.content || memo.version !== lastSavedRef.current.version)) {
+    const saved = lastSavedRef.current
+    if (
+      isClean &&
+      !savingRef.current &&
+      (memo.version > saved.version || (memo.version === saved.version && memo.content !== saved.content))
+    ) {
       setTitle(memo.title ?? '')
       setContent(memo.content)
       lastSavedRef.current = { title: memo.title ?? '', content: memo.content, version: memo.version }
@@ -105,22 +110,17 @@ export function MemoEditor({
     }
   }, [memo.id, memo.title, memo.content, memo.version])
 
-  const flushSave = useCallback(
-    async function save(forceOverwrite = false): Promise<void> {
+  const saveDraft = useCallback(
+    async function save(confirmedVersion?: number): Promise<void> {
       if (timerRef.current) {
         clearTimeout(timerRef.current)
         timerRef.current = null
       }
       if (session.aborted || useMemoStore.getState().vault.locked) return
-      // A shortcut, blur and autosave can overlap. Use the returned version for the next draft.
-      if (savingRef.current) {
-        savingRef.current.queued = true
-        return
-      }
       const id = memoIdRef.current
       const draft = latestDraftRef.current
       const last = lastSavedRef.current
-      if (!forceOverwrite && draft.title === last.title && draft.content === last.content) {
+      if (confirmedVersion === undefined && draft.title === last.title && draft.content === last.content) {
         setMemoDirtyState(id, false)
         return
       }
@@ -129,11 +129,7 @@ export function MemoEditor({
       setSaveState('saving')
       setSaveError(null)
       try {
-        const updated = await updateMemo(id, {
-          title: draft.title.trim() ? draft.title.trim() : null,
-          content: draft.content,
-          expectedVersion: forceOverwrite ? undefined : last.version,
-        })
+        const updated = await saveMemoDraft(updateMemo, id, last, draft, confirmedVersion)
         if (session.aborted || savingRef.current !== pending) return
         lastSavedRef.current = { title: draft.title, content: draft.content, version: updated.version }
         const changed = latestDraftRef.current !== draft
@@ -145,6 +141,8 @@ export function MemoEditor({
         if (session.aborted || savingRef.current !== pending) return
         const conflict = extractMemoConflict(err)
         if (conflict) {
+          if (timerRef.current) clearTimeout(timerRef.current)
+          timerRef.current = null
           setConflictMemo(conflict)
           setSaveState('error')
           setSaveError('版本冲突')
@@ -161,17 +159,37 @@ export function MemoEditor({
     [updateMemo, session],
   )
 
+  const flushSave = useCallback(
+    (confirmedVersion?: number) => {
+      // A shortcut, blur and autosave can overlap. Use the returned version for the next draft.
+      if (savingRef.current) {
+        savingRef.current.queued = true
+        return
+      }
+      return trackMemoSave(memoIdRef.current, saveDraft(confirmedVersion))
+    },
+    [saveDraft],
+  )
+
   const scheduleSave = useCallback(
     (nextTitle: string, nextContent: string) => {
       latestDraftRef.current = { title: nextTitle, content: nextContent }
       setMemoDirtyState(memoIdRef.current, true)
+      if (conflictMemo) {
+        if (savingRef.current) savingRef.current.queued = true
+        return
+      }
       if (timerRef.current) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
         void flushSave()
       }, 450)
     },
-    [flushSave],
+    [flushSave, conflictMemo],
   )
+
+  const requestSave = () => {
+    if (!conflictMemo) void flushSave()
+  }
 
   useEffect(() => {
     // A sidebar deletion removes the memo before the tab unmounts. Discard its pending autosave.
@@ -211,6 +229,7 @@ export function MemoEditor({
     setConflictMemo(null)
     setSaveError(null)
     setSaveState('saved')
+    useMemoStore.getState().rememberMemos([serverMemo])
     onSaved?.(serverMemo)
   }
 
@@ -244,7 +263,6 @@ export function MemoEditor({
     const choice = targetChoices?.[choiceIndex]
     if (!choice) return
     const updated = await updateMemo(memo.id, { target: choice.target, targetSnapshot: choice.snapshot })
-    lastSavedRef.current.version = updated.version
     onSaved?.(updated)
   }
 
@@ -256,7 +274,7 @@ export function MemoEditor({
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background"
-      onKeyDownCapture={(event) => handleMemoSaveShortcut(event, () => void flushSave())}
+      onKeyDownCapture={(event) => handleMemoSaveShortcut(event, requestSave)}
     >
       <MemoEditorToolbar
         effectiveMode={effectiveMode}
@@ -277,7 +295,7 @@ export function MemoEditor({
       <MemoEditorBanners
         conflictMemo={conflictMemo}
         onAcceptServerVersion={handleAcceptServerVersion}
-        onForceOverwrite={() => void flushSave(true)}
+        onForceOverwrite={() => void flushSave(conflictMemo?.version)}
         onSaveConflictCopy={() => void handleSaveConflictCopy()}
       />
 
@@ -287,7 +305,7 @@ export function MemoEditor({
             type="text"
             value={title}
             onChange={(e) => handleTitleChange(e.target.value)}
-            onBlur={() => void flushSave()}
+            onBlur={requestSave}
             placeholder={deriveMemoTitle(content) !== '未命名备忘' ? deriveMemoTitle(content) : '无标题备忘录'}
             aria-label="备忘录标题"
             className="w-full bg-transparent text-2xl leading-tight font-bold tracking-tight text-foreground placeholder:text-muted-foreground/40 focus:outline-none"
@@ -359,7 +377,7 @@ export function MemoEditor({
                 livePreview={effectiveMode !== 'source'}
                 centered={effectiveMode !== 'split'}
                 autoFocus={autoFocus}
-                onSaveShortcut={() => void flushSave()}
+                onSaveShortcut={requestSave}
               />
             </Suspense>
           </div>
@@ -392,12 +410,7 @@ export function MemoEditor({
         memo={memo}
         contentLength={content.length}
         canOpenInTab={Boolean(onOpenInTab)}
-        onTogglePin={() =>
-          void updateMemo(memo.id, { pinned: !memo.pinned }).then((u) => {
-            lastSavedRef.current.version = u.version
-            onSaved?.(u)
-          })
-        }
+        onTogglePin={() => void updateMemo(memo.id, { pinned: !memo.pinned }).then(onSaved)}
         onOpenInTab={
           onOpenInTab ? () => onOpenInTab({ ...memo, title: title.trim() || undefined, content }, true) : undefined
         }

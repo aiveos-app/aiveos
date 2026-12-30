@@ -19,7 +19,7 @@ import {
 } from '@aiveos/protocol'
 import { create } from 'zustand'
 import { api } from './api'
-import { clearAllMemoDirtyStates } from './memoDrafts'
+import { clearAllMemoDirtyStates, pendingMemoSave } from './memoDrafts'
 import { clearMemoSecrets } from './memoProtection'
 import { isLocalMemoId } from './memoOutbox'
 import {
@@ -207,6 +207,11 @@ export const useMemoStore = create<MemoStoreState>((set, get) => {
       const session = memoSessionSignal()
       if (get().vault.locked) throw new Error('memo_vault_locked')
       const id = get().resolveMemoId(rawId)
+      const saving = pendingMemoSave(id)
+      if (saving) {
+        await inMemoSession(saving, session)
+        signal?.throwIfAborted()
+      }
       const cached = get().cache[id]
       const summary = get().summaries[id]
       if (cached && (isLocalMemoId(id) || !summary || cached.version >= summary.version)) return cached

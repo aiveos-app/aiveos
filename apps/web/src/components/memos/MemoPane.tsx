@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { deriveMemoTitle, type MemoItem } from '@aiveos/protocol'
 import { NotebookPen } from 'lucide-react'
+import { pendingMemoSave } from '../../lib/memoDrafts'
 import { formatMemoError, isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import { useWorkbenchStore } from '../../lib/workbench'
 import { MemoEditor } from './MemoEditor'
@@ -26,7 +27,7 @@ export default function MemoPane({
   const updateMemoTabTitle = useWorkbenchStore((s) => s.updateMemoTabTitle)
 
   const [memo, setMemo] = useState<MemoItem | null>(cached ?? null)
-  const [loading, setLoading] = useState(!cached)
+  const [loading, setLoading] = useState(() => !cached || Boolean(pendingMemoSave(resolvedId)))
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -44,7 +45,7 @@ export default function MemoPane({
   useEffect(() => {
     if (!indexLoaded || vaultLocked) return
     const controller = new AbortController()
-    setLoading(!useMemoStore.getState().cache[resolvedId])
+    setLoading(!useMemoStore.getState().cache[resolvedId] || Boolean(pendingMemoSave(resolvedId)))
     setError(null)
     void loadMemo(resolvedId, controller.signal)
       .then((loaded) => {
@@ -72,7 +73,7 @@ export default function MemoPane({
     return <MemoVaultLockView />
   }
 
-  if (loading && !memo) {
+  if (loading) {
     return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载备忘录…</div>
   }
 

@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { summarizeMemo, type MemoItem } from '@aiveos/protocol'
 import { api } from './api'
 import { memoDatabaseName } from './memoVaultDb'
+import { trackMemoSave } from './memoDrafts'
 import { memoRequestInit } from './memoSession'
 import { runLogoutCleanups, setWorkbenchNamespace } from './runtime'
 import { ApiError } from './apiClient/http'
 import { importMemosFromFile } from './memoBackupIO'
-import { coalesceOutboxOp, type MemoOutboxOp } from './memoOutbox'
+import { coalesceOutboxOp, isNetworkLikeError, type MemoOutboxOp } from './memoOutbox'
 import { filterMemoSummaries } from './memoStoreHelpers'
 import { clearMemoStore, extractMemoConflict, formatMemoError, useMemoStore } from './memos'
 import { extractCardPreview } from '../components/memos/memoUiUtils'
@@ -179,6 +180,16 @@ describe('useMemoStore (mandatory vault + delta sync + offline outbox)', () => {
     expect(useMemoStore.getState().cache).toEqual({})
   })
 
+  it('does not turn a confirmed conflict into a queued offline edit when connectivity drops', () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    try {
+      expect(isNetworkLikeError(new ApiError('conflict', 409, 'memo_version_conflict'))).toBe(false)
+      expect(isNetworkLikeError(new TypeError('Failed to fetch'))).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('extracts 409 conflicts, summarizes memos, and formats errors cleanly', () => {
     const conflictErr = new ApiError('memo_version_conflict', 409, 'memo_version_conflict', { memo: SAMPLE_MEMO })
     expect(extractMemoConflict(conflictErr)?.id).toBe('memo_1')
@@ -253,6 +264,23 @@ describe('memo login and account boundaries', () => {
     setWorkbenchNamespace('')
     clearMemoStore()
     vi.restoreAllMocks()
+  })
+
+  it('reopens a memo on the version saved while switching tabs without blocking other memos', async () => {
+    await state().loadIndex()
+    const other = { ...SAMPLE_MEMO, id: 'other' }
+    state().rememberMemos([SAMPLE_MEMO, other])
+    const response = deferred<void>()
+    const updated = { ...SAMPLE_MEMO, version: 2, syncSeq: 2, content: 'new' }
+    const saving = trackMemoSave(
+      SAMPLE_MEMO.id,
+      response.promise.then(() => state().rememberMemos([updated])),
+    )
+    const reopening = state().loadMemo(SAMPLE_MEMO.id)
+    expect(await state().loadMemo(other.id)).toEqual(other)
+    response.resolve()
+    await saving
+    expect(await reopening).toEqual(updated)
   })
 
   it('clears plaintext, isolates database names and rejects a delayed read when accounts change', async () => {

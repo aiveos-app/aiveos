@@ -337,7 +337,7 @@ export function MemoEditorBanners({
     >
       <span className="inline-flex items-center gap-1.5">
         <AlertTriangle className="size-3.5 shrink-0 text-amber-400" />
-        该备忘录已在别处更新（v{conflictMemo.version}），请选择处理方式：
+        当前草稿与服务端版本（v{conflictMemo.version}）不一致，请选择处理方式：
       </span>
       <div className="flex flex-wrap items-center gap-1.5">
         <button

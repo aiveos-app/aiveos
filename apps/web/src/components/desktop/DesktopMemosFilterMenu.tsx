@@ -17,28 +17,24 @@ import { AGENT_TOOL_BUTTON } from './agents/agentSidebarUtils'
 export function DesktopMemosFilterMenu({
   hasExtraFilter,
   onlyPinned,
-  onlyOpen,
   viewMode,
   runnerFilter,
   runners,
   vault,
   trashedCount,
   onOnlyPinnedChange,
-  onOnlyOpenChange,
   onViewModeChange,
   onRunnerFilterChange,
   onOpenSecurity,
 }: {
   hasExtraFilter: boolean
   onlyPinned: boolean
-  onlyOpen: boolean
   viewMode: 'timeline' | 'category' | 'tree'
   runnerFilter: string
   runners?: RunnerInfo[]
   vault: MemoVaultSummary
   trashedCount: number
   onOnlyPinnedChange: (v: boolean) => void
-  onOnlyOpenChange: (v: boolean) => void
   onViewModeChange: (v: 'timeline' | 'category' | 'tree') => void
   onRunnerFilterChange: (v: string) => void
   onOpenSecurity: (tab: MemoSecurityTab) => void
@@ -62,9 +58,6 @@ export function DesktopMemosFilterMenu({
         <DropdownMenuLabel className="text-xs text-muted-foreground">状态筛选</DropdownMenuLabel>
         <DropdownMenuCheckboxItem checked={onlyPinned} onCheckedChange={(v) => onOnlyPinnedChange(Boolean(v))}>
           仅看置顶
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem checked={onlyOpen} onCheckedChange={(v) => onOnlyOpenChange(Boolean(v))}>
-          仅看未完成
         </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs text-muted-foreground">展示方式</DropdownMenuLabel>

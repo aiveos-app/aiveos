@@ -86,6 +86,9 @@ export function MemoCascadeSection({
     )
   }
 
+  const totalCount = data.session.length + data.project.length + data.runner.length
+  if (!totalCount) return null
+
   const projectName = projectPath?.split(/[\\/]/).filter(Boolean).pop()
   const tiers: {
     key: 'session' | 'project' | 'runner'
@@ -129,7 +132,6 @@ export function MemoCascadeSection({
     },
   ]
 
-  const totalCount = data.session.length + data.project.length + data.runner.length
   const activeContext = { runnerId, cwd: projectPath, threadId: sessionId }
 
   return (
@@ -146,6 +148,7 @@ export function MemoCascadeSection({
 
       <div className="space-y-1.5">
         {tiers.map((tier) => {
+          if (!tier.items.length) return null
           const Icon = tier.icon
           const isOpen = collapsed[tier.key] !== true
           return (
@@ -181,7 +184,7 @@ export function MemoCascadeSection({
                     )
                   })()}
               </div>
-              {isOpen && tier.items.length > 0 && (
+              {isOpen && (
                 <div className="space-y-1.5 border-t border-border/50 p-1.5">
                   {tier.items.map((item) => (
                     <MemoCard

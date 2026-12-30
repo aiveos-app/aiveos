@@ -73,7 +73,6 @@ export function coalesceOutboxOp(existing: MemoOutboxOp[], incoming: MemoOutboxO
             title: mergedTitle,
             ...(incoming.patch.content !== undefined ? { content: incoming.patch.content } : {}),
             ...(incoming.patch.pinned !== undefined ? { pinned: incoming.patch.pinned } : {}),
-            ...(incoming.patch.done !== undefined ? { done: incoming.patch.done } : {}),
           },
         }
         return next

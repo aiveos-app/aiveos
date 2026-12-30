@@ -4,7 +4,6 @@ import { ContextMenu } from 'radix-ui'
 import { useStore } from 'zustand'
 import { getRunnerApi } from '../../../lib/api'
 import { groupSessionsByWorkspace, type WorkspaceSessionGroup } from '../../../lib/desktopSessions'
-import { useMemoStore } from '../../../lib/memos'
 import { runnerStorageKey } from '../../../lib/runner'
 import { useRunnerId } from '../../../lib/runnerScope'
 import {
@@ -22,6 +21,7 @@ import { getRunnerWorkspaceStore, isPathInside } from '../../../lib/workspace'
 import { acquireRunnerSocket, getRunnerSocket } from '../../../lib/ws'
 import { SessionListSkeleton } from '../../LoadingStates'
 import { MemoCountBadge } from '../../memos/memoUiUtils'
+import { useDesktopSessionActions } from '../DesktopSessionActions'
 import WorkbenchContextMenu, { MENU_ITEM } from '../WorkbenchContextMenu'
 import { RenameProjectSheet } from './AgentRenameSheets'
 import {
@@ -67,6 +67,7 @@ export function DesktopRunnerSessions({
   refresh: number
 }) {
   const scope = useRunnerId()
+  const { revealMemos } = useDesktopSessionActions()
   const api = getRunnerApi(scope)
   const workspace = getRunnerWorkspaceStore(scope)
   const projects = useStore(workspace, (state) => state.projects)
@@ -419,12 +420,10 @@ export function DesktopRunnerSessions({
                     className={MENU_ITEM}
                     disabled={!group.cwd}
                     onSelect={() =>
-                      useMemoStore
-                        .getState()
-                        .openTargetSheet(
-                          { type: 'project', runnerId: scope, projectPath: group.cwd },
-                          { projectName: group.name, projectPath: group.cwd },
-                        )
+                      revealMemos(
+                        { type: 'project', runnerId: scope, projectPath: group.cwd },
+                        { projectName: group.name, projectPath: group.cwd },
+                      )
                     }
                   >
                     <StickyNote aria-hidden="true" className="size-3.5" />

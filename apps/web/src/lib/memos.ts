@@ -88,7 +88,6 @@ interface MemoStoreState {
   summaries: Record<string, MemoSummary>
   byTargetKey: Record<string, MemoIndexEntry>
   total: number
-  open: number
   trashed: number
   latestSeq: number
   vault: MemoVaultSummary
@@ -183,7 +182,6 @@ export const useMemoStore = create<MemoStoreState>((set, get) => {
     summaries: {},
     byTargetKey: {},
     total: 0,
-    open: 0,
     trashed: 0,
     latestSeq: 0,
     vault: DEFAULT_VAULT,
@@ -275,7 +273,6 @@ export const useMemoStore = create<MemoStoreState>((set, get) => {
         summaries: {},
         byTargetKey: {},
         total: 0,
-        open: 0,
         trashed: 0,
         latestSeq: 0,
         cache: {},
@@ -414,7 +411,7 @@ export const useMemoStore = create<MemoStoreState>((set, get) => {
   }
 })
 
-const EMPTY_COUNT: MemoIndexEntry = { total: 0, open: 0 }
+const EMPTY_COUNT: MemoIndexEntry = { total: 0 }
 
 export function useMemoTargetCount(target: MemoTarget | string | null | undefined): MemoIndexEntry {
   const key = typeof target === 'string' ? target : target ? memoTargetKey(target) : ''
@@ -430,7 +427,6 @@ export function clearMemoStore() {
     summaries: {},
     byTargetKey: {},
     total: 0,
-    open: 0,
     trashed: 0,
     latestSeq: 0,
     vault: DEFAULT_VAULT,

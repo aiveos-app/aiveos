@@ -9,6 +9,7 @@ import {
   type MemoTargetType,
   type UpdateMemoRequest,
 } from '@aiveos/protocol'
+import { sortMemos as sortMemoSummaries } from '@aiveos/protocol/memo-domain'
 import { ApiError } from './apiClient/http'
 
 export function isMemoVaultLockedError(err: unknown): boolean {
@@ -90,28 +91,20 @@ export function formatMemoError(err: unknown, fallback = '操作失败'): string
 export function recomputeMemoIndex(summaries: Record<string, MemoSummary>): {
   byTargetKey: Record<string, MemoIndexEntry>
   total: number
-  open: number
 } {
   const byTargetKey: Record<string, MemoIndexEntry> = {}
   let total = 0
-  let open = 0
   for (const item of Object.values(summaries)) {
     if (item.deletedAt != null) continue
-    const entry = byTargetKey[item.targetKey] ?? { total: 0, open: 0 }
+    const entry = byTargetKey[item.targetKey] ?? { total: 0 }
     entry.total += 1
-    if (!item.done) entry.open += 1
     byTargetKey[item.targetKey] = entry
     total += 1
-    if (!item.done) open += 1
   }
-  return { byTargetKey, total, open }
+  return { byTargetKey, total }
 }
 
-export function sortMemoSummaries(a: MemoSummary, b: MemoSummary): number {
-  if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-  if (a.done !== b.done) return a.done ? 1 : -1
-  return b.updatedAt - a.updatedAt
-}
+export { sortMemoSummaries }
 
 export interface LocalMemoFilter {
   type?: MemoTargetType | 'all'
@@ -120,7 +113,6 @@ export interface LocalMemoFilter {
   tag?: string
   q?: string
   onlyPinned?: boolean
-  onlyOpen?: boolean
 }
 
 export function filterMemoSummaries(summaries: Record<string, MemoSummary>, filter: LocalMemoFilter): MemoSummary[] {
@@ -134,7 +126,6 @@ export function filterMemoSummaries(summaries: Record<string, MemoSummary>, filt
     if (filter.type && filter.type !== 'all' && item.target.type !== filter.type) continue
     if (filter.runnerId && (item.target.type === 'global' || item.target.runnerId !== filter.runnerId)) continue
     if (filter.onlyPinned && !item.pinned) continue
-    if (filter.onlyOpen && item.done) continue
     if (normalizedTag && !item.tags.includes(normalizedTag)) continue
     if (needle) {
       const hay = [
@@ -168,7 +159,6 @@ export function buildOptimisticMemo(localId: string, body: CreateMemoRequest): M
     content,
     tags: extractMemoTags(content),
     pinned: body.pinned === true,
-    done: body.done === true,
     version: 1,
     syncSeq: 0,
     deletedAt: null,
@@ -197,7 +187,6 @@ export function applyOptimisticMemoPatch(
       content,
       tags: patch.content !== undefined ? extractMemoTags(content) : existing.tags,
       pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : existing.pinned,
-      done: patch.done !== undefined ? Boolean(patch.done) : existing.done,
       updatedAt: now,
     }
     return { item: nextItem, summary: summarizeMemo(nextItem) }
@@ -210,7 +199,6 @@ export function applyOptimisticMemoPatch(
       targetKey: memoTargetKey(target),
       ...(patch.targetSnapshot !== undefined ? { targetSnapshot: patch.targetSnapshot } : {}),
       pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : summary.pinned,
-      done: patch.done !== undefined ? Boolean(patch.done) : summary.done,
       updatedAt: now,
     }
     return { summary: nextSummary }

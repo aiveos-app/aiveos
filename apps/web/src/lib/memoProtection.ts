@@ -54,7 +54,6 @@ export function applyMemoPolicy(res: MemoIndexResponse): MemoIndexResponse {
     return {
       byTargetKey: {},
       total: 0,
-      open: 0,
       trashed: 0,
       latestSeq: 0,
       vault: {

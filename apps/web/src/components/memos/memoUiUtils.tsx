@@ -6,7 +6,7 @@ import {
   type MemoTargetSnapshot,
   type MemoTargetType,
 } from '@aiveos/protocol'
-import { Folder, MessageCircleMore, Server, StickyNote } from 'lucide-react'
+import { Check, Folder, MessageCircleMore, Server, StickyNote } from 'lucide-react'
 import { requestComposerInsert } from '../../lib/composerBridge'
 import { shortPath } from '../../lib/format'
 import { useMemoTargetCount } from '../../lib/memos'
@@ -110,6 +110,40 @@ export function resolveMemoTargetTitleAttr(
   }
 }
 
+export function MemoTargetOption({
+  type,
+  label,
+  selected,
+  onSelect,
+}: {
+  type: MemoTargetType
+  label?: string
+  selected: boolean
+  onSelect: () => void
+}) {
+  const meta = MEMO_TARGET_META[type]
+  const Icon = meta.icon
+  return (
+    <button
+      type="button"
+      title={label && !label.startsWith(meta.label) ? `${meta.label} · ${label}` : (label ?? meta.label)}
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={`inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
+        label ? 'h-9 sm:h-8 sm:max-w-72' : 'h-7'
+      } ${
+        selected
+          ? `${meta.badgeClass} font-medium ring-1 ring-current/50`
+          : `${meta.textClass} border-current/20 hover:border-current/50 hover:bg-current/5`
+      }`}
+    >
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="truncate">{label ?? meta.label}</span>
+      {label && <Check aria-hidden="true" className={`ml-auto size-3.5 shrink-0 ${selected ? '' : 'invisible'}`} />}
+    </button>
+  )
+}
+
 export function MemoTargetBadge({
   target,
   snapshot,
@@ -166,12 +200,9 @@ export function MemoCountBadge({
   onClick?: () => void
 }) {
   const key = memoTargetKey(target)
-  const { total, open } = useMemoTargetCount(key)
+  const { total } = useMemoTargetCount(key)
   if (total === 0) return null
-  const display = open > 0 ? open : total
-  const title = label
-    ? `${label} · ${total} 条备忘录${open < total ? `（${open} 条未完成）` : ''}`
-    : `${total} 条备忘录`
+  const title = label ? `${label} · ${total} 条备忘录` : `${total} 条备忘录`
 
   if (!onClick) {
     return (
@@ -180,7 +211,7 @@ export function MemoCountBadge({
         className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] leading-none font-medium text-amber-300 tabular-nums"
       >
         <StickyNote aria-hidden="true" className="size-2.5" strokeWidth={1.8} />
-        {display}
+        {total}
       </span>
     )
   }
@@ -197,7 +228,7 @@ export function MemoCountBadge({
       className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] leading-none font-medium text-amber-300 tabular-nums transition-colors hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-ring"
     >
       <StickyNote aria-hidden="true" className="size-2.5" strokeWidth={1.8} />
-      {display}
+      {total}
     </button>
   )
 }

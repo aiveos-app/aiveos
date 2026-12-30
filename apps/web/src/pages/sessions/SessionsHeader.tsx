@@ -57,7 +57,6 @@ export function SessionsHeader({
   onSelectProject,
   unavailable,
 }: SessionsHeaderProps) {
-  const openMemosCount = useMemoStore((s) => s.open)
   return (
     <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
       {/* Keep the runner and provider selectors in the same header row. */}
@@ -119,14 +118,11 @@ export function SessionsHeader({
         <button
           type="button"
           onClick={() => useMemoStore.getState().openAllSheet()}
-          className="tap relative ml-auto rounded-xl text-muted-foreground active:bg-white/5"
+          className="tap ml-auto rounded-xl text-muted-foreground active:bg-white/5"
           aria-label="备忘录"
           title="备忘录"
         >
           <StickyNote aria-hidden="true" className="size-5" strokeWidth={1.7} />
-          {openMemosCount > 0 && (
-            <span aria-hidden="true" className="absolute top-2.5 right-2.5 size-1.5 rounded-full bg-amber-400" />
-          )}
         </button>
 
         <button

@@ -65,6 +65,8 @@ export async function checkInspectorSessionActivity(browser, origin) {
     sendEvent(sockets.get('build'), { kind: 'session.status', threadId: agy.id, status: 'idle' })
     await activeAgy.waitFor({ state: 'hidden' })
     await recent.getByText(agy.title, { exact: true }).waitFor()
+    await active.waitFor({ state: 'detached' })
+    assert.equal(await inspector.getByText('待审批', { exact: true }).count(), 0)
     assert.equal(buildLists, initialBuildLists + 1)
 
     // In a 2-pane split (left chat, right file), selecting a session from Inspector

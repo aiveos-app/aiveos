@@ -187,7 +187,6 @@ export async function runLoadIndex(bridge: SyncStoreBridge, force: boolean, inde
         summaries,
         byTargetKey: computed ? computed.byTargetKey : res.byTargetKey,
         total: computed ? computed.total : res.total,
-        open: computed ? computed.open : res.open,
         trashed: res.trashed ?? 0,
         latestSeq,
         vault,
@@ -432,7 +431,6 @@ export async function runUpdateMemo(
       content: body.content ?? '',
       tags: [],
       pinned: Boolean(body.pinned),
-      done: Boolean(body.done),
       version: body.expectedVersion ?? 1,
       syncSeq: 0,
       createdAt: Date.now(),
@@ -456,7 +454,7 @@ export async function runDeleteMemo(bridge: SyncStoreBridge, rawId: string, perm
         ...recomputeMemoIndex(summaries),
         trashed: permanent
           ? Math.max(0, (s as unknown as { trashed: number }).trashed - (existed ? 0 : 1))
-          : (s as unknown as { trashed: number }).trashed + (existed ? 1 : 0),
+          : (s as unknown as { trashed: number }).trashed + (existed && !isLocalMemoId(id) ? 1 : 0),
         cache,
         pendingOpsCount: pendingCount,
         revision: s.revision + 1,

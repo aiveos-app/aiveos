@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   deriveMemoTitle,
+  memoTargetKey,
   type MemoItem,
   type MemoSummary,
   type MemoTarget,
@@ -14,7 +15,7 @@ import { filterMemoSummaries, sortMemoSummaries } from '../../lib/memoStoreHelpe
 import { formatMemoError, isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import type { MemoCardItem } from '../memos/MemoCard'
 import { MemoVaultLockView } from '../memos/MemoVaultLockView'
-import { MEMO_TARGET_META } from '../memos/memoUiUtils'
+import { MEMO_TARGET_META, MemoTargetBadge } from '../memos/memoUiUtils'
 import { AGENT_TOOL_BUTTON } from './agents/agentSidebarUtils'
 import { DesktopMemosFilterMenu } from './DesktopMemosFilterMenu'
 import { DesktopMemosListViews } from './DesktopMemosListViews'
@@ -27,6 +28,8 @@ interface FocusMemoContext {
   sessionTitle?: string
 }
 
+type ListTarget = { target: MemoTarget; snapshot?: MemoTargetSnapshot }
+
 const TYPE_FILTERS: { id: MemoTargetType | 'all'; label: string }[] = [
   { id: 'all', label: '全部' },
   { id: 'session', label: '会话' },
@@ -37,6 +40,7 @@ const TYPE_FILTERS: { id: MemoTargetType | 'all'; label: string }[] = [
 
 export default memo(function DesktopMemosSidebar({
   visible,
+  initialTarget,
   runners,
   activeMemoId,
   menuContainer,
@@ -46,6 +50,7 @@ export default memo(function DesktopMemosSidebar({
   onNavigateTarget,
 }: {
   visible: boolean
+  initialTarget?: ListTarget
   runners?: RunnerInfo[]
   activeMemoId?: string | null
   menuContainer?: HTMLElement | null
@@ -73,11 +78,12 @@ export default memo(function DesktopMemosSidebar({
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [deepMatches, setDeepMatches] = useState<MemoSummary[]>([])
-  const [typeFilter, setTypeFilter] = useState<MemoTargetType | 'all'>('all')
+  const [filter, setFilter] = useState<MemoTargetType | 'all' | ListTarget>(initialTarget ?? 'all')
+  const typeFilter = typeof filter === 'string' ? filter : filter.target.type
+  const targetKey = typeof filter === 'string' ? undefined : memoTargetKey(filter.target)
   const [runnerFilter, setRunnerFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
   const [onlyPinned, setOnlyPinned] = useState(false)
-  const [onlyOpen, setOnlyOpen] = useState(false)
   const [viewMode, setViewMode] = useState<'timeline' | 'category' | 'tree'>('timeline')
 
   useEffect(() => {
@@ -100,12 +106,12 @@ export default memo(function DesktopMemosSidebar({
     void api
       .memoSummaries(
         {
+          targetKey,
           type: typeFilter === 'all' ? undefined : typeFilter,
           runnerId: runnerFilter || undefined,
           tag: tagFilter || undefined,
           q: debouncedQuery,
           pinned: onlyPinned ? true : undefined,
-          done: onlyOpen ? false : undefined,
           limit: 100,
         },
         controller.signal,
@@ -122,31 +128,35 @@ export default memo(function DesktopMemosSidebar({
     visible,
     vault.locked,
     debouncedQuery,
+    targetKey,
     typeFilter,
     runnerFilter,
     tagFilter,
     onlyPinned,
-    onlyOpen,
     markVaultLocked,
   ])
 
   const items = useMemo(() => {
     const local = filterMemoSummaries(summaries, {
+      targetKey,
       type: typeFilter,
       runnerId: runnerFilter || undefined,
       tag: tagFilter || undefined,
       q: query.trim() || undefined,
       onlyPinned,
-      onlyOpen,
     })
-    if (!debouncedQuery || deepMatches.length === 0) return local
+    if (!debouncedQuery || debouncedQuery !== query.trim() || deepMatches.length === 0) return local
     const seen = new Set(local.map((m) => m.id))
-    const merged = [...local, ...deepMatches.filter((m) => !seen.has(m.id))]
+    const merged = [
+      ...local,
+      ...deepMatches.filter((m) => summaries[m.id] && !seen.has(m.id) && (!targetKey || m.targetKey === targetKey)),
+    ]
     merged.sort(sortMemoSummaries)
     return merged
-  }, [summaries, typeFilter, runnerFilter, tagFilter, query, debouncedQuery, deepMatches, onlyPinned, onlyOpen])
+  }, [summaries, targetKey, typeFilter, runnerFilter, tagFilter, query, debouncedQuery, deepMatches, onlyPinned])
 
-  const resolveInstantTarget = useCallback((): { target: MemoTarget; snapshot?: MemoTargetSnapshot } => {
+  const resolveInstantTarget = useCallback((): ListTarget => {
+    if (typeof filter !== 'string') return filter
     const rName = focusContext.runnerName || runnerName(focusContext.runnerId)
     const pName = focusContext.projectPath?.split(/[\\/]/).filter(Boolean).pop()
     const preferred = typeFilter === 'all' ? 'session' : typeFilter
@@ -175,7 +185,7 @@ export default memo(function DesktopMemosSidebar({
       }
     }
     return { target: { type: 'global' } }
-  }, [focusContext, runnerName, typeFilter])
+  }, [filter, focusContext, runnerName, typeFilter])
 
   const handleInstantCreate = useCallback(async () => {
     if (creating || vault.locked) return
@@ -201,7 +211,7 @@ export default memo(function DesktopMemosSidebar({
     [focusContext.projectPath, focusContext.runnerId, focusContext.sessionId],
   )
 
-  const hasExtraFilter = Boolean(onlyPinned || onlyOpen || runnerFilter || viewMode !== 'timeline')
+  const hasExtraFilter = Boolean(onlyPinned || runnerFilter || viewMode !== 'timeline')
 
   if (!indexLoaded) {
     return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载保险库…</div>
@@ -256,16 +266,17 @@ export default memo(function DesktopMemosSidebar({
           <DesktopMemosFilterMenu
             hasExtraFilter={hasExtraFilter}
             onlyPinned={onlyPinned}
-            onlyOpen={onlyOpen}
             viewMode={viewMode}
             runnerFilter={runnerFilter}
             runners={runners}
             vault={vault}
             trashedCount={trashed}
             onOnlyPinnedChange={setOnlyPinned}
-            onOnlyOpenChange={setOnlyOpen}
             onViewModeChange={setViewMode}
-            onRunnerFilterChange={setRunnerFilter}
+            onRunnerFilterChange={(runner) => {
+              if (typeof filter !== 'string') setFilter(typeFilter)
+              setRunnerFilter(runner)
+            }}
             onOpenSecurity={(tab) => openSecuritySheet(tab)}
           />
 
@@ -289,7 +300,7 @@ export default memo(function DesktopMemosSidebar({
               <button
                 key={entry.id}
                 type="button"
-                onClick={() => setTypeFilter(entry.id)}
+                onClick={() => setFilter(entry.id)}
                 className={`relative inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] leading-none transition-colors ${
                   active
                     ? `font-medium text-foreground after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:rounded-full after:content-[""] ${meta ? meta.underlineClass : 'after:bg-primary'}`
@@ -308,6 +319,17 @@ export default memo(function DesktopMemosSidebar({
           })}
         </div>
 
+        {typeof filter !== 'string' && (
+          <button
+            type="button"
+            aria-label="清除关联筛选"
+            onClick={() => setFilter('all')}
+            className="flex max-w-full items-center gap-1 rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
+            <MemoTargetBadge target={filter.target} snapshot={filter.snapshot} runnerName={runnerName} />
+            <X className="mr-1 size-3 shrink-0" />
+          </button>
+        )}
         {(syncState === 'offline' || pendingOpsCount > 0 || tagFilter) && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {tagFilter && (

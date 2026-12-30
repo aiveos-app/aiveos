@@ -41,7 +41,6 @@ export function registerMemoRoutes(app: FastifyInstance, resolve: ResolveMemoAcc
             if (path !== '/index') throw new MemoStoreError('untrusted_origin', 403)
             return reply.send({
               total: 0,
-              open: 0,
               trashed: 0,
               byTargetKey: {},
               latestSeq: 0,

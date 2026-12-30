@@ -191,6 +191,7 @@ export function WorkbenchSidebarHost({
   onNavigateMemoTarget: (item: MemoItem | MemoSummary) => void
 }) {
   const sidebarRef = useRef<HTMLElement>(null)
+  const { memoList } = useDesktopSessionActions()
   const sidebarDrag = useRef<{ x: number; width: number; next: number } | null>(null)
   const sidebarDragFrame = useRef<number | null>(null)
 
@@ -375,6 +376,8 @@ export function WorkbenchSidebarHost({
         {(memosVisited || sidebarTab === 'memos') && (
           <Suspense fallback={<PaneFallback />}>
             <DesktopMemosSidebar
+              key={memoList?.seq}
+              initialTarget={memoList}
               visible={sidebarOpen && sidebarTab === 'memos'}
               runners={enabledRunners ?? snapshot?.data.filter((runner) => runner.workbenchEnabled !== false)}
               activeMemoId={activeTab?.kind === 'memo' ? activeTab.memoId : null}

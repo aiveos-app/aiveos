@@ -6,6 +6,7 @@ import { relativeTime } from '../../lib/format'
 import { downloadMemosJsonlExport, importMemosFromFile, type MemoImportProgress } from '../../lib/memoBackupIO'
 import { formatMemoError, isMemoVaultLockedError, type MemoSecurityTab, useMemoStore } from '../../lib/memos'
 import Sheet from '../Sheet'
+import { MemoDeleteDialog, type MemoDeletion } from './MemoDeleteDialog'
 import { MemoSecurityVaultTab } from './MemoSecurityVaultTab'
 import { MemoVaultLockView } from './MemoVaultLockView'
 import { MemoVaultRecoveryCard } from './MemoVaultRecoveryCard'
@@ -19,14 +20,12 @@ export function MemoSecuritySheet() {
   const vault = useMemoStore((s) => s.vault)
   const trashedCount = useMemoStore((s) => s.trashed)
   const restoreMemo = useMemoStore((s) => s.restoreMemo)
-  const deleteMemo = useMemoStore((s) => s.deleteMemo)
-  const emptyTrash = useMemoStore((s) => s.emptyTrash)
   const syncDelta = useMemoStore((s) => s.syncDelta)
   const markVaultLocked = useMemoStore((s) => s.markVaultLocked)
 
   const [trashItems, setTrashItems] = useState<MemoItem[]>([])
   const [trashLoading, setTrashLoading] = useState(false)
-  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false)
+  const [deletion, setDeletion] = useState<MemoDeletion | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [backupBusy, setBackupBusy] = useState(false)
@@ -62,7 +61,7 @@ export function MemoSecuritySheet() {
       setBackupError(null)
       setBackupNotice(null)
       setImportProgress(null)
-      setConfirmEmptyTrash(false)
+      setDeletion(null)
     }
   }, [activeTab, vault.locked])
 
@@ -137,7 +136,11 @@ export function MemoSecuritySheet() {
   }
 
   return (
-    <Sheet title="备忘录安全与备份" closeLabel="关闭" onClose={closeSecuritySheet}>
+    <Sheet
+      title="备忘录安全与备份"
+      closeLabel="关闭"
+      onClose={() => (deletion ? setDeletion(null) : closeSecuritySheet())}
+    >
       <div className="space-y-4 p-4">
         <div className="grid grid-cols-3 gap-1 rounded-lg border border-border/70 bg-secondary/40 p-1">
           {tabs.map((tab) => (
@@ -166,39 +169,28 @@ export function MemoSecuritySheet() {
               <>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-muted-foreground">已删除的备忘录将保留 30 天，到期后自动清理</span>
-                  {trashItems.length > 0 &&
-                    (confirmEmptyTrash ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await emptyTrash()
-                            setTrashItems([])
-                            setConfirmEmptyTrash(false)
-                          }}
-                          className="rounded-md bg-destructive px-2 py-1 text-[11px] font-medium text-destructive-foreground hover:opacity-90"
-                        >
-                          确认清空
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmEmptyTrash(false)}
-                          className="rounded-md border border-border bg-secondary px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
-                        >
-                          取消
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmEmptyTrash(true)}
-                        className="rounded-md border border-border bg-secondary/60 px-2 py-1 text-[11px] text-muted-foreground hover:text-destructive"
-                      >
-                        清空回收站
-                      </button>
-                    ))}
+                  {trashItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setDeletion({ kind: 'empty' })}
+                      className="shrink-0 rounded-md border border-border bg-secondary/60 px-2 py-1 text-[11px] text-muted-foreground hover:text-destructive"
+                    >
+                      清空回收站
+                    </button>
+                  )}
                 </div>
 
+                {deletion && (
+                  <MemoDeleteDialog
+                    request={deletion}
+                    onClose={() => setDeletion(null)}
+                    onDeleted={() =>
+                      setTrashItems((prev) =>
+                        deletion.kind === 'empty' ? [] : prev.filter((m) => m.id !== deletion.id),
+                      )
+                    }
+                  />
+                )}
                 {trashLoading ? (
                   <p className="py-8 text-center text-xs text-muted-foreground">正在加载回收站…</p>
                 ) : trashItems.length === 0 ? (
@@ -237,10 +229,13 @@ export function MemoSecuritySheet() {
                             type="button"
                             title="彻底删除"
                             aria-label="彻底删除"
-                            onClick={async () => {
-                              await deleteMemo(item.id, true)
-                              setTrashItems((prev) => prev.filter((m) => m.id !== item.id))
-                            }}
+                            onClick={() =>
+                              setDeletion({
+                                kind: 'purge',
+                                id: item.id,
+                                title: deriveMemoTitle(item.content, item.title),
+                              })
+                            }
                             className="flex size-7 items-center justify-center rounded-md text-xs text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
                           >
                             <Trash2 className="size-3.5" />

@@ -65,7 +65,6 @@ export function validateContent(raw) {
 }
 export function sortMemos(a, b) {
   if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-  if (a.done !== b.done) return a.done ? 1 : -1
   return b.updatedAt - a.updatedAt
 }
 export function filterMemos(items, query) {
@@ -88,7 +87,6 @@ export function filterMemos(items, query) {
       if (query.sessionId && (item.target.type !== 'session' || item.target.sessionId !== query.sessionId)) continue
     }
     if (query.pinned !== undefined && item.pinned !== query.pinned) continue
-    if (query.done !== undefined && item.done !== query.done) continue
     if (normalizedTag && !item.tags.includes(normalizedTag)) continue
     if (needle) {
       const hay = [

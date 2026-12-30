@@ -62,21 +62,17 @@ export function AuxiliaryOverviewView({
 
   return (
     <>
-      <section className="space-y-2">
-        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <AlertTriangle className="size-3.5 text-warning" strokeWidth={1.5} />
-            待审批
-          </span>
-          <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-foreground">
-            {approvals.length}
-          </span>
-        </div>
-        {approvals.length === 0 ? (
-          <p className="rounded-lg border border-border/60 bg-background/40 px-2.5 py-2 text-[11px] text-muted-foreground">
-            当前没有待审批请求。
-          </p>
-        ) : (
+      {approvals.length > 0 && (
+        <section className="space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="size-3.5 text-warning" strokeWidth={1.5} />
+              待审批
+            </span>
+            <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-foreground">
+              {approvals.length}
+            </span>
+          </div>
           <ul className="space-y-1.5">
             {approvals.map(({ approval: item, runnerId }) => {
               const matched = sessions.find(
@@ -112,115 +108,121 @@ export function AuxiliaryOverviewView({
               )
             })}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
-      <section className="space-y-2" aria-label="活跃 Agent">
-        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <Activity className="size-3.5 text-success" strokeWidth={1.5} />
-            活跃 Agent
-          </span>
-          <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-foreground">
-            {activeAgents.length || (loading ? '…' : error ? '–' : 0)}
-          </span>
-        </div>
-        {activeAgents.length === 0 ? (
-          <p className="rounded-lg border border-border/60 bg-background/40 px-2.5 py-2 text-[11px] text-muted-foreground">
-            {loading ? '正在读取 Agent 状态…' : error ? '暂时无法读取 Agent 状态。' : '所有 Agent 均处于空闲状态。'}
-          </p>
-        ) : (
-          <ul className="space-y-1">
-            {activeAgents.map((agent) => {
-              const agentScope = agent.runnerId ?? scope
-              const selected = agent.id === threadId && agentScope === scope
-              const secondary =
-                !selected &&
-                visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
-              const baseDir = sessionBaseDir(agent.cwd)
+      {(activeAgents.length > 0 || loading || error) && (
+        <section className="space-y-2" aria-label="活跃 Agent">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <Activity className="size-3.5 text-success" strokeWidth={1.5} />
+              活跃 Agent
+            </span>
+            <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-foreground">
+              {activeAgents.length || (loading ? '…' : '–')}
+            </span>
+          </div>
+          {activeAgents.length === 0 ? (
+            <p className="rounded-lg border border-border/60 bg-background/40 px-2.5 py-2 text-[11px] text-muted-foreground">
+              {loading ? '正在读取 Agent 状态…' : '暂时无法读取 Agent 状态。'}
+            </p>
+          ) : (
+            <ul className="space-y-1">
+              {activeAgents.map((agent) => {
+                const agentScope = agent.runnerId ?? scope
+                const selected = agent.id === threadId && agentScope === scope
+                const secondary =
+                  !selected &&
+                  visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
+                const baseDir = sessionBaseDir(agent.cwd)
 
-              return (
-                <li key={sessionKey(agent)}>
-                  <DesktopSessionMenu
-                    showReveal
-                    scope={agent.runnerId}
-                    session={agent}
-                    trigger={
-                      <button
-                        type="button"
-                        aria-current={selected || undefined}
-                        onClick={() => onSelectSession(agent)}
-                        title={[agent.title, runnerName(agent.runnerId), agent.cwd].filter(Boolean).join(' · ')}
-                        className={`relative flex w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                          selected
-                            ? 'workbench-tree-current border-transparent text-foreground'
-                            : secondary
-                              ? 'workbench-tree-secondary border-transparent text-foreground/95'
-                              : 'border-border/60 bg-background/50 text-foreground/75 hover:bg-secondary hover:text-foreground'
-                        }`}
-                      >
-                        <SessionMark id={agent.id} scope={agentScope} edge={selected ? 'right' : 'left'} />
-                        <ProviderIcon provider={agent.provider} />
-                        <span className="min-w-0 flex-1">
-                          <span className={`block truncate text-xs ${selected ? 'font-semibold text-foreground' : ''}`}>
-                            {agent.title || '未命名'}
-                          </span>
-                          {baseDir && (
-                            <span className="mt-0.5 flex items-center gap-1 text-[10px] leading-tight text-muted-foreground">
-                              <Folder className="size-2.5 shrink-0 opacity-75" strokeWidth={1.6} />
-                              <span className="truncate font-mono">{baseDir}</span>
-                            </span>
-                          )}
-                        </span>
-                        <span
-                          className={`size-2 shrink-0 rounded-full ${
-                            agent.status === 'working' ? 'motion-safe:animate-pulse bg-success' : 'bg-warning'
+                return (
+                  <li key={sessionKey(agent)}>
+                    <DesktopSessionMenu
+                      showReveal
+                      scope={agent.runnerId}
+                      session={agent}
+                      trigger={
+                        <button
+                          type="button"
+                          aria-current={selected || undefined}
+                          onClick={() => onSelectSession(agent)}
+                          title={[agent.title, runnerName(agent.runnerId), agent.cwd].filter(Boolean).join(' · ')}
+                          className={`relative flex w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                            selected
+                              ? 'workbench-tree-current border-transparent text-foreground'
+                              : secondary
+                                ? 'workbench-tree-secondary border-transparent text-foreground/95'
+                                : 'border-border/60 bg-background/50 text-foreground/75 hover:bg-secondary hover:text-foreground'
                           }`}
-                        />
-                      </button>
-                    }
+                        >
+                          <SessionMark id={agent.id} scope={agentScope} edge={selected ? 'right' : 'left'} />
+                          <ProviderIcon provider={agent.provider} />
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className={`block truncate text-xs ${selected ? 'font-semibold text-foreground' : ''}`}
+                            >
+                              {agent.title || '未命名'}
+                            </span>
+                            {baseDir && (
+                              <span className="mt-0.5 flex items-center gap-1 text-[10px] leading-tight text-muted-foreground">
+                                <Folder className="size-2.5 shrink-0 opacity-75" strokeWidth={1.6} />
+                                <span className="truncate font-mono">{baseDir}</span>
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`size-2 shrink-0 rounded-full ${
+                              agent.status === 'working' ? 'motion-safe:animate-pulse bg-success' : 'bg-warning'
+                            }`}
+                          />
+                        </button>
+                      }
+                    />
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {(recentAgents.length > 0 || loading || error) && (
+        <section className="space-y-2" aria-label="最近 Agent">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <Clock3 className="size-3.5" strokeWidth={1.5} />
+            最近 Agent
+          </div>
+          {recentAgents.length === 0 ? (
+            <p className="rounded-lg border border-border/60 bg-background/40 px-2.5 py-2 text-[11px] text-muted-foreground">
+              {loading ? '正在读取最近会话…' : '暂时无法读取最近会话。'}
+            </p>
+          ) : (
+            <ul className="space-y-0.5">
+              {recentAgents.map((agent) => {
+                const agentScope = agent.runnerId ?? scope
+                const selected = agent.id === threadId && agentScope === scope
+                const secondary =
+                  !selected &&
+                  visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
+
+                return (
+                  <CompactSessionRow
+                    key={sessionKey(agent)}
+                    session={agent}
+                    scope={agentScope}
+                    selected={selected}
+                    secondary={secondary}
+                    runnerName={runnerName(agent.runnerId)}
+                    showDirectory
+                    onSelect={() => onSelectSession(agent)}
                   />
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section className="space-y-2" aria-label="最近 Agent">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <Clock3 className="size-3.5" strokeWidth={1.5} />
-          最近 Agent
-        </div>
-        {recentAgents.length === 0 ? (
-          <p className="rounded-lg border border-border/60 bg-background/40 px-2.5 py-2 text-[11px] text-muted-foreground">
-            {loading ? '正在读取最近会话…' : error ? '暂时无法读取最近会话。' : '暂无最近会话。'}
-          </p>
-        ) : (
-          <ul className="space-y-0.5">
-            {recentAgents.map((agent) => {
-              const agentScope = agent.runnerId ?? scope
-              const selected = agent.id === threadId && agentScope === scope
-              const secondary =
-                !selected &&
-                visibleSessions.some((entry) => entry.threadId === agent.id && entry.runnerId === agentScope)
-
-              return (
-                <CompactSessionRow
-                  key={sessionKey(agent)}
-                  session={agent}
-                  scope={agentScope}
-                  selected={selected}
-                  secondary={secondary}
-                  runnerName={runnerName(agent.runnerId)}
-                  showDirectory
-                  onSelect={() => onSelectSession(agent)}
-                />
-              )
-            })}
-          </ul>
-        )}
-      </section>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      )}
 
       {plan.length > 0 && (
         <PlanCard

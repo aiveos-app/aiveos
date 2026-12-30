@@ -17,7 +17,6 @@ export function WorkbenchNavRail({
   activeTab,
   pendingApprovals,
   hasUnreadSessions,
-  openMemosCount = 0,
   explorerRoot,
   gitCount,
   onSelectSidebarTab,
@@ -31,7 +30,6 @@ export function WorkbenchNavRail({
   activeTab?: WorkbenchTab
   pendingApprovals: number
   hasUnreadSessions: boolean
-  openMemosCount?: number
   explorerRoot: string
   gitCount: number
   onSelectSidebarTab: (tab: SidebarTab) => void
@@ -108,21 +106,13 @@ export function WorkbenchNavRail({
       >
         <Star className="size-[18px]" strokeWidth={1.65} />
       </ChromeButton>
-      <div className="relative">
-        <ChromeButton
-          label="备忘录"
-          active={sidebarOpen && sidebarTab === 'memos'}
-          onClick={() => onSelectSidebarTab('memos')}
-        >
-          <StickyNote className="size-[18px]" strokeWidth={1.65} />
-        </ChromeButton>
-        {openMemosCount > 0 && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 size-1.5 rounded-full bg-amber-400"
-          />
-        )}
-      </div>
+      <ChromeButton
+        label="备忘录"
+        active={sidebarOpen && sidebarTab === 'memos'}
+        onClick={() => onSelectSidebarTab('memos')}
+      >
+        <StickyNote className="size-[18px]" strokeWidth={1.65} />
+      </ChromeButton>
       <div className="mt-auto">
         <ChromeButton label="设置" active={activeTab?.kind === 'settings'} onClick={onOpenSettings}>
           <SettingsIcon className="size-[18px]" strokeWidth={1.65} />

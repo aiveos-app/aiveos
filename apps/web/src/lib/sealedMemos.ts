@@ -37,7 +37,6 @@ function toMemo(value: CreateMemoRequest) {
     title: validateTitle(value.title),
     content: validateContent(value.content ?? ''),
     pinned: value.pinned,
-    done: value.done,
   })
 }
 

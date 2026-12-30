@@ -15,6 +15,7 @@ import { setMemoDirtyState } from '../../lib/memoDrafts'
 import { extractMemoConflict, formatMemoError, useMemoStore } from '../../lib/memos'
 import Markdown from '../Markdown'
 import type { CodeMirrorEditorHandle } from './CodeMirrorMarkdownEditor'
+import { MemoDeleteDialog } from './MemoDeleteDialog'
 import { MemoEditorBanners, MemoEditorFooter, type MemoEditorMode, MemoEditorToolbar } from './MemoEditorChrome'
 import { extractMarkdownOutline } from './MemoFloatingMenus'
 import { insertMemoToComposer, MemoTargetBadge } from './memoUiUtils'
@@ -55,7 +56,6 @@ export function MemoEditor({
   const session = memoSessionSignal()
   const createMemo = useMemoStore((s) => s.createMemo)
   const updateMemo = useMemoStore((s) => s.updateMemo)
-  const deleteMemo = useMemoStore((s) => s.deleteMemo)
 
   const [title, setTitle] = useState(memo.title ?? '')
   const [content, setContent] = useState(memo.content)
@@ -390,14 +390,7 @@ export function MemoEditor({
         memo={memo}
         contentLength={content.length}
         insertedNotice={insertedNotice}
-        confirmDelete={confirmDelete}
         canOpenInTab={Boolean(onOpenInTab)}
-        onToggleDone={() =>
-          void updateMemo(memo.id, { done: !memo.done }).then((u) => {
-            lastSavedRef.current.version = u.version
-            onSaved?.(u)
-          })
-        }
         onTogglePin={() =>
           void updateMemo(memo.id, { pinned: !memo.pinned }).then((u) => {
             lastSavedRef.current.version = u.version
@@ -409,12 +402,19 @@ export function MemoEditor({
           onOpenInTab ? () => onOpenInTab({ ...memo, title: title.trim() || undefined, content }, true) : undefined
         }
         onRequestDelete={() => setConfirmDelete(true)}
-        onConfirmDelete={async () => {
-          setMemoDirtyState(memo.id, false)
-          await deleteMemo(memo.id)
-          onDeleted?.(memo.id)
-        }}
       />
+      {confirmDelete && (
+        <MemoDeleteDialog
+          request={{ kind: 'delete', id: memo.id, title: deriveMemoTitle(content, title) }}
+          onClose={() => setConfirmDelete(false)}
+          onDeleted={() => {
+            if (timerRef.current) clearTimeout(timerRef.current)
+            timerRef.current = null
+            setMemoDirtyState(memo.id, false)
+            onDeleted?.(memo.id)
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -98,7 +98,6 @@ export async function routeHttp(route, mode = 'multi', settings) {
       json: {
         byTargetKey: {},
         total: 0,
-        open: 0,
         trashed: 0,
         latestSeq: 0,
         vault: { encryption: 'e2ee', state: 'uninitialized', initialized: false, locked: true, hasRecoveryKey: false },

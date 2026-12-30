@@ -3,9 +3,15 @@ import { X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import type { SessionFavorite, SessionFavoriteInput, SessionSummary } from '@aiveos/protocol'
+import type {
+  MemoTarget,
+  MemoTargetSnapshot,
+  SessionFavorite,
+  SessionFavoriteInput,
+  SessionSummary,
+} from '@aiveos/protocol'
 import { ApiError, getRunnerApi } from '../../lib/api'
-import { useMemoStore } from '../../lib/memos'
+import { useWorkbenchStore } from '../../lib/workbench'
 import { workbenchNamespace } from '../../lib/runtime'
 import { useSessionFavorites } from '../../lib/sessionFavorites'
 import { notifySessionMutated, onSessionMutated, onSessionRenamed, type SessionMutation } from '../../lib/sessionLists'
@@ -32,6 +38,8 @@ interface Actions {
   open: (target: SessionTarget, mode?: ActionMode) => void
   split: (session: SessionSummary, scope: string) => void
   reveal: (session: SessionSummary, scope: string) => void
+  memoList?: { target: MemoTarget; snapshot: MemoTargetSnapshot; seq: number }
+  revealMemos: (target: MemoTarget, snapshot: MemoTargetSnapshot) => void
   toggleFavorite: (target: SessionTarget) => void
   save: (target: SessionTarget, change: NonNullable<SessionMutation>) => void
 }
@@ -124,6 +132,15 @@ export function DesktopSessionActionsProvider({
   const [error, setError] = useState<string>()
   const pending = useRef(new Set<string>())
   const rename = useRenameWorkbenchSession()
+  const setSidebarTab = useWorkbenchStore((s) => s.setSidebarTab)
+  const [memoList, setMemoList] = useState<Actions['memoList']>()
+  const revealMemos = useCallback(
+    (target: MemoTarget, snapshot: MemoTargetSnapshot) => {
+      setMemoList((prev) => ({ target, snapshot, seq: (prev?.seq ?? 0) + 1 }))
+      setSidebarTab('memos')
+    },
+    [setSidebarTab],
+  )
 
   const serverSaved = useSessionFavorites((s) => s.saved)
   const serverSupported = useSessionFavorites((s) => s.supported)
@@ -293,8 +310,20 @@ export function DesktopSessionActionsProvider({
   )
 
   const actions = useMemo(
-    () => ({ favorites, canSplit, container, isOnline, open, split, reveal, toggleFavorite, save }),
-    [favorites, canSplit, container, isOnline, open, split, reveal, toggleFavorite, save],
+    () => ({
+      favorites,
+      canSplit,
+      container,
+      isOnline,
+      open,
+      split,
+      reveal,
+      memoList,
+      revealMemos,
+      toggleFavorite,
+      save,
+    }),
+    [favorites, canSplit, container, isOnline, open, split, reveal, memoList, revealMemos, toggleFavorite, save],
   )
   const target = selected?.target
   return (
@@ -400,14 +429,13 @@ export function DesktopSessionMenu({
       <ContextMenu.Item
         className={MENU_ITEM}
         onSelect={() =>
-          useMemoStore.getState().openTargetSheet(
+          actions.revealMemos(
             { type: 'session', runnerId: scope, sessionId: session.id },
             {
               sessionTitle: session.title || '未命名会话',
               projectPath: session.cwd || undefined,
               projectName: session.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
             },
-            { runnerId: scope, projectPath: session.cwd || undefined, sessionId: session.id },
           )
         }
       >

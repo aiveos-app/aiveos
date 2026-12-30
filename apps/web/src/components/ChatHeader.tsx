@@ -154,25 +154,6 @@ export default function ChatHeader({
           <GitFork aria-hidden="true" strokeWidth={1.8} />
         </Button>
       )}
-      {session?.id && (
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={openSessionMemos}
-          className={
-            compact
-              ? 'relative size-6 shrink-0 rounded-md text-muted-foreground [&_svg]:size-3.5'
-              : 'tap relative shrink-0 rounded-xl text-muted-foreground [&_svg]:size-5'
-          }
-          aria-label="会话备忘录"
-          title={sessionMemoCount.total > 0 ? `会话备忘录（${sessionMemoCount.total}）` : '会话备忘录'}
-        >
-          <StickyNote aria-hidden="true" strokeWidth={1.8} />
-          {sessionMemoCount.total > 0 && (
-            <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-amber-400" />
-          )}
-        </Button>
-      )}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button

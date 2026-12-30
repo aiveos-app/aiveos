@@ -153,7 +153,6 @@ export class MemoStore {
       vault,
       byTargetKey: {},
       total,
-      open: 0,
       trashed: vault.trashedCount,
       latestSeq: active ? this.#latest() : 0,
     }

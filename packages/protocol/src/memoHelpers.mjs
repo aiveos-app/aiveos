@@ -158,7 +158,6 @@ export function summarizeMemo(item) {
     checklist,
     tags: item.tags,
     pinned: item.pinned,
-    done: item.done,
     version: item.version,
     syncSeq: item.syncSeq ?? 0,
     deletedAt: item.deletedAt ?? null,

@@ -17,7 +17,7 @@ import { MemoCard, type MemoCardItem } from './MemoCard'
 import { MemoEditor, type TargetChoice } from './MemoEditor'
 import { MemoSecuritySheet } from './MemoSecuritySheet'
 import { MemoVaultLockView } from './MemoVaultLockView'
-import { MemoTargetBadge, resolveMemoTargetLabel } from './memoUiUtils'
+import { MemoTargetBadge, MemoTargetOption, resolveMemoTargetLabel } from './memoUiUtils'
 import { VirtualMemoList } from './VirtualMemoList'
 
 export default function MemoSheetHost({
@@ -170,7 +170,7 @@ export default function MemoSheetHost({
       const local = filterMemoSummaries(summaries, { type: allType, q: allQuery.trim() || undefined })
       if (!allQuery.trim() || deepMatches.length === 0) return local
       const seen = new Set(local.map((m) => m.id))
-      const merged = [...local, ...deepMatches.filter((m) => !seen.has(m.id))]
+      const merged = [...local, ...deepMatches.filter((m) => summaries[m.id] && !seen.has(m.id))]
       merged.sort(sortMemoSummaries)
       return merged
     }
@@ -256,7 +256,13 @@ export default function MemoSheetHost({
     <>
       <MemoSecuritySheet />
       {sheet && (
-        <Sheet title={title} closeLabel="关闭" wide={Boolean(editingMemo && desktop)} onClose={closeSheet}>
+        <Sheet
+          title={title}
+          closeLabel="关闭"
+          wide={Boolean(editingMemo && desktop)}
+          centeredMaxWidth={sheet.mode === 'create' && !vault.locked && !editingMemo ? 'max-w-4xl' : undefined}
+          onClose={closeSheet}
+        >
           {vault.locked ? (
             <MemoVaultLockView compact />
           ) : loadingMemo && !editingMemo ? (
@@ -293,37 +299,36 @@ export default function MemoSheetHost({
               </div>
             </div>
           ) : sheet.mode === 'create' ? (
-            <div className="space-y-3 p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-muted-foreground">关联到：</span>
-                <div className="flex flex-wrap gap-1.5">
+            <div className="flex h-[min(70dvh,42rem)] min-h-80 flex-col gap-3 p-4 sm:px-5 sm:pb-5">
+              <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                <span className="shrink-0 text-xs text-muted-foreground">关联到</span>
+                <fieldset
+                  aria-label="关联到"
+                  className={`min-w-0 flex-wrap gap-2 ${createChoices.length > 1 ? 'grid grid-cols-2 sm:flex' : 'flex'}`}
+                >
                   {createChoices.map((choice, idx) => (
-                    <button
+                    <MemoTargetOption
                       key={memoTargetKey(choice.target)}
-                      type="button"
-                      onClick={() => setCreateChoiceIdx(idx)}
-                      className={`rounded-md border px-2 py-1 text-xs transition-colors ${
-                        createChoiceIdx === idx
-                          ? 'border-primary bg-primary/15 font-medium text-foreground'
-                          : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground'
-                      }`}
-                    >
-                      {choice.label}
-                    </button>
+                      type={choice.target.type}
+                      label={choice.label}
+                      selected={createChoiceIdx === idx}
+                      onSelect={() => setCreateChoiceIdx(idx)}
+                    />
                   ))}
-                </div>
+                </fieldset>
               </div>
               <input
                 type="text"
+                aria-label="备忘录标题"
                 value={createTitle}
                 onChange={(e) => setCreateTitle(e.target.value)}
                 placeholder="可选标题（默认取正文首行）"
-                className="w-full rounded-lg border border-border bg-secondary/40 px-3 py-2 text-sm font-medium text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
+                className="w-full shrink-0 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-base font-medium text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none sm:text-sm"
               />
               <textarea
                 // biome-ignore lint/a11y/noAutofocus: explicit user action opened the create memo dialog
                 autoFocus
-                rows={8}
+                aria-label="备忘录正文"
                 value={createContent}
                 onChange={(e) => setCreateContent(e.target.value)}
                 onKeyDown={(e) => {
@@ -333,15 +338,17 @@ export default function MemoSheetHost({
                   }
                 }}
                 placeholder="使用 Markdown 编写备忘，支持 #标签、- [ ] 待办、代码块…"
-                className="w-full resize-y rounded-lg border border-border bg-secondary/40 p-3 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
+                className="min-h-24 w-full flex-1 resize-none rounded-lg border border-border bg-secondary/40 p-3 font-mono text-base leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none sm:p-4 sm:text-sm sm:leading-6"
               />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-muted-foreground">支持 Markdown (.md) · ⌘/Ctrl + Enter 快速保存</span>
+              <div className="flex shrink-0 items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  支持 Markdown<span className="hidden sm:inline"> · ⌘/Ctrl + Enter 快速保存</span>
+                </span>
                 <button
                   type="button"
                   disabled={savingQuick || (!createContent.trim() && !createTitle.trim())}
                   onClick={() => void handleCreateSubmit()}
-                  className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+                  className="shrink-0 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
                   {savingQuick ? '保存中…' : '创建并编辑'}
                 </button>
@@ -388,28 +395,22 @@ export default function MemoSheetHost({
                       <Shield className="size-3.5" />
                     </button>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    {(
-                      [
-                        ['all', '全部'],
-                        ['session', '会话'],
-                        ['project', '项目'],
-                        ['runner', '机器'],
-                        ['global', '全局'],
-                      ] as const
-                    ).map(([value, label]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => setAllType(value)}
-                        className={`rounded-md px-2 py-1 text-xs transition-colors ${
-                          allType === value
-                            ? 'bg-primary/15 font-medium text-primary'
-                            : 'bg-secondary/50 text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {label}
-                      </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={allType === 'all'}
+                      onClick={() => setAllType('all')}
+                      className="h-7 rounded-lg border border-border px-2.5 text-xs text-muted-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary"
+                    >
+                      全部
+                    </button>
+                    {(['session', 'project', 'runner', 'global'] as const).map((type) => (
+                      <MemoTargetOption
+                        key={type}
+                        type={type}
+                        selected={allType === type}
+                        onSelect={() => setAllType(type)}
+                      />
                     ))}
                     {(syncState === 'offline' || pendingOpsCount > 0) && (
                       <button

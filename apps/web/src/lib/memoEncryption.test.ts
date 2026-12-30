@@ -128,7 +128,6 @@ describe('one client-encrypted vault', () => {
         hasRecoveryKey: false,
       },
       total: 0,
-      open: 0,
       byTargetKey: {},
       trashed: 0,
       latestSeq: 0,
@@ -174,7 +173,6 @@ describe('one client-encrypted vault', () => {
           hasRecoveryKey: true,
         },
         total: 0,
-        open: 0,
         byTargetKey: {},
         trashed: 0,
         latestSeq: 0,
@@ -255,7 +253,7 @@ describe('one client-encrypted vault', () => {
     expect((await web.importMemos({ memos: [{ content, title: 'secret-title', target }] })).skipped).toBe(1)
     expect((await web.importMemos({ memos: [{ content: 'another-secret' }] })).imported).toBe(1)
     const edited = await http.updateMemo(memo.id, { title: 'edited-private', expectedVersion: 1 })
-    const error = await web.updateMemo(memo.id, { done: true, expectedVersion: 1 }).catch((err: unknown) => err)
+    const error = await web.updateMemo(memo.id, { pinned: true, expectedVersion: 1 }).catch((err: unknown) => err)
     expect(extractMemoConflict(error)).toEqual(edited.memo)
     await web.deleteMemo(memo.id)
     expect((await http.memos({ trashed: true })).data[0].title).toBe('edited-private')

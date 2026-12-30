@@ -145,7 +145,6 @@ function WorkbenchShell({
   })
 
   const activeSessions = useMemo(() => layout.sessions.filter((session) => !session.archived), [layout.sessions])
-  const openMemosCount = useMemoStore((s) => s.open)
 
   useEffect(() => {
     void useMemoStore.getState().loadIndex()
@@ -216,7 +215,6 @@ function WorkbenchShell({
             activeTab={layout.activeTab}
             pendingApprovals={layout.pendingApprovals}
             hasUnreadSessions={layout.hasUnreadSessions}
-            openMemosCount={openMemosCount}
             explorerRoot={layout.explorerRoot}
             gitCount={actions.gitCount}
             onSelectSidebarTab={setSidebarTab}

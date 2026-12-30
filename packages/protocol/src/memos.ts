@@ -27,7 +27,6 @@ export interface MemoItem {
   content: string
   tags: string[]
   pinned: boolean
-  done: boolean
   version: number
   syncSeq: number
   deletedAt?: number | null
@@ -47,7 +46,6 @@ export interface MemoSummary {
   checklist: MemoChecklistStats
   tags: string[]
   pinned: boolean
-  done: boolean
   version: number
   syncSeq: number
   deletedAt?: number | null
@@ -57,7 +55,6 @@ export interface MemoSummary {
 
 export interface MemoIndexEntry {
   total: number
-  open: number
 }
 
 export type MemoVaultState = 'uninitialized' | 'locked' | 'unlocked'
@@ -81,7 +78,6 @@ export interface MemoVaultStatus extends MemoVaultPolicy {
 export interface MemoIndexResponse {
   byTargetKey: Record<string, MemoIndexEntry>
   total: number
-  open: number
   trashed: number
   latestSeq: number
   vault: MemoVaultPolicy & {
@@ -157,7 +153,6 @@ export interface CreateMemoRequest {
   title?: string
   content: string
   pinned?: boolean
-  done?: boolean
 }
 
 export interface UpdateMemoRequest {
@@ -166,7 +161,6 @@ export interface UpdateMemoRequest {
   title?: string | null
   content?: string
   pinned?: boolean
-  done?: boolean
   expectedVersion?: number
 }
 
@@ -179,7 +173,6 @@ export interface ListMemosQuery {
   tag?: string
   q?: string
   pinned?: boolean
-  done?: boolean
   trashed?: boolean
   summary?: boolean
   limit?: number

@@ -19,7 +19,6 @@ const SAMPLE_MEMO: MemoItem = {
   content: '# Auth checklist\n- [ ] Check cookie\n- [x] Verify JWT\nExtra note #auth',
   tags: ['auth'],
   pinned: false,
-  done: false,
   version: 1,
   syncSeq: 1,
   createdAt: 1000,
@@ -39,7 +38,6 @@ describe('useMemoStore (mandatory vault + delta sync + offline outbox)', () => {
     vi.spyOn(api, 'memoIndex').mockResolvedValue({
       byTargetKey: {},
       total: 0,
-      open: 0,
       trashed: 0,
       latestSeq: 0,
       vault: { state: 'unlocked', initialized: true, locked: false, hasRecoveryKey: true, vaultEpoch: 'ep1' },
@@ -49,7 +47,7 @@ describe('useMemoStore (mandatory vault + delta sync + offline outbox)', () => {
       memo: {
         ...SAMPLE_MEMO,
         ...(patch.content !== undefined ? { content: patch.content } : {}),
-        ...(patch.done !== undefined ? { done: patch.done } : {}),
+        ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
         version: SAMPLE_MEMO.version + 1,
         syncSeq: 2,
         updatedAt: 3000,
@@ -68,7 +66,7 @@ describe('useMemoStore (mandatory vault + delta sync + offline outbox)', () => {
     })
     expect(created.id).toBe('memo_1')
     expect(useMemoStore.getState().total).toBe(1)
-    expect(useMemoStore.getState().byTargetKey['session:local:sess-1']).toEqual({ total: 1, open: 1 })
+    expect(useMemoStore.getState().byTargetKey['session:local:sess-1']).toEqual({ total: 1 })
 
     // Reopening an unchanged memo hits memory LRU with 0 HTTP requests
     const loaded = await useMemoStore.getState().loadMemo('memo_1')
@@ -78,19 +76,25 @@ describe('useMemoStore (mandatory vault + delta sync + offline outbox)', () => {
     const toggled = await useMemoStore.getState().toggleTaskLine(created, 0)
     expect(toggled.content).toContain('- [x] Check cookie')
 
-    await useMemoStore.getState().updateMemo('memo_1', { done: true })
-    expect(useMemoStore.getState().open).toBe(0)
+    await useMemoStore.getState().updateMemo('memo_1', { pinned: true })
+    expect(useMemoStore.getState().summaries.memo_1.pinned).toBe(true)
 
     await useMemoStore.getState().deleteMemo('memo_1')
     expect(useMemoStore.getState().total).toBe(0)
     expect(useMemoStore.getState().trashed).toBe(1)
   })
 
+  it('orders previously completed notes by pin and update time like any other memo', () => {
+    const old = summarizeMemo(SAMPLE_MEMO)
+    const recent = { ...old, id: 'recent', done: true, updatedAt: old.updatedAt + 1 }
+    const pinned = { ...old, id: 'pinned', pinned: true }
+    expect(filterMemoSummaries({ old, recent, pinned }, {}).map((m) => m.id)).toEqual(['pinned', 'recent', old.id])
+  })
+
   it('queues offline creates/edits optimistically and flushes them when network returns', async () => {
     vi.spyOn(api, 'memoIndex').mockResolvedValue({
       byTargetKey: {},
       total: 0,
-      open: 0,
       trashed: 0,
       latestSeq: 0,
       vault: { state: 'unlocked', initialized: true, locked: false, hasRecoveryKey: true, vaultEpoch: 'ep1' },
@@ -120,6 +124,13 @@ describe('useMemoStore (mandatory vault + delta sync + offline outbox)', () => {
     expect(useMemoStore.getState().pendingOpsCount).toBe(0)
     expect(useMemoStore.getState().resolveMemoId(local.id)).toBe('memo_1')
     expect(useMemoStore.getState().summaries.memo_1?.title).toBe('Auth checklist')
+  })
+
+  it('does not count a discarded unsynced draft as recoverable trash', async () => {
+    vi.spyOn(api, 'createMemo').mockRejectedValue(new TypeError('Failed to fetch'))
+    const local = await useMemoStore.getState().createMemo({ target: SAMPLE_MEMO.target, content: 'Draft' })
+    await useMemoStore.getState().deleteMemo(local.id)
+    expect(useMemoStore.getState()).toMatchObject({ total: 0, trashed: 0, pendingOpsCount: 0 })
   })
 
   it('coalesces sequential outbox operations cleanly', () => {
@@ -228,7 +239,6 @@ describe('memo login and account boundaries', () => {
   const index = {
     byTargetKey: {},
     total: 0,
-    open: 0,
     trashed: 0,
     latestSeq: 0,
     vault: { state: 'unlocked' as const, initialized: true, locked: false, hasRecoveryKey: true, vaultEpoch: 'ep1' },

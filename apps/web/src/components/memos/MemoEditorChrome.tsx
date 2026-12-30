@@ -261,44 +261,24 @@ export function MemoEditorFooter({
   memo,
   contentLength,
   insertedNotice,
-  confirmDelete,
   canOpenInTab,
-  onToggleDone,
   onTogglePin,
   onInsertComposer,
   onOpenInTab,
   onRequestDelete,
-  onConfirmDelete,
 }: {
   memo: MemoItem
   contentLength: number
   insertedNotice: boolean
-  confirmDelete: boolean
   canOpenInTab: boolean
-  onToggleDone: () => void
   onTogglePin: () => void
   onInsertComposer: () => void
   onOpenInTab?: () => void
   onRequestDelete: () => void
-  onConfirmDelete: () => void
 }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-card/35 px-3 py-1.5 text-[11px] text-muted-foreground">
       <div className="flex flex-wrap items-center gap-1">
-        <button
-          type="button"
-          title={memo.done ? '标为未完成' : '标为已完成'}
-          aria-label={memo.done ? '标为未完成' : '标为已完成'}
-          onClick={onToggleDone}
-          className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] leading-none transition-colors ${
-            memo.done
-              ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-              : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-          }`}
-        >
-          <Check className="size-3.5" strokeWidth={2} />
-          <span className="hidden sm:inline">{memo.done ? '已完成' : '完成'}</span>
-        </button>
         <button
           type="button"
           title={memo.pinned ? '取消置顶' : '置顶'}
@@ -334,25 +314,15 @@ export function MemoEditorFooter({
             <Columns2 className="size-3.5" strokeWidth={1.7} />
           </button>
         )}
-        {confirmDelete ? (
-          <button
-            type="button"
-            onClick={onConfirmDelete}
-            className="inline-flex h-6 items-center rounded-md bg-destructive px-2 text-[11px] leading-none font-medium text-destructive-foreground hover:opacity-90"
-          >
-            确认删除
-          </button>
-        ) : (
-          <button
-            type="button"
-            title="删除备忘录"
-            aria-label="删除备忘录"
-            onClick={onRequestDelete}
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
-          >
-            <Trash2 className="size-3.5" strokeWidth={1.7} />
-          </button>
-        )}
+        <button
+          type="button"
+          title="删除备忘录"
+          aria-label="删除备忘录"
+          onClick={onRequestDelete}
+          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+        >
+          <Trash2 className="size-3.5" strokeWidth={1.7} />
+        </button>
       </div>
       <div className="flex items-center gap-2.5 text-[10px] tabular-nums">
         <span className="hidden text-muted-foreground/70 md:inline">输入 / 插入块</span>

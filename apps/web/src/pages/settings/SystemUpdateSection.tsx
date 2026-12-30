@@ -7,6 +7,7 @@ import Sheet from '../../components/Sheet'
 import UpdateReleaseLink from '../../components/UpdateReleaseLink'
 import { Button } from '../../components/ui/button'
 import { Hint } from '../../components/ui/tooltip'
+import { formatDateTime } from '../../lib/format'
 import { useRunnerId } from '../../lib/runnerScope'
 import { workbenchRuntime } from '../../lib/runtime'
 import {
@@ -253,6 +254,7 @@ function UpdateRow({
   const currentVersion = `${status.current.serverVersion} / ${status.current.webVersion ?? '—'}${status.current.commit ? ` · ${status.current.commit.slice(0, 12)}` : ''}`
   const release = status.latest
   const latest = release ? releaseLabel(release) : null
+  const published = release?.createdAt ? formatDateTime(Date.parse(release.createdAt)) : ''
   const selection = releaseSelection(release)
   const errors = new Set<string>()
   if (status.feedError && !status.checking && status.feedError !== 'update_not_configured') {
@@ -356,7 +358,16 @@ function UpdateRow({
           </div>
         )}
         <Detail label="更新状态">{line}</Detail>
-        {latest && <Detail label={status.latestFromCache ? '缓存版本' : '可用版本'}>{latest}</Detail>}
+        {latest && (
+          <Detail label={status.latestFromCache ? '缓存版本' : '可用版本'}>
+            {latest}
+            {published && (
+              <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                发布时间 <time dateTime={release?.createdAt ?? undefined}>{published}</time>
+              </div>
+            )}
+          </Detail>
+        )}
         {status.feedError === 'update_not_configured' && <p>请在执行机配置更新源。</p>}
         {errors.size > 0 && (
           <Detail label="错误信息">

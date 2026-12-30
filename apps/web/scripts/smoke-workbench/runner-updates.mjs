@@ -3,7 +3,11 @@ import { faults, runners } from './fixtures.mjs'
 import { routeHttp } from './routes.mjs'
 
 export async function checkRunnerUpdates(browser, origin, width) {
-  const context = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' })
+  const context = await browser.newContext({
+    viewport: { width, height: 850 },
+    serviceWorkers: 'block',
+    timezoneId: 'Asia/Shanghai',
+  })
   const fleet = [
     { ...runners[0], sharedInstall: true },
     { ...runners[1], activeTasks: false },
@@ -41,7 +45,7 @@ export async function checkRunnerUpdates(browser, origin, width) {
     const detailsUrl = `${github}/releases/tag/${tag}`
     return { serverVersion: '0.2.0', webVersion, channel, tag, commit, detailsUrl }
   }
-  const hubRelease = release('stable')
+  const hubRelease = { ...release('stable'), createdAt: '2024-12-23T16:08:30Z' }
   const buildRelease = release('stable', '0.3.1')
   const developmentRelease = release('latest')
   const fixture = { requests: [], buildHealth: 200 }
@@ -170,6 +174,18 @@ export async function checkRunnerUpdates(browser, origin, width) {
       [buildRelease.detailsUrl, hubRelease.detailsUrl],
     )
     assert.equal(await page.getByRole('dialog').count(), 0)
+    await section.getByRole('button', { name: 'Hub详情' }).click()
+    const hubDetails = page.getByRole('dialog', { name: 'Hub', exact: true })
+    await hubDetails.getByText('发布时间 2024-12-24 00:08', { exact: true }).waitFor()
+    assert.equal(await hubDetails.locator('time').getAttribute('datetime'), hubRelease.createdAt)
+    await hubDetails.getByRole('button', { name: '关闭' }).click()
+    await hubDetails.waitFor({ state: 'hidden' })
+    await section.getByRole('button', { name: 'Runner · 构建机详情' }).click()
+    const runnerDetails = page.getByRole('dialog', { name: 'Runner · 构建机', exact: true })
+    await runnerDetails.getByText('可用版本', { exact: true }).waitFor()
+    assert.equal(await runnerDetails.getByText(/发布时间/).count(), 0)
+    await runnerDetails.getByRole('button', { name: '关闭' }).click()
+    await runnerDetails.waitFor({ state: 'hidden' })
     assert.equal(submissionCount + hubSubmissionCount, 0)
 
     hubPrepared = false

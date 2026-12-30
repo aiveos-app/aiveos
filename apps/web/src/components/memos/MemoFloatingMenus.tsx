@@ -123,6 +123,7 @@ export function filterSlashCommands(query: string): SlashCommandItem[] {
 }
 
 export interface HeadingOutlineItem {
+  block?: 'table' | 'diagram'
   line: number
   level: number
   text: string
@@ -143,19 +144,36 @@ export function extractMarkdownOutline(content: string): HeadingOutlineItem[] {
         inFence = true
         fenceChar = marker[0]
         fenceLen = marker.length
+        if (/^mermaid\b/i.test(line.slice(fence[0].length).trim()))
+          out.push({ line: i + 1, level: 0, text: 'Mermaid 流程图', block: 'diagram' })
       } else if (marker[0] === fenceChar && marker.length >= fenceLen) {
         inFence = false
       }
       continue
     }
     if (inFence) continue
-    const heading = /^(#{1,4})\s+(.+?)\s*$/.exec(line)
+    if (line.includes('|') && /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1] ?? '')) {
+      out.push({
+        line: i + 1,
+        level: 0,
+        block: 'table',
+        text:
+          line
+            .replace(/^\s*\||\|\s*$/g, '')
+            .split('|')
+            .map((v) => v.trim())
+            .join(' · ') || '表格',
+      })
+    }
+    const heading = /^(#{1,6})\s+(.+?)\s*$/.exec(line)
     if (heading) {
       out.push({
         line: i + 1,
         level: heading[1].length,
-        text: heading[2].replace(/[*_`~]/g, ''),
+        text: heading[2].replace(/\s+#+\s*$/, '').replace(/[*_`~]/g, ''),
       })
+    } else if (line.trim() && /^ {0,3}(?:=+|-+)\s*$/.test(lines[i + 1] ?? '')) {
+      out.push({ line: i + 1, level: lines[i + 1].trim().startsWith('=') ? 1 : 2, text: line.trim() })
     }
   }
   return out

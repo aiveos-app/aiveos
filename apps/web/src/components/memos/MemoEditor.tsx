@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   deriveMemoTitle,
   memoChecklistStats,
@@ -18,6 +18,8 @@ import { MemoDeleteDialog } from './MemoDeleteDialog'
 import { MemoEditorBanners, MemoEditorFooter, type MemoEditorMode, MemoEditorToolbar } from './MemoEditorChrome'
 import { extractMarkdownOutline } from './MemoFloatingMenus'
 import { handleMemoSaveShortcut, MemoTargetBadge } from './memoUiUtils'
+import { MemoOutline } from './MemoOutline'
+import './memo-preview.css'
 
 const CodeMirrorMarkdownEditor = lazy(() => import('./CodeMirrorMarkdownEditor'))
 
@@ -54,6 +56,8 @@ export function MemoEditor({
   const createMemo = useMemoStore((s) => s.createMemo)
   const updateMemo = useMemoStore((s) => s.updateMemo)
 
+  const [outlineOpen, setOutlineOpen] = useState(false)
+  const previewRef = useRef<HTMLDivElement>(null)
   const [title, setTitle] = useState(memo.title ?? '')
   const [content, setContent] = useState(memo.content)
   const [mode, setMode] = useState<MemoEditorMode>('live')
@@ -268,12 +272,14 @@ export function MemoEditor({
 
   const checklist = memoChecklistStats(content)
   const checklistPct = checklist.total > 0 ? Math.round((checklist.checked / checklist.total) * 100) : 0
-  const outline = useMemo(() => extractMarkdownOutline(content), [content])
+  const outlineText = useDeferredValue(content)
+  const outline = useMemo(() => extractMarkdownOutline(outlineText), [outlineText])
   const effectiveMode = !allowSplitMode && mode === 'split' ? 'live' : mode
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col bg-background"
+      className="memo-editor flex h-full min-h-0 min-w-0 flex-col bg-background"
+      data-wide={effectiveMode === 'live' && outline.some((item) => item.block)}
       onKeyDownCapture={(event) => handleMemoSaveShortcut(event, requestSave)}
     >
       <MemoEditorToolbar
@@ -281,13 +287,14 @@ export function MemoEditor({
         allowSplitMode={allowSplitMode}
         saveState={saveState}
         saveError={saveError}
-        outline={outline}
+        hasOutline={outline.length > 0}
+        outlineOpen={outlineOpen}
+        toggleOutline={() => setOutlineOpen((open) => !open)}
         copiedNotice={copiedNotice}
         onSelectMode={setMode}
         onInsertLinePrefix={(prefix) => editorRef.current?.insertLinePrefix(prefix)}
         onToggleWrap={(marker, fallback) => editorRef.current?.toggleWrap(marker, fallback)}
         onInsertSnippet={(before, after, fallback) => editorRef.current?.insertSnippet(before, after, fallback)}
-        onScrollToLine={(line) => editorRef.current?.scrollToLine(line)}
         onCopyMarkdown={handleCopyMarkdown}
         onExportMarkdown={handleExportMarkdown}
       />
@@ -299,113 +306,139 @@ export function MemoEditor({
         onSaveConflictCopy={() => void handleSaveConflictCopy()}
       />
 
-      <div className="shrink-0 px-7 pt-5 pb-2">
-        <div className={effectiveMode === 'split' ? 'w-full' : 'mx-auto w-full max-w-[720px]'}>
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => handleTitleChange(e.target.value)}
-            onBlur={requestSave}
-            placeholder={deriveMemoTitle(content) !== '未命名备忘' ? deriveMemoTitle(content) : '无标题备忘录'}
-            aria-label="备忘录标题"
-            className="w-full bg-transparent text-2xl leading-tight font-bold tracking-tight text-foreground placeholder:text-muted-foreground/40 focus:outline-none"
+      <div className="relative flex min-h-0 flex-1">
+        {outlineOpen && outline.length > 0 && (
+          <MemoOutline
+            items={outline}
+            close={() => setOutlineOpen(false)}
+            jump={(item) => {
+              editorRef.current?.scrollToLine(item.line)
+              const preview = previewRef.current
+              if (!preview) return
+              const nodes = preview.querySelectorAll(
+                item.block === 'table'
+                  ? '.md-table-scroll'
+                  : item.block === 'diagram'
+                    ? '.md-diagram-block'
+                    : 'h1,h2,h3,h4,h5,h6',
+              )
+              const index = outline.filter((other) => other.block === item.block && other.line < item.line).length
+              const target = nodes[index]
+              if (target)
+                preview.scrollTop += target.getBoundingClientRect().top - preview.getBoundingClientRect().top - 8
+            }}
           />
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-            {targetChoices && targetChoices.length > 1 ? (
-              <select
-                aria-label="备忘录归属对象"
-                value={Math.max(
-                  0,
-                  targetChoices.findIndex((c) => JSON.stringify(c.target) === JSON.stringify(memo.target)),
-                )}
-                onChange={(e) => void handleTargetChange(Number(e.target.value))}
-                className="h-6 max-w-[180px] rounded-md border border-border bg-secondary/70 px-1.5 text-[11px] text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {targetChoices.map((choice, idx) => (
-                  <option key={memoTargetKey(choice.target)} value={idx}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <MemoTargetBadge
-                target={memo.target}
-                snapshot={memo.targetSnapshot}
-                runnerName={runnerName}
-                onClick={onNavigateTarget ? () => onNavigateTarget(memo) : undefined}
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="shrink-0 px-4 pt-5 pb-2 sm:px-7">
+            <div className={effectiveMode === 'split' ? 'w-full' : 'memo-reading-width'}>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                onBlur={requestSave}
+                placeholder={deriveMemoTitle(content) !== '未命名备忘' ? deriveMemoTitle(content) : '无标题备忘录'}
+                aria-label="备忘录标题"
+                className="w-full bg-transparent text-2xl leading-tight font-bold tracking-tight text-foreground placeholder:text-muted-foreground/40 focus:outline-none"
               />
-            )}
-            <span className="text-muted-foreground/75">更新于 {relativeTime(memo.updatedAt) || '刚刚'}</span>
-            {checklist.total > 0 && (
-              <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden="true" className="text-border">
-                  ·
-                </span>
-                <span className="h-1.5 w-14 overflow-hidden rounded-full bg-secondary">
-                  <span
-                    className={`block h-full rounded-full transition-all duration-200 ${
-                      checklistPct === 100 ? 'bg-emerald-400' : 'bg-sky-400'
-                    }`}
-                    style={{ width: `${checklistPct}%` }}
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                {targetChoices && targetChoices.length > 1 ? (
+                  <select
+                    aria-label="备忘录归属对象"
+                    value={Math.max(
+                      0,
+                      targetChoices.findIndex((c) => JSON.stringify(c.target) === JSON.stringify(memo.target)),
+                    )}
+                    onChange={(e) => void handleTargetChange(Number(e.target.value))}
+                    className="h-6 max-w-[180px] rounded-md border border-border bg-secondary/70 px-1.5 text-[11px] text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    {targetChoices.map((choice, idx) => (
+                      <option key={memoTargetKey(choice.target)} value={idx}>
+                        {choice.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <MemoTargetBadge
+                    target={memo.target}
+                    snapshot={memo.targetSnapshot}
+                    runnerName={runnerName}
+                    onClick={onNavigateTarget ? () => onNavigateTarget(memo) : undefined}
                   />
-                </span>
-                <span className={`tabular-nums ${checklistPct === 100 ? 'font-medium text-emerald-400' : ''}`}>
-                  {checklist.checked}/{checklist.total}
-                </span>
-              </span>
+                )}
+                <span className="text-muted-foreground/75">更新于 {relativeTime(memo.updatedAt) || '刚刚'}</span>
+                {checklist.total > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="text-border">
+                      ·
+                    </span>
+                    <span className="h-1.5 w-14 overflow-hidden rounded-full bg-secondary">
+                      <span
+                        className={`block h-full rounded-full transition-all duration-200 ${
+                          checklistPct === 100 ? 'bg-emerald-400' : 'bg-sky-400'
+                        }`}
+                        style={{ width: `${checklistPct}%` }}
+                      />
+                    </span>
+                    <span className={`tabular-nums ${checklistPct === 100 ? 'font-medium text-emerald-400' : ''}`}>
+                      {checklist.checked}/{checklist.total}
+                    </span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={`min-h-0 flex-1 overflow-hidden ${effectiveMode === 'split' ? 'grid grid-cols-2 divide-x divide-border' : 'flex flex-col'}`}
+          >
+            {effectiveMode !== 'preview' && (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <Suspense
+                  fallback={
+                    <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                      正在加载 Markdown 编辑器…
+                    </div>
+                  }
+                >
+                  <CodeMirrorMarkdownEditor
+                    ref={editorRef}
+                    value={content}
+                    onChange={handleContentChange}
+                    livePreview={effectiveMode !== 'source'}
+                    centered={effectiveMode !== 'split'}
+                    autoFocus={autoFocus}
+                    onSaveShortcut={requestSave}
+                    onSource={() => setMode('source')}
+                  />
+                </Suspense>
+              </div>
+            )}
+            {(effectiveMode === 'preview' || effectiveMode === 'split') && (
+              <div ref={previewRef} className="memo-preview scroll-y min-h-0 min-w-0 flex-1 px-4 py-2 text-sm sm:px-7">
+                <div className={effectiveMode === 'split' ? 'w-full' : 'memo-reading-width'}>
+                  {content.trim() ? (
+                    <Markdown text={content} scrollableTables />
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 py-8 text-center text-xs text-muted-foreground">
+                      <p>暂无内容</p>
+                      {effectiveMode === 'preview' && (
+                        <button
+                          type="button"
+                          onClick={() => setMode('live')}
+                          className="rounded-md border border-border bg-secondary px-2.5 py-1 text-xs text-foreground hover:bg-raised"
+                        >
+                          进入编辑
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </div>
       </div>
-
-      <div
-        className={`min-h-0 flex-1 overflow-hidden ${effectiveMode === 'split' ? 'grid grid-cols-2 divide-x divide-border' : 'flex flex-col'}`}
-      >
-        {effectiveMode !== 'preview' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <Suspense
-              fallback={
-                <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-                  正在加载 Markdown 编辑器…
-                </div>
-              }
-            >
-              <CodeMirrorMarkdownEditor
-                ref={editorRef}
-                value={content}
-                onChange={handleContentChange}
-                livePreview={effectiveMode !== 'source'}
-                centered={effectiveMode !== 'split'}
-                autoFocus={autoFocus}
-                onSaveShortcut={requestSave}
-              />
-            </Suspense>
-          </div>
-        )}
-        {(effectiveMode === 'preview' || effectiveMode === 'split') && (
-          <div className="scroll-y min-h-0 flex-1 px-7 py-2 text-sm">
-            <div className={effectiveMode === 'split' ? 'w-full' : 'mx-auto w-full max-w-[720px]'}>
-              {content.trim() ? (
-                <Markdown text={content} />
-              ) : (
-                <div className="flex flex-col items-center gap-2 py-8 text-center text-xs text-muted-foreground">
-                  <p>暂无内容</p>
-                  {effectiveMode === 'preview' && (
-                    <button
-                      type="button"
-                      onClick={() => setMode('live')}
-                      className="rounded-md border border-border bg-secondary px-2.5 py-1 text-xs text-foreground hover:bg-raised"
-                    >
-                      进入编辑
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
       <MemoEditorFooter
         memo={memo}
         contentLength={content.length}

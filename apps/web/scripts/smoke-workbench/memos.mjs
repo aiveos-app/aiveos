@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { memoTargetKey, summarizeMemo } from '@aiveos/protocol/memos'
 import { cwd, emptyProjectCwd, runners, summary, threadId } from './fixtures.mjs'
+import { checkLiveTableEditing, checkLiveTablePreview, liveTable } from './memo-live-preview.mjs'
 import { checkMemoBackup, checkMemoMarkdownExport } from './memo-transfers.mjs'
 
 function note(id, target) {
@@ -308,6 +309,7 @@ async function checkMemoDeletion(page, sidebar, list) {
   const previousCount = await tabs.count()
   await card.getByText('原会话笔记', { exact: true }).click()
   await checkMemoSave(page)
+  await checkLiveTableEditing(page)
   await checkMemoCodeBlocks(page)
   const savesBeforeDeletion = await page.evaluate(() => window.memoSaves.length)
   const tab = tabs.filter({ hasText: '保存后的标题' })
@@ -425,7 +427,7 @@ export async function checkMemoDraft(page, width, source) {
   if (width === 1440) assert.ok((await dialog.boundingBox()).width >= 800)
   assert.equal(await dialog.evaluate((el) => el.scrollWidth > el.clientWidth), false)
   await dialog.getByRole('textbox', { name: '备忘录标题' }).fill('整理回答')
-  const edited = `回应 first\n${'- [ ] 核对说明\n'.repeat(40)}`
+  const edited = `回应 first\n\n${liveTable}\n\n${'- [ ] 核对说明\n'.repeat(40)}`
   await body.fill(edited)
   await targets.nth(1).click()
   assert.equal(await targets.nth(1).getAttribute('aria-pressed'), 'true')
@@ -435,6 +437,7 @@ export async function checkMemoDraft(page, width, source) {
   const editor = page.getByRole('dialog', { name: '整理回答' })
   await editor.locator('.cm-content').waitFor()
   await editor.getByRole('button', { name: '复制 Markdown' }).waitFor()
+  await checkLiveTablePreview(editor)
   await checkMemoMarkdownExport(page, editor)
   assert.equal(await editor.getByRole('button', { name: /发给.*会话/ }).count(), 0)
   assert.equal(await editor.getByRole('button', { name: /标为.*完成/ }).count(), 0)

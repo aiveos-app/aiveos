@@ -1,0 +1,93 @@
+.memo-outline-mask {
+  display: none;
+}
+
+@container memo (width < 850px) {
+  .memo-outline-mask {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    background: #0006;
+  }
+  .memo-outline {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 11;
+    max-width: 85%;
+  }
+}
+
+.memo-reading-width {
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+/* Align the title and section headings with wide tables. Keep prose readable. */
+.memo-editor {
+  container: memo / inline-size;
+}
+.memo-editor[data-wide="true"] .memo-reading-width,
+.memo-editor:has(.memo-preview :is(.md-table-scroll,.md-diagram-block)) .memo-reading-width {
+  max-width: none;
+}
+
+.memo-preview {
+  container-type: inline-size;
+}
+
+.memo-preview .md > :is(p, ul, ol, blockquote) {
+  max-width: 720px;
+}
+
+.memo-preview .md-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.memo-preview .md table {
+  margin: 0;
+  border-style: hidden;
+  word-break: normal;
+  overflow-wrap: break-word;
+  font-variant-numeric: tabular-nums;
+}
+
+.memo-preview .md :is(th, td) {
+  min-width: 5.5em;
+  max-width: 36em;
+  padding: 8px 12px;
+  vertical-align: top;
+}
+
+.memo-preview .md th {
+  white-space: nowrap;
+}
+
+.memo-preview .md td :is(code, strong) {
+  display: inline-block;
+  width: max-content;
+  max-width: 24em;
+  overflow-wrap: anywhere;
+}
+
+/* Measure the pane, not the window: split view can be as narrow as a phone. */
+@container (max-width: 40rem) {
+  .memo-preview .md table:has(th:nth-child(3)) {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .memo-preview .md td {
+    max-width: 18em;
+  }
+
+  .memo-preview .md td :is(code, strong) {
+    max-width: 14em;
+  }
+}

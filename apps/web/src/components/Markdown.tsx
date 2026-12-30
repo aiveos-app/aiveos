@@ -14,7 +14,8 @@ import {
 } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { parseFileRef, type FileRef } from '../lib/fileLink'
+import type { Nodes, Root } from 'mdast'
+import { parseFileRef } from '../lib/fileLink'
 import { splitFrontmatter, type FrontmatterEntry } from '../lib/frontmatter'
 import MarkdownImage from './MarkdownImage'
 import { ImageScope, InsideLink, type MarkdownProps } from './markdownShared'
@@ -27,7 +28,9 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   const diagram = language.toLowerCase() === 'mermaid'
 
   return (
-    <div className="group relative my-3 overflow-hidden rounded-xl border border-border bg-card">
+    <div
+      className={`group relative my-3 overflow-hidden rounded-xl border border-border bg-card ${diagram ? 'md-diagram-block' : ''}`}
+    >
       <div className="flex items-center justify-between border-b border-border bg-secondary px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
         <span>{language || 'text'}</span>
         <div className="flex items-center gap-1.5">
@@ -154,6 +157,32 @@ export const MARKDOWN_COMPONENTS: Components = {
   a: MarkdownLink,
 }
 
+// Convert only bare HTML breaks inside GFM cells. Escaped text, inline code
+// and arbitrary HTML must retain react-markdown's default safe handling.
+function tableBreaks() {
+  function visit(node: Nodes, inCell = false) {
+    if (!('children' in node)) return
+    for (const [index, child] of node.children.entries()) {
+      if (inCell && child.type === 'html' && /^<br\s*\/?>$/i.test(child.value)) {
+        node.children[index] = { type: 'break' }
+      } else if (inCell || ['table', 'tableRow', 'tableCell', 'list', 'listItem', 'blockquote'].includes(child.type)) {
+        visit(child, inCell || child.type === 'tableCell')
+      }
+    }
+  }
+  return (tree: Root) => visit(tree)
+}
+
+const SCROLLABLE_TABLE_PLUGINS = [remarkGfm, tableBreaks]
+const SCROLLABLE_TABLE_COMPONENTS: Components = {
+  ...MARKDOWN_COMPONENTS,
+  table: ({ children }) => (
+    <div className="md-table-scroll">
+      <table>{children}</table>
+    </div>
+  ),
+}
+
 /**
  * The document's YAML header, drawn as a table above the body. A bare
  * `<pre>` would be more faithful, but on a phone the header is what tells you
@@ -217,7 +246,7 @@ function ServiceLink({ href }: { href: string }) {
 }
 
 const Markdown = memo(
-  function Markdown({ text, cwd, onOpenFile }: MarkdownProps) {
+  function Markdown({ text, cwd, onOpenFile, scrollableTables }: MarkdownProps & { scrollableTables?: boolean }) {
     /* Only a real header is split off; `splitFrontmatter` returns null for an
        opening `---` that turns out to be a horizontal rule. */
     const doc = splitFrontmatter(text)
@@ -240,14 +269,22 @@ const Markdown = memo(
       <div className="md">
         {doc && (doc.meta ? <Frontmatter entries={doc.meta} /> : <CodeBlock language="yaml" code={doc.raw} />)}
         <ImageScope.Provider value={scopeValue}>
-          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={urlTransform} components={MARKDOWN_COMPONENTS}>
+          <ReactMarkdown
+            remarkPlugins={scrollableTables ? SCROLLABLE_TABLE_PLUGINS : REMARK_PLUGINS}
+            urlTransform={urlTransform}
+            components={scrollableTables ? SCROLLABLE_TABLE_COMPONENTS : MARKDOWN_COMPONENTS}
+          >
             {doc ? doc.body : text}
           </ReactMarkdown>
         </ImageScope.Provider>
       </div>
     )
   },
-  (prev, next) => prev.text === next.text && prev.cwd === next.cwd && prev.onOpenFile === next.onOpenFile,
+  (prev, next) =>
+    prev.text === next.text &&
+    prev.cwd === next.cwd &&
+    prev.onOpenFile === next.onOpenFile &&
+    prev.scrollableTables === next.scrollableTables,
 )
 
 export default Markdown

@@ -22,8 +22,6 @@ import {
   Table,
   Trash2,
 } from 'lucide-react'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
-import type { HeadingOutlineItem } from './MemoFloatingMenus'
 
 export type MemoEditorMode = 'live' | 'source' | 'split' | 'preview'
 
@@ -35,13 +33,14 @@ export function MemoEditorToolbar({
   allowSplitMode,
   saveState,
   saveError,
-  outline,
+  hasOutline,
+  outlineOpen,
+  toggleOutline,
   copiedNotice,
   onSelectMode,
   onInsertLinePrefix,
   onToggleWrap,
   onInsertSnippet,
-  onScrollToLine,
   onCopyMarkdown,
   onExportMarkdown,
 }: {
@@ -49,13 +48,14 @@ export function MemoEditorToolbar({
   allowSplitMode: boolean
   saveState: 'idle' | 'saving' | 'saved' | 'error'
   saveError: string | null
-  outline: HeadingOutlineItem[]
+  hasOutline: boolean
+  outlineOpen: boolean
+  toggleOutline: () => void
   copiedNotice: boolean
   onSelectMode: (mode: MemoEditorMode) => void
   onInsertLinePrefix: (prefix: string) => void
   onToggleWrap: (marker: string, fallbackText?: string) => void
   onInsertSnippet: (before: string, after?: string, fallbackText?: string) => void
-  onScrollToLine: (line: number) => void
   onCopyMarkdown: () => void
   onExportMarkdown: () => void
 }) {
@@ -218,26 +218,17 @@ export function MemoEditorToolbar({
             <span className="truncate @max-[17rem]:sr-only">{status}</span>
           </span>
         )}
-        {outline.length > 0 && effectiveMode !== 'preview' && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" title="文档大纲" aria-label="文档大纲" className={TOOL_BTN}>
-                <ListTree className="size-3.5" strokeWidth={1.7} />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="max-h-72 min-w-52 overflow-y-auto rounded-lg">
-              {outline.map((heading) => (
-                <DropdownMenuItem
-                  key={`${heading.line}-${heading.text}`}
-                  className="text-xs"
-                  style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
-                  onSelect={() => onScrollToLine(heading.line)}
-                >
-                  <span className="truncate">{heading.text}</span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+        {hasOutline && (
+          <button
+            type="button"
+            title="文档大纲"
+            aria-label="文档大纲"
+            aria-expanded={outlineOpen}
+            onClick={toggleOutline}
+            className={`${TOOL_BTN} ${outlineOpen ? 'bg-secondary text-foreground' : ''}`}
+          >
+            <ListTree className="size-3.5" strokeWidth={1.7} />
+          </button>
         )}
         <button
           type="button"

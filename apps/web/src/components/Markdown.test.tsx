@@ -34,6 +34,27 @@ describe('document structure', () => {
     expect(render('# 标题\n\n正文')).not.toContain('<dl')
   })
 
+  it('renders only bare breaks in scrollable table cells and keeps other HTML inert', () => {
+    const text = [
+      '外部<br>正文',
+      '',
+      '| 配方 | 实测 |',
+      '|---|---:|',
+      '| `v1`<br>说明 | **A<BR />B** |',
+      '| `<br>` | <br onclick="x"> |',
+    ].join('\n')
+    const html = renderToStaticMarkup(<Markdown text={text} scrollableTables />)
+    expect(html).toContain('class="md-table-scroll"')
+    expect(html.match(/<br\s*\/?>/g)).toHaveLength(2)
+    expect(html).toContain('外部&lt;br&gt;正文')
+    expect(html).toContain('<code>&lt;br&gt;</code>')
+    expect(html).toContain('&lt;br onclick=')
+    expect(html).toContain('text-align:right')
+    const normal = render(text)
+    expect(normal).not.toContain('md-table-scroll')
+    expect(normal).not.toMatch(/<br\s*\/?>/)
+  })
+
   it('shows quoted and Unicode metadata fields', () => {
     const html = render('---\n"title": "Hello"\n标题: 示例\nname: demo\n---\n# Body')
     expect(html).toContain('>title</dt>')

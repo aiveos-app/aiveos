@@ -1,6 +1,7 @@
 .memo-cm-host {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   flex: 1;
   position: relative;
@@ -35,6 +36,7 @@
 }
 
 .memo-cm-host .cm-content {
+  min-width: 0;
   caret-color: var(--workbench-focus, #60a5fa);
   padding: 0;
 }
@@ -109,6 +111,17 @@
   font-weight: 600;
   padding-top: 6px;
   color: color-mix(in srgb, var(--foreground) 88%, var(--muted-foreground));
+}
+
+.memo-cm-heading-rule {
+  font-size: 3px;
+  line-height: 1;
+}
+
+.memo-cm-ordinal {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
 }
 
 .memo-cm-strong {
@@ -345,6 +358,15 @@
   opacity: 0.72;
 }
 
+@media (max-width: 600px) {
+  .memo-cm-host .cm-scroller { padding-inline: 16px; }
+}
+.memo-editor[data-wide="true"] .memo-cm-centered .cm-content {
+  max-width: none;
+}
+.memo-cm-centered .cm-line {
+  max-width: 720px;
+}
 /* Raw source mode */
 .memo-cm-raw .cm-editor {
   font-family: var(--font-mono);

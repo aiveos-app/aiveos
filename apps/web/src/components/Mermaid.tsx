@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
-type State = { status: 'loading' } | { status: 'ready'; svg: string } | { status: 'error'; message: string }
+type State =
+  | { status: 'loading' }
+  | { status: 'ready'; svg: string }
+  | { status: 'error'; message: string; svg?: string }
 
 /**
  * Mermaid is a parser, a layout engine and a dozen diagram types — several
@@ -47,7 +50,7 @@ let nextId = 0
 
 const STREAM_RENDER_DEBOUNCE_MS = 300
 
-export default function Mermaid({ code }: { code: string }) {
+export default function Mermaid({ code, keepLastValid = false }: { code: string; keepLastValid?: boolean }) {
   const [state, setState] = useState<State>({ status: 'loading' })
   const hasMountedRef = useRef(false)
 
@@ -58,7 +61,11 @@ export default function Mermaid({ code }: { code: string }) {
 
     const run = () => {
       if (cancelled) return
-      setState((prev) => (prev.status === 'ready' ? prev : { status: 'loading' }))
+      setState((prev) =>
+        prev.status === 'ready' || (keepLastValid && prev.status === 'error' && prev.svg)
+          ? prev
+          : { status: 'loading' },
+      )
       const id = `vm-mermaid-${++nextId}`
       load()
         .then(({ default: mermaid }) => (cancelled ? null : mermaid.render(id, code)))
@@ -66,7 +73,12 @@ export default function Mermaid({ code }: { code: string }) {
           if (!cancelled && result) setState({ status: 'ready', svg: result.svg })
         })
         .catch((err: unknown) => {
-          if (!cancelled) setState({ status: 'error', message: describe(err) })
+          if (!cancelled)
+            setState((prev) => ({
+              status: 'error',
+              message: describe(err),
+              svg: keepLastValid && prev.status !== 'loading' ? prev.svg : undefined,
+            }))
         })
     }
 
@@ -82,23 +94,30 @@ export default function Mermaid({ code }: { code: string }) {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [code])
+  }, [code, keepLastValid])
 
   if (state.status === 'loading') {
     return <div className="px-3 py-6 text-center text-[12px] text-muted-foreground/70">图表绘制中…</div>
   }
 
-  if (state.status === 'error') {
-    return (
+  const error =
+    state.status === 'error' ? (
       <div className="px-3 py-2.5">
-        <div className="text-[12px] text-warning">图表渲染失败</div>
+        <div className="text-[12px] text-warning">图表渲染失败{state.svg ? '，保留上次有效图表' : ''}</div>
         <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted-foreground">
           {state.message}
         </div>
       </div>
-    )
-  }
-
+    ) : null
+  if (!state.svg) return error
+  return (
+    <>
+      {error}
+      <DiagramSvg svg={state.svg} />
+    </>
+  )
+}
+function DiagramSvg({ svg }: { svg: string }) {
   return (
     /* Natural width and a scrollbar rather than `max-width: 100%`: mermaid's
        own shrink-to-fit turns a six-node flowchart into unreadable 6px text on
@@ -106,7 +125,7 @@ export default function Mermaid({ code }: { code: string }) {
     <div
       className="scroll-x px-3 py-3 [&_svg]:mx-auto [&_svg]:h-auto"
       // biome-ignore lint/security/noDangerouslySetInnerHtml: mermaid sanitizes its own SVG under securityLevel 'strict'
-      dangerouslySetInnerHTML={{ __html: state.svg }}
+      dangerouslySetInnerHTML={{ __html: svg }}
     />
   )
 }

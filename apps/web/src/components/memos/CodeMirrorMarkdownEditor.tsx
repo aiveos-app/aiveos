@@ -6,6 +6,7 @@ import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/vi
 import { GFM } from '@lezer/markdown'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { livePreviewPlugin, rawHighlightStyle } from './livePreviewExtension'
+import { livePreviewBlocks } from './livePreviewBlocks'
 import { filterSlashCommands, SelectionBubbleBar, type SlashCommandItem, SlashCommandPopup } from './MemoFloatingMenus'
 import './memo-editor.css'
 
@@ -55,6 +56,7 @@ export interface CodeMirrorMarkdownEditorProps {
   placeholder?: string
   autoFocus?: boolean
   onSaveShortcut?: () => void
+  onSource?: () => void
   ariaLabel?: string
 }
 
@@ -68,6 +70,7 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
       placeholder = '开始书写… 输入 / 插入块，选中文字唤出格式条，支持 #标签 和 - [ ] 待办',
       autoFocus = false,
       onSaveShortcut,
+      onSource,
       ariaLabel = 'Markdown 备忘录编辑器',
     },
     ref,
@@ -80,6 +83,9 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
     onChangeRef.current = onChange
     onSaveRef.current = onSaveShortcut
 
+    const sourceRef = useRef(onSource)
+    sourceRef.current = onSource
+    const [blocks] = useState(() => livePreviewBlocks(() => sourceRef.current?.()))
     const [slash, setSlash] = useState<SlashState | null>(null)
     const [slashIndex, setSlashIndex] = useState(0)
     const [bubble, setBubble] = useState<{ left: number; top: number } | null>(null)
@@ -197,7 +203,7 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
         setSlash(null)
       }
 
-      const modeExtension: Extension = livePreview ? [livePreviewPlugin] : []
+      const modeExtension: Extension = livePreview ? [blocks, livePreviewPlugin] : []
       const state = EditorState.create({
         doc: value,
         extensions: [
@@ -336,9 +342,13 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
       const view = viewRef.current
       if (!view) return
       view.dispatch({
-        effects: liveCompartment.current.reconfigure(livePreview ? [livePreviewPlugin] : []),
+        effects: liveCompartment.current.reconfigure(livePreview ? [blocks, livePreviewPlugin] : []),
       })
-    }, [livePreview])
+      if (!livePreview) {
+        view.focus()
+        view.dispatch({ scrollIntoView: true })
+      }
+    }, [livePreview, blocks])
 
     return (
       <div

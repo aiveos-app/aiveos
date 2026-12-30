@@ -1,6 +1,7 @@
 import { HighlightStyle, syntaxTree } from '@codemirror/language'
 import { type EditorState, RangeSetBuilder } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import { mermaidFence } from './livePreviewBlocks'
 import { tags as lezerTags } from '@lezer/highlight'
 import {
   BulletWidget,
@@ -13,6 +14,8 @@ import {
 } from './livePreviewWidgets'
 
 const HEADING_CLASSES: Record<string, string> = {
+  SetextHeading1: 'memo-cm-h1',
+  SetextHeading2: 'memo-cm-h2',
   ATXHeading1: 'memo-cm-h1',
   ATXHeading2: 'memo-cm-h2',
   ATXHeading3: 'memo-cm-h3',
@@ -39,6 +42,11 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
   const state = view.state
   const items: PendingDecoration[] = []
   const styledLines = new Set<number>()
+  const marker = (from: number, to: number, editing: boolean) => {
+    if (to <= from || state.doc.lineAt(from).to < to) return
+    const deco = editing ? Decoration.mark({ class: 'memo-cm-syntax-dim' }) : Decoration.replace({})
+    items.push({ from, to, deco, priority: editing ? 3 : 1, isReplace: !editing })
+  }
   const codeLineStarts = new Set<number>()
 
   for (const { from, to } of view.visibleRanges) {
@@ -50,7 +58,27 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         const nodeFrom = node.from
         const nodeTo = node.to
 
+        if (name === 'Table') return false
+
+        if (name === 'CodeBlock') {
+          const last = state.doc.lineAt(Math.min(nodeTo, to)).number
+          for (let n = state.doc.lineAt(Math.max(nodeFrom, from)).number; n <= last; n++) {
+            const line = state.doc.line(n)
+            if (codeLineStarts.has(line.from)) continue
+            codeLineStarts.add(line.from)
+            items.push({
+              from: line.from,
+              to: line.from,
+              deco: Decoration.line({ class: 'memo-cm-code-body' }),
+              priority: 0,
+            })
+            pushCodeSyntaxTokens(line.text, line.from, items)
+          }
+          return false
+        }
+
         if (name === 'FencedCode') {
+          if (mermaidFence(node.node, state.doc)) return false
           const startLine = state.doc.lineAt(nodeFrom).number
           const endLine = state.doc.lineAt(nodeTo).number
           const openingLine = state.doc.line(startLine)
@@ -135,24 +163,24 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
               priority: 0,
             })
           }
-          const match = /^#{1,6}\s+/.exec(line.text)
-          if (match) {
-            if (!selectionTouchesLine(state, nodeFrom)) {
-              items.push({
-                from: line.from,
-                to: line.from + match[0].length,
-                deco: Decoration.replace({}),
-                priority: 1,
-                isReplace: true,
-              })
-            } else {
-              items.push({
-                from: line.from,
-                to: line.from + match[0].length,
-                deco: Decoration.mark({ class: 'memo-cm-syntax-dim' }),
-                priority: 3,
-              })
+          const editing = view.hasFocus && selectionTouches(state, nodeFrom, nodeTo)
+          const [start, end] = node.node.getChildren('HeaderMark')
+          if (name.startsWith('Setext')) {
+            if (start) {
+              const underline = state.doc.lineAt(start.from)
+              marker(start.from, start.to, editing)
+              if (!editing)
+                items.push({
+                  from: underline.from,
+                  to: underline.from,
+                  deco: Decoration.line({ class: 'memo-cm-heading-rule' }),
+                  priority: 0,
+                })
             }
+          } else if (start) {
+            const padding = /^\s*/.exec(state.doc.sliceString(start.to, line.to))?.[0].length ?? 0
+            marker(start.from, start.to + padding, editing)
+            if (end) marker(end.from, end.to, editing)
           }
           return
         }
@@ -240,7 +268,9 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 
         if (name === 'ListMark') {
           const raw = state.doc.sliceString(nodeFrom, nodeTo)
-          if (raw === '-' || raw === '*' || raw === '+') {
+          if (/^\d+[.)]$/.test(raw)) {
+            items.push({ from: nodeFrom, to: nodeTo, deco: Decoration.mark({ class: 'memo-cm-ordinal' }), priority: 3 })
+          } else if (raw === '-' || raw === '*' || raw === '+') {
             const line = state.doc.lineAt(nodeFrom)
             const rest = state.doc.sliceString(nodeTo, line.to)
             if (!/^\s+\[[ xX]\]/.test(rest) && !selectionTouches(state, nodeFrom, nodeTo)) {
@@ -279,44 +309,36 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
               deco: Decoration.mark({ class: cls }),
               priority: 3,
             })
-            const deco = !selectionTouches(state, nodeFrom, nodeTo)
-              ? { deco: Decoration.replace({}), priority: 1, isReplace: true }
-              : { deco: Decoration.mark({ class: 'memo-cm-syntax-dim' }), priority: 3 }
-            items.push({ from: nodeFrom, to: nodeFrom + markerLen, ...deco })
-            items.push({ from: nodeTo - markerLen, to: nodeTo, ...deco })
+            const editing = view.hasFocus && selectionTouches(state, nodeFrom, nodeTo)
+            marker(nodeFrom, nodeFrom + markerLen, editing)
+            marker(nodeTo - markerLen, nodeTo, editing)
           }
           return
         }
 
-        if (name === 'Link') {
-          const raw = state.doc.sliceString(nodeFrom, nodeTo)
-          const parsed = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw)
-          if (parsed) {
-            const labelStart = nodeFrom + 1
-            const labelEnd = labelStart + parsed[1].length
-            items.push({
-              from: labelStart,
-              to: labelEnd,
-              deco: Decoration.mark({ class: 'memo-cm-link', attributes: { 'data-href': parsed[2] } }),
-              priority: 3,
-            })
-            if (!selectionTouches(state, nodeFrom, nodeTo)) {
-              items.push({
-                from: nodeFrom,
-                to: labelStart,
-                deco: Decoration.replace({}),
-                priority: 1,
-                isReplace: true,
-              })
-              items.push({
-                from: labelEnd,
-                to: nodeTo,
-                deco: Decoration.replace({}),
-                priority: 1,
-                isReplace: true,
-              })
-            }
-          }
+        if (name === 'Escape') {
+          marker(nodeFrom, nodeFrom + 1, view.hasFocus && selectionTouches(state, nodeFrom, nodeTo))
+          return
+        }
+
+        if (name === 'Link' || name === 'Autolink' || name === 'URL') {
+          if (name === 'URL' && ['Link', 'Autolink', 'Image'].includes(node.node.parent?.name ?? '')) return
+          const url = name === 'URL' ? node : node.node.getChild('URL')
+          if (!url) return
+          const href = state.doc.sliceString(url.from, url.to)
+          const [open, close] = node.node.getChildren('LinkMark')
+          const labelStart = open?.to ?? nodeFrom
+          const labelEnd = close?.from ?? nodeTo
+          if (labelStart >= labelEnd || state.doc.lineAt(labelEnd).to < nodeTo) return
+          items.push({
+            from: labelStart,
+            to: labelEnd,
+            deco: Decoration.mark({ class: 'memo-cm-link', attributes: { 'data-href': href } }),
+            priority: 3,
+          })
+          const editing = view.hasFocus && selectionTouches(state, nodeFrom, nodeTo)
+          marker(nodeFrom, labelStart, editing)
+          marker(labelEnd, nodeTo, editing)
         }
       },
     })
@@ -362,7 +384,13 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
       this.decorations = buildLivePreviewDecorations(view)
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+      if (
+        update.docChanged ||
+        update.selectionSet ||
+        update.focusChanged ||
+        update.viewportChanged ||
+        syntaxTree(update.startState) !== syntaxTree(update.state)
+      ) {
         this.decorations = buildLivePreviewDecorations(update.view)
       }
     }

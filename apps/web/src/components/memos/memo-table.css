@@ -1,0 +1,241 @@
+
+.memo-cm-table {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card) 52%, transparent);
+}
+
+.memo-cm-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94em;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+  white-space: normal;
+}
+
+.memo-cm-table th,
+.memo-cm-table td {
+  padding: 7px 12px;
+  min-width: 4.5em;
+  max-width: 32em;
+  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  overflow-wrap: break-word;
+  vertical-align: top;
+}
+
+.memo-cm-table tr > :first-child {
+  border-left: 0;
+}
+
+.memo-cm-table tr > :last-child {
+  border-right: 0;
+}
+
+.memo-cm-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.memo-cm-table th {
+  background: color-mix(in srgb, var(--secondary) 74%, var(--background));
+  color: var(--foreground);
+  font-weight: 650;
+  white-space: nowrap;
+  border-top: 0;
+}
+
+.memo-cm-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--secondary) 18%, transparent);
+}
+
+.memo-cm-table tbody tr:hover {
+  background: color-mix(in srgb, var(--secondary) 46%, transparent);
+}
+
+.memo-cm-table code {
+  font-family: var(--font-mono);
+  font-size: 0.91em;
+  color: #93c5fd;
+}
+
+.memo-live-block {
+  container-type: inline-size;
+  position: relative;
+  max-width: 100%;
+  white-space: normal;
+  --memo-accent: var(--workbench-focus, #60a5fa);
+}
+.memo-grid-bar, .memo-grid-tools, .memo-grid-size, .memo-grid-pages,
+.memo-grid-bar button, .memo-cell-sheet button, .memo-cell-sheet > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.memo-grid-bar {
+  justify-content: space-between;
+  height: 34px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+.memo-grid-tools {
+  opacity: 0;
+}
+.memo-live-block:is(:hover, :focus-within, :has(.is-current)) .memo-grid-tools {
+  opacity: 1;
+}
+.memo-grid-bar svg, .memo-grid-pages svg {
+  width: 15px;
+  height: 15px;
+}
+.memo-grid-bar button, .memo-grid-pages button, .memo-cell-sheet button {
+  padding: 5px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.memo-grid-bar button:hover, .memo-grid-pages button:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.memo-grid-notice {
+  position: absolute;
+  right: 6px;
+  top: 36px;
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--foreground);
+  padding: 4px 8px;
+  font-size: 12px;
+  z-index: 4;
+}
+.memo-cm-table {
+  position: relative;
+  overscroll-behavior-inline: contain;
+}
+.memo-cm-table .is-current {
+  outline: 2px solid var(--memo-accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--memo-accent) 12%, var(--card));
+  white-space: normal;
+}
+.memo-cm-table .is-axis {
+  color: var(--memo-accent);
+}
+.memo-cell-input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  field-sizing: content;
+  min-height: 1.55em;
+  max-height: 35dvh;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  background: transparent;
+  resize: none;
+  outline: none;
+  border: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: var(--memo-accent);
+}
+.memo-cell-input[data-format="StrongEmphasis"] {font-weight: 700}
+.memo-cell-input[data-format="InlineCode"] {font-family: var(--font-mono);color:#93c5fd}
+.memo-cell-input[data-format="Emphasis"] {font-style: italic}
+.memo-cell-input[data-format="Strikethrough"] {text-decoration:line-through}
+.memo-grid-pages {display:none}
+.memo-cell-sheet {
+  z-index: 8;
+  order: 3;
+  background: var(--card);
+  color: var(--foreground);
+  border-top: 1px solid var(--border);
+  padding: 6px 10px;
+  font-size: 13px;
+  flex: none;
+}
+.memo-cell-sheet > div {
+  justify-content: space-between;
+}
+.memo-cell-sheet strong {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.memo-cell-sheet button:last-child {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding-inline: 12px;
+}
+.memo-cell-sheet textarea {
+  min-height: 4em;
+  max-height: 20dvh;
+  font-size: 16px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--background);
+  border: 1px solid var(--ring);
+  margin: 6px 0;
+}
+.memo-cm-host:has(.memo-cell-sheet) .cm-editor {
+  min-height: 0;
+  flex: 1;
+}
+@media (pointer:coarse) {
+  .memo-grid-tools {opacity: 1}
+}
+@container (max-width: 560px) {
+  .memo-grid-tools {opacity: 1; gap: 0}
+  .memo-grid-bar {height: 40px}
+  .memo-grid-bar button {min-height: 34px;padding-inline: 6px}
+  .memo-grid-pages {
+    display: flex;
+    justify-content: flex-end;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .memo-grid-pages button {padding: 9px 13px}
+  .memo-grid-pages button:disabled {opacity:0.35}
+  .memo-cm-table {
+    scroll-snap-type: x mandatory;
+    touch-action: pan-x pan-y;
+  }
+  .memo-cm-table table {
+    width: max-content;
+    min-width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .memo-cm-table :is(th,td) {
+    box-sizing: border-box;
+    padding: 9px;
+    border-top: none;
+    border-left: none;
+    white-space: normal;
+    min-width: calc(60cqi - 2px);
+    max-width: calc(60cqi - 2px);
+    overflow-wrap: anywhere;
+    scroll-snap-align: end;
+  }
+  .memo-cm-table tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 40cqi;
+    max-width: 40cqi;
+    background: var(--card);
+    scroll-snap-align: none;
+  }
+  .memo-cm-table tr > :first-child:is(th,.is-current){background:var(--secondary)}
+}
+@container (max-width: 300px) {
+  .memo-grid-size {display:none}
+  .memo-grid-bar {justify-content:flex-end}
+}

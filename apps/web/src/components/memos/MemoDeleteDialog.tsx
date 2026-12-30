@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { useMemoDialogEscape } from './useMemoDialogEscape'
 import { isLocalMemoId } from '../../lib/memoOutbox'
 import { formatMemoError, useMemoStore } from '../../lib/memos'
 import { useWorkbenchStoreApi } from '../../lib/workbench'
@@ -26,24 +27,11 @@ export function MemoDeleteDialog({
 }) {
   const [busy, setBusy] = useState(false)
   const workbench = useWorkbenchStoreApi()
-  const content = useRef<HTMLDivElement>(null)
+  const content = useMemoDialogEscape(busy, onClose)
   const [error, setError] = useState<string>()
   const empty = request.kind === 'empty'
   const permanent = request.kind !== 'delete'
   const localOnly = useMemoStore((s) => request.kind === 'delete' && isLocalMemoId(s.resolveMemoId(request.id)))
-
-  // Focus can enter the confirmation before Radix transfers Escape from the parent sheet.
-  useLayoutEffect(() => {
-    function cancel(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || !(event.target instanceof Node)) return
-      if (!content.current?.contains(event.target)) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (!busy) onClose()
-    }
-    window.addEventListener('keydown', cancel, true)
-    return () => window.removeEventListener('keydown', cancel, true)
-  }, [busy, onClose])
 
   const confirm = async () => {
     if (busy) return

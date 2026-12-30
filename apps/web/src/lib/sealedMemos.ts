@@ -342,13 +342,14 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     }
   }
 
-  async function exportJsonl() {
-    await refresh()
+  async function exportJsonl(signal?: AbortSignal) {
+    await refresh(signal)
     const entries = filterMemos(index.values(), {})
     const parts: BlobPart[] = [
       `${JSON.stringify({ format: 'aiveos-memos-jsonl-v1', exportedAt: Date.now(), count: entries.length })}\n`,
     ]
-    for await (const batch of batches(entries)) parts.push(new Blob(batch.map((item) => `${JSON.stringify(item)}\n`)))
+    for await (const batch of batches(entries, signal))
+      parts.push(new Blob(batch.map((item) => `${JSON.stringify(item)}\n`)))
     return new Blob(parts, { type: 'application/x-ndjson' })
   }
 

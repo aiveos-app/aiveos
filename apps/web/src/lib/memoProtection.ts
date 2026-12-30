@@ -6,9 +6,17 @@ import { workbenchRuntime } from './runtime'
 import type { createSealedMemos } from './sealedMemos'
 
 type SealedApi = ReturnType<typeof createSealedMemos>
+type Transfers = Pick<SealedApi, 'exportMemos' | 'importMemos' | 'exportJsonl'>
+interface ActiveVault {
+  epoch: string
+  cacheKey?: string
+  api: Omit<SealedApi, keyof Transfers>
+  transfers: Transfers
+  verify: (passphrase: string, signal: AbortSignal) => Promise<void>
+}
 
 let policy: MemoVaultPolicy = {}
-let active: { epoch: string; cacheKey?: string; api: SealedApi } | undefined
+let active: ActiveVault | undefined
 let acknowledged = false
 
 export function clearMemoSecrets(reset = false) {
@@ -22,9 +30,32 @@ export function acknowledgeMemoHttp() {
   if (policy.httpCompat && !policy.blocked) acknowledged = true
 }
 
-export function sealedApi() {
+function unlockedVault() {
   if (!active || policy.blocked) throw new ApiError('memo_vault_locked', 423, 'memo_vault_locked')
-  return active.api
+  return active
+}
+
+export function sealedApi() {
+  return unlockedVault().api
+}
+
+/** Verify the current envelope for this operation only, without renewing the login grant or replacing live keys. */
+export async function withMemoPassphrase<T>(
+  passphrase: string,
+  operation: (transfers: Transfers) => Promise<T> | T,
+  cancel?: AbortSignal,
+): Promise<T> {
+  const vault = unlockedVault()
+  const session = memoSessionSignal()
+  const signal = cancel ? AbortSignal.any([session, cancel]) : session
+  if (!passphrase?.trim()) throw new ApiError('invalid_passphrase', 403, 'invalid_passphrase')
+  await vault.verify(passphrase, signal)
+  signal.throwIfAborted()
+  if (active !== vault) throw new DOMException('保险库已变更', 'AbortError')
+  const result = await operation(vault.transfers)
+  signal.throwIfAborted()
+  if (active !== vault) throw new DOMException('保险库已变更', 'AbortError')
+  return result
 }
 
 function remoteHttpPage() {
@@ -106,8 +137,17 @@ export async function authorizeMemo(request: RunnerRequestFn, action: MemoKeyAct
       return request(path, init)
     }
     const cacheKey = httpCompat ? undefined : btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    const envelope = proof.next ?? challenge.envelope
+    if (!envelope) throw new Error('invalid_memo_envelope')
+    const { exportMemos, importMemos, exportJsonl, ...api } = clientModule.createSealedMemos(bound, keys, epoch)
     active?.api.dispose()
-    active = { epoch, cacheKey, api: clientModule.createSealedMemos(bound, keys, epoch) }
+    active = {
+      epoch,
+      cacheKey,
+      api,
+      transfers: { exportMemos, importMemos, exportJsonl },
+      verify: (password, signal) => cryptoModule.verifyMemoPassphrase(cipher, envelope, password, signal),
+    }
     return { status: { ...status, httpCompat }, recoveryKey }
   } catch (err) {
     keys.data.dispose()

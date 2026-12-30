@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { memoTargetKey, summarizeMemo } from '@aiveos/protocol/memos'
 import { cwd, emptyProjectCwd, runners, summary, threadId } from './fixtures.mjs'
+import { checkMemoBackup, checkMemoMarkdownExport } from './memo-transfers.mjs'
 
 function note(id, target) {
   return summarizeMemo({
@@ -434,6 +435,7 @@ export async function checkMemoDraft(page, width, source) {
   const editor = page.getByRole('dialog', { name: '整理回答' })
   await editor.locator('.cm-content').waitFor()
   await editor.getByRole('button', { name: '复制 Markdown' }).waitFor()
+  await checkMemoMarkdownExport(page, editor)
   assert.equal(await editor.getByRole('button', { name: /发给.*会话/ }).count(), 0)
   assert.equal(await editor.getByRole('button', { name: /标为.*完成/ }).count(), 0)
   await editor.getByRole('button', { name: '删除备忘录' }).click()
@@ -450,6 +452,8 @@ export async function checkMemoDraft(page, width, source) {
   assert.equal(saved.content, edited)
   if (width === 1440) await checkMemoConflict(page)
   await page.keyboard.press('Escape')
+  await editor.waitFor({ state: 'hidden' })
+  await checkMemoBackup(page)
   if (width === 1440) {
     const inspector = page.getByRole('complementary', { name: '检查器' })
     const section = inspector.getByRole('region', { name: '上下文关联备忘录' })

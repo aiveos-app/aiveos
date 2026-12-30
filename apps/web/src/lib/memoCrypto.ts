@@ -67,7 +67,13 @@ function wrapContext(meta: Pick<MemoEnvelope, 'vaultId' | 'publicKey'>, role: st
   return JSON.stringify(['aiveos-memos:key:v1', meta.vaultId, meta.publicKey, role])
 }
 
-async function unwrap(cipher: MemoCipher, meta: MemoEnvelope, secret: string, recovery: boolean, signal: AbortSignal) {
+async function openKeyBundle(
+  cipher: MemoCipher,
+  meta: MemoEnvelope,
+  secret: string,
+  recovery: boolean,
+  signal: AbortSignal,
+) {
   if (meta.v !== 1) throw new Error('不支持的备忘录加密版本')
   const raw = recovery ? recoveryBytes(secret) : undefined
   const key = raw ? await cipher.aes(raw) : await passKey(cipher, secret, meta.salt, signal)
@@ -75,17 +81,36 @@ async function unwrap(cipher: MemoCipher, meta: MemoEnvelope, secret: string, re
   try {
     const context = wrapContext(meta, recovery ? 'recovery' : 'password')
     const data = await decrypt(key, context, recovery ? meta.recoveryWrap : meta.passWrap)
-    try {
-      if (data.length !== 64) throw new Error('invalid_memo_envelope')
-      return { master: data.slice(0, 32), privateKey: data.slice(32), publicKey: decode(meta.publicKey) }
-    } finally {
+    if (data.length !== 64) {
       data.fill(0)
+      throw new Error('invalid_memo_envelope')
     }
+    return data
   } catch {
     const code = recovery ? 'invalid_recovery_key' : 'invalid_passphrase'
     throw new ApiError(code, 403, code)
   } finally {
     key.dispose()
+  }
+}
+
+export async function verifyMemoPassphrase(
+  cipher: MemoCipher,
+  meta: MemoEnvelope,
+  secret: string,
+  signal: AbortSignal,
+) {
+  const bundle = await openKeyBundle(cipher, meta, secret, false, signal)
+  bundle.fill(0)
+  signal.throwIfAborted()
+}
+
+async function unwrap(cipher: MemoCipher, meta: MemoEnvelope, secret: string, recovery: boolean, signal: AbortSignal) {
+  const data = await openKeyBundle(cipher, meta, secret, recovery, signal)
+  try {
+    return { master: data.slice(0, 32), privateKey: data.slice(32), publicKey: decode(meta.publicKey) }
+  } finally {
+    data.fill(0)
   }
 }
 

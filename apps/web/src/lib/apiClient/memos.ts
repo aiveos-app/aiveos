@@ -11,7 +11,7 @@ import type {
   UnlockMemoVaultRequest,
   UpdateMemoRequest,
 } from '@aiveos/protocol'
-import { applyMemoPolicy, authorizeMemo, sealedApi } from '../memoProtection'
+import { applyMemoPolicy, authorizeMemo, sealedApi, withMemoPassphrase } from '../memoProtection'
 import { inMemoSession, memoRequestInit, memoSessionSignal } from '../memoSession'
 import type { RunnerRequestFn } from './http'
 
@@ -44,8 +44,10 @@ export function createMemosApi(send: RunnerRequestFn) {
     deleteMemo: async (id: string, permanent = false) => inMemoSession(sealedApi().deleteMemo(id, permanent)),
     restoreMemo: async (id: string) => inMemoSession(sealedApi().restoreMemo(id)),
     emptyMemoTrash: async () => inMemoSession(sealedApi().emptyMemoTrash()),
-    exportMemos: async () => inMemoSession(sealedApi().exportMemos()),
-    importMemos: async (body: ImportMemosRequest) => inMemoSession(sealedApi().importMemos(body)),
+    exportMemos: (passphrase: string) =>
+      withMemoPassphrase(passphrase, (backup) => inMemoSession(backup.exportMemos())),
+    importMemos: (body: ImportMemosRequest, passphrase: string) =>
+      withMemoPassphrase(passphrase, (backup) => inMemoSession(backup.importMemos(body))),
     enableMemoVault: async (body: SetupMemoVaultRequest) => authorizeMemo(request, 'setup', '', body.passphrase),
     unlockMemoVault: async (body: UnlockMemoVaultRequest): Promise<{ status: MemoVaultStatus }> =>
       authorizeMemo(request, 'unlock', body.passphrase),

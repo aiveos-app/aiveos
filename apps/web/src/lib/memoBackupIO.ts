@@ -1,5 +1,5 @@
 import type { ImportMemosResponse, MemoItem } from '@aiveos/protocol'
-import { sealedApi } from './memoProtection'
+import { withMemoPassphrase } from './memoProtection'
 import { downloadBlob } from './download'
 import { memoSessionSignal } from './memoSession'
 import { isNetworkLikeError } from './memoOutbox'
@@ -16,13 +16,33 @@ export interface MemoImportProgress {
   percent: number
 }
 
-/** Build a plaintext user export in the browser, in bounded decrypted batches. */
-export async function downloadMemosJsonlExport(): Promise<void> {
+export type MemoFileRequest = { kind: 'export' } | { kind: 'import'; file: File }
+
+export async function transferMemoFile(
+  request: MemoFileRequest,
+  passphrase: string,
+  signal: AbortSignal,
+  onProgress?: (progress: MemoImportProgress) => void,
+) {
   const session = memoSessionSignal()
-  const blob = await sealedApi().exportJsonl()
+  const result = await withMemoPassphrase(
+    passphrase,
+    async (backup) => {
+      if (request.kind === 'import') {
+        return importMemosFromFile(request.file, (memos) => backup.importMemos({ memos }), onProgress, signal)
+      }
+      return backup.exportJsonl(signal)
+    },
+    signal,
+  )
   session.throwIfAborted()
-  const stamp = new Date().toISOString().slice(0, 10)
-  downloadBlob(`aiveos-memos-${stamp}.jsonl`, blob)
+  signal.throwIfAborted()
+  if (result instanceof Blob) {
+    const stamp = new Date().toISOString().slice(0, 10)
+    downloadBlob(`aiveos-memos-${stamp}.jsonl`, result)
+    return '已开始下载全部备忘录备份（.jsonl）'
+  }
+  return `导入完成：新增 ${result.imported} 条，跳过已存在/无效 ${result.skipped} 条`
 }
 
 async function sendBatchWithRetry(
@@ -62,8 +82,9 @@ export async function importMemosFromFile(
   file: File,
   sendBatch: (memos: Array<Partial<MemoItem>>) => Promise<ImportMemosResponse>,
   onProgress?: (progress: MemoImportProgress) => void,
+  cancel?: AbortSignal,
 ): Promise<ImportMemosResponse> {
-  const session = memoSessionSignal()
+  const session = cancel ? AbortSignal.any([memoSessionSignal(), cancel]) : memoSessionSignal()
   const send = async (items: Array<Partial<MemoItem>>) => {
     session.throwIfAborted()
     const result = await sendBatch(items)
@@ -129,6 +150,7 @@ export async function importMemosFromFile(
     }
 
     while (true) {
+      session.throwIfAborted()
       const { value, done } = await reader.read()
       if (done) break
       if (value) {

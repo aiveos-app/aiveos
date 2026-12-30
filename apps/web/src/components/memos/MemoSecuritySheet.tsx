@@ -1,13 +1,14 @@
-import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { deriveMemoTitle, type MemoItem } from '@aiveos/protocol'
 import { Download, HardDriveDownload, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { api } from '../../lib/api'
 import { relativeTime } from '../../lib/format'
-import { downloadMemosJsonlExport, importMemosFromFile, type MemoImportProgress } from '../../lib/memoBackupIO'
-import { formatMemoError, isMemoVaultLockedError, type MemoSecurityTab, useMemoStore } from '../../lib/memos'
+import type { MemoFileRequest } from '../../lib/memoBackupIO'
+import { isMemoVaultLockedError, type MemoSecurityTab, useMemoStore } from '../../lib/memos'
 import Sheet from '../Sheet'
 import { MemoDeleteDialog, type MemoDeletion } from './MemoDeleteDialog'
 import { MemoSecurityVaultTab } from './MemoSecurityVaultTab'
+import { MemoTransferDialog } from './MemoTransferDialog'
 import { MemoVaultLockView } from './MemoVaultLockView'
 import { MemoVaultRecoveryCard } from './MemoVaultRecoveryCard'
 
@@ -28,10 +29,8 @@ export function MemoSecuritySheet() {
   const [deletion, setDeletion] = useState<MemoDeletion | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [backupBusy, setBackupBusy] = useState(false)
-  const [importProgress, setImportProgress] = useState<MemoImportProgress | null>(null)
+  const [transfer, setTransfer] = useState<MemoFileRequest | null>(null)
   const [backupNotice, setBackupNotice] = useState<string | null>(null)
-  const [backupError, setBackupError] = useState<string | null>(null)
 
   const loadTrash = useCallback(async () => {
     if (vault.locked) {
@@ -56,57 +55,15 @@ export function MemoSecuritySheet() {
   }, [activeTab, loadTrash, vault.locked])
 
   useEffect(() => {
+    if (vault.locked || activeTab !== 'backup') setTransfer(null)
     if (vault.locked || !activeTab) {
       setTrashItems([])
-      setBackupError(null)
       setBackupNotice(null)
-      setImportProgress(null)
       setDeletion(null)
     }
   }, [activeTab, vault.locked])
 
   if (!activeTab && !pendingRecoveryKey) return null
-
-  const handleExport = async () => {
-    if (backupBusy) return
-    setBackupBusy(true)
-    setBackupError(null)
-    setBackupNotice(null)
-    try {
-      await downloadMemosJsonlExport()
-      setBackupNotice('已开始下载全部备忘录备份（.jsonl）')
-    } catch (err) {
-      if (isMemoVaultLockedError(err)) markVaultLocked()
-      setBackupError(formatMemoError(err, '导出失败'))
-    } finally {
-      setBackupBusy(false)
-    }
-  }
-
-  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file || backupBusy) return
-    setBackupBusy(true)
-    setBackupError(null)
-    setBackupNotice(null)
-    setImportProgress({ processed: 0, imported: 0, skipped: 0, percent: 0 })
-    try {
-      const res = await importMemosFromFile(
-        file,
-        (batch) => api.importMemos({ memos: batch }),
-        (progress) => setImportProgress(progress),
-      )
-      await syncDelta()
-      setBackupNotice(`导入完成：新增 ${res.imported} 条，跳过已存在/无效 ${res.skipped} 条`)
-    } catch (err) {
-      if (isMemoVaultLockedError(err)) markVaultLocked()
-      setBackupError(formatMemoError(err, '导入失败，请检查备份文件格式'))
-    } finally {
-      setBackupBusy(false)
-      setImportProgress(null)
-    }
-  }
 
   const tabs: { id: MemoSecurityTab; label: string }[] = [
     { id: 'vault', label: '密码与安全' },
@@ -139,6 +96,7 @@ export function MemoSecuritySheet() {
     <Sheet
       title="备忘录安全与备份"
       closeLabel="关闭"
+      dismissable={!transfer}
       onClose={() => (deletion ? setDeletion(null) : closeSecuritySheet())}
     >
       <div className="space-y-4 p-4">
@@ -252,11 +210,6 @@ export function MemoSecuritySheet() {
 
         {activeTab === 'backup' && (
           <div className="space-y-3">
-            {backupError && (
-              <div role="alert" className="rounded-md bg-destructive/12 px-3 py-2 text-xs text-destructive">
-                {backupError}
-              </div>
-            )}
             {backupNotice && (
               <div className="rounded-md bg-emerald-500/12 px-3 py-2 text-xs text-emerald-300">{backupNotice}</div>
             )}
@@ -275,30 +228,24 @@ export function MemoSecuritySheet() {
                   </p>
                 </div>
 
-                {importProgress && (
-                  <div className="space-y-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5">
-                    <div className="flex items-center justify-between text-[11px] text-sky-200">
-                      <span>
-                        正在分批导入… 已处理 {importProgress.processed}
-                        {importProgress.total ? ` / ${importProgress.total}` : ''} 条（新增 {importProgress.imported}
-                        ，跳过 {importProgress.skipped}）
-                      </span>
-                      <span className="font-medium tabular-nums">{importProgress.percent}%</span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                      <div
-                        className="h-full rounded-full bg-sky-400 transition-all duration-150"
-                        style={{ width: `${importProgress.percent}%` }}
-                      />
-                    </div>
-                  </div>
+                {transfer && (
+                  <MemoTransferDialog
+                    request={transfer}
+                    onClose={() => setTransfer(null)}
+                    onDone={(notice) => {
+                      setBackupNotice(notice)
+                      if (transfer.kind === 'import') void syncDelta()
+                    }}
+                  />
                 )}
-
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={backupBusy}
-                    onClick={() => void handleExport()}
+                    disabled={Boolean(transfer)}
+                    onClick={() => {
+                      setBackupNotice(null)
+                      setTransfer({ kind: 'export' })
+                    }}
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-secondary/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
                   >
                     <Download className="size-3.5" />
@@ -306,7 +253,7 @@ export function MemoSecuritySheet() {
                   </button>
                   <button
                     type="button"
-                    disabled={backupBusy}
+                    disabled={Boolean(transfer)}
                     onClick={() => fileInputRef.current?.click()}
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-secondary/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
                   >
@@ -317,13 +264,19 @@ export function MemoSecuritySheet() {
                     ref={fileInputRef}
                     type="file"
                     accept=".jsonl,.ndjson,.json,application/x-ndjson,application/json"
-                    onChange={(e) => void handleImportFile(e)}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!file) return
+                      setBackupNotice(null)
+                      setTransfer({ kind: 'import', file })
+                    }}
                     className="hidden"
                   />
                 </div>
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  在本机导出 .jsonl 明文文件，请妥善保管。导入 .jsonl 或 .json
-                  文件时会跳过重复条目，并在本机加密后上传。
+                  导出全部备忘录或从备份导入时需验证保险库口令。导出的 .jsonl 文件为明文，请妥善保管。导入 .jsonl 或
+                  .json 文件时会跳过重复条目，并在本机加密后上传。
                 </p>
               </>
             )}

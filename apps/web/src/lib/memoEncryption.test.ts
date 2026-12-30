@@ -3,11 +3,14 @@ import { memoProofMessage } from '@aiveos/protocol/memos'
 import { argon2id } from 'hash-wasm'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { ApiError, type RunnerRequestFn } from './apiClient/http'
+import { createMemosApi } from './apiClient/memos'
+import { transferMemoFile } from './memoBackupIO'
 import { decode, encode, webCipher, type Bytes } from './memoCipher'
-import { openMemo, prepareMemoProof, sealMemo } from './memoCrypto'
+import { openMemo, prepareMemoProof, sealMemo, verifyMemoPassphrase } from './memoCrypto'
 import { httpCipher } from './memoHttpCipher'
 import { saveMemoDraft } from './memoDrafts'
-import { acknowledgeMemoHttp, applyMemoPolicy, authorizeMemo, clearMemoSecrets } from './memoProtection'
+import { acknowledgeMemoHttp, applyMemoPolicy, authorizeMemo, clearMemoSecrets, sealedApi } from './memoProtection'
+import { invalidateMemoSession } from './memoSession'
 import { configureWorkbench } from './runtime'
 import { createSealedMemos } from './sealedMemos'
 import { extractMemoConflict } from './memoStoreHelpers'
@@ -53,6 +56,10 @@ describe('one client-encrypted vault', () => {
     const text = '私人内容 🧩'
     const ct = await sealMemo(initial.keys, ref, 'body', text)
     const other = await prepareMemoProof(httpCipher, challenge(original), 'unlock', passphrase, '', signal)
+    await verifyMemoPassphrase(httpCipher, original, passphrase, signal)
+    await expect(verifyMemoPassphrase(httpCipher, original, rotated, signal)).rejects.toMatchObject({
+      code: 'invalid_passphrase',
+    })
     const key = await crypto.subtle.importKey(
       'raw',
       decode(original.publicKey),
@@ -248,8 +255,79 @@ describe('one client-encrypted vault', () => {
       { vaultId: 'id', data: await webCipher.aes(master), cipher: webCipher },
       'session',
     )
-    return { web, http, requests, dropNextResponse: () => (loseResponse = true) }
+    return { web, http, transport, requests, dropNextResponse: () => (loseResponse = true) }
   }
+
+  async function unlockedFixture() {
+    vi.stubGlobal('isSecureContext', true)
+    const download = vi.fn()
+    configureWorkbench({ download })
+    const { transport, requests } = await vaultFixture()
+    let envelope: MemoEnvelope | undefined
+    const send: RunnerRequestFn = async <T>(path: string, init?: RequestInit) => {
+      if (path.endsWith('/challenge')) return challenge(envelope) as T
+      if (path.endsWith('/authorize')) {
+        const proof = JSON.parse(String(init?.body))
+        envelope = proof.next ?? envelope
+        return { status: { encryption: 'e2ee', vaultEpoch: 'session', locked: false } } as T
+      }
+      return transport<T>(path, init)
+    }
+    applyMemoPolicy({
+      vault: { state: 'uninitialized', encryption: 'e2ee', locked: true, initialized: false, hasRecoveryKey: false },
+      total: 0,
+      trashed: 0,
+      byTargetKey: {},
+      latestSeq: 0,
+    })
+    const api = createMemosApi(send)
+    await api.enableMemoVault({ passphrase })
+    return { api, download, requests }
+  }
+
+  it('checks each file before reading, writing or downloading and leaves the unlocked client intact', async () => {
+    const { api, download, requests } = await unlockedFixture()
+    const current = sealedApi()
+    expect(current).not.toHaveProperty('exportJsonl')
+    const file = new File(['{"content":"imported-secret"}'], 'fixture.jsonl')
+    const stream = vi.spyOn(file, 'stream')
+    const invalid = { code: 'invalid_passphrase' }
+    await expect(transferMemoFile({ kind: 'import', file }, rotated, signal)).rejects.toMatchObject(invalid)
+    await expect(api.importMemos({ memos: [] }, '')).rejects.toMatchObject(invalid)
+    await expect(api.exportMemos('')).rejects.toMatchObject(invalid)
+    await expect(transferMemoFile({ kind: 'export' }, rotated, signal)).rejects.toMatchObject(invalid)
+    expect(stream).not.toHaveBeenCalled()
+    expect(requests).toEqual([])
+    expect(download).not.toHaveBeenCalled()
+    await transferMemoFile({ kind: 'import', file }, passphrase, signal)
+    await transferMemoFile({ kind: 'export' }, passphrase, signal)
+    const jsonl = await download.mock.calls[0][0].blob.text()
+    expect(jsonl).toContain('imported-secret')
+    await expect(transferMemoFile({ kind: 'export' }, rotated, signal)).rejects.toMatchObject(invalid)
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(download.mock.calls[0][0].filename).toMatch(/^aiveos-memos-.*\.jsonl$/)
+    expect(sealedApi()).toBe(current)
+    expect(requests.join('')).not.toMatch(/secret|Autumn|Fourth/)
+  }, 15000)
+
+  it('rejects canceled and stale operations and accepts only the rotated password', async () => {
+    const { api, download } = await unlockedFixture()
+    const request = { kind: 'export' as const }
+    const cancel = new AbortController()
+    const canceled = transferMemoFile(request, passphrase, cancel.signal)
+    cancel.abort()
+    await expect(canceled).rejects.toMatchObject({ name: 'AbortError' })
+    const pending = transferMemoFile(request, passphrase, signal)
+    invalidateMemoSession()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    await api.changeMemoPassphrase({ currentPassphrase: passphrase, newPassphrase: rotated })
+    await expect(transferMemoFile(request, passphrase, signal)).rejects.toMatchObject({ code: 'invalid_passphrase' })
+    expect(download).not.toHaveBeenCalled()
+    await transferMemoFile(request, rotated, signal)
+    clearMemoSecrets()
+    await expect(transferMemoFile(request, rotated, signal)).rejects.toMatchObject({ code: 'memo_vault_locked' })
+    expect(download).toHaveBeenCalledTimes(1)
+  }, 15000)
 
   it('serializes an autosave and pin on one client without reverting the text', async () => {
     const { web } = await vaultFixture()

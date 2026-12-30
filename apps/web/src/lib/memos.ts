@@ -140,8 +140,8 @@ interface MemoStoreState {
   deleteMemo: (id: string, permanent?: boolean) => Promise<void>
   restoreMemo: (id: string) => Promise<MemoItem>
   emptyTrash: () => Promise<number>
-  exportMemos: () => Promise<MemoExportBundle>
-  importMemos: (body: ImportMemosRequest) => Promise<ImportMemosResponse>
+  exportMemos: (passphrase: string) => Promise<MemoExportBundle>
+  importMemos: (body: ImportMemosRequest, passphrase: string) => Promise<ImportMemosResponse>
   toggleTaskLine: (memo: MemoItem, taskIndex: number) => Promise<MemoItem>
   rememberMemos: (items: MemoItem[]) => void
   clearError: () => void
@@ -384,10 +384,10 @@ export const useMemoStore = create<MemoStoreState>((set, get) => {
       return deleted
     },
 
-    exportMemos: () => api.exportMemos(),
+    exportMemos: (passphrase) => api.exportMemos(passphrase),
 
-    async importMemos(body) {
-      const res = await inMemoSession(api.importMemos(body))
+    async importMemos(body, passphrase) {
+      const res = await inMemoSession(api.importMemos(body, passphrase))
       set((s) => ({ revision: s.revision + 1 }))
       await runSyncDelta(bridge)
       return res

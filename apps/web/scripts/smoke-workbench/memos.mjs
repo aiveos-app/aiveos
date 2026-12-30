@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { memoTargetKey, summarizeMemo } from '@aiveos/protocol/memos'
-import { cwd, threadId } from './fixtures.mjs'
+import { cwd, emptyProjectCwd, runners, summary, threadId } from './fixtures.mjs'
 
 function note(id, target) {
   return summarizeMemo({
@@ -53,8 +53,26 @@ export async function checkMemoListNavigation(page, source, sidebar) {
   assert.equal(await list.getByRole('article').count(), 1)
   await reveal()
   assert.equal(await search.inputValue(), '')
+  const create = sidebar.getByRole('button', { name: '新建备忘录', exact: true }).first()
+  const chooser = page.getByRole('dialog', { name: '新建备忘录' })
+  const machine = chooser.getByRole('combobox', { name: '关联机器' })
+  const category = (name) => chooser.getByRole('group', { name: '关联到' }).getByRole('button', { name, exact: true })
+  const confirm = chooser.getByRole('button', { name: '创建并编辑' })
+  await create.click()
+  assert.equal(await category('会话').getAttribute('aria-pressed'), 'true')
+  assert.equal(await machine.inputValue(), 'build')
+  await chooser.getByRole('group', { name: '选择会话' }).getByRole('button', { pressed: true }).waitFor()
+  await chooser.getByRole('searchbox', { name: '搜索会话' }).fill('查无此项')
+  await chooser.getByText('没有匹配的会话').waitFor()
+  assert.equal(await confirm.isDisabled(), true)
+  await page.keyboard.press('Escape')
+  await chooser.waitFor({ state: 'hidden' })
   await sidebar.getByRole('button', { name: '清除关联筛选' }).click()
   await list.getByText('同 ID 异机笔记', { exact: true }).waitFor()
+  await create.click()
+  assert.equal(await category('全局').getAttribute('aria-pressed'), 'true')
+  await chooser.getByRole('button', { name: '关闭' }).click()
+  assert.equal(await page.evaluate(() => window.savedMemo), null)
   await checkMemoDeletion(page, sidebar, list)
   await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: '会话', exact: true }).click()
   const local = sidebar.getByRole('button', { name: '本机 的项目', exact: true })
@@ -64,9 +82,69 @@ export async function checkMemoListNavigation(page, source, sidebar) {
   await list.getByText('还没有备忘录', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => window.savedMemo), null)
   await list.getByRole('button', { name: '新建备忘录' }).click()
-  const created = await page.evaluate(() => window.savedMemo)
-  assert.deepEqual(created.target, project)
+  assert.equal(await category('项目').getAttribute('aria-pressed'), 'true')
+  assert.equal(await machine.inputValue(), 'local')
+  assert.equal(await page.evaluate(() => window.savedMemo), null)
+  const save = async (target) => {
+    await confirm.click()
+    await chooser.waitFor({ state: 'hidden' })
+    const saved = await page.evaluate(() => window.savedMemo)
+    assert.deepEqual(saved.target, target)
+    return saved
+  }
+  const created = await save(project)
   assert.equal(created.targetSnapshot.projectPath, cwd)
+  await create.click()
+  assert.equal(await machine.inputValue(), 'local')
+  await machine.selectOption('build')
+  assert.equal(await confirm.isDisabled(), true)
+  await chooser.getByRole('searchbox', { name: '搜索项目' }).fill('空项目')
+  await chooser.getByRole('button', { name: /空项目/ }).click()
+  await save({ type: 'project', runnerId: 'build', projectPath: emptyProjectCwd })
+  await create.click()
+  await category('会话').click()
+  await machine.selectOption('local')
+  assert.equal(await confirm.isDisabled(), true)
+  const localTitle = summary(runners[0]).title
+  await chooser.getByRole('searchbox', { name: '搜索会话' }).fill(localTitle)
+  await chooser.getByRole('group', { name: '选择会话' }).getByText(localTitle, { exact: true }).click()
+  const selected = await save({ ...session, runnerId: 'local' })
+  assert.equal(selected.targetSnapshot.projectPath, cwd)
+  await create.click()
+  await category('机器').click()
+  await machine.selectOption('build')
+  await save({ type: 'runner', runnerId: 'build' })
+  await create.click()
+  await category('全局').click()
+  assert.equal((await save({ type: 'global' })).targetSnapshot, undefined)
+}
+
+async function memoToolbarLayout(page) {
+  const modes = page.getByRole('tablist', { name: '编辑模式' })
+  return modes.evaluate((tabs) => {
+    const bar = tabs.parentElement
+    const formatting = bar.querySelector('[role="toolbar"]')
+    const copy = bar.querySelector('[aria-label="复制 Markdown"]')
+    const center = (el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.y + rect.height / 2
+    }
+    const originalWidth = bar.style.width
+    try {
+      // Resize the pane without changing the desktop viewport.
+      return [340, 510, 760].map((width) => {
+        bar.style.width = `${width}px`
+        return {
+          height: bar.offsetHeight,
+          actionsInFirstRow: center(copy) === center(tabs),
+          formatBelow: center(formatting) > center(tabs),
+          fits: [bar, formatting, copy.parentElement].every((el) => el.scrollWidth <= el.clientWidth),
+        }
+      })
+    } finally {
+      bar.style.width = originalWidth
+    }
+  })
 }
 
 async function checkMemoSave(page) {
@@ -86,6 +164,12 @@ async function checkMemoSave(page) {
     })
   })
   const body = page.locator('.cm-content[aria-label="Markdown 备忘录编辑器"]')
+  const layout = await memoToolbarLayout(page)
+  assert.ok(layout.every((size) => size.actionsInFirstRow && size.fits))
+  assert.deepEqual(
+    layout.map((size) => size.formatBelow),
+    [true, true, false],
+  )
   await body.click()
   await page.keyboard.insertText('正文')
   await page.keyboard.press('Control+s')
@@ -97,6 +181,7 @@ async function checkMemoSave(page) {
   assert.equal(await page.evaluate(() => window.memoSaves.length), 1)
   await page.evaluate(() => window.finishSave())
   await page.getByText('已保存', { exact: true }).waitFor()
+  assert.deepEqual(await memoToolbarLayout(page), layout)
   assert.deepEqual(await page.evaluate(() => window.memoSaves), [
     { title: '原会话笔记', content: '正文', expectedVersion: 1 },
     { title: '保存后的标题', content: '正文', expectedVersion: 2 },
@@ -107,6 +192,34 @@ async function checkMemoSave(page) {
   await formatting.getByRole('button', { name: '粗体' }).waitFor()
   assert.equal(await formatting.getByRole('button', { name: /发给.*会话/ }).count(), 0)
   await page.keyboard.press('ArrowRight')
+}
+
+async function checkMemoCodeBlocks(page) {
+  const body = page.locator('.cm-content[aria-label="Markdown 备忘录编辑器"]')
+  const markdown = (opening, firstLine) =>
+    ['正文', '```ts', 'const n = 1', '```', '', opening, firstLine, 'port: 3000', '```', ''].join('\n')
+  await body.press('ControlOrMeta+a')
+  await page.keyboard.insertText(markdown('```bash title', 'host: example'))
+  const header = body.locator('.memo-cm-code-start').nth(1)
+  await header.getByTitle('编辑代码块语言').click()
+  await page.keyboard.insertText('2')
+  assert.equal(await header.textContent(), '```bash2 title')
+
+  // Hit the start of the first code line after another block, where margins used to accumulate.
+  const host = body.locator('.memo-cm-code-body').filter({ hasText: 'host: example' })
+  await host.click({ position: { x: 16, y: 11 } })
+  await page.keyboard.insertText('my_')
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await header.textContent(), '```bash2 title')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('.org')
+  await page.keyboard.press('Control+s')
+  await page.getByText('已保存', { exact: true }).waitFor()
+  assert.equal(
+    await page.evaluate(() => window.memoSaves.at(-1).content),
+    markdown('```bash2 title', 'my_host: example.org'),
+  )
 }
 
 async function checkMemoConflict(page) {
@@ -181,6 +294,8 @@ async function checkMemoDeletion(page, sidebar, list) {
   const previousCount = await tabs.count()
   await card.getByText('原会话笔记', { exact: true }).click()
   await checkMemoSave(page)
+  await checkMemoCodeBlocks(page)
+  const savesBeforeDeletion = await page.evaluate(() => window.memoSaves.length)
   const tab = tabs.filter({ hasText: '保存后的标题' })
   await tab.waitFor()
   await card.click({ button: 'right' })
@@ -210,7 +325,7 @@ async function checkMemoDeletion(page, sidebar, list) {
   await card.waitFor({ state: 'detached' })
   await tab.waitFor({ state: 'detached' })
   assert.equal(await tabs.count(), previousCount)
-  assert.equal(await page.evaluate(() => window.memoSaves.length), 2)
+  assert.equal(await page.evaluate(() => window.memoSaves.length), savesBeforeDeletion)
   const deleted = Array.from({ length: 2 }, () => ['原会话笔记', false])
   assert.deepEqual(await calls(), deleted)
 
@@ -242,6 +357,7 @@ export async function checkMemoDraft(page, width, source) {
     async (data) => {
       const summaries = Object.fromEntries(data.map((item) => [item.id, item]))
       const { useMemoStore } = await import('/src/lib/memos.ts')
+      const { buildOptimisticMemo } = await import('/src/lib/memoStoreHelpers.ts')
       window.deletions = []
       useMemoStore.setState({
         indexLoaded: true,
@@ -250,8 +366,8 @@ export async function checkMemoDraft(page, width, source) {
         vault: { ...useMemoStore.getState().vault, locked: false },
         syncDelta: async () => {},
         createMemo: async (input) => {
-          window.savedMemo = input
-          return { ...input, id: 'fixture-memo', version: 1, updatedAt: Date.now() }
+          window.savedMemo = buildOptimisticMemo('fixture-memo', input)
+          return window.savedMemo
         },
       })
     },

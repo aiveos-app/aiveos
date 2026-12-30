@@ -55,23 +55,33 @@ export class HorizontalRuleWidget extends WidgetType {
 
 export class CodeFenceHeaderWidget extends WidgetType {
   constructor(
-    readonly language: string,
+    readonly opening: string,
     readonly code: string,
   ) {
     super()
   }
 
   eq(other: CodeFenceHeaderWidget) {
-    return other.language === this.language && other.code === this.code
+    return other.opening === this.opening && other.code === this.code
   }
 
-  toDOM() {
+  toDOM(view: EditorView) {
     const bar = document.createElement('span')
     bar.className = 'memo-cm-code-header'
 
-    const lang = document.createElement('span')
+    const match = /^\s*(?:`{3,}|~{3,})\s*([^\s`]*)/.exec(this.opening)
+    const lang = document.createElement('button')
+    lang.type = 'button'
     lang.className = 'memo-cm-code-lang'
-    lang.textContent = this.language || 'code'
+    lang.textContent = match?.[1] || 'code'
+    lang.title = '编辑代码块语言'
+    lang.addEventListener('mousedown', (event) => event.preventDefault())
+    lang.addEventListener('click', () => {
+      // The same widget can move when text above the block changes.
+      const anchor = view.posAtDOM(bar) + (match?.[0].length ?? this.opening.length)
+      view.dispatch({ selection: { anchor }, scrollIntoView: true })
+      view.focus()
+    })
 
     const btn = document.createElement('button')
     btn.type = 'button'

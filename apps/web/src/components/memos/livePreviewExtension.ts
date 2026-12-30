@@ -55,8 +55,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
           const endLine = state.doc.lineAt(nodeTo).number
           const openingLine = state.doc.line(startLine)
           const closingLine = state.doc.line(endLine)
-          const langMatch = /^\s*(?:`{3,}|~{3,})\s*([^\s`]*)/.exec(openingLine.text)
-          const language = langMatch?.[1] ?? ''
           const hasClosingFence = endLine > startLine && /^\s*(?:`{3,}|~{3,})\s*$/.test(closingLine.text)
           const bodyEndLine = hasClosingFence ? endLine - 1 : endLine
           const bodyLines: string[] = []
@@ -78,7 +76,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
                 items.push({
                   from: line.from,
                   to: line.to,
-                  deco: Decoration.replace({ widget: new CodeFenceHeaderWidget(language, rawCode) }),
+                  deco: Decoration.replace({ widget: new CodeFenceHeaderWidget(openingLine.text, rawCode) }),
                   priority: 1,
                   isReplace: true,
                 })

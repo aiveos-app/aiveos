@@ -192,6 +192,8 @@ export function WorkbenchSidebarHost({
 }) {
   const sidebarRef = useRef<HTMLElement>(null)
   const { memoList } = useDesktopSessionActions()
+  const memoSession =
+    activeTab?.kind === 'chat' && (activeTab.runnerId ?? primaryRunner) === focusRunnerId ? activeTab : undefined
   const sidebarDrag = useRef<{ x: number; width: number; next: number } | null>(null)
   const sidebarDragFrame = useRef<number | null>(null)
 
@@ -385,9 +387,13 @@ export function WorkbenchSidebarHost({
               focusContext={{
                 runnerId: focusRunnerId,
                 runnerName: runnerName(focusRunnerId) || scopedRunnerName,
-                projectPath: explorerRoot || undefined,
-                sessionId: activeTab?.kind === 'chat' ? activeTab.threadId : undefined,
-                sessionTitle: activeTab?.kind === 'chat' ? activeTab.title : undefined,
+                projectPath: memoSession
+                  ? memoSession.cwd
+                  : explorerRunnerId === focusRunnerId
+                    ? explorerRoot
+                    : undefined,
+                sessionId: memoSession?.threadId,
+                sessionTitle: memoSession?.title,
               }}
               runnerName={(id) => runnerName(id) || scopedRunnerName}
               onOpenMemoTab={onOpenMemoTab}

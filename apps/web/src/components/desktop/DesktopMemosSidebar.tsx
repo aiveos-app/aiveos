@@ -1,34 +1,23 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   deriveMemoTitle,
   memoTargetKey,
   type MemoItem,
   type MemoSummary,
-  type MemoTarget,
-  type MemoTargetSnapshot,
   type MemoTargetType,
   type RunnerInfo,
 } from '@aiveos/protocol'
 import { CloudOff, Download, Lock, Plus, RefreshCw, Search, ShieldCheck, NotebookPen, Trash2, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { filterMemoSummaries, sortMemoSummaries } from '../../lib/memoStoreHelpers'
-import { formatMemoError, isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
+import { isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import type { MemoCardItem } from '../memos/MemoCard'
 import { MemoVaultLockView } from '../memos/MemoVaultLockView'
 import { MEMO_TARGET_META, MemoTargetBadge } from '../memos/memoUiUtils'
 import { AGENT_TOOL_BUTTON } from './agents/agentSidebarUtils'
+import { DesktopMemoCreateSheet, type FocusMemoContext, type ListTarget } from './DesktopMemoCreateSheet'
 import { DesktopMemosFilterMenu } from './DesktopMemosFilterMenu'
 import { DesktopMemosListViews } from './DesktopMemosListViews'
-
-interface FocusMemoContext {
-  runnerId: string
-  runnerName?: string
-  projectPath?: string
-  sessionId?: string
-  sessionTitle?: string
-}
-
-type ListTarget = { target: MemoTarget; snapshot?: MemoTargetSnapshot }
 
 const TYPE_FILTERS: { id: MemoTargetType | 'all'; label: string }[] = [
   { id: 'all', label: '全部' },
@@ -68,13 +57,11 @@ export default memo(function DesktopMemosSidebar({
   const loadIndex = useMemoStore((s) => s.loadIndex)
   const syncDelta = useMemoStore((s) => s.syncDelta)
   const flushOutbox = useMemoStore((s) => s.flushOutbox)
-  const createMemo = useMemoStore((s) => s.createMemo)
   const lockVault = useMemoStore((s) => s.lockVault)
   const markVaultLocked = useMemoStore((s) => s.markVaultLocked)
   const openSecuritySheet = useMemoStore((s) => s.openSecuritySheet)
 
   const [creating, setCreating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [deepMatches, setDeepMatches] = useState<MemoSummary[]>([])
@@ -155,52 +142,19 @@ export default memo(function DesktopMemosSidebar({
     return merged
   }, [summaries, targetKey, typeFilter, runnerFilter, tagFilter, query, debouncedQuery, deepMatches, onlyPinned])
 
-  const resolveInstantTarget = useCallback((): ListTarget => {
-    if (typeof filter !== 'string') return filter
-    const rName = focusContext.runnerName || runnerName(focusContext.runnerId)
-    const pName = focusContext.projectPath?.split(/[\\/]/).filter(Boolean).pop()
-    const preferred = typeFilter === 'all' ? 'session' : typeFilter
-
-    if (preferred === 'session' && focusContext.sessionId) {
-      return {
-        target: { type: 'session', runnerId: focusContext.runnerId, sessionId: focusContext.sessionId },
-        snapshot: {
-          runnerName: rName,
-          projectPath: focusContext.projectPath,
-          projectName: pName,
-          sessionTitle: focusContext.sessionTitle,
-        },
-      }
+  const handleCreated = (created: MemoItem) => {
+    setCreating(false)
+    if (targetKey ? targetKey !== created.targetKey : typeFilter !== 'all' && typeFilter !== created.target.type) {
+      setFilter(created.target.type)
     }
-    if ((preferred === 'project' || preferred === 'session') && focusContext.projectPath) {
-      return {
-        target: { type: 'project', runnerId: focusContext.runnerId, projectPath: focusContext.projectPath },
-        snapshot: { runnerName: rName, projectPath: focusContext.projectPath, projectName: pName },
-      }
+    if (runnerFilter && (created.target.type === 'global' || runnerFilter !== created.target.runnerId)) {
+      setRunnerFilter('')
     }
-    if (preferred === 'runner' && focusContext.runnerId) {
-      return {
-        target: { type: 'runner', runnerId: focusContext.runnerId },
-        snapshot: { runnerName: rName },
-      }
-    }
-    return { target: { type: 'global' } }
-  }, [filter, focusContext, runnerName, typeFilter])
-
-  const handleInstantCreate = useCallback(async () => {
-    if (creating || vault.locked) return
-    setCreating(true)
-    setError(null)
-    try {
-      const { target, snapshot } = resolveInstantTarget()
-      const created = await createMemo({ target, targetSnapshot: snapshot, content: '' })
-      onOpenMemoTab(created, false)
-    } catch (err) {
-      setError(formatMemoError(err, '创建备忘录失败'))
-    } finally {
-      setCreating(false)
-    }
-  }, [createMemo, creating, onOpenMemoTab, resolveInstantTarget, vault.locked])
+    setOnlyPinned(false)
+    setQuery('')
+    setTagFilter('')
+    onOpenMemoTab(created, false)
+  }
 
   const hasExtraFilter = Boolean(onlyPinned || runnerFilter || viewMode !== 'timeline')
 
@@ -276,7 +230,7 @@ export default memo(function DesktopMemosSidebar({
             title="新建备忘录"
             aria-label="新建备忘录"
             disabled={creating}
-            onClick={() => void handleInstantCreate()}
+            onClick={() => setCreating(true)}
             className={`${AGENT_TOOL_BUTTON} disabled:opacity-40`}
           >
             <Plus className="size-3.5" strokeWidth={1.8} />
@@ -353,12 +307,6 @@ export default memo(function DesktopMemosSidebar({
       </div>
 
       <section aria-label="备忘录列表" className="scroll-y min-h-0 flex-1 px-1.5 py-1.5">
-        {error && (
-          <div role="alert" className="mb-2 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-            {error}
-          </div>
-        )}
-
         {syncState === 'syncing' && items.length === 0 ? (
           <p className="py-8 text-center text-xs text-muted-foreground">正在增量同步…</p>
         ) : items.length === 0 ? (
@@ -376,7 +324,7 @@ export default memo(function DesktopMemosSidebar({
               <button
                 type="button"
                 disabled={creating}
-                onClick={() => void handleInstantCreate()}
+                onClick={() => setCreating(true)}
                 className="mt-1 inline-flex h-7 items-center gap-1 rounded-md border border-border bg-secondary/70 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
               >
                 <Plus className="size-3.5" strokeWidth={1.8} />
@@ -397,6 +345,18 @@ export default memo(function DesktopMemosSidebar({
           />
         )}
       </section>
+
+      {creating && (
+        <DesktopMemoCreateSheet
+          initialType={typeFilter === 'all' ? (runnerFilter ? 'runner' : 'global') : typeFilter}
+          initialTarget={typeof filter === 'string' ? undefined : filter}
+          focus={focusContext}
+          runnerFilter={runnerFilter}
+          runners={runners}
+          onCreated={handleCreated}
+          onClose={() => setCreating(false)}
+        />
+      )}
 
       <div className="flex shrink-0 items-center justify-between gap-1 border-t border-border/60 bg-background/40 px-2 py-1.5">
         <button

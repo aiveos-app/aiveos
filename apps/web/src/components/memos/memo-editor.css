@@ -135,16 +135,35 @@
   color: #93c5fd;
 }
 
-/* Linear / Craft style fenced code block cards */
-.memo-cm-code-start {
-  margin-top: 8px;
+/* CodeMirror measures line boxes without margins. Keep card spacing inside each line. */
+.memo-cm-code-start,
+.memo-cm-code-end {
+  position: relative;
+  isolation: isolate;
   font-family: var(--font-mono);
+}
+
+.memo-cm-code-start::before,
+.memo-cm-code-end::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border: 1px solid var(--border);
+}
+
+.memo-cm-code-start {
   font-size: 12px;
+  line-height: 22px;
+  padding: 13px 13px 5px !important;
+}
+
+.memo-cm-code-start::before {
+  top: 8px;
   background: color-mix(in srgb, var(--card) 92%, var(--secondary));
-  border: 1px solid color-mix(in srgb, var(--border) 100%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 8px 8px 0 0;
-  padding: 4px 12px !important;
 }
 
 .memo-cm-code-body {
@@ -157,20 +176,22 @@
 }
 
 .memo-cm-code-end {
-  margin-bottom: 8px;
-  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.2;
+  padding: 2px 15px 15px !important;
+  color: var(--muted-foreground);
+}
+
+.memo-cm-code-end::before {
+  bottom: 8px;
   background: color-mix(in srgb, var(--card) 72%, var(--background));
-  border: 1px solid color-mix(in srgb, var(--border) 100%, transparent);
   border-top: none;
   border-radius: 0 0 8px 8px;
-  padding: 2px 14px 6px !important;
-  color: var(--muted-foreground);
 }
 
 .memo-cm-code-header {
   display: inline-flex;
+  vertical-align: top;
   align-items: center;
   justify-content: space-between;
   width: 100%;
@@ -179,6 +200,9 @@
 }
 
 .memo-cm-code-lang {
+  flex: 1;
+  text-align: start;
+  cursor: text;
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 500;

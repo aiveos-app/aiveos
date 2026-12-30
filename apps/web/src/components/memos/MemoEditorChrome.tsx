@@ -28,7 +28,7 @@ import type { HeadingOutlineItem } from './MemoFloatingMenus'
 export type MemoEditorMode = 'live' | 'source' | 'split' | 'preview'
 
 const TOOL_BTN =
-  'flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
+  'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
 
 export function MemoEditorToolbar({
   effectiveMode,
@@ -59,12 +59,13 @@ export function MemoEditorToolbar({
   onCopyMarkdown: () => void
   onExportMarkdown: () => void
 }) {
+  const status = saveState === 'saving' ? '保存中…' : saveState === 'saved' ? '已保存' : (saveError ?? '保存失败')
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-3 py-1.5">
+    <div className="@container flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/70 px-2 py-1.5">
       <div
         role="tablist"
         aria-label="编辑模式"
-        className="inline-flex items-center gap-0.5 rounded-md bg-secondary/50 p-0.5"
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-secondary/50 p-0.5"
       >
         {(
           [
@@ -81,24 +82,29 @@ export function MemoEditorToolbar({
               key={entry.id}
               type="button"
               role="tab"
+              aria-label={entry.label}
               aria-selected={active}
               title={entry.title}
               onClick={() => onSelectMode(entry.id as MemoEditorMode)}
-              className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] leading-none transition-colors ${
+              className={`inline-flex h-6 items-center justify-center gap-1 rounded px-1 text-[11px] leading-none transition-colors @min-[13rem]:px-1.5 @min-[25rem]:px-2 ${
                 active
                   ? 'bg-raised font-medium text-foreground shadow-xs'
                   : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground'
               }`}
             >
-              <Icon className="size-3 shrink-0" strokeWidth={1.7} />
-              <span className="hidden sm:inline">{entry.label}</span>
+              <Icon className="size-3 shrink-0 @min-[19rem]:hidden @min-[25rem]:block" strokeWidth={1.7} />
+              <span className="hidden @min-[19rem]:inline">{entry.label}</span>
             </button>
           )
         })}
       </div>
 
       {effectiveMode !== 'preview' && (
-        <div className="flex items-center gap-0.5 border-l border-border/70 pl-1.5">
+        <div
+          role="toolbar"
+          aria-label="正文格式"
+          className="order-last flex min-w-0 basis-full items-center gap-0.5 overflow-x-auto border-border/70 @min-[41rem]:order-none @min-[41rem]:basis-auto @min-[41rem]:border-l @min-[41rem]:pl-2 @max-[41rem]:*:h-7 @max-[41rem]:*:max-w-12 @max-[41rem]:*:grow"
+        >
           <button
             type="button"
             title="二级标题 (##)"
@@ -192,12 +198,16 @@ export function MemoEditorToolbar({
         </div>
       )}
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-center justify-end-safe overflow-x-auto @min-[13rem]:gap-1">
         {saveState !== 'idle' && (
-          <span className="inline-flex items-center gap-1 px-1 text-[10px] text-muted-foreground">
+          <span
+            role="status"
+            title={status}
+            className="inline-flex min-w-1.5 items-center gap-1 text-[10px] text-muted-foreground"
+          >
             <span
               aria-hidden="true"
-              className={`size-1.5 rounded-full ${
+              className={`size-1.5 shrink-0 rounded-full ${
                 saveState === 'saving'
                   ? 'bg-amber-400 motion-safe:animate-pulse'
                   : saveState === 'error'
@@ -205,7 +215,7 @@ export function MemoEditorToolbar({
                     : 'bg-emerald-400/80'
               }`}
             />
-            {saveState === 'saving' ? '保存中…' : saveState === 'saved' ? '已保存' : (saveError ?? '保存失败')}
+            <span className="truncate @max-[17rem]:sr-only">{status}</span>
           </span>
         )}
         {outline.length > 0 && effectiveMode !== 'preview' && (

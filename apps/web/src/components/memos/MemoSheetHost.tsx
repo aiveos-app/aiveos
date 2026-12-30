@@ -17,7 +17,7 @@ import { MemoCard, type MemoCardItem } from './MemoCard'
 import { MemoEditor, type TargetChoice } from './MemoEditor'
 import { MemoSecuritySheet } from './MemoSecuritySheet'
 import { MemoVaultLockView } from './MemoVaultLockView'
-import { MemoTargetBadge, MemoTargetOption, resolveMemoTargetLabel } from './memoUiUtils'
+import { handleMemoSaveShortcut, MemoTargetBadge, MemoTargetOption, resolveMemoTargetLabel } from './memoUiUtils'
 import { VirtualMemoList } from './VirtualMemoList'
 
 export default function MemoSheetHost({
@@ -299,7 +299,10 @@ export default function MemoSheetHost({
               </div>
             </div>
           ) : sheet.mode === 'create' ? (
-            <div className="flex h-[min(70dvh,42rem)] min-h-80 flex-col gap-3 p-4 sm:px-5 sm:pb-5">
+            <div
+              className="flex h-[min(70dvh,42rem)] min-h-80 flex-col gap-3 p-4 sm:px-5 sm:pb-5"
+              onKeyDownCapture={(event) => handleMemoSaveShortcut(event, handleCreateSubmit)}
+            >
               <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
                 <span className="shrink-0 text-xs text-muted-foreground">关联到</span>
                 <fieldset
@@ -432,6 +435,7 @@ export default function MemoSheetHost({
                   value={quickDraft}
                   onChange={(e) => setQuickDraft(e.target.value)}
                   onKeyDown={(e) => {
+                    handleMemoSaveShortcut(e, handleQuickAdd)
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                       e.preventDefault()
                       void handleQuickAdd()

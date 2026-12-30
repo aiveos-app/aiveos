@@ -107,7 +107,6 @@ export default function MemoPane({
         setMemo(updated)
         updateMemoTabTitle(memoId, deriveMemoTitle(updated.content, updated.title))
       }}
-      onDeleted={() => onClose?.()}
       onNavigateTarget={onNavigateTarget}
     />
   )

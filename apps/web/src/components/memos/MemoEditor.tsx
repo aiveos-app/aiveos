@@ -18,7 +18,7 @@ import type { CodeMirrorEditorHandle } from './CodeMirrorMarkdownEditor'
 import { MemoDeleteDialog } from './MemoDeleteDialog'
 import { MemoEditorBanners, MemoEditorFooter, type MemoEditorMode, MemoEditorToolbar } from './MemoEditorChrome'
 import { extractMarkdownOutline } from './MemoFloatingMenus'
-import { insertMemoToComposer, MemoTargetBadge } from './memoUiUtils'
+import { handleMemoSaveShortcut, insertMemoToComposer, MemoTargetBadge } from './memoUiUtils'
 
 const CodeMirrorMarkdownEditor = lazy(() => import('./CodeMirrorMarkdownEditor'))
 
@@ -71,6 +71,9 @@ export function MemoEditor({
   const lastSavedRef = useRef({ title: memo.title ?? '', content: memo.content, version: memo.version })
   const latestDraftRef = useRef({ title: memo.title ?? '', content: memo.content })
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const savingRef = useRef<{ queued: boolean } | null>(null)
+  const onSavedRef = useRef(onSaved)
+  onSavedRef.current = onSaved
   const memoIdRef = useRef(memo.id)
   const hydratedIdRef = useRef<string | null>(null)
 
@@ -79,6 +82,7 @@ export function MemoEditor({
     if (hydratedIdRef.current) setMemoDirtyState(hydratedIdRef.current, false)
     hydratedIdRef.current = memo.id
     memoIdRef.current = memo.id
+    savingRef.current = null
 
     const serverTitle = memo.title ?? ''
     lastSavedRef.current = { title: serverTitle, content: memo.content, version: memo.version }
@@ -106,12 +110,17 @@ export function MemoEditor({
   }, [memo.id, memo.title, memo.content, memo.version])
 
   const flushSave = useCallback(
-    async (forceOverwrite = false) => {
+    async function save(forceOverwrite = false): Promise<void> {
       if (timerRef.current) {
         clearTimeout(timerRef.current)
         timerRef.current = null
       }
       if (session.aborted || useMemoStore.getState().vault.locked) return
+      // A shortcut, blur and autosave can overlap. Use the returned version for the next draft.
+      if (savingRef.current) {
+        savingRef.current.queued = true
+        return
+      }
       const id = memoIdRef.current
       const draft = latestDraftRef.current
       const last = lastSavedRef.current
@@ -119,6 +128,8 @@ export function MemoEditor({
         setMemoDirtyState(id, false)
         return
       }
+      const pending = { queued: false }
+      savingRef.current = pending
       setSaveState('saving')
       setSaveError(null)
       try {
@@ -127,12 +138,15 @@ export function MemoEditor({
           content: draft.content,
           expectedVersion: forceOverwrite ? undefined : last.version,
         })
+        if (session.aborted || savingRef.current !== pending) return
         lastSavedRef.current = { title: draft.title, content: draft.content, version: updated.version }
-        setMemoDirtyState(id, false)
+        const changed = latestDraftRef.current !== draft
+        if (!changed) setMemoDirtyState(id, false)
         setConflictMemo(null)
-        setSaveState('saved')
-        onSaved?.(updated)
+        setSaveState(changed ? 'idle' : 'saved')
+        onSavedRef.current?.(updated)
       } catch (err) {
+        if (session.aborted || savingRef.current !== pending) return
         const conflict = extractMemoConflict(err)
         if (conflict) {
           setConflictMemo(conflict)
@@ -142,9 +156,13 @@ export function MemoEditor({
         }
         setSaveState('error')
         setSaveError(formatMemoError(err, '保存失败'))
+        return
+      } finally {
+        if (savingRef.current === pending) savingRef.current = null
       }
+      if (pending.queued && latestDraftRef.current !== draft) await save()
     },
-    [onSaved, updateMemo, session],
+    [updateMemo, session],
   )
 
   const scheduleSave = useCallback(
@@ -159,17 +177,23 @@ export function MemoEditor({
     [flushSave],
   )
 
-  useEffect(
-    () => () => {
-      const id = memoIdRef.current
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-        void flushSave()
-      }
-      setMemoDirtyState(id, false)
-    },
-    [flushSave],
-  )
+  useEffect(() => {
+    // A sidebar deletion removes the memo before the tab unmounts. Discard its pending autosave.
+    const unsubscribe = useMemoStore.subscribe((state, previous) => {
+      if (state.summaries === previous.summaries) return
+      const id = state.resolveMemoId(memoIdRef.current)
+      if (!previous.summaries[id] || state.summaries[id]) return
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = null
+      savingRef.current = null
+      setMemoDirtyState(memoIdRef.current, false)
+    })
+    return () => {
+      unsubscribe()
+      if (timerRef.current) void flushSave()
+      setMemoDirtyState(memoIdRef.current, false)
+    }
+  }, [flushSave])
 
   const handleTitleChange = (next: string) => {
     setTitle(next)
@@ -254,7 +278,10 @@ export function MemoEditor({
   const effectiveMode = !allowSplitMode && mode === 'split' ? 'live' : mode
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div
+      className="flex h-full min-h-0 flex-col bg-background"
+      onKeyDownCapture={(event) => handleMemoSaveShortcut(event, () => void flushSave())}
+    >
       <MemoEditorToolbar
         effectiveMode={effectiveMode}
         allowSplitMode={allowSplitMode}

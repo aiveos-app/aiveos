@@ -11,6 +11,12 @@ import { requestComposerInsert } from '../../lib/composerBridge'
 import { shortPath } from '../../lib/format'
 import { useMemoTargetCount } from '../../lib/memos'
 
+export function handleMemoSaveShortcut(event: React.KeyboardEvent, save: () => void) {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 's') return
+  event.preventDefault()
+  if (!event.repeat && !event.nativeEvent.isComposing) save()
+}
+
 export interface MemoTargetVisualMeta {
   label: string
   icon: typeof Server

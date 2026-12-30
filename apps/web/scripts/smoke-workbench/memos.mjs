@@ -27,7 +27,10 @@ export async function checkMemoListNavigation(page, source, sidebar) {
     const { api } = await import('/src/lib/api.ts')
     window.savedMemo = null
     const summaries = Object.fromEntries(Object.values(data).map((item) => [item.id, item]))
-    useMemoStore.setState({ summaries, loadMemo: async () => window.savedMemo })
+    useMemoStore.setState({
+      summaries,
+      loadMemo: async (id) => window.savedMemo ?? { ...summaries[id], content: '', version: 1 },
+    })
     api.memoSummaries = async (query) => {
       window.searchTarget = query.targetKey
       return { data: Object.values(data) }
@@ -66,6 +69,40 @@ export async function checkMemoListNavigation(page, source, sidebar) {
   assert.equal(created.targetSnapshot.projectPath, cwd)
 }
 
+async function checkMemoSave(page) {
+  await page.evaluate(async () => {
+    const { useMemoStore } = await import('/src/lib/memos.ts')
+    window.memoSaves = []
+    window.saveKeys = []
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 's' && (event.ctrlKey || event.metaKey)) window.saveKeys.push(event.defaultPrevented)
+    })
+    useMemoStore.setState({
+      updateMemo: async (id, patch) => {
+        window.memoSaves.push(patch)
+        if (window.memoSaves.length === 1) await new Promise((resolve) => (window.finishSave = resolve))
+        return { ...useMemoStore.getState().summaries[id], ...patch, version: patch.expectedVersion + 1 }
+      },
+    })
+  })
+  const body = page.locator('.cm-content[aria-label="Markdown 备忘录编辑器"]')
+  await body.click()
+  await page.keyboard.insertText('正文')
+  await page.keyboard.press('Control+s')
+  await page.keyboard.press('Control+s')
+  const title = page.getByRole('textbox', { name: '备忘录标题' })
+  await title.fill('保存后的标题')
+  await title.press('Meta+s')
+  assert.deepEqual(await page.evaluate(() => window.saveKeys), [true, true, true])
+  assert.equal(await page.evaluate(() => window.memoSaves.length), 1)
+  await page.evaluate(() => window.finishSave())
+  await page.getByText('已保存', { exact: true }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.memoSaves), [
+    { title: '原会话笔记', content: '正文', expectedVersion: 1 },
+    { title: '保存后的标题', content: '正文', expectedVersion: 2 },
+  ])
+}
+
 async function checkMemoDeletion(page, sidebar, list) {
   await page.evaluate(async () => {
     const { api } = await import('/src/lib/api.ts')
@@ -96,6 +133,12 @@ async function checkMemoDeletion(page, sidebar, list) {
   assert.equal(await page.getByText('仅看未完成').count(), 0)
   await page.keyboard.press('Escape')
   const card = list.getByRole('article').filter({ hasText: '原会话笔记' })
+  const tabs = page.locator('.workbench-tab')
+  const previousCount = await tabs.count()
+  await card.getByText('原会话笔记', { exact: true }).click()
+  await checkMemoSave(page)
+  const tab = tabs.filter({ hasText: '保存后的标题' })
+  await tab.waitFor()
   await card.click({ button: 'right' })
   const remove = page.getByRole('menuitem', { name: '删除备忘录', exact: true })
   await remove.waitFor()
@@ -104,6 +147,7 @@ async function checkMemoDeletion(page, sidebar, list) {
   await dialog.getByText('原会话笔记', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: '取消' }).click()
   assert.deepEqual(await calls(), [])
+  assert.equal(await tab.isVisible(), true)
   await card.getByRole('button', { name: '更多操作' }).click()
   await remove.click()
   await dialog.getByText(/30 天内/).waitFor()
@@ -111,10 +155,14 @@ async function checkMemoDeletion(page, sidebar, list) {
   const confirm = dialog.getByRole('button', { name: '确认删除' })
   await confirm.click()
   await dialog.getByRole('alert').waitFor()
+  assert.equal(await tab.isVisible(), true)
   await page.locator('article h3').filter({ hasText: '原会话笔记' }).waitFor()
   await confirm.click()
   await dialog.waitFor({ state: 'hidden' })
   await card.waitFor({ state: 'detached' })
+  await tab.waitFor({ state: 'detached' })
+  assert.equal(await tabs.count(), previousCount)
+  assert.equal(await page.evaluate(() => window.memoSaves.length), 2)
   const deleted = Array.from({ length: 2 }, () => ['原会话笔记', false])
   assert.deepEqual(await calls(), deleted)
 
@@ -205,7 +253,7 @@ export async function checkMemoDraft(page, width, source) {
   assert.equal(await targets.nth(1).getAttribute('aria-pressed'), 'true')
   assert.equal(await targets.first().getAttribute('aria-pressed'), 'false')
   assert.equal(await body.inputValue(), edited)
-  await body.press('ControlOrMeta+Enter')
+  await body.press(width === 1440 ? 'Control+s' : 'ControlOrMeta+Enter')
   const editor = page.getByRole('dialog', { name: '整理回答' })
   await editor.locator('.cm-content').waitFor()
   assert.equal(await editor.getByRole('button', { name: /标为.*完成/ }).count(), 0)
@@ -216,7 +264,8 @@ export async function checkMemoDraft(page, width, source) {
   else await deletion.getByRole('button', { name: '取消' }).click()
   await deletion.waitFor({ state: 'hidden' })
   assert.deepEqual(await page.evaluate(() => window.deletions), [])
-  assert.equal(await editor.isVisible(), true)
+  await editor.getByRole('textbox', { name: '备忘录标题' }).waitFor()
+  assert.equal(await editor.getByRole('textbox', { name: '备忘录标题' }).inputValue(), '整理回答')
   const saved = await page.evaluate(() => window.savedMemo)
   assert.equal(saved.target.type, 'project')
   assert.equal(saved.content, edited)

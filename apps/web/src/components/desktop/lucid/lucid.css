@@ -1,0 +1,153 @@
+/* No changes to grid tracks or scroll geometry. The wallpaper is the only
+   animated layer. Glass stays on non-scrolling chrome. */
+.desktop-workbench.app-height[data-lucid] {
+  isolation: isolate;
+  --workbench-rail: rgb(10 20 32 / 53%);
+  --workbench-sidebar: rgb(18 31 45 / var(--lucid-glass));
+  --workbench-toolbar: rgb(14 26 41 / 63%);
+  --workbench-selection: rgb(190 224 255 / 15%);
+  --workbench-focus: #8ed5ff;
+  --lucid-line: rgb(218 241 255 / 17%);
+  --lucid-sheen: linear-gradient(126deg, #edfaff16, #d0ecff03 46%, #a6d5fe0a);
+  --lucid-rim: inset 0 1px 0 #effaff47, inset 1px 0 1px #d5f3ff14, inset -1px -1px 0 #acd4ee19, 0 8px 32px #030e2329;
+  --lucid-frost: blur(var(--lucid-blur)) saturate(135%);
+  background-color: #0d1d2a;
+}
+
+[data-scene='mist']:is(.lucid-sky, .lucid-scenes button) { background-image: url('./mist.webp'); }
+[data-scene='dusk']:is(.lucid-sky, .lucid-scenes button) { background-image: url('./dusk.webp'); }
+
+.lucid-sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  background: #0d1d2a center / cover no-repeat;
+}
+.lucid-sky > :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lucid-sky::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #06101a20, transparent 45%, #0611221f), rgb(4 12 25 / var(--lucid-shade));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lucid-sky[data-scene='mist']::before {
+    content: '';
+    position: absolute;
+    inset: -512px -145px 0 0;
+    background: url('./flurry.webp') repeat;
+    opacity: .8;
+    animation: lucid-fall 26s linear infinite;
+  }
+  .lucid-sky[data-paused='true']::before { animation-play-state: paused; }
+}
+@keyframes lucid-fall { to { transform: translate(-145px, 512px); } }
+
+.desktop-workbench[data-lucid] :is(header, footer, nav, aside, .workbench-pane-header, .workbench-chat-scroll, .workbench-chat-composer) {
+  --muted-foreground: #c1d2df;
+  --border: var(--lucid-line);
+}
+.desktop-workbench[data-lucid] > header,
+.desktop-workbench[data-lucid] > footer,
+.desktop-workbench[data-lucid] .workbench-pane-header,
+.desktop-workbench[data-lucid] nav[aria-label='工作区导航'] {
+  background-image: var(--lucid-sheen);
+}
+.desktop-workbench[data-lucid] > header > button {
+  border-radius: 12px;
+  background-color: #09162569;
+  box-shadow: inset 0 1px 1px #ecf8ff16;
+}
+.desktop-workbench[data-lucid] :is(.workbench-tab[aria-selected='true'], .workbench-tree-current) {
+  background: linear-gradient(112deg, #99d8ff42, #b7d9ff20);
+  box-shadow: inset 0 0 0 1px #ccecff40, inset 0 1px 1px #effaff26;
+  border-radius: 10px;
+}
+.desktop-workbench[data-lucid] .workbench-tree-current {
+  box-shadow: inset 3px 0 var(--workbench-focus), inset 0 0 0 1px #d0efff42;
+}
+.desktop-workbench[data-lucid] .workbench-pane[data-pane='agent'] {
+  background: rgb(6 14 24 / calc(var(--lucid-glass) * .16));
+}
+.desktop-workbench[data-lucid] .workbench-chat-scroll {
+  background-color: transparent;
+  text-shadow: 0 1px 3px rgb(1 8 18 / 64%);
+}
+.desktop-workbench[data-lucid] .workbench-chat-scroll :is(.rounded-tr-xs.whitespace-pre-wrap, .rounded-md.bg-card\/35) {
+  background: rgb(10 25 42 / calc(var(--lucid-glass) * .78));
+  border-color: var(--lucid-line);
+  box-shadow: inset 0 1px 0 #d0ecff10, 0 2px 6px #07112214;
+}
+.desktop-workbench[data-lucid] .workbench-chat-scroll .rounded-tr-xs.whitespace-pre-wrap {
+  background: linear-gradient(134deg, #b8e7ff24, #87b3fd12), rgb(14 33 60 / var(--lucid-glass));
+  border-color: #d5efff45;
+}
+.desktop-workbench[data-lucid] .workbench-chat-scroll :where(pre, code) { text-shadow: none; }
+.desktop-workbench[data-lucid] .workbench-chat-scroll :where(pre) { background-color: #08111ee6; }
+
+/* Filter the background plane only. The resize handles, attachments, drop
+   targets and keyboard focus indicators stay on the original elements. */
+.desktop-workbench[data-lucid] aside[class*='--workbench-sidebar'],
+.desktop-workbench[data-lucid] .workbench-chat-composer > .bg-card {
+  isolation: isolate;
+  background: transparent;
+}
+.desktop-workbench[data-lucid] .workbench-chat-composer > .bg-card {
+  position: relative;
+  border-radius: 19px;
+  border-color: #d6eeff50;
+  box-shadow: var(--lucid-rim);
+}
+.desktop-workbench[data-lucid] .workbench-chat-composer > .bg-card:focus-within {
+  border-color: #bce5ffad;
+  box-shadow: var(--lucid-rim), 0 0 0 2px #9edeff19;
+}
+.desktop-workbench[data-lucid] .workbench-chat-composer > .bg-card.border-dashed {
+  border-color: var(--primary);
+}
+.desktop-workbench[data-lucid] aside[class*='--workbench-sidebar']::before,
+.desktop-workbench[data-lucid] .workbench-chat-composer > .bg-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  backdrop-filter: var(--lucid-frost);
+  background: var(--lucid-sheen), var(--workbench-sidebar);
+}
+.desktop-workbench[data-lucid] aside[class*='--workbench-sidebar']::before {
+  inset: 5px 4px 6px;
+  border-radius: 17px;
+  border: 1px solid var(--lucid-line);
+  box-shadow: var(--lucid-rim);
+}
+.desktop-workbench[data-lucid] .workbench-chat-composer > .bg-card::before {
+  background: var(--lucid-sheen), rgb(13 27 44 / calc(.16 + var(--lucid-glass) * .82));
+}
+.desktop-workbench[data-lucid] .workbench-chat-composer > .bg-card::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: -1px;
+  padding: 2px;
+  border-radius: inherit;
+  background: linear-gradient(125deg, #ebfaff8a, transparent 9%, transparent 72%, #d2eaff66);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .desktop-workbench.app-height[data-lucid] {
+    --lucid-frost: none;
+    --workbench-sidebar: #142333;
+    --lucid-glass: .94;
+  }
+  .lucid-sky { display: none; }
+}

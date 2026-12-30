@@ -69,7 +69,7 @@ export function SessionsHeader({
         </div>
         <RunnerSelector compact showName />
 
-        {providers.length > 1 ? (
+        {providers.length > 1 && (
           <Select value={filter} onValueChange={(next) => onChooseFilter(next as ProviderFilter)}>
             <SelectTrigger
               aria-label="筛选代理"
@@ -109,26 +109,12 @@ export function SessionsHeader({
               </SelectGroup>
             </SelectContent>
           </Select>
-        ) : (
-          // No choice to offer, but the row still needs something to push the
-          // refresh button to the right edge.
-          <div className="flex-1" />
         )}
 
         <button
           type="button"
-          onClick={() => useMemoStore.getState().openAllSheet()}
-          className="tap ml-auto rounded-xl text-muted-foreground active:bg-white/5"
-          aria-label="备忘录"
-          title="备忘录"
-        >
-          <NotebookPen aria-hidden="true" className="size-5" strokeWidth={1.7} />
-        </button>
-
-        <button
-          type="button"
           onClick={onToggleSearch}
-          className={`tap rounded-xl active:bg-white/5 ${searchOpen ? 'text-foreground' : 'text-muted-foreground'}`}
+          className={`tap ml-auto rounded-xl active:bg-white/5 ${searchOpen ? 'text-foreground' : 'text-muted-foreground'}`}
           aria-label={searchOpen ? '关闭搜索' : '搜索会话'}
           aria-expanded={searchOpen}
         >
@@ -165,6 +151,10 @@ export function SessionsHeader({
             <DropdownMenuItem className="min-h-11" onSelect={onToggleArchived}>
               <Archive />
               {showArchived ? '隐藏已归档会话' : '显示已归档会话'}
+            </DropdownMenuItem>
+            <DropdownMenuItem className="min-h-11" onSelect={() => useMemoStore.getState().openAllSheet()}>
+              <NotebookPen aria-hidden="true" />
+              备忘录
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

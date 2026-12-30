@@ -53,6 +53,15 @@ export async function checkMobileRunnerSwitch(browser, origin) {
       await page.waitForURL(`${origin}/r/${next.id}/`)
     }
     await page.getByText('会话 · 本机', { exact: true }).waitFor()
+    const header = page.locator('header')
+    assert.equal(await header.getByRole('button', { name: '备忘录', exact: true }).count(), 0)
+    await header.getByRole('button', { name: '更多列表操作' }).tap()
+    await page.getByRole('menuitem', { name: '备忘录', exact: true }).tap()
+    const memos = page.getByRole('dialog', { name: '全部备忘录', exact: true })
+    await memos.getByRole('button', { name: '关闭' }).tap()
+    await memos.waitFor({ state: 'hidden' })
+    await header.getByRole('button', { name: '搜索会话' }).tap()
+    await header.getByRole('searchbox', { name: '搜索会话标题' }).waitFor()
     assert.equal(
       opened.some((path) => path.includes('extra-')),
       false,

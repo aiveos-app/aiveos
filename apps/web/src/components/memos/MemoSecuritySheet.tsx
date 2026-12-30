@@ -249,7 +249,7 @@ export function MemoSecuritySheet() {
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-secondary/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
                   >
                     <Download className="size-3.5" />
-                    导出全部 (.jsonl)
+                    导出全部 (.zip)
                   </button>
                   <button
                     type="button"
@@ -263,7 +263,7 @@ export function MemoSecuritySheet() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".jsonl,.ndjson,.json,application/x-ndjson,application/json"
+                    accept=".zip,application/zip"
                     onChange={(e) => {
                       const file = e.target.files?.[0]
                       e.target.value = ''
@@ -275,8 +275,8 @@ export function MemoSecuritySheet() {
                   />
                 </div>
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  导出全部备忘录或从备份导入时需验证保险库口令。导出的 .jsonl 文件为明文，请妥善保管。导入 .jsonl 或
-                  .json 文件时会跳过重复条目，并在本机加密后上传。
+                  备份为加密 ZIP，可用 7-Zip 和导出时的保险库口令解压。每篇备忘录的 Markdown 原文保存在 data 目录，
+                  标题、归属等信息见 index.jsonl。请使用强口令。导入时会校验完整性并跳过重复条目。
                 </p>
               </>
             )}

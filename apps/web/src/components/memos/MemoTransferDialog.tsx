@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { type MemoFileRequest, type MemoImportProgress, transferMemoFile } from '../../lib/memoBackupIO'
+import { type MemoFileRequest, type MemoTransferProgress, transferMemoFile } from '../../lib/memoBackupIO'
 import { formatMemoError, isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import {
   AlertDialog,
@@ -24,12 +24,14 @@ export function MemoTransferDialog({
   onDone?: (notice: string) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
+  const backupInput = useRef<HTMLInputElement>(null)
   const pending = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
-  const content = useMemoDialogEscape(busy, onClose)
   const [error, setError] = useState('')
-  const [progress, setProgress] = useState<MemoImportProgress>()
+  const [progress, setProgress] = useState<MemoTransferProgress>()
   const importing = request.kind === 'import'
+  const writing = importing && busy && progress?.imported !== undefined
+  const content = useMemoDialogEscape(writing, onClose)
 
   useLayoutEffect(() => () => pending.current?.abort(), [])
 
@@ -46,8 +48,9 @@ export function MemoTransferDialog({
     setBusy(true)
     setError('')
     try {
-      const task = transferMemoFile(request, field.value, controller.signal, setProgress)
+      const task = transferMemoFile(request, field.value, controller.signal, setProgress, backupInput.current?.value)
       field.value = ''
+      if (backupInput.current) backupInput.current.value = ''
       const notice = await task
       if (controller.signal.aborted) return
       onDone?.(notice)
@@ -69,7 +72,7 @@ export function MemoTransferDialog({
   }
 
   return (
-    <AlertDialog open onOpenChange={(open) => !open && !busy && onClose()}>
+    <AlertDialog open onOpenChange={(open) => !open && !writing && onClose()}>
       <AlertDialogContent
         ref={content}
         size="sm"
@@ -82,11 +85,13 @@ export function MemoTransferDialog({
           <AlertDialogTitle>{importing ? '从备份导入' : '导出全部备忘录'}</AlertDialogTitle>
           <AlertDialogDescription className="min-w-0">
             {importing ? (
-              <span className="mb-2 block truncate">{request.file.name}</span>
+              <>
+                <span className="mb-2 block truncate">{request.file.name}</span>
+                请输入当前保险库口令。若导出时的口令不同，请同时填写备份口令。
+              </>
             ) : (
-              <span className="mb-2 block">导出文件为明文，请妥善保管。</span>
+              <>使用当前保险库口令加密 ZIP。以后即使修改了口令，解压此文件仍需使用导出时的口令。</>
             )}
-            请输入备忘录保险库口令，仅用于本次{importing ? '导入' : '导出'}。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <form
@@ -101,11 +106,21 @@ export function MemoTransferDialog({
             ref={input}
             aria-label="备忘录保险库口令"
             type="password"
-            placeholder="保险库口令"
+            placeholder="当前保险库口令"
             autoComplete="off"
             readOnly={busy}
             aria-invalid={Boolean(error)}
           />
+          {importing && (
+            <Input
+              ref={backupInput}
+              aria-label="备份口令"
+              type="password"
+              placeholder="备份口令（不同时填写）"
+              autoComplete="off"
+              readOnly={busy}
+            />
+          )}
           {error && (
             <p role="alert" className="text-xs text-destructive">
               {error}
@@ -113,12 +128,14 @@ export function MemoTransferDialog({
           )}
           {progress && (
             <div role="status" className="space-y-1 text-xs text-muted-foreground">
-              已处理 {progress.processed} 条，新增 {progress.imported} 条，跳过 {progress.skipped} 条
-              <progress className="block h-1.5 w-full" max={100} value={progress.percent} />
+              {progress.imported === undefined
+                ? `${importing ? '正在校验' : '正在打包'} ${progress.processed} / ${progress.total} 条`
+                : `已导入 ${progress.imported} 条，跳过 ${progress.skipped} 条`}
+              <progress className="block h-1.5 w-full" max={progress.total || 1} value={progress.processed} />
             </div>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel type="button" disabled={busy}>
+            <AlertDialogCancel type="button" disabled={writing}>
               取消
             </AlertDialogCancel>
             <Button type="submit" disabled={busy}>

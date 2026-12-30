@@ -6,7 +6,6 @@ import { trackMemoSave } from './memoDrafts'
 import { memoRequestInit } from './memoSession'
 import { runLogoutCleanups, setWorkbenchNamespace } from './runtime'
 import { ApiError } from './apiClient/http'
-import { importMemosFromFile } from './memoBackupIO'
 import { coalesceOutboxOp, isNetworkLikeError, type MemoOutboxOp } from './memoOutbox'
 import { filterMemoSummaries } from './memoStoreHelpers'
 import { clearMemoStore, extractMemoConflict, formatMemoError, useMemoStore } from './memos'
@@ -204,37 +203,6 @@ describe('useMemoStore (mandatory vault + delta sync + offline outbox)', () => {
     expect(summary.title).toBe('Auth checklist')
     expect(summary.checklist).toEqual({ total: 2, checked: 1 })
     expect(extractCardPreview(SAMPLE_MEMO.content).snippet).toBe('Check cookie · Verify JWT')
-  })
-
-  it('streams and chunks large .jsonl and .json backups with progress reporting', async () => {
-    const header = JSON.stringify({ format: 'aiveos-memos-jsonl-v1', exportedAt: 1000, count: 230 })
-    const rows = Array.from({ length: 230 }, (_, i) =>
-      JSON.stringify({ target: { type: 'global' }, title: `Note ${i}`, content: `Body ${i}` }),
-    )
-    const jsonlFile = new File([[header, ...rows].join('\n')], 'backup.jsonl', { type: 'application/x-ndjson' })
-    const batchSizes: number[] = []
-    const percents: number[] = []
-
-    const res = await importMemosFromFile(
-      jsonlFile,
-      async (batch) => {
-        batchSizes.push(batch.length)
-        return { imported: batch.length, skipped: 0 }
-      },
-      (p) => percents.push(p.percent),
-    )
-
-    expect(res).toEqual({ imported: 230, skipped: 0 })
-    expect(batchSizes).toEqual([100, 100, 30])
-    expect(percents[percents.length - 1]).toBe(100)
-
-    const jsonFile = new File(
-      [JSON.stringify({ format: 'aiveos-memos-v1', memos: [{ target: { type: 'global' }, content: 'Legacy' }] })],
-      'legacy.json',
-      { type: 'application/json' },
-    )
-    const legacyRes = await importMemosFromFile(jsonFile, async (batch) => ({ imported: batch.length, skipped: 0 }))
-    expect(legacyRes).toEqual({ imported: 1, skipped: 0 })
   })
 })
 

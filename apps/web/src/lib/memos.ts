@@ -3,9 +3,6 @@ import {
   summarizeMemo,
   toggleMarkdownTaskLine,
   type CreateMemoRequest,
-  type ImportMemosRequest,
-  type ImportMemosResponse,
-  type MemoExportBundle,
   type MemoIndexEntry,
   type MemoItem,
   type MemoSummary,
@@ -140,8 +137,6 @@ interface MemoStoreState {
   deleteMemo: (id: string, permanent?: boolean) => Promise<void>
   restoreMemo: (id: string) => Promise<MemoItem>
   emptyTrash: () => Promise<number>
-  exportMemos: (passphrase: string) => Promise<MemoExportBundle>
-  importMemos: (body: ImportMemosRequest, passphrase: string) => Promise<ImportMemosResponse>
   toggleTaskLine: (memo: MemoItem, taskIndex: number) => Promise<MemoItem>
   rememberMemos: (items: MemoItem[]) => void
   clearError: () => void
@@ -382,15 +377,6 @@ export const useMemoStore = create<MemoStoreState>((set, get) => {
       const { deleted } = await inMemoSession(api.emptyMemoTrash())
       set((s) => ({ trashed: 0, revision: s.revision + 1 }))
       return deleted
-    },
-
-    exportMemos: (passphrase) => api.exportMemos(passphrase),
-
-    async importMemos(body, passphrase) {
-      const res = await inMemoSession(api.importMemos(body, passphrase))
-      set((s) => ({ revision: s.revision + 1 }))
-      await runSyncDelta(bridge)
-      return res
     },
 
     async toggleTaskLine(memo, taskIndex) {

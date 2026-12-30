@@ -45,6 +45,8 @@ const changeOrigin =
 
 export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss(), buildInfoPlugin(command === 'build' ? Date.now() : null)],
+  // Worker-only imports otherwise trigger a dev-server reload during the first backup.
+  optimizeDeps: { include: ['hash-wasm', '@noble/hashes/utils.js', '@zip.js/zip.js/lib/zip-core-native.js'] },
   server: {
     // host:true binds 0.0.0.0 so a phone on the same WiFi can reach the dev server.
     host: true,

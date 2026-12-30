@@ -6,7 +6,7 @@ import { workbenchRuntime } from './runtime'
 import type { createSealedMemos } from './sealedMemos'
 
 type SealedApi = ReturnType<typeof createSealedMemos>
-type Transfers = Pick<SealedApi, 'exportMemos' | 'importMemos' | 'exportJsonl'>
+type Transfers = Pick<SealedApi, 'importMemos' | 'exportJsonl'>
 interface ActiveVault {
   epoch: string
   cacheKey?: string
@@ -139,13 +139,13 @@ export async function authorizeMemo(request: RunnerRequestFn, action: MemoKeyAct
     const cacheKey = httpCompat ? undefined : btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
     const envelope = proof.next ?? challenge.envelope
     if (!envelope) throw new Error('invalid_memo_envelope')
-    const { exportMemos, importMemos, exportJsonl, ...api } = clientModule.createSealedMemos(bound, keys, epoch)
+    const { importMemos, exportJsonl, ...api } = clientModule.createSealedMemos(bound, keys, epoch)
     active?.api.dispose()
     active = {
       epoch,
       cacheKey,
       api,
-      transfers: { exportMemos, importMemos, exportJsonl },
+      transfers: { importMemos, exportJsonl },
       verify: (password, signal) => cryptoModule.verifyMemoPassphrase(cipher, envelope, password, signal),
     }
     return { status: { ...status, httpCompat }, recoveryKey }

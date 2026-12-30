@@ -22,6 +22,7 @@ import {
 } from '@aiveos/protocol/memo-domain'
 import { ApiError, qs, type RunnerRequestFn } from './apiClient/http'
 import { openMemo, sealMemo, type MemoSecrets } from './memoCrypto'
+import { BACKUP_TOO_LARGE, MAX_BACKUP_BYTES, backupHeader } from './memoBackupFormat'
 import { memoSessionSignal } from './memoSession'
 import { buildOptimisticMemo, applyOptimisticMemoPatch, extractMemoConflict } from './memoStoreHelpers'
 
@@ -203,7 +204,7 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     return buildCascadeResult(items, query)
   }
 
-  async function write(items: MemoItem[]) {
+  async function write(items: MemoItem[], signal?: AbortSignal) {
     const session = memoSessionSignal()
     const summaries = await Promise.all(items.map((item) => summaryFor(keys, item)))
     const rows: SealedMemoWrite[] = await Promise.all(
@@ -219,6 +220,7 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
       const { saved } = await request<{ saved: { id: string; syncSeq: number }[] }>(`${path}write`, {
         method: 'POST',
         body: JSON.stringify({ rows }),
+        signal,
       })
       session.throwIfAborted()
       return items.map((item, i) => {
@@ -294,9 +296,9 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     return result
   }
 
-  async function importMemos({ memos }: ImportMemosRequest) {
-    const session = memoSessionSignal()
-    await refresh()
+  async function importMemos({ memos }: ImportMemosRequest, signal?: AbortSignal) {
+    const session = signal ? AbortSignal.any([memoSessionSignal(), signal]) : memoSessionSignal()
+    await refresh(session)
     const seen = new Set(
       [...index.values()].filter((entry) => entry.deletedAt == null).map((entry) => entry.fingerprint),
     )
@@ -306,7 +308,7 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     const flush = async () => {
       if (!pending.length) return
       session.throwIfAborted()
-      await write(pending)
+      await write(pending, session)
       imported += pending.length
       pending = []
       chars = 0
@@ -333,23 +335,20 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
     return { imported, skipped: memos.length - imported }
   }
 
-  async function exportMemos() {
-    await refresh()
-    return {
-      format: 'aiveos-memos-v1' as const,
-      exportedAt: Date.now(),
-      memos: await load(filterMemos(index.values(), {})),
-    }
-  }
-
   async function exportJsonl(signal?: AbortSignal) {
     await refresh(signal)
     const entries = filterMemos(index.values(), {})
-    const parts: BlobPart[] = [
-      `${JSON.stringify({ format: 'aiveos-memos-jsonl-v1', exportedAt: Date.now(), count: entries.length })}\n`,
-    ]
-    for await (const batch of batches(entries, signal))
-      parts.push(new Blob(batch.map((item) => `${JSON.stringify(item)}\n`)))
+    const parts = [new Blob([backupHeader(entries.length)])]
+    let size = parts[0].size
+    let count = 0
+    for await (const batch of batches(entries, signal)) {
+      const part = new Blob(batch.map((item) => `${JSON.stringify(item)}\n`))
+      size += part.size
+      if (size > MAX_BACKUP_BYTES) throw new Error(BACKUP_TOO_LARGE)
+      parts.push(part)
+      count += batch.length
+    }
+    if (count !== entries.length) throw new Error('导出期间备忘录发生变化，请重试')
     return new Blob(parts, { type: 'application/x-ndjson' })
   }
 
@@ -373,7 +372,6 @@ export function createSealedMemos(request: RunnerRequestFn, keys: MemoSecrets, e
       bodies.clear()
       return res
     },
-    exportMemos,
     importMemos,
     exportJsonl,
     dispose() {

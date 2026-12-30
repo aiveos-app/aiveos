@@ -4,6 +4,8 @@ import { argon2id } from 'hash-wasm'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { ApiError, type RunnerRequestFn } from './apiClient/http'
 import { createMemosApi } from './apiClient/memos'
+import { type ArchiveJob, processMemoArchive } from './memoArchive'
+import { runMemoArchive } from './memoArchiveClient'
 import { transferMemoFile } from './memoBackupIO'
 import { decode, encode, webCipher, type Bytes } from './memoCipher'
 import { openMemo, prepareMemoProof, sealMemo, verifyMemoPassphrase } from './memoCrypto'
@@ -14,6 +16,15 @@ import { invalidateMemoSession } from './memoSession'
 import { configureWorkbench } from './runtime'
 import { createSealedMemos } from './sealedMemos'
 import { extractMemoConflict } from './memoStoreHelpers'
+
+vi.mock('./memoArchiveClient', () => ({
+  runMemoArchive: vi.fn(async (job: ArchiveJob, signal: AbortSignal) => {
+    signal.throwIfAborted()
+    const result = await processMemoArchive(job)
+    if ('error' in result) throw new Error(result.error)
+    return result.blob
+  }),
+}))
 
 const random = (length = 32) => crypto.getRandomValues(new Uint8Array(length))
 const challenge = (envelope?: MemoEnvelope): MemoChallenge => ({ nonce: encode(random()), envelope: envelope ?? null })
@@ -258,7 +269,7 @@ describe('one client-encrypted vault', () => {
     return { web, http, transport, requests, dropNextResponse: () => (loseResponse = true) }
   }
 
-  async function unlockedFixture() {
+  async function unlockedFixture(password = passphrase) {
     vi.stubGlobal('isSecureContext', true)
     const download = vi.fn()
     configureWorkbench({ download })
@@ -281,7 +292,7 @@ describe('one client-encrypted vault', () => {
       latestSeq: 0,
     })
     const api = createMemosApi(send)
-    await api.enableMemoVault({ passphrase })
+    await api.enableMemoVault({ passphrase: password })
     return { api, download, requests }
   }
 
@@ -289,25 +300,39 @@ describe('one client-encrypted vault', () => {
     const { api, download, requests } = await unlockedFixture()
     const current = sealedApi()
     expect(current).not.toHaveProperty('exportJsonl')
-    const file = new File(['{"content":"imported-secret"}'], 'fixture.jsonl')
-    const stream = vi.spyOn(file, 'stream')
+    const file = new File(['not-a-backup'], 'fixture.zip')
     const invalid = { code: 'invalid_passphrase' }
+    vi.mocked(runMemoArchive).mockClear()
     await expect(transferMemoFile({ kind: 'import', file }, rotated, signal)).rejects.toMatchObject(invalid)
-    await expect(api.importMemos({ memos: [] }, '')).rejects.toMatchObject(invalid)
-    await expect(api.exportMemos('')).rejects.toMatchObject(invalid)
     await expect(transferMemoFile({ kind: 'export' }, rotated, signal)).rejects.toMatchObject(invalid)
-    expect(stream).not.toHaveBeenCalled()
+    expect(runMemoArchive).not.toHaveBeenCalled()
     expect(requests).toEqual([])
     expect(download).not.toHaveBeenCalled()
-    await transferMemoFile({ kind: 'import', file }, passphrase, signal)
-    await transferMemoFile({ kind: 'export' }, passphrase, signal)
-    const jsonl = await download.mock.calls[0][0].blob.text()
-    expect(jsonl).toContain('imported-secret')
+    for (const name of ['old.jsonl', 'old.json', 'old.ndjson']) {
+      const request = { kind: 'import' as const, file: new File(['{}'], name) }
+      await expect(transferMemoFile(request, passphrase, signal)).rejects.toThrow('.zip')
+    }
+    expect(runMemoArchive).not.toHaveBeenCalled()
+    await api.createMemo({ content: 'imported-secret', target: { type: 'global' } })
+    await transferMemoFile({ kind: 'export' }, ` ${passphrase} `, signal)
+    const { blob, filename } = download.mock.calls[0][0]
+    expect(filename).toMatch(/^aiveos-memos-.*\.zip$/)
+    expect(blob.type).toBe('application/zip')
+    expect(await blob.text()).not.toContain('imported-secret')
     await expect(transferMemoFile({ kind: 'export' }, rotated, signal)).rejects.toMatchObject(invalid)
     expect(download).toHaveBeenCalledTimes(1)
-    expect(download.mock.calls[0][0].filename).toMatch(/^aiveos-memos-.*\.jsonl$/)
     expect(sealedApi()).toBe(current)
     expect(requests.join('')).not.toMatch(/secret|Autumn|Fourth/)
+
+    const restore = { kind: 'import' as const, file: new File([blob], filename) }
+    await expect(transferMemoFile(restore, passphrase, signal)).resolves.toContain('新增 0 条')
+    const other = await unlockedFixture(rotated)
+    await expect(transferMemoFile(restore, passphrase, signal, undefined, passphrase)).rejects.toMatchObject(invalid)
+    await expect(transferMemoFile(restore, rotated, signal)).rejects.toThrow('备份口令')
+    expect(other.requests).toEqual([])
+    await expect(transferMemoFile(restore, rotated, signal, undefined, passphrase)).resolves.toContain('新增 1 条')
+    expect((await other.api.memos()).data[0].content).toBe('imported-secret')
+    expect(other.requests.join('')).not.toMatch(/secret|Autumn|Fourth/)
   }, 15000)
 
   it('rejects canceled and stale operations and accepts only the rotated password', async () => {
@@ -413,7 +438,7 @@ describe('one client-encrypted vault', () => {
     expect(extractMemoConflict(error)).toEqual(edited.memo)
     await web.deleteMemo(memo.id)
     expect((await http.memos({ trashed: true })).data[0].title).toBe('edited-private')
-    expect((await http.exportMemos()).memos).toHaveLength(1)
+    expect((await http.memos()).data).toHaveLength(1)
     await http.restoreMemo(memo.id)
     const jsonl = await (await web.exportJsonl()).text()
     expect(jsonl).toContain('edited-private')

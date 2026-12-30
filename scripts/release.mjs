@@ -57,7 +57,11 @@ const appFiles = [
 ]
 const managerFiles = {
   'deploy/manager.mjs': 'manager.mjs',
+  'deploy/lib/cliArchive.mjs': 'lib/cliArchive.mjs',
+  'deploy/lib/cliPackages.mjs': 'lib/cliPackages.mjs',
   'deploy/lib/common.mjs': 'lib/common.mjs',
+  'deploy/lib/npmInstall.mjs': 'lib/npmInstall.mjs',
+  'deploy/lib/updateMemory.mjs': 'lib/updateMemory.mjs',
   'deploy/lib/dependencies.mjs': 'lib/dependencies.mjs',
   'deploy/lib/httpDownload.mjs': 'lib/httpDownload.mjs',
   'deploy/lib/installConfig.mjs': 'lib/installConfig.mjs',

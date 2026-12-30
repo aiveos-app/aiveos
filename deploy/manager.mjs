@@ -155,7 +155,7 @@ async function main() {
       }
     }
     if (installed) {
-      preparePm2(target, env, mode, console.log, { noStart })
+      await preparePm2(target, env, mode, console.log, { noStart })
       await recover(target, env, !noStart)
       env = readEnvFile(envFile)
       if (!env.AIVEOS_ROLE) {
@@ -251,7 +251,7 @@ async function main() {
         managerDir: HERE,
         allowHttpTest: HTTP_TEST,
       })
-      preparePm2(target, env, 'online', note, { noStart })
+      await preparePm2(target, env, 'online', note, { noStart })
     }
     env.AIVEOS_UPDATE_CHANNEL = channel
     const proxyChanged = ensureLoopbackNoProxy(env)

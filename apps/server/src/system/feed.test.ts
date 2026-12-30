@@ -47,6 +47,18 @@ function manifest(channel: UpdateChannel = 'stable', overrides: Record<string, u
 }
 
 describe('UpdateFeed', () => {
+  it('distinguishes a deferred prepare from a successful manager exit', async () => {
+    const current = config()
+    current.update.managerPath = path.join(current.installDir, 'manager.mjs')
+    fs.writeFileSync(
+      current.update.managerPath,
+      "console.error('AiveOS manager: update_memory_pressure'); process.exitCode = 1",
+    )
+    const feed = new UpdateFeed(current, async () => manifest())
+    const release = await feed.latest()
+    await expect(feed.prepare(release.info)).rejects.toMatchObject({ code: 'update_memory_pressure' })
+  })
+
   it('uses the manager to load the shared application for either channel', async () => {
     const check = vi.fn(async (channel: UpdateChannel) => manifest(channel))
     const feed = new UpdateFeed(config(), check)

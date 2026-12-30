@@ -21,7 +21,7 @@ import {
   writeAtomic,
   writeEnvFile,
 } from './common.mjs'
-import { runNpmWithMirrorFallback } from './dependencies.mjs'
+import { runNpmWithMirrorFallback } from './npmInstall.mjs'
 import { requireInstallationAccount, servicePorts } from './installConfig.mjs'
 import { lockInstall } from './job.mjs'
 import { sameCommit } from './manifest.mjs'
@@ -36,14 +36,14 @@ export function pm2Options(target, env) {
   return { cwd: target, bin: env.AIVEOS_PM2_BIN, env: { PM2_HOME: env.PM2_HOME } }
 }
 
-export function preparePm2(target, env, mode = 'online', note = console.log, { noStart = false } = {}) {
+export async function preparePm2(target, env, mode = 'online', note = console.log, { noStart = false } = {}) {
   const prefix = path.join(target, 'manager', 'tools')
   process.env.npm_config_prefix = prefix
   process.env.PM2_HOME = env.PM2_HOME
   const bin = path.join(prefix, ...(isWindows ? [] : ['lib']), 'node_modules', 'pm2', 'bin', 'pm2')
   if (!noStart && !fs.existsSync(bin)) {
     if (mode === 'prepared') fail('update_not_prepared')
-    runNpmWithMirrorFallback(
+    await runNpmWithMirrorFallback(
       ['install', '-g', '--prefix', prefix, 'pm2@6', '--no-audit', '--no-fund'],
       {},
       {

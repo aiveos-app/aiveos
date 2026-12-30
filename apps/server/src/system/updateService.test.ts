@@ -134,6 +134,29 @@ describe('web upgrade manager integration', () => {
     expect(JSON.parse(fs.readFileSync(requestPath(dir), 'utf8'))).toMatchObject({ prepared: true })
   })
 
+  it('backs off after memory pressure, including forced refreshes, without allowing a partial switch', async () => {
+    vi.useFakeTimers()
+    const { service, feed, pm2, dir } = fixture(undefined, '0.1.0', true)
+    const prepare = vi
+      .spyOn(feed, 'prepare')
+      .mockRejectedValueOnce(new FeedError('update_memory_pressure', 'deferred'))
+      .mockResolvedValue(undefined)
+    await service.status()
+    await vi.advanceTimersByTimeAsync(15 * 60_000 - 1)
+    await expect(service.status(true)).resolves.toMatchObject({
+      preparation: 'retrying',
+      preparationError: 'update_prepare_failed',
+      updateAvailable: false,
+    })
+    await expect(service.start()).rejects.toMatchObject({ code: 'update_not_prepared' })
+    expect(prepare).toHaveBeenCalledTimes(1)
+    expect(pm2).not.toHaveBeenCalled()
+    expect(readJob(dir)).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(service.status()).resolves.toMatchObject({ preparation: 'preparing', updateAvailable: false })
+    expect(prepare).toHaveBeenCalledTimes(2)
+  })
+
   it('retries failed background preparation without overlapping attempts or offering an incomplete update', async () => {
     vi.useFakeTimers()
     const { service, feed } = fixture(undefined, '0.1.0', true)

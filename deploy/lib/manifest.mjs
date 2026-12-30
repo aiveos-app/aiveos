@@ -241,11 +241,24 @@ export async function downloadArtifact(artifact, dest, downloadCtx = {}) {
   throw lastError ?? new Error('feed_unreachable: all release mirrors failed')
 }
 
-export function extractArchive(archive, target) {
-  const names = run('tar', ['-tzf', archive], { capture: true }).stdout
-  const listing = run('tar', ['-tvzf', archive], { capture: true }).stdout
+export function extractArchive(archive, target, { npmPackage = false } = {}) {
+  const options = { capture: true, timeout: 120_000, unset: ['TAR_OPTIONS'] }
+  const names = run('tar', ['-tzf', archive], options).stdout
+  const listing = run('tar', ['-tvzf', archive], options).stdout
   for (const name of names.split(/\r?\n/).filter(Boolean)) {
     if (name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.split('/').includes('..'))
+      fail('update_archive_unsafe_path')
+    if (
+      npmPackage &&
+      (!name.startsWith('package/') ||
+        name
+          .replace(/\/$/, '')
+          .split('/')
+          .some(
+            (part) =>
+              !/^[\w@+.-]+$/.test(part) || part.endsWith('.') || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part),
+          ))
+    )
       fail('update_archive_unsafe_path')
   }
   // Release packages contain regular files and directories only. Reject links and devices before extraction.
@@ -257,7 +270,8 @@ export function extractArchive(archive, target) {
   )
     fail('update_archive_unsafe_type')
   ensureDir(target)
-  run('tar', ['-xzf', archive, '-C', target])
+  const flags = npmPackage ? ['--no-same-owner', '--no-same-permissions'] : []
+  run('tar', ['-xzf', archive, ...flags, '-C', target], options)
 }
 
 export function sameCommit(left, right) {

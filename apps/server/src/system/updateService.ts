@@ -32,6 +32,7 @@ import { cachedUpdateAvailable, readWebVersion, updateAvailable } from './versio
 
 const STATUS_FEED_TIMEOUT_MS = 8_000
 const PREPARATION_RETRY_MS = 60_000
+const MEMORY_RETRY_MS = 15 * 60_000
 const BACKGROUND_CHECK_MS = 5 * 60_000
 
 function matchesRelease(prepared: FeedRelease | null, release: UpdateReleaseInfo): boolean {
@@ -144,7 +145,9 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
       starting ||
       installLocked(config.installDir) ||
       (job && !isTerminal(job.status)) ||
-      (!force && failure?.sha256 === artifact.sha256 && failure.retryAt > Date.now())
+      (failure?.sha256 === artifact.sha256 &&
+        failure.retryAt > Date.now() &&
+        (!force || failure.error === 'update_memory_pressure'))
     ) {
       return
     }
@@ -153,10 +156,11 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
     void feed
       .prepare(release)
       .catch((error) => {
+        const code = error instanceof FeedError ? error.code : 'update_prepare_failed'
         preparationFailures.set(channel, {
           sha256: artifact.sha256,
-          retryAt: Date.now() + PREPARATION_RETRY_MS,
-          error: error instanceof FeedError ? error.code : 'update_prepare_failed',
+          retryAt: Date.now() + (code === 'update_memory_pressure' ? MEMORY_RETRY_MS : PREPARATION_RETRY_MS),
+          error: code,
         })
       })
       .finally(() => {
@@ -253,6 +257,7 @@ export function createUpdateService(config: Config, options: UpdateServiceOption
             prepare(latest, force)
             const failure = preparationFailures.get(channel)
             preparationError = failure?.sha256 === latest.artifact.sha256 ? failure.error : undefined
+            if (preparationError === 'update_memory_pressure') preparationError = 'update_prepare_failed'
             preparation = preparationError ? 'retrying' : 'preparing'
           }
         }

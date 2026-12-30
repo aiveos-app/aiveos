@@ -6,6 +6,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { installCliPackages } from './cliArchive.mjs'
+import { cliPackages, smallerLock, verifyBinary, verifyCliPackages } from './cliPackages.mjs'
 import {
   ensureDir,
   fail,
@@ -16,12 +18,12 @@ import {
   nativeBuildEnv,
   readJson,
   run,
-  runNpm,
   sha256,
   writeAtomic,
 } from './common.mjs'
 import { downloadArtifact, extractArchive, validateApp } from './manifest.mjs'
-import { readMirrorHealth, recordNpmRegistrySuccess, resolveNpmRegistries } from './mirrors.mjs'
+import { installNpm, runNpmWithMirrorFallback } from './npmInstall.mjs'
+import { MEMORY_DEFERRED, MiB, memoryPlan, memorySnapshot } from './updateMemory.mjs'
 
 const WORKSPACES = ['apps/server', 'apps/web', 'packages/protocol']
 const PROTOCOL_SOURCE = 'packages/protocol/src'
@@ -98,7 +100,16 @@ function protocolRuntimeFingerprint(directory) {
   return JSON.stringify(modules.map((file) => [file, sha256(path.join(directory, file))]))
 }
 
-function probeDependencies(dir) {
+function probeDependencies(dir, lock = readJson(path.join(dir, 'package-lock.json'))) {
+  try {
+    verifyCliPackages(dir, lock)
+  } catch {
+    return false
+  }
+  return probeRuntime(dir)
+}
+
+function probeRuntime(dir) {
   if (!fs.existsSync(path.join(dir, 'apps', 'server'))) return false
   // The installed workspace link must resolve to the runtime modules shipped with this release.
   if (
@@ -122,37 +133,6 @@ function probeDependencies(dir) {
   )
 }
 
-export function runNpmWithMirrorFallback(npmArgs, options = {}, { stateDir, env = {}, note } = {}) {
-  const mergedEnv = { ...process.env, ...env }
-  const registries = resolveNpmRegistries({ env: mergedEnv, health: readMirrorHealth(stateDir) })
-  let lastError
-  for (let index = 0; index < registries.length; index++) {
-    const registry = registries[index]
-    const isDefaultRegistry =
-      registry === 'https://registry.npmjs.org' &&
-      index === 0 &&
-      !mergedEnv.AIVEOS_NPM_REGISTRY &&
-      !mergedEnv.npm_config_registry
-    const attemptArgs = isDefaultRegistry ? npmArgs : [...npmArgs, `--registry=${registry}`]
-    const attemptOptions = isDefaultRegistry
-      ? options
-      : { ...options, env: { ...options.env, npm_config_registry: registry } }
-    try {
-      const result = runNpm(attemptArgs, attemptOptions)
-      if (registries.length > 1) recordNpmRegistrySuccess(stateDir, registry)
-      if (index > 0 && note) note(`npm succeeded via fallback registry ${registry}`)
-      return result
-    } catch (error) {
-      lastError = error
-      const next = registries[index + 1]
-      if (next && note) {
-        note(`npm ${npmArgs[0]} failed with ${registry} (${error.message}); retrying via ${next}`)
-      }
-    }
-  }
-  throw lastError
-}
-
 export async function prepareDependencies(target, app, manifest, temp, note, preparing, downloadCtx = {}) {
   const fingerprint = crypto
     .createHash('sha256')
@@ -161,6 +141,7 @@ export async function prepareDependencies(target, app, manifest, temp, note, pre
   const cacheRoot = path.join(target, 'dependencies')
   ensureDir(cacheRoot)
   const entries = existingEntries(cacheRoot, fingerprint)
+  const lock = readJson(path.join(app, 'package-lock.json'))
   // Published dependency fingerprints cover package manifests. Workspace modules can change between builds.
   const protocol = path.join(app, PROTOCOL_SOURCE)
   const runtimeFingerprint = protocolRuntimeFingerprint(protocol)
@@ -168,10 +149,16 @@ export async function prepareDependencies(target, app, manifest, temp, note, pre
     if (
       readJson(path.join(entry, 'ready.json'))?.fingerprint === fingerprint &&
       protocolRuntimeFingerprint(path.join(entry, PROTOCOL_SOURCE)) === runtimeFingerprint &&
-      probeDependencies(entry)
+      probeDependencies(entry, lock)
     )
       return entry
   }
+  const snapshot = memorySnapshot()
+  const plan = memoryPlan(snapshot)
+  note(`Dependency cache miss: ${plan.mode} (${Math.floor(snapshot.available / MiB)} MiB available)`)
+  if (plan.mode === 'defer') fail(MEMORY_DEFERRED)
+  const packages = cliPackages(lock)
+  const split = plan.mode === 'serial' && packages.length > 0
   // Damaged caches may be referenced by an active or previous release. Build a fresh copy.
   const cache = path.join(cacheRoot, entries.length ? `${fingerprint}-${crypto.randomUUID()}` : fingerprint)
   // npm writes absolute workspace junctions on Windows and native binaries may
@@ -193,14 +180,15 @@ export async function prepareDependencies(target, app, manifest, temp, note, pre
     }
     if (fs.existsSync(protocol)) fs.cpSync(protocol, path.join(stage, PROTOCOL_SOURCE), { recursive: true })
     const native = manifest.artifacts.native?.[`${process.platform}-${process.arch}`]
-    const lock = readJson(path.join(stage, 'package-lock.json'))
     const canUsePrebuilt =
       native?.nodeAbi === process.versions.modules &&
       native.nodePtyVersion === lock?.packages?.['node_modules/node-pty']?.version
-    const options = { cwd: stage, ...NPM_ENV, env: nativeBuildEnv() }
+    const options = { cwd: stage, ...NPM_ENV, env: nativeBuildEnv(), plan, note }
+    const stageLock = path.join(stage, 'package-lock.json')
+    if (split) json(stageLock, smallerLock(lock, packages))
     if (!canUsePrebuilt) ensureBuildTools(options, note, preparing)
     note('Installing locked runtime dependencies from npm')
-    runNpmWithMirrorFallback(
+    await runNpmWithMirrorFallback(
       [
         'ci',
         '--omit=dev',
@@ -209,23 +197,34 @@ export async function prepareDependencies(target, app, manifest, temp, note, pre
         '--include-workspace-root',
         '--no-audit',
         '--no-fund',
-        ...(canUsePrebuilt ? ['--ignore-scripts'] : []),
+        ...(canUsePrebuilt || split ? ['--ignore-scripts'] : []),
       ],
       options,
       { stateDir: downloadCtx.stateDir, env: downloadCtx.env, note },
     )
+    if (split) {
+      fs.copyFileSync(path.join(app, 'package-lock.json'), stageLock)
+      fs.rmSync(path.join(stage, 'node_modules/.package-lock.json'), { force: true })
+      await installCliPackages(stage, packages, { ...downloadCtx, note })
+    }
     if (canUsePrebuilt) {
+      // Prevent a launcher postinstall from fetching an unverified replacement
+      // for an optional package silently omitted by npm.
+      if (!split) for (const item of packages) verifyBinary(path.join(stage, item.key), item)
       const archive = path.join(temp, native.file)
       await downloadArtifact(native, archive, downloadCtx)
       extractArchive(archive, stage)
-      runNpm(['rebuild', '@opencode/cli'], options)
-      if (!probeDependencies(stage)) {
-        note('Building node-pty locally for this Node.js or Linux distribution')
-        ensureBuildTools(options, note, preparing)
-        runNpm(['rebuild', 'node-pty'], options)
-      }
     }
-    if (!probeDependencies(stage)) fail('Runtime dependency validation failed')
+    if (canUsePrebuilt || split) {
+      await installNpm(['rebuild', '@opencode/cli', ...(canUsePrebuilt ? [] : ['node-pty'])], options)
+    }
+    verifyCliPackages(stage, lock, packages)
+    if (canUsePrebuilt && !probeRuntime(stage)) {
+      note('Building node-pty locally for this Node.js or Linux distribution')
+      ensureBuildTools(options, note, preparing)
+      await installNpm(['rebuild', 'node-pty'], options)
+    }
+    if (!probeRuntime(stage)) fail('Runtime dependency validation failed')
     json(path.join(cache, 'ready.json'), { fingerprint, ...(preparing ? { preparedOnly: true } : {}) })
     return cache
   } catch (error) {

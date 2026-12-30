@@ -80,7 +80,11 @@ if (process.argv[2]==='ci') {
   fs.mkdirSync(path.join(bundle, 'lib'), { recursive: true })
   fs.copyFileSync(manager, path.join(bundle, 'manager.mjs'))
   for (const file of [
+    'cliArchive.mjs',
+    'cliPackages.mjs',
     'common.mjs',
+    'npmInstall.mjs',
+    'updateMemory.mjs',
     'dependencies.mjs',
     'httpDownload.mjs',
     'installConfig.mjs',

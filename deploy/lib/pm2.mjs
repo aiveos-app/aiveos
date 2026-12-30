@@ -24,7 +24,7 @@ function quoteShellArg(arg) {
  * Everything goes through a shell. `spawnSync('npm.cmd', …)` fails with EINVAL
  * on Windows and bare `pm2` is a .cmd shim, so the shell is the portable entry.
  */
-function childEnv(options) {
+export function childEnv(options) {
   const env = { ...process.env }
   for (const key of options.unset ?? []) delete env[key]
   return { ...env, ...options.env }
@@ -34,6 +34,7 @@ function spawnOptions(options) {
   return {
     cwd: options.cwd,
     env: childEnv(options),
+    timeout: options.timeout,
     stdio: options.capture ? 'pipe' : 'inherit',
     encoding: 'utf8',
     windowsHide: true,
@@ -44,7 +45,10 @@ function finish(command, args, result, options) {
   const output = { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
   if (result.error) throw new Error(`${command} failed to start: ${result.error.message}`)
   if (options.allowFailure) return output
-  if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited with ${result.status}`)
+  if (result.status !== 0) {
+    const error = new Error(`${command} ${args.join(' ')} exited with ${result.signal ?? result.status}`)
+    throw Object.assign(error, { signal: result.signal, status: result.status })
+  }
   return output
 }
 
@@ -83,6 +87,7 @@ export function npmCliPath() {
     path.join(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     '/usr/lib/node_modules/npm/bin/npm-cli.js',
     '/usr/local/lib/node_modules/npm/bin/npm-cli.js',
+    '/usr/share/nodejs/npm/bin/npm-cli.js',
   ]
   for (const candidate of candidates) {
     if (candidate && candidate.endsWith('npm-cli.js') && fs.existsSync(candidate)) return candidate

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, type ExecFileException } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -159,7 +159,15 @@ export class UpdateFeed {
       worker.child.stdin?.end()
       await worker
     } catch (error) {
-      const code = /update_build_tools_missing/.test((error as Error).message)
+      const info = error as ExecFileException
+      if (
+        info.signal === 'SIGKILL' ||
+        info.code === 137 ||
+        info.code === 'ENOMEM' ||
+        /update_memory_pressure|out of memory|ENOMEM/i.test(info.message)
+      )
+        throw new FeedError('update_memory_pressure', 'insufficient memory to prepare the release')
+      const code = /update_build_tools_missing/.test(info.message)
         ? 'update_build_tools_missing'
         : 'update_prepare_failed'
       throw new FeedError(code, 'the update manager could not prepare the release')

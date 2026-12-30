@@ -96,7 +96,7 @@ export async function prepareUpdate({
   const active = readJson(path.join(target, 'active-release.json'))
   if (!SHA.test(active?.appSha256)) fail('Active release metadata is missing')
   if (active.channel === channel && active.appSha256 === expectedSha256) return
-  preparePm2(target, env, 'prepared', console.log, { noStart })
+  await preparePm2(target, env, 'prepared', console.log, { noStart })
   const { manifest, raw, signature, winningMirror, mirrors } = await readManifest(
     source,
     channel,

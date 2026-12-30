@@ -6,7 +6,7 @@ import {
   type MemoTarget,
   type MemoTargetSnapshot,
 } from '@aiveos/protocol'
-import { ChevronRight, Folder, Lock, MessageCircleMore, Plus, Server, StickyNote } from 'lucide-react'
+import { ChevronRight, Folder, Lock, MessageCircleMore, Plus, Server, NotebookPen } from 'lucide-react'
 import { sortMemoSummaries } from '../../lib/memoStoreHelpers'
 import { useMemoStore } from '../../lib/memos'
 import { useWorkbenchStore } from '../../lib/workbench'
@@ -138,7 +138,7 @@ export function MemoCascadeSection({
     <section className="space-y-2" aria-label="上下文关联备忘录">
       <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
         <span className="flex items-center gap-1.5">
-          <StickyNote className="size-3.5 text-amber-300" strokeWidth={1.6} />
+          <NotebookPen className="size-3.5 text-amber-300" strokeWidth={1.6} />
           关联备忘录
         </span>
         <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-foreground tabular-nums">

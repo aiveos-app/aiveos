@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, ChevronRight, Folder, FolderOpen, Pencil, Plus, StickyNote } from 'lucide-react'
+import { Bot, ChevronRight, Folder, FolderOpen, Pencil, Plus, NotebookPen } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useStore } from 'zustand'
 import { getRunnerApi } from '../../../lib/api'
@@ -426,7 +426,7 @@ export function DesktopRunnerSessions({
                       )
                     }
                   >
-                    <StickyNote aria-hidden="true" className="size-3.5" />
+                    <NotebookPen aria-hidden="true" className="size-3.5" />
                     项目备忘录
                   </ContextMenu.Item>
                 </WorkbenchContextMenu>

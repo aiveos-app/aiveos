@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { deriveMemoTitle, type MemoItem } from '@aiveos/protocol'
-import { StickyNote } from 'lucide-react'
+import { NotebookPen } from 'lucide-react'
 import { formatMemoError, isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import { useWorkbenchStore } from '../../lib/workbench'
 import { MemoEditor } from './MemoEditor'
@@ -81,7 +81,7 @@ export default function MemoPane({
   if (error || !memo) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-xs text-muted-foreground">
-        <StickyNote className="size-6 opacity-50" strokeWidth={1.5} />
+        <NotebookPen className="size-6 opacity-50" strokeWidth={1.5} />
         <p>{error || '备忘录不存在'}</p>
         {onClose && (
           <button

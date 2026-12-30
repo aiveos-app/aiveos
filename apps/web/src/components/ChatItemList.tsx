@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react'
 import type { AgentItem, ConversationAgent } from '@aiveos/protocol'
-import { Download, GitFork, StickyNote } from 'lucide-react'
+import { Download, GitFork, NotebookPen } from 'lucide-react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { ChatStore, TurnTime } from '../lib/store'
@@ -282,7 +282,7 @@ function TurnActions({
           aria-label="存为备忘录"
           className={`${button} hover:bg-secondary hover:text-foreground`}
         >
-          <StickyNote aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
+          <NotebookPen aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
         </button>
       )}
       {time !== null && (

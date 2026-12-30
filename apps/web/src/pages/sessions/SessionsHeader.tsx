@@ -1,5 +1,5 @@
 import type { Project, ProviderStatus } from '@aiveos/protocol'
-import { Archive, CheckCheck, ChevronDown, Ellipsis, RefreshCw, StickyNote, TriangleAlert } from 'lucide-react'
+import { Archive, CheckCheck, ChevronDown, Ellipsis, RefreshCw, NotebookPen, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useMemoStore } from '../../lib/memos'
 import ProviderIcon from '../../components/ProviderIcon'
@@ -122,7 +122,7 @@ export function SessionsHeader({
           aria-label="备忘录"
           title="备忘录"
         >
-          <StickyNote aria-hidden="true" className="size-5" strokeWidth={1.7} />
+          <NotebookPen aria-hidden="true" className="size-5" strokeWidth={1.7} />
         </button>
 
         <button

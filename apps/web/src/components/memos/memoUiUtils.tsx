@@ -6,7 +6,7 @@ import {
   type MemoTargetSnapshot,
   type MemoTargetType,
 } from '@aiveos/protocol'
-import { Check, Folder, MessageCircleMore, Server, StickyNote } from 'lucide-react'
+import { Check, Folder, MessageCircleMore, Server, NotebookPen } from 'lucide-react'
 import { requestComposerInsert } from '../../lib/composerBridge'
 import { shortPath } from '../../lib/format'
 import { useMemoTargetCount } from '../../lib/memos'
@@ -55,7 +55,7 @@ export const MEMO_TARGET_META: Record<MemoTargetType, MemoTargetVisualMeta> = {
   },
   global: {
     label: '全局',
-    icon: StickyNote,
+    icon: NotebookPen,
     badgeClass: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300',
     chipClass: 'bg-emerald-500/14 text-emerald-300',
     dotClass: 'bg-emerald-400',
@@ -210,7 +210,7 @@ export function MemoCountBadge({
         title={title}
         className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] leading-none font-medium text-amber-300 tabular-nums"
       >
-        <StickyNote aria-hidden="true" className="size-2.5" strokeWidth={1.8} />
+        <NotebookPen aria-hidden="true" className="size-2.5" strokeWidth={1.8} />
         {total}
       </span>
     )
@@ -227,7 +227,7 @@ export function MemoCountBadge({
       }}
       className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] leading-none font-medium text-amber-300 tabular-nums transition-colors hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <StickyNote aria-hidden="true" className="size-2.5" strokeWidth={1.8} />
+      <NotebookPen aria-hidden="true" className="size-2.5" strokeWidth={1.8} />
       {total}
     </button>
   )

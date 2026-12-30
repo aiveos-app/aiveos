@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Plus, Server, StickyNote } from 'lucide-react'
+import { ChevronRight, Plus, Server, NotebookPen } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { ProviderStatus, RunnerInfo } from '@aiveos/protocol'
 import { useStore } from 'zustand'
@@ -310,7 +310,7 @@ export default memo(function DesktopAgentSidebar(props: AgentSidebarProps) {
                           .openTargetSheet({ type: 'runner', runnerId: runner.id }, { runnerName: runner.name })
                       }
                     >
-                      <StickyNote aria-hidden="true" className="size-3.5" />
+                      <NotebookPen aria-hidden="true" className="size-3.5" />
                       机器备忘录
                     </ContextMenu.Item>
                     {(runner.managed || runner.id === defaultRunnerId) && (

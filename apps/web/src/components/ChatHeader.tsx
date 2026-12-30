@@ -1,6 +1,6 @@
 import { SessionMark } from './SessionColors'
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
-import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info, StickyNote } from 'lucide-react'
+import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info, NotebookPen } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
@@ -168,7 +168,7 @@ export default function ChatHeader({
           </DropdownMenuItem>
           {session?.id && (
             <DropdownMenuItem className={menuItem} onSelect={openSessionMemos}>
-              <StickyNote aria-hidden="true" /> 会话备忘录
+              <NotebookPen aria-hidden="true" /> 会话备忘录
               {sessionMemoCount.total > 0 ? ` (${sessionMemoCount.total})` : ''}
             </DropdownMenuItem>
           )}

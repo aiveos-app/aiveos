@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { MemoSummary, MemoTargetType } from '@aiveos/protocol'
-import { ChevronRight, Server, StickyNote } from 'lucide-react'
+import { ChevronRight, Server, NotebookPen } from 'lucide-react'
 import { MemoCard, type MemoCardItem } from '../memos/MemoCard'
 import { MEMO_TARGET_META } from '../memos/memoUiUtils'
 import { VirtualMemoList } from '../memos/VirtualMemoList'
@@ -150,7 +150,7 @@ export function DesktopMemosListViews({
     <div className="space-y-1.5">
       {groupedTree.map((group) => {
         const expanded = collapsedGroups[group.key] !== true
-        const GroupIcon = group.isGlobal ? StickyNote : Server
+        const GroupIcon = group.isGlobal ? NotebookPen : Server
         return (
           <div key={group.key} className="space-y-1">
             <button

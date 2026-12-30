@@ -9,7 +9,7 @@ import {
   type MemoTargetType,
   type RunnerInfo,
 } from '@aiveos/protocol'
-import { CloudOff, Download, Lock, Plus, RefreshCw, Search, ShieldCheck, StickyNote, Trash2, X } from 'lucide-react'
+import { CloudOff, Download, Lock, Plus, RefreshCw, Search, ShieldCheck, NotebookPen, Trash2, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { filterMemoSummaries, sortMemoSummaries } from '../../lib/memoStoreHelpers'
 import { formatMemoError, isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
@@ -372,7 +372,7 @@ export default memo(function DesktopMemosSidebar({
           <p className="py-8 text-center text-xs text-muted-foreground">正在增量同步…</p>
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center gap-2.5 px-4 py-12 text-center">
-            <StickyNote className="size-6 text-muted-foreground/45" strokeWidth={1.4} />
+            <NotebookPen className="size-6 text-muted-foreground/45" strokeWidth={1.4} />
             <div className="space-y-1">
               <p className="text-xs font-medium text-foreground/85">
                 {query.trim() || tagFilter ? '没有匹配的备忘录' : '还没有备忘录'}

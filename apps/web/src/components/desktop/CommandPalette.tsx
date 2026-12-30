@@ -9,7 +9,7 @@ import {
   PanelRight,
   Plus,
   Settings,
-  StickyNote,
+  NotebookPen,
   Terminal,
 } from 'lucide-react'
 import type { FileFindEntry, MemoSummary, RunnerInfo } from '@aiveos/protocol'
@@ -184,7 +184,7 @@ export default function CommandPalette({
       {
         id: 'cmd:memos',
         label: '打开总备忘录',
-        icon: <StickyNote className="size-4 text-amber-300" strokeWidth={1.6} />,
+        icon: <NotebookPen className="size-4 text-amber-300" strokeWidth={1.6} />,
         run: () => setSidebarTab('memos'),
       },
       {
@@ -308,7 +308,7 @@ export default function CommandPalette({
             id: `memo:${entry.id}`,
             label: entry.title,
             hint: entry.tags.length ? `备忘 · ${entry.tags.map((t) => `#${t}`).join(' ')}` : '备忘录',
-            icon: <StickyNote className="size-4 text-amber-300" strokeWidth={1.6} />,
+            icon: <NotebookPen className="size-4 text-amber-300" strokeWidth={1.6} />,
             run: () => openMemoTab({ memoId: entry.id, title: entry.title }),
           }))
         : []

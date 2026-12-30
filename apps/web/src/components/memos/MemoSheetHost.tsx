@@ -8,7 +8,7 @@ import {
   type MemoTargetSnapshot,
   type MemoTargetType,
 } from '@aiveos/protocol'
-import { ArrowLeft, CloudOff, Lock, Plus, Search, Shield, StickyNote } from 'lucide-react'
+import { ArrowLeft, CloudOff, Lock, Plus, Search, Shield, NotebookPen } from 'lucide-react'
 import { api } from '../../lib/api'
 import { filterMemoSummaries, sortMemoSummaries } from '../../lib/memoStoreHelpers'
 import { isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
@@ -456,7 +456,7 @@ export default function MemoSheetHost({
 
               {items.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 py-8 text-center text-xs text-muted-foreground">
-                  <StickyNote className="size-5 opacity-55" strokeWidth={1.5} />
+                  <NotebookPen className="size-5 opacity-55" strokeWidth={1.5} />
                   <span>暂无备忘录，在上方快速记录一条吧</span>
                 </div>
               ) : (

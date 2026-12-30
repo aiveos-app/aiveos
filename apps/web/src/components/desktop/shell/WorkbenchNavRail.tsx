@@ -6,7 +6,7 @@ import {
   MessageCircleMore,
   Settings as SettingsIcon,
   Star,
-  StickyNote,
+  NotebookPen,
 } from 'lucide-react'
 import type { SidebarTab, WorkbenchTab } from '../../../lib/workbench'
 import { ChromeButton } from './WorkbenchChrome'
@@ -111,7 +111,7 @@ export function WorkbenchNavRail({
         active={sidebarOpen && sidebarTab === 'memos'}
         onClick={() => onSelectSidebarTab('memos')}
       >
-        <StickyNote className="size-[18px]" strokeWidth={1.65} />
+        <NotebookPen className="size-[18px]" strokeWidth={1.65} />
       </ChromeButton>
       <div className="mt-auto">
         <ChromeButton label="设置" active={activeTab?.kind === 'settings'} onClick={onOpenSettings}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, ChevronRight, Folder, FolderOpen, Pencil, Plus, StickyNote } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useStore } from 'zustand'
@@ -21,7 +21,7 @@ import { getRunnerWorkspaceStore, isPathInside } from '../../../lib/workspace'
 import { acquireRunnerSocket, getRunnerSocket } from '../../../lib/ws'
 import { SessionListSkeleton } from '../../LoadingStates'
 import { MemoCountBadge } from '../../memos/memoUiUtils'
-import { useDesktopSessionActions } from '../DesktopSessionActions'
+import { MemoListContext } from '../../memos/useOpenSessionMemos'
 import WorkbenchContextMenu, { MENU_ITEM } from '../WorkbenchContextMenu'
 import { RenameProjectSheet } from './AgentRenameSheets'
 import {
@@ -67,7 +67,7 @@ export function DesktopRunnerSessions({
   refresh: number
 }) {
   const scope = useRunnerId()
-  const { revealMemos } = useDesktopSessionActions()
+  const revealMemos = useContext(MemoListContext)
   const api = getRunnerApi(scope)
   const workspace = getRunnerWorkspaceStore(scope)
   const projects = useStore(workspace, (state) => state.projects)

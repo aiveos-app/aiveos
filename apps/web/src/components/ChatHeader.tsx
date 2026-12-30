@@ -5,8 +5,9 @@ import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'
-import { useMemoStore, useMemoTargetCount } from '../lib/memos'
+import { useMemoTargetCount } from '../lib/memos'
 import { useRunnerId } from '../lib/runnerScope'
+import { useOpenSessionMemos } from './memos/useOpenSessionMemos'
 import DisplaySettings from './DisplaySettings'
 import SessionInfoDetails from './SessionInfo'
 import Sheet from './Sheet'
@@ -63,19 +64,7 @@ export default function ChatHeader({
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
   const runnerId = useRunnerId()
   const sessionMemoCount = useMemoTargetCount(session?.id ? { type: 'session', runnerId, sessionId: session.id } : null)
-  const openSessionMemos = () => {
-    if (!session?.id) return
-    useMemoStore.getState().openTargetSheet(
-      { type: 'session', runnerId, sessionId: session.id },
-      {
-        runnerName,
-        sessionTitle: session.title || '会话',
-        projectPath: session.cwd || undefined,
-        projectName: session.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
-      },
-      { runnerId, projectPath: session.cwd || undefined, sessionId: session.id },
-    )
-  }
+  const openSessionMemos = useOpenSessionMemos(session, runnerId, runnerName)
   const [showSessionInfo, setShowSessionInfo] = useState(false)
   const [settings, setSettings] = useState(false)
   const isBot = /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')

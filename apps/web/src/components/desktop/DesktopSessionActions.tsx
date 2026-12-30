@@ -19,6 +19,7 @@ import { useSessionUnread } from '../../lib/sessionUnread'
 import { useRunnerId, RunnerScopeContext } from '../../lib/runnerScope'
 import { useRenameWorkbenchSession } from '../../lib/workbenchRunners'
 import { getRunnerSocket } from '../../lib/ws'
+import { MemoListContext, useOpenSessionMemos } from '../memos/useOpenSessionMemos'
 import SessionActions from '../SessionActions'
 import { SheetPresentation } from '../Sheet'
 import WorkbenchContextMenu, { MENU_ITEM } from './WorkbenchContextMenu'
@@ -39,7 +40,6 @@ interface Actions {
   split: (session: SessionSummary, scope: string) => void
   reveal: (session: SessionSummary, scope: string) => void
   memoList?: { target: MemoTarget; snapshot: MemoTargetSnapshot; seq: number }
-  revealMemos: (target: MemoTarget, snapshot: MemoTargetSnapshot) => void
   toggleFavorite: (target: SessionTarget) => void
   save: (target: SessionTarget, change: NonNullable<SessionMutation>) => void
 }
@@ -319,61 +319,62 @@ export function DesktopSessionActionsProvider({
       split,
       reveal,
       memoList,
-      revealMemos,
       toggleFavorite,
       save,
     }),
-    [favorites, canSplit, container, isOnline, open, split, reveal, memoList, revealMemos, toggleFavorite, save],
+    [favorites, canSplit, container, isOnline, open, split, reveal, memoList, toggleFavorite, save],
   )
   const target = selected?.target
   return (
     <SheetPresentation centered container={container}>
-      <DesktopActionsContext.Provider value={actions}>
-        {children}
-        {(error || favoriteError) && (
-          <div
-            role="alert"
-            className="fixed bottom-10 left-1/2 z-30 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-md border border-destructive/30 bg-popover px-3 py-2 text-xs text-destructive shadow-md"
-          >
-            <span>{error ?? favoriteError}</span>
-            <button
-              type="button"
-              aria-label="关闭错误提示"
-              onClick={() => {
-                setError(undefined)
-                useSessionFavorites.setState({ error: undefined })
-              }}
+      <MemoListContext.Provider value={revealMemos}>
+        <DesktopActionsContext.Provider value={actions}>
+          {children}
+          {(error || favoriteError) && (
+            <div
+              role="alert"
+              className="fixed bottom-10 left-1/2 z-30 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-md border border-destructive/30 bg-popover px-3 py-2 text-xs text-destructive shadow-md"
             >
-              <X className="size-4" />
-            </button>
-          </div>
-        )}
-        {selected && target && (
-          <RunnerScopeContext.Provider value={target.scope}>
-            <SessionActions
-              session={target.session}
-              initialMode={selected.mode}
-              onClose={() => setSelected(undefined)}
-              onRename={async (name) => {
-                await rename(target.scope, target.session.id, name)
-                setSelected(undefined)
-              }}
-              onDelete={async () => {
-                await mutate(target, null)
-                setSelected(undefined)
-              }}
-              onArchived={(archived) => {
-                notifySessionMutated(target.scope, target.session, { archived })
-                setSelected(undefined)
-              }}
-              onPinned={(pinned) => {
-                notifySessionMutated(target.scope, target.session, { pinned })
-                setSelected(undefined)
-              }}
-            />
-          </RunnerScopeContext.Provider>
-        )}
-      </DesktopActionsContext.Provider>
+              <span>{error ?? favoriteError}</span>
+              <button
+                type="button"
+                aria-label="关闭错误提示"
+                onClick={() => {
+                  setError(undefined)
+                  useSessionFavorites.setState({ error: undefined })
+                }}
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          )}
+          {selected && target && (
+            <RunnerScopeContext.Provider value={target.scope}>
+              <SessionActions
+                session={target.session}
+                initialMode={selected.mode}
+                onClose={() => setSelected(undefined)}
+                onRename={async (name) => {
+                  await rename(target.scope, target.session.id, name)
+                  setSelected(undefined)
+                }}
+                onDelete={async () => {
+                  await mutate(target, null)
+                  setSelected(undefined)
+                }}
+                onArchived={(archived) => {
+                  notifySessionMutated(target.scope, target.session, { archived })
+                  setSelected(undefined)
+                }}
+                onPinned={(pinned) => {
+                  notifySessionMutated(target.scope, target.session, { pinned })
+                  setSelected(undefined)
+                }}
+              />
+            </RunnerScopeContext.Provider>
+          )}
+        </DesktopActionsContext.Provider>
+      </MemoListContext.Provider>
     </SheetPresentation>
   )
 }
@@ -392,6 +393,7 @@ export function DesktopSessionMenu({
   const currentScope = useRunnerId()
   const scope = runner ?? currentScope
   const actions = useDesktopSessionActions()
+  const openSessionMemos = useOpenSessionMemos(session, scope)
   const online = actions.isOnline(scope)
   const target = { scope, session }
   const favored = actions.favorites.some((item) => item.scope === scope && item.session.id === session.id)
@@ -426,19 +428,7 @@ export function DesktopSessionMenu({
       <ContextMenu.Item className={MENU_ITEM} onSelect={() => actions.toggleFavorite(target)}>
         {favored ? '取消收藏' : '收藏'}
       </ContextMenu.Item>
-      <ContextMenu.Item
-        className={MENU_ITEM}
-        onSelect={() =>
-          actions.revealMemos(
-            { type: 'session', runnerId: scope, sessionId: session.id },
-            {
-              sessionTitle: session.title || '未命名会话',
-              projectPath: session.cwd || undefined,
-              projectName: session.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
-            },
-          )
-        }
-      >
+      <ContextMenu.Item className={MENU_ITEM} onSelect={openSessionMemos}>
         备忘录
       </ContextMenu.Item>
       <ContextMenu.Item

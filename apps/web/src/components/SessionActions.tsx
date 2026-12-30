@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { SessionSummary } from '@aiveos/protocol'
 import { Button } from './ui/button'
 import { useRunnerApi } from '../lib/api'
-import { useMemoStore } from '../lib/memos'
+import { useOpenSessionMemos } from './memos/useOpenSessionMemos'
 import { useRunnerId } from '../lib/runnerScope'
 import { useSessionUnread } from '../lib/sessionUnread'
 import { getRunnerSocket } from '../lib/ws'
@@ -38,6 +38,7 @@ export default function SessionActions({
 }) {
   const api = useRunnerApi()
   const runnerId = useRunnerId()
+  const openSessionMemos = useOpenSessionMemos(session, runnerId)
   const unread = useSessionUnread(runnerId, session.id)
   const [mode, setMode] = useState<Mode>(initialMode)
   const [error, setError] = useState<string | null>(null)
@@ -139,15 +140,7 @@ export default function SessionActions({
             disabled={busy}
             onClick={() => {
               onClose()
-              useMemoStore.getState().openTargetSheet(
-                { type: 'session', runnerId, sessionId: session.id },
-                {
-                  sessionTitle: session.title || '未命名会话',
-                  projectPath: session.cwd || undefined,
-                  projectName: session.cwd ? session.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined,
-                },
-                { runnerId, projectPath: session.cwd || undefined, sessionId: session.id },
-              )
+              openSessionMemos()
             }}
           >
             会话备忘录

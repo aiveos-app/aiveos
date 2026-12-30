@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict'
+import { memoTargetKey, summarizeMemo } from '@aiveos/protocol/memos'
+import { cwd, threadId } from './fixtures.mjs'
+
+function note(id, target) {
+  return summarizeMemo({
+    id,
+    title: id,
+    target,
+    targetKey: memoTargetKey(target),
+    content: '',
+    tags: [],
+    updatedAt: Date.now(),
+  })
+}
+
+export async function checkMemoListNavigation(page, source, sidebar) {
+  const session = { type: 'session', runnerId: 'build', sessionId: threadId }
+  const project = { type: 'project', runnerId: 'local', projectPath: cwd }
+  const summaries = {
+    source: note('原会话笔记', session),
+    other: note('同 ID 异机笔记', { ...session, runnerId: 'local' }),
+    build: note('同路径异机项目笔记', { ...project, runnerId: 'build' }),
+  }
+  await page.evaluate(async (data) => {
+    const { useMemoStore } = await import('/src/lib/memos.ts')
+    const { api } = await import('/src/lib/api.ts')
+    window.savedMemo = null
+    const summaries = Object.fromEntries(Object.values(data).map((item) => [item.id, item]))
+    useMemoStore.setState({ summaries, loadMemo: async () => window.savedMemo })
+    api.memoSummaries = async (query) => {
+      window.searchTarget = query.targetKey
+      return { data: Object.values(data) }
+    }
+  }, summaries)
+  const list = sidebar.getByRole('region', { name: '备忘录列表' })
+  const search = sidebar.getByRole('searchbox', { name: '搜索备忘录' })
+  const reveal = async () => {
+    await source.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '备忘录', exact: true }).click()
+    await list.getByText('原会话笔记', { exact: true }).waitFor()
+    assert.equal(await list.getByRole('article').count(), 1)
+    assert.equal(await page.getByRole('dialog').count(), 0)
+  }
+  await reveal()
+  await search.fill('正文关键词')
+  await page.waitForFunction(() => window.searchTarget)
+  assert.equal(await page.evaluate(() => window.searchTarget), memoTargetKey(session))
+  await list.getByText('原会话笔记', { exact: true }).waitFor()
+  assert.equal(await list.getByRole('article').count(), 1)
+  await reveal()
+  assert.equal(await search.inputValue(), '')
+  await sidebar.getByRole('button', { name: '清除关联筛选' }).click()
+  await list.getByText('同 ID 异机笔记', { exact: true }).waitFor()
+  await checkMemoDeletion(page, sidebar, list)
+  await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: '会话', exact: true }).click()
+  const local = sidebar.getByRole('button', { name: '本机 的项目', exact: true })
+  const groups = sidebar.locator(`[id="${await local.getAttribute('aria-controls')}"]`)
+  await groups.getByTitle(cwd, { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '项目备忘录', exact: true }).click()
+  await list.getByText('还没有备忘录', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => window.savedMemo), null)
+  await list.getByRole('button', { name: '新建备忘录' }).click()
+  const created = await page.evaluate(() => window.savedMemo)
+  assert.deepEqual(created.target, project)
+  assert.equal(created.targetSnapshot.projectPath, cwd)
+}
+
+async function checkMemoDeletion(page, sidebar, list) {
+  await page.evaluate(async () => {
+    const { api } = await import('/src/lib/api.ts')
+    const { useMemoStore } = await import('/src/lib/memos.ts')
+    const trash = [{ id: 'older', title: '早先删除的笔记', content: '', deletedAt: Date.now() }]
+    api.memos = async () => ({ data: trash })
+    let failOnce = true
+    useMemoStore.setState({
+      deleteMemo: async (id, permanent) => {
+        window.deletions.push([id, permanent])
+        if (failOnce) {
+          failOnce = false
+          throw new Error('删除失败，请重试')
+        }
+        if (permanent) return
+        const summaries = { ...useMemoStore.getState().summaries }
+        trash.push({ ...summaries[id], content: '', deletedAt: Date.now() })
+        delete summaries[id]
+        useMemoStore.setState({ summaries })
+      },
+      emptyTrash: async () => window.deletions.push('empty'),
+    })
+  })
+  const calls = () => page.evaluate(() => window.deletions)
+  const dialog = page.getByRole('alertdialog')
+  await sidebar.getByRole('button', { name: '筛选与安全设置' }).click()
+  await page.getByText('仅看置顶', { exact: true }).waitFor()
+  assert.equal(await page.getByText('仅看未完成').count(), 0)
+  await page.keyboard.press('Escape')
+  const card = list.getByRole('article').filter({ hasText: '原会话笔记' })
+  await card.click({ button: 'right' })
+  const remove = page.getByRole('menuitem', { name: '删除备忘录', exact: true })
+  await remove.waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: /标为.*完成/ }).count(), 0)
+  await remove.click()
+  await dialog.getByText('原会话笔记', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  assert.deepEqual(await calls(), [])
+  await card.getByRole('button', { name: '更多操作' }).click()
+  await remove.click()
+  await dialog.getByText(/30 天内/).waitFor()
+  assert.deepEqual(await calls(), [])
+  const confirm = dialog.getByRole('button', { name: '确认删除' })
+  await confirm.click()
+  await dialog.getByRole('alert').waitFor()
+  await page.locator('article h3').filter({ hasText: '原会话笔记' }).waitFor()
+  await confirm.click()
+  await dialog.waitFor({ state: 'hidden' })
+  await card.waitFor({ state: 'detached' })
+  const deleted = Array.from({ length: 2 }, () => ['原会话笔记', false])
+  assert.deepEqual(await calls(), deleted)
+
+  await sidebar.getByRole('button', { name: /^回收站/ }).click()
+  const trash = page.getByRole('dialog', { name: '备忘录安全与备份' })
+  const purge = trash.getByRole('button', { name: '彻底删除' }).first()
+  await purge.click()
+  await dialog.getByText(/无法恢复/).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await calls(), deleted)
+  await purge.click()
+  await dialog.getByRole('button', { name: '彻底删除' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await trash.getByText('早先删除的笔记').waitFor({ state: 'detached' })
+  await trash.getByRole('button', { name: '清空回收站' }).click()
+  await dialog.getByText(/全部备忘录/).waitFor()
+  assert.deepEqual(await calls(), [...deleted, ['older', true]])
+  await dialog.getByRole('button', { name: '确认清空' }).click()
+  await trash.getByText('回收站为空').waitFor()
+  assert.deepEqual(await calls(), [...deleted, ['older', true], 'empty'])
+  await page.keyboard.press('Escape')
+  await trash.waitFor({ state: 'hidden' })
+}
+
+export async function checkMemoDraft(page, width, source) {
+  const target = { type: 'session', runnerId: 'build', sessionId: source.id }
+  await page.evaluate(
+    async (data) => {
+      const summaries = Object.fromEntries(data.map((item) => [item.id, item]))
+      const { useMemoStore } = await import('/src/lib/memos.ts')
+      window.deletions = []
+      useMemoStore.setState({
+        indexLoaded: true,
+        summaries,
+        deleteMemo: async (...args) => window.deletions.push(args),
+        vault: { ...useMemoStore.getState().vault, locked: false },
+        syncDelta: async () => {},
+        createMemo: async (input) => {
+          window.savedMemo = input
+          return { ...input, id: 'fixture-memo', version: 1, updatedAt: Date.now() }
+        },
+      })
+    },
+    [note('当前会话笔记', target), note('另一台机器的笔记', { ...target, runnerId: 'local' })],
+  )
+  assert.equal(await page.getByRole('button', { name: '会话备忘录', exact: true }).count(), 0)
+  await page.getByRole('button', { name: '更多会话操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '会话备忘录', exact: true }).click()
+  if (width === 1440) {
+    const sidebar = page.getByRole('complementary', { name: '工作区侧边栏' })
+    const list = sidebar.getByRole('region', { name: '备忘录列表' })
+    await list.getByText('当前会话笔记', { exact: true }).waitFor()
+    assert.equal(await list.getByRole('article').count(), 1)
+    assert.equal(await sidebar.getByRole('button', { name: '清除关联筛选' }).textContent(), source.title)
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    await page
+      .getByRole('navigation', { name: '工作区导航' })
+      .getByRole('button', { name: '会话', exact: true })
+      .click()
+  } else {
+    const sessionMemos = page.getByRole('dialog', { name: /^备忘录 · / })
+    await sessionMemos.getByText('当前会话笔记', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await sessionMemos.waitFor({ state: 'hidden' })
+  }
+  await page.evaluate(async () => {
+    const { useMemoStore } = await import('/src/lib/memos.ts')
+    useMemoStore.setState({ summaries: {} })
+  })
+  await page.getByRole('button', { name: '存为备忘录', exact: true }).first().click()
+  const dialog = page.getByRole('dialog', { name: '新建备忘录' })
+  const body = dialog.getByRole('textbox', { name: '备忘录正文' })
+  await body.waitFor()
+  assert.equal(await body.inputValue(), '回应 first')
+  const targets = dialog.getByRole('group', { name: '关联到' }).getByRole('button')
+  assert.equal(await targets.count(), 4)
+  assert.equal(await targets.first().getAttribute('aria-pressed'), 'true')
+  const colors = await targets.evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).color))
+  assert.equal(new Set(colors).size, 4)
+  assert.ok((await body.boundingBox()).height > 280)
+  if (width === 1440) assert.ok((await dialog.boundingBox()).width >= 800)
+  assert.equal(await dialog.evaluate((el) => el.scrollWidth > el.clientWidth), false)
+  await dialog.getByRole('textbox', { name: '备忘录标题' }).fill('整理回答')
+  const edited = `回应 first\n${'- [ ] 核对说明\n'.repeat(40)}`
+  await body.fill(edited)
+  await targets.nth(1).click()
+  assert.equal(await targets.nth(1).getAttribute('aria-pressed'), 'true')
+  assert.equal(await targets.first().getAttribute('aria-pressed'), 'false')
+  assert.equal(await body.inputValue(), edited)
+  await body.press('ControlOrMeta+Enter')
+  const editor = page.getByRole('dialog', { name: '整理回答' })
+  await editor.locator('.cm-content').waitFor()
+  assert.equal(await editor.getByRole('button', { name: /标为.*完成/ }).count(), 0)
+  await editor.getByRole('button', { name: '删除备忘录' }).click()
+  const deletion = page.getByRole('alertdialog', { name: '删除备忘录？' })
+  await deletion.getByText('整理回答').waitFor()
+  if (width === 1440) await page.keyboard.press('Escape')
+  else await deletion.getByRole('button', { name: '取消' }).click()
+  await deletion.waitFor({ state: 'hidden' })
+  assert.deepEqual(await page.evaluate(() => window.deletions), [])
+  assert.equal(await editor.isVisible(), true)
+  const saved = await page.evaluate(() => window.savedMemo)
+  assert.equal(saved.target.type, 'project')
+  assert.equal(saved.content, edited)
+  await page.keyboard.press('Escape')
+  if (width === 1440) {
+    const inspector = page.getByRole('complementary', { name: '检查器' })
+    const section = inspector.getByRole('region', { name: '上下文关联备忘录' })
+    await inspector.getByText('代码改动', { exact: true }).waitFor()
+    assert.equal(await section.count(), 0)
+    const memo = summarizeMemo({
+      ...saved,
+      id: 'draft',
+      target,
+      targetKey: memoTargetKey(target),
+      tags: [],
+      updatedAt: Date.now(),
+    })
+    const setMemo = (item) =>
+      page.evaluate(async (draft) => {
+        const { useMemoStore } = await import('/src/lib/memos.ts')
+        useMemoStore.setState({ summaries: { draft } })
+      }, item)
+    await setMemo(memo)
+    await section.getByText('当前会话', { exact: true }).waitFor()
+    assert.equal(await section.getByRole('button', { name: /^给「.*」添加备忘录$/ }).count(), 1)
+    assert.equal(await section.getByText(/^(项目 · |机器 · |所属项目|所属机器)/).count(), 0)
+    await setMemo({ ...memo, deletedAt: Date.now() })
+    await section.waitFor({ state: 'detached' })
+  }
+}

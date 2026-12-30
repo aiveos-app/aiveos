@@ -16,6 +16,9 @@ import { formatMemoError, useMemoStore } from '../../lib/memos'
 import { getRunnerWorkspaceStore } from '../../lib/workspace'
 import { MEMO_TARGET_META, MemoTargetOption } from '../memos/memoUiUtils'
 import Sheet from '../Sheet'
+import { Button } from '../ui/button'
+import { Input } from '../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 
 export interface FocusMemoContext extends MemoTargetSnapshot {
   runnerId: string
@@ -113,28 +116,41 @@ export function DesktopMemoCreateSheet({
         {type === 'global' ? (
           <p className="text-xs text-muted-foreground">全局备忘录不关联具体机器、项目或会话。</p>
         ) : (
-          <label className="flex items-center gap-3 text-xs text-muted-foreground">
-            机器
-            <select
-              aria-label="关联机器"
-              disabled={!machines.length}
-              value={runnerId}
-              onChange={(event) => changeScope(type, event.target.value)}
-              className="h-8 min-w-0 flex-1 rounded-md border border-input bg-secondary/60 px-2 text-xs text-foreground"
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-muted-foreground">机器</span>
+            <Select
+              value={machine?.id ?? ''}
+              onValueChange={(id) => changeScope(type, id)}
+              disabled={saving || !machines.length}
             >
-              {!machine && (
-                <option value={runnerId} disabled>
-                  {machines.length ? '请选择机器' : '暂无可关联的机器'}
-                </option>
-              )}
-              {machines.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name || item.id}
-                  {item.online ? '' : '（离线）'}
-                </option>
-              ))}
-            </select>
-          </label>
+              <SelectTrigger
+                size="sm"
+                aria-label="关联机器"
+                className="min-w-0 flex-1 text-xs *:data-[slot=select-value]:min-w-0"
+              >
+                <SelectValue placeholder={machines.length ? '请选择机器' : '暂无可关联的机器'} />
+              </SelectTrigger>
+              <SelectContent position="popper" align="start" className="w-[var(--radix-select-trigger-width)]">
+                {machines.map((item) => (
+                  <SelectItem
+                    key={item.id}
+                    value={item.id}
+                    textValue={item.name || item.id}
+                    className="text-xs *:[span]:last:min-w-0"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${item.online ? 'bg-success' : 'bg-muted-foreground'}`}
+                    />
+                    <span className="truncate" title={item.name || item.id}>
+                      {item.name || item.id}
+                    </span>
+                    {!item.online && <span className="shrink-0 text-muted-foreground">离线</span>}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         )}
         {machine && (type === 'session' || type === 'project') && (
           <MemoTargetList
@@ -153,14 +169,15 @@ export function DesktopMemoCreateSheet({
           </p>
         )}
         <div className="flex justify-end">
-          <button
+          <Button
             type="button"
+            size="sm"
+            className="text-xs"
             disabled={!choice || !available}
             onClick={() => void submit()}
-            className="rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-45"
           >
             {saving ? '创建中…' : '创建并编辑'}
-          </button>
+          </Button>
         </div>
       </fieldset>
     </Sheet>
@@ -258,7 +275,7 @@ function MemoTargetList({
 
   return (
     <div className="space-y-2">
-      <input
+      <Input
         type="search"
         aria-label={`搜索${label}`}
         placeholder={`搜索${label}`}
@@ -267,7 +284,7 @@ function MemoTargetList({
           setQuery(event.target.value)
           onChoose()
         }}
-        className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+        className="h-8 text-xs md:text-xs"
       />
       <fieldset aria-label={`选择${label}`} className="scroll-y max-h-56 min-w-0 space-y-1">
         {matches.map((item) => {

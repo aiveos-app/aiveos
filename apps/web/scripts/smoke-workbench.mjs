@@ -18,6 +18,7 @@ import { checkMobileRunnerSwitch, checkSplitPanes, checkTabScrolling } from './s
 import { checkLegacyBoot, checkWorkbenchRecording } from './smoke-workbench/legacy-and-recording.mjs'
 import { runMainSessionFlows } from './smoke-workbench/main-sessions.mjs'
 import { runMainWorkspaceFlows } from './smoke-workbench/main-workspace.mjs'
+import { checkLucidAppearance } from './smoke-workbench/lucid.mjs'
 import { checkMemoryExperienceFilters } from './smoke-workbench/memory-filters.mjs'
 import { checkNotifications } from './smoke-workbench/notifications.mjs'
 import { routeHttp, routeSocket } from './smoke-workbench/routes.mjs'
@@ -71,6 +72,7 @@ try {
   page.on('pageerror', (error) => faults.push(error.message))
 
   const refs = await runMainSessionFlows(page, origin)
+  await checkLucidAppearance(page)
   await runMainWorkspaceFlows(page, origin, refs)
 
   await context.close()

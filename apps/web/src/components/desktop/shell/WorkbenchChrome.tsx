@@ -9,6 +9,7 @@ import ProviderIcon from '../../ProviderIcon'
 import { RunnerConnectionDetails } from '../../RunnerConnectionStatus'
 import { useUpdateBadge } from '../../UpdateBadge'
 import { WorkbenchLayoutMenu } from '../WorkbenchLayoutMenu'
+import LucidGlass from '../lucid/LucidGlass'
 
 export const SIDEBAR_LABELS = {
   agents: '会话',
@@ -160,6 +161,7 @@ export function WorkbenchHeader({
         <kbd className="workbench-key">{mod}K</kbd>
       </button>
       <div className="flex items-center justify-end gap-1">
+        <LucidGlass />
         <WorkbenchLayoutMenu container={portalContainer} />
         <ChromeButton label="终端抽屉" active={terminalOpen} shortcut={mod + 'J'} onClick={onToggleTerminal}>
           <TerminalIcon className="size-4" strokeWidth={1.7} />

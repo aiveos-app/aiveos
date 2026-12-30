@@ -202,15 +202,6 @@ export default memo(function DesktopMemosSidebar({
     }
   }, [createMemo, creating, onOpenMemoTab, resolveInstantTarget, vault.locked])
 
-  const activeContext = useMemo(
-    () => ({
-      runnerId: focusContext.runnerId,
-      cwd: focusContext.projectPath,
-      threadId: focusContext.sessionId,
-    }),
-    [focusContext.projectPath, focusContext.runnerId, focusContext.sessionId],
-  )
-
   const hasExtraFilter = Boolean(onlyPinned || runnerFilter || viewMode !== 'timeline')
 
   if (!indexLoaded) {
@@ -399,7 +390,6 @@ export default memo(function DesktopMemosSidebar({
             viewMode={viewMode}
             activeMemoId={activeMemoId}
             menuContainer={menuContainer}
-            activeContext={activeContext}
             runnerName={runnerName}
             onOpenMemoTab={onOpenMemoTab}
             onNavigateTarget={onNavigateTarget}

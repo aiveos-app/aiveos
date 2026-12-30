@@ -1,13 +1,11 @@
 import {
   deriveMemoTitle,
   memoTargetKey,
-  type MemoItem,
   type MemoTarget,
   type MemoTargetSnapshot,
   type MemoTargetType,
 } from '@aiveos/protocol'
 import { Check, Folder, MessageCircleMore, Server, NotebookPen } from 'lucide-react'
-import { requestComposerInsert } from '../../lib/composerBridge'
 import { shortPath } from '../../lib/format'
 import { useMemoTargetCount } from '../../lib/memos'
 
@@ -320,19 +318,4 @@ export function extractCardPreview(
   }
 
   return { title, tasks, snippet: snippetLines.join(' · ') }
-}
-
-export function insertMemoToComposer(
-  memo: Pick<MemoItem, 'title' | 'content' | 'target'>,
-  activeContext?: { runnerId?: string; cwd?: string; threadId?: string },
-): boolean {
-  const heading = memo.title?.trim() ? `### ${memo.title.trim()}\n\n` : ''
-  const text = `${heading}${memo.content.trim()}`.trim()
-  if (!text) return false
-  return requestComposerInsert({
-    text,
-    runnerId: activeContext?.runnerId ?? (memo.target.type !== 'global' ? memo.target.runnerId : undefined),
-    cwd: activeContext?.cwd ?? (memo.target.type === 'project' ? memo.target.projectPath : undefined),
-    threadId: activeContext?.threadId ?? (memo.target.type === 'session' ? memo.target.sessionId : undefined),
-  })
 }

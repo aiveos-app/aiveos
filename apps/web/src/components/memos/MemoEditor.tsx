@@ -7,7 +7,6 @@ import {
   type MemoTarget,
   type MemoTargetSnapshot,
 } from '@aiveos/protocol'
-import { requestComposerInsert } from '../../lib/composerBridge'
 import { downloadBlob } from '../../lib/download'
 import { relativeTime } from '../../lib/format'
 import { memoSessionSignal } from '../../lib/memoSession'
@@ -18,7 +17,7 @@ import type { CodeMirrorEditorHandle } from './CodeMirrorMarkdownEditor'
 import { MemoDeleteDialog } from './MemoDeleteDialog'
 import { MemoEditorBanners, MemoEditorFooter, type MemoEditorMode, MemoEditorToolbar } from './MemoEditorChrome'
 import { extractMarkdownOutline } from './MemoFloatingMenus'
-import { handleMemoSaveShortcut, insertMemoToComposer, MemoTargetBadge } from './memoUiUtils'
+import { handleMemoSaveShortcut, MemoTargetBadge } from './memoUiUtils'
 
 const CodeMirrorMarkdownEditor = lazy(() => import('./CodeMirrorMarkdownEditor'))
 
@@ -34,7 +33,6 @@ export function MemoEditor({
   memo,
   targetChoices,
   runnerName,
-  activeContext,
   allowSplitMode = true,
   autoFocus = false,
   onSaved,
@@ -45,7 +43,6 @@ export function MemoEditor({
   memo: MemoItem
   targetChoices?: TargetChoice[]
   runnerName?: (id?: string) => string | undefined
-  activeContext?: { runnerId?: string; cwd?: string; threadId?: string }
   allowSplitMode?: boolean
   autoFocus?: boolean
   onSaved?: (updated: MemoItem) => void
@@ -64,7 +61,6 @@ export function MemoEditor({
   const [saveError, setSaveError] = useState<string | null>(null)
   const [conflictMemo, setConflictMemo] = useState<MemoItem | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [insertedNotice, setInsertedNotice] = useState(false)
   const [copiedNotice, setCopiedNotice] = useState(false)
 
   const editorRef = useRef<CodeMirrorEditorHandle>(null)
@@ -231,26 +227,6 @@ export function MemoEditor({
     onOpenInTab?.(created, false)
   }
 
-  const handleInsertComposer = () => {
-    insertMemoToComposer({ ...memo, title: title.trim() || undefined, content }, activeContext)
-    setInsertedNotice(true)
-    setTimeout(() => setInsertedNotice(false), 1600)
-  }
-
-  const handleSendSelection = useCallback(
-    (selectedText: string) => {
-      requestComposerInsert({
-        text: selectedText,
-        runnerId: activeContext?.runnerId ?? (memo.target.type !== 'global' ? memo.target.runnerId : undefined),
-        cwd: activeContext?.cwd ?? (memo.target.type === 'project' ? memo.target.projectPath : undefined),
-        threadId: activeContext?.threadId ?? (memo.target.type === 'session' ? memo.target.sessionId : undefined),
-      })
-      setInsertedNotice(true)
-      setTimeout(() => setInsertedNotice(false), 1600)
-    },
-    [activeContext?.cwd, activeContext?.runnerId, activeContext?.threadId, memo.target],
-  )
-
   const handleCopyMarkdown = () => {
     const full = title.trim() ? `# ${title.trim()}\n\n${content}` : content
     void navigator.clipboard?.writeText(full)
@@ -384,7 +360,6 @@ export function MemoEditor({
                 centered={effectiveMode !== 'split'}
                 autoFocus={autoFocus}
                 onSaveShortcut={() => void flushSave()}
-                onSendSelection={handleSendSelection}
               />
             </Suspense>
           </div>
@@ -416,7 +391,6 @@ export function MemoEditor({
       <MemoEditorFooter
         memo={memo}
         contentLength={content.length}
-        insertedNotice={insertedNotice}
         canOpenInTab={Boolean(onOpenInTab)}
         onTogglePin={() =>
           void updateMemo(memo.id, { pinned: !memo.pinned }).then((u) => {
@@ -424,7 +398,6 @@ export function MemoEditor({
             onSaved?.(u)
           })
         }
-        onInsertComposer={handleInsertComposer}
         onOpenInTab={
           onOpenInTab ? () => onOpenInTab({ ...memo, title: title.trim() || undefined, content }, true) : undefined
         }

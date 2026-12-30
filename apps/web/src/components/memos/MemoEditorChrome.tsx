@@ -18,7 +18,6 @@ import {
   ListTree,
   Pin,
   Quote,
-  Send,
   Sparkles,
   Table,
   Trash2,
@@ -260,19 +259,15 @@ export function MemoEditorToolbar({
 export function MemoEditorFooter({
   memo,
   contentLength,
-  insertedNotice,
   canOpenInTab,
   onTogglePin,
-  onInsertComposer,
   onOpenInTab,
   onRequestDelete,
 }: {
   memo: MemoItem
   contentLength: number
-  insertedNotice: boolean
   canOpenInTab: boolean
   onTogglePin: () => void
-  onInsertComposer: () => void
   onOpenInTab?: () => void
   onRequestDelete: () => void
 }) {
@@ -292,16 +287,6 @@ export function MemoEditorFooter({
         >
           <Pin className="size-3.5" strokeWidth={1.8} />
           <span className="hidden sm:inline">{memo.pinned ? '已置顶' : '置顶'}</span>
-        </button>
-        <button
-          type="button"
-          title="将整篇备忘录插入到当前会话输入框"
-          aria-label="发给会话"
-          onClick={onInsertComposer}
-          className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <Send className="size-3" strokeWidth={1.7} />
-          <span className="hidden sm:inline">{insertedNotice ? '已插入输入框' : '发给会话'}</span>
         </button>
         {canOpenInTab && onOpenInTab && (
           <button

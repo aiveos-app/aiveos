@@ -10,7 +10,6 @@ export function DesktopMemosListViews({
   viewMode,
   activeMemoId,
   menuContainer,
-  activeContext,
   runnerName,
   onOpenMemoTab,
   onNavigateTarget,
@@ -20,7 +19,6 @@ export function DesktopMemosListViews({
   viewMode: 'timeline' | 'category' | 'tree'
   activeMemoId?: string | null
   menuContainer?: HTMLElement | null
-  activeContext: { runnerId?: string; cwd?: string; threadId?: string }
   runnerName: (id?: string) => string | undefined
   onOpenMemoTab: (item: MemoCardItem, split?: boolean) => void
   onNavigateTarget: (item: MemoCardItem) => void
@@ -85,7 +83,6 @@ export function DesktopMemosListViews({
         selected={item.id === activeMemoId}
         menuContainer={menuContainer}
         runnerName={runnerName}
-        activeContext={activeContext}
         onOpen={(entry) => onOpenMemoTab(entry, false)}
         onOpenTab={onOpenMemoTab}
         onNavigateTarget={onNavigateTarget}

@@ -101,6 +101,12 @@ async function checkMemoSave(page) {
     { title: '原会话笔记', content: '正文', expectedVersion: 1 },
     { title: '保存后的标题', content: '正文', expectedVersion: 2 },
   ])
+  await body.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  const formatting = page.getByRole('toolbar', { name: '选中文本格式' })
+  await formatting.getByRole('button', { name: '粗体' }).waitFor()
+  assert.equal(await formatting.getByRole('button', { name: /发给.*会话/ }).count(), 0)
+  await page.keyboard.press('ArrowRight')
 }
 
 async function checkMemoDeletion(page, sidebar, list) {
@@ -142,6 +148,8 @@ async function checkMemoDeletion(page, sidebar, list) {
   await card.click({ button: 'right' })
   const remove = page.getByRole('menuitem', { name: '删除备忘录', exact: true })
   await remove.waitFor()
+  const sendToChat = page.getByRole('menuitem', { name: /发给.*会话/ })
+  assert.equal(await sendToChat.count(), 0)
   assert.equal(await page.getByRole('menuitem', { name: /标为.*完成/ }).count(), 0)
   await remove.click()
   await dialog.getByText('原会话笔记', { exact: true }).waitFor()
@@ -149,6 +157,8 @@ async function checkMemoDeletion(page, sidebar, list) {
   assert.deepEqual(await calls(), [])
   assert.equal(await tab.isVisible(), true)
   await card.getByRole('button', { name: '更多操作' }).click()
+  await remove.waitFor()
+  assert.equal(await sendToChat.count(), 0)
   await remove.click()
   await dialog.getByText(/30 天内/).waitFor()
   assert.deepEqual(await calls(), [])
@@ -256,6 +266,8 @@ export async function checkMemoDraft(page, width, source) {
   await body.press(width === 1440 ? 'Control+s' : 'ControlOrMeta+Enter')
   const editor = page.getByRole('dialog', { name: '整理回答' })
   await editor.locator('.cm-content').waitFor()
+  await editor.getByRole('button', { name: '复制 Markdown' }).waitFor()
+  assert.equal(await editor.getByRole('button', { name: /发给.*会话/ }).count(), 0)
   assert.equal(await editor.getByRole('button', { name: /标为.*完成/ }).count(), 0)
   await editor.getByRole('button', { name: '删除备忘录' }).click()
   const deletion = page.getByRole('alertdialog', { name: '删除备忘录？' })

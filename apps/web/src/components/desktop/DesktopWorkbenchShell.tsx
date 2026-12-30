@@ -430,11 +430,6 @@ function WorkbenchShell({
           <MemoSheetHost
             desktop
             runnerName={(id) => layout.runnerName(id) || layout.scopedRunnerName}
-            activeContext={{
-              runnerId: layout.focusRunnerId,
-              cwd: layout.focusCwd,
-              threadId: layout.visibleAgent?.threadId,
-            }}
             onOpenMemoTab={actions.handleOpenMemoTab}
             onNavigateTarget={actions.handleNavigateMemoTarget}
           />

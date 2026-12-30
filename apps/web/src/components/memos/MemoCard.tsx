@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import { memoChecklistStats, type MemoItem, type MemoSummary } from '@aiveos/protocol'
-import { Columns2, Ellipsis, LocateFixed, Pin, Send, Trash2 } from 'lucide-react'
+import { Columns2, Ellipsis, LocateFixed, Pin, Trash2 } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { relativeTime } from '../../lib/format'
 import { useMemoStore } from '../../lib/memos'
@@ -13,13 +13,7 @@ import {
 } from '../ui/dropdown-menu'
 import WorkbenchContextMenu, { MENU_ITEM } from '../desktop/WorkbenchContextMenu'
 import { MemoDeleteDialog } from './MemoDeleteDialog'
-import {
-  extractCardPreview,
-  insertMemoToComposer,
-  MEMO_TARGET_META,
-  resolveMemoTargetLabel,
-  resolveMemoTargetTitleAttr,
-} from './memoUiUtils'
+import { extractCardPreview, MEMO_TARGET_META, resolveMemoTargetLabel, resolveMemoTargetTitleAttr } from './memoUiUtils'
 
 export type MemoCardItem = MemoSummary | MemoItem
 
@@ -34,7 +28,6 @@ export const MemoCard = memo(function MemoCard({
   compact = false,
   selected = false,
   menuContainer,
-  activeContext,
   onOpen,
   onOpenTab,
   onNavigateTarget,
@@ -46,7 +39,6 @@ export const MemoCard = memo(function MemoCard({
   compact?: boolean
   selected?: boolean
   menuContainer?: HTMLElement | null
-  activeContext?: { runnerId?: string; cwd?: string; threadId?: string }
   onOpen: (item: MemoCardItem) => void
   onOpenTab?: (item: MemoCardItem, split?: boolean) => void
   onNavigateTarget?: (item: MemoCardItem) => void
@@ -54,7 +46,6 @@ export const MemoCard = memo(function MemoCard({
 }) {
   const updateMemo = useMemoStore((s) => s.updateMemo)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const loadMemo = useMemoStore((s) => s.loadMemo)
 
   const summaryMode = isSummary(item)
   const preview = summaryMode
@@ -66,16 +57,6 @@ export const MemoCard = memo(function MemoCard({
   const TargetIcon = targetMeta.icon
   const targetLabel = resolveMemoTargetLabel(item.target, item.targetSnapshot, runnerName)
   const targetTitle = resolveMemoTargetTitleAttr(item.target, item.targetSnapshot, runnerName)
-
-  const handleInsertComposer = () => {
-    if (!summaryMode) {
-      insertMemoToComposer(item, activeContext)
-      return
-    }
-    void loadMemo(item.id)
-      .then((full) => insertMemoToComposer(full, activeContext))
-      .catch(() => {})
-  }
 
   const cardBody = (
     <article
@@ -202,11 +183,6 @@ export const MemoCard = memo(function MemoCard({
                 定位所属对象
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem className="text-xs" onSelect={handleInsertComposer}>
-              <Send className="size-3.5" />
-              发给当前会话
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
             <DropdownMenuItem className="text-xs" onSelect={() => void updateMemo(item.id, { pinned: !item.pinned })}>
               <Pin className="size-3.5" />
               {item.pinned ? '取消置顶' : '置顶'}
@@ -240,11 +216,6 @@ export const MemoCard = memo(function MemoCard({
             定位所属对象
           </ContextMenu.Item>
         )}
-        <ContextMenu.Item className={MENU_ITEM} onSelect={handleInsertComposer}>
-          <Send aria-hidden="true" className="size-3.5" />
-          发给当前会话
-        </ContextMenu.Item>
-        <ContextMenu.Separator className="my-1 h-px bg-border" />
         <ContextMenu.Item className={MENU_ITEM} onSelect={() => void updateMemo(item.id, { pinned: !item.pinned })}>
           <Pin aria-hidden="true" className="size-3.5" />
           {item.pinned ? '取消置顶' : '置顶'}

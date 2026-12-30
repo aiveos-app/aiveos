@@ -132,8 +132,6 @@ export function MemoCascadeSection({
     },
   ]
 
-  const activeContext = { runnerId, cwd: projectPath, threadId: sessionId }
-
   return (
     <section className="space-y-2" aria-label="上下文关联备忘录">
       <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
@@ -192,7 +190,6 @@ export function MemoCascadeSection({
                       item={item}
                       showTarget={false}
                       compact
-                      activeContext={activeContext}
                       onOpen={(entry) => openMemoSheet(entry.id)}
                       onOpenTab={(entry, split) =>
                         openMemoTab(

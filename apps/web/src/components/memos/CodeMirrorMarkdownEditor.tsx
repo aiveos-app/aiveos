@@ -47,11 +47,6 @@ interface SlashState {
   coords: { left: number; top: number }
 }
 
-interface BubbleState {
-  text: string
-  coords: { left: number; top: number }
-}
-
 export interface CodeMirrorMarkdownEditorProps {
   value: string
   onChange: (value: string) => void
@@ -60,7 +55,6 @@ export interface CodeMirrorMarkdownEditorProps {
   placeholder?: string
   autoFocus?: boolean
   onSaveShortcut?: () => void
-  onSendSelection?: (selectedText: string) => void
   ariaLabel?: string
 }
 
@@ -74,7 +68,6 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
       placeholder = '开始书写… 输入 / 插入块，选中文字唤出格式条，支持 #标签 和 - [ ] 待办',
       autoFocus = false,
       onSaveShortcut,
-      onSendSelection,
       ariaLabel = 'Markdown 备忘录编辑器',
     },
     ref,
@@ -89,7 +82,7 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
 
     const [slash, setSlash] = useState<SlashState | null>(null)
     const [slashIndex, setSlashIndex] = useState(0)
-    const [bubble, setBubble] = useState<BubbleState | null>(null)
+    const [bubble, setBubble] = useState<{ left: number; top: number } | null>(null)
     const slashRef = useRef<SlashState | null>(null)
     const slashIndexRef = useRef(0)
     slashRef.current = slash
@@ -176,7 +169,7 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
             if (startCoords && endCoords) {
               const midX = Math.max(130, Math.min(window.innerWidth - 130, (startCoords.left + endCoords.right) / 2))
               const topY = Math.max(48, Math.min(startCoords.top, endCoords.top) - 8)
-              setBubble({ text: selected, coords: { left: midX, top: topY } })
+              setBubble({ left: midX, top: topY })
               setSlash(null)
               return
             }
@@ -363,20 +356,12 @@ const CodeMirrorMarkdownEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorMa
         )}
         {bubble && (
           <SelectionBubbleBar
-            coords={bubble.coords}
+            coords={bubble}
             onBold={() => viewRef.current && wrapSelection(viewRef.current, '**', '粗体')}
             onItalic={() => viewRef.current && wrapSelection(viewRef.current, '*', '斜体')}
             onStrike={() => viewRef.current && wrapSelection(viewRef.current, '~~', '删除线')}
             onInlineCode={() => viewRef.current && wrapSelection(viewRef.current, '`', 'code')}
             onLink={() => viewRef.current && insertLink(viewRef.current)}
-            onSendSelection={
-              onSendSelection
-                ? () => {
-                    onSendSelection(bubble.text)
-                    setBubble(null)
-                  }
-                : undefined
-            }
           />
         )}
       </div>

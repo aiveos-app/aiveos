@@ -276,7 +276,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
             <MemoPane
               memoId={tab.memoId}
               runnerName={runnerName}
-              activeContext={{ runnerId: contextRunner ?? defaultScope, cwd: contextPath }}
               onNavigateTarget={(item) => {
                 if (item.target.type === 'session') onRevealSession(item.target.sessionId, item.target.runnerId)
                 else if (item.target.type === 'project') onRevealFile(item.target.projectPath, item.target.runnerId)

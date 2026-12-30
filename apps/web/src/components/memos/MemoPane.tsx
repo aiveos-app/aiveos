@@ -9,13 +9,11 @@ import { MemoVaultLockView } from './MemoVaultLockView'
 export default function MemoPane({
   memoId,
   runnerName,
-  activeContext,
   onNavigateTarget,
   onClose,
 }: {
   memoId: string
   runnerName?: (id?: string) => string | undefined
-  activeContext?: { runnerId?: string; cwd?: string; threadId?: string }
   onNavigateTarget?: (item: MemoItem) => void
   onClose?: () => void
 }) {
@@ -100,7 +98,6 @@ export default function MemoPane({
     <MemoEditor
       memo={memo}
       runnerName={runnerName}
-      activeContext={activeContext}
       allowSplitMode
       autoFocus={!memo.content && !memo.title}
       onSaved={(updated) => {

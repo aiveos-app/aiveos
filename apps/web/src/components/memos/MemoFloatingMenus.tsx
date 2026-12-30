@@ -11,7 +11,6 @@ import {
   List,
   Minus,
   Quote,
-  Send,
   Strikethrough,
   Table,
 } from 'lucide-react'
@@ -223,7 +222,6 @@ export function SelectionBubbleBar({
   onStrike,
   onInlineCode,
   onLink,
-  onSendSelection,
 }: {
   coords: { left: number; top: number }
   onBold: () => void
@@ -231,7 +229,6 @@ export function SelectionBubbleBar({
   onStrike: () => void
   onInlineCode: () => void
   onLink: () => void
-  onSendSelection?: () => void
 }) {
   const btn =
     'inline-flex h-6 items-center justify-center rounded-md px-1.5 text-[11px] leading-none text-foreground/90 transition-colors hover:bg-raised hover:text-foreground'
@@ -258,21 +255,6 @@ export function SelectionBubbleBar({
       <button type="button" title="链接 (⌘/Ctrl+K)" aria-label="链接" onClick={onLink} className={btn}>
         <Link2 className="size-3.5" strokeWidth={1.9} />
       </button>
-      {onSendSelection && (
-        <>
-          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-          <button
-            type="button"
-            title="将选中片段发给当前会话"
-            aria-label="将选中片段发给当前会话"
-            onClick={onSendSelection}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] leading-none font-medium text-sky-300 transition-colors hover:bg-sky-500/15"
-          >
-            <Send className="size-3" strokeWidth={1.8} />
-            发给会话
-          </button>
-        </>
-      )}
     </div>
   )
 }

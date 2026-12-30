@@ -23,13 +23,11 @@ import { VirtualMemoList } from './VirtualMemoList'
 export default function MemoSheetHost({
   desktop = false,
   runnerName,
-  activeContext,
   onOpenMemoTab,
   onNavigateTarget,
 }: {
   desktop?: boolean
   runnerName?: (id?: string) => string | undefined
-  activeContext?: { runnerId?: string; cwd?: string; threadId?: string }
   onOpenMemoTab?: (item: MemoCardItem, split?: boolean) => void
   onNavigateTarget?: (item: MemoCardItem) => void
 }) {
@@ -285,7 +283,6 @@ export default function MemoSheetHost({
                 <MemoEditor
                   memo={editingMemo}
                   runnerName={runnerName}
-                  activeContext={activeContext}
                   allowSplitMode={desktop}
                   autoFocus
                   onSaved={(updated) => setEditingMemo(updated)}
@@ -473,7 +470,6 @@ export default function MemoSheetHost({
                         item={item}
                         showTarget={sheet.mode === 'all'}
                         runnerName={runnerName}
-                        activeContext={activeContext}
                         onOpen={(entry) => void handleOpenEntry(entry)}
                         onOpenTab={openInTab}
                         onNavigateTarget={navigateAndClose}

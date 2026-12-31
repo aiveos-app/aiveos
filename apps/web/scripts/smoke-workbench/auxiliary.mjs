@@ -181,7 +181,7 @@ export async function checkAuxiliaryPane(browser, origin) {
 
     // Drill down into Codebase Researcher subagent
     await inspector.getByRole('button', { name: /Codebase Researcher/ }).click()
-    await inspector.getByText('Scan auth routes for rate limiting').waitFor()
+    await inspector.getByText('Scan auth routes for rate limiting', { exact: true }).waitFor()
     await inspector.getByText('请顺便核对 JWT 吊销逻辑').waitFor()
     await inspector.getByText('Verified rate limiting in auth.ts and guards.ts').waitFor()
 

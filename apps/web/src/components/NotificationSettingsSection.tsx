@@ -281,9 +281,7 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
             <div className="flex items-center gap-2">
               <Smartphone aria-hidden="true" className="size-4 text-muted-foreground" />
               <span
-                className={
-                  embedded ? 'text-[13px] font-medium text-foreground' : 'text-sm font-medium text-foreground'
-                }
+                className={embedded ? 'text-[13px] font-medium text-foreground' : 'text-sm font-medium text-foreground'}
               >
                 PWA 后台推送（Web Push）
               </span>

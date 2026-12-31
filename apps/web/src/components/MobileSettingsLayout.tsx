@@ -191,7 +191,7 @@ export function MobileSettingsSection({
           {action}
         </div>
       )}
-      {section === 'memory' ? (
+      {section === 'memory' || section === 'security' ? (
         children
       ) : (
         <div className="overflow-hidden divide-y divide-border/70 rounded-2xl border border-border bg-card">

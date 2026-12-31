@@ -1,7 +1,7 @@
 import type { AgentEvent } from '@aiveos/protocol'
 import { useNotificationPrefs } from './notificationPrefs'
 import { type NotificationToneKind, playNotificationTone, wireAudioUnlock } from './notificationSound'
-import { registerLogoutCleanup } from './runtime'
+import { registerLogoutCleanup, workbenchRuntime } from './runtime'
 
 export interface NotificationTarget {
   runnerId?: string
@@ -115,6 +115,7 @@ function isFocusedOnThread(scope: string, threadId: string): boolean {
 }
 
 function showBrowserNotification(title: string, body: string, tag: string, target: NotificationTarget): boolean {
+  if (workbenchRuntime().nativeNotifications) return false
   if (!desktopNotificationSupported() || window.Notification.permission !== 'granted') return false
   try {
     const notification = new window.Notification(title, {

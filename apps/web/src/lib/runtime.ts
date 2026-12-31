@@ -55,6 +55,7 @@ export interface WorkbenchRuntime {
   hubUpdates?: boolean
   memoryCenter?: boolean
   secureMemosOnly?: boolean
+  nativeNotifications?: boolean
   offlineMessage?: string
   revokeSessionsMessage?: string
   runnerInstallation?: {

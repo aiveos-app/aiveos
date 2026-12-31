@@ -26,6 +26,8 @@ export {
   waitForWorkbenchPeerStability,
   type WorkbenchPeer,
 } from './lib/workbenchPeer'
+export { runLogoutCleanups } from './lib/runtime'
+export { useNotificationPrefs } from './lib/notificationPrefs'
 export { api, ApiError, requestHub } from './lib/api'
 export { wakeRunnerSockets } from './lib/ws'
 export { runnerInstallScript } from './lib/runnerInstall'

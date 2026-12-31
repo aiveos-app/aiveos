@@ -3,6 +3,7 @@ import { Bell, BellOff, BellRing, Check, LoaderCircle, Smartphone, Volume2 } fro
 import { Button } from './ui/button'
 import { useNotificationPrefs } from '../lib/notificationPrefs'
 import { playNotificationTone } from '../lib/notificationSound'
+import { workbenchRuntime } from '../lib/runtime'
 import {
   desktopNotificationPermission,
   desktopNotificationSupported,
@@ -67,29 +68,32 @@ function ToggleRow({
 }
 
 export default function NotificationSettingsSection({ embedded }: { embedded: boolean }) {
+  const nativeNotifications = workbenchRuntime().nativeNotifications === true
   const prefs = useNotificationPrefs((s) => s.prefs)
   const update = useNotificationPrefs((s) => s.update)
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     desktopNotificationPermission(),
   )
   const [pushState, setPushState] = useState<WebPushState | null>(null)
-  const [pushLoading, setPushLoading] = useState(true)
+  const [pushLoading, setPushLoading] = useState(!nativeNotifications)
   const [pushBusy, setPushBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
 
   const refreshPush = useCallback(async () => {
+    if (nativeNotifications) return
     setPushLoading(true)
     try {
       setPushState(await readWebPushState())
     } finally {
       setPushLoading(false)
     }
-  }, [])
+  }, [nativeNotifications])
 
   useEffect(() => {
+    if (nativeNotifications) return
     setPermission(desktopNotificationPermission())
     void refreshPush()
-  }, [refreshPush])
+  }, [nativeNotifications, refreshPush])
 
   async function toggleDesktop() {
     setFeedback(null)
@@ -190,13 +194,22 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
     <div className="divide-y divide-border/70">
       <div className={`flex flex-wrap items-center justify-between gap-2 ${embedded ? 'px-3 py-2.5' : 'px-4 py-3'}`}>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {prefs.desktopEnabled ? (
-            <BellRing aria-hidden="true" className="size-4 text-primary" />
+          {nativeNotifications ? (
+            <>
+              <BellRing aria-hidden="true" className="size-4 text-primary" />
+              <span>系统通知已由原生客户端接管</span>
+            </>
           ) : (
-            <BellOff aria-hidden="true" className="size-4" />
+            <>
+              {prefs.desktopEnabled ? (
+                <BellRing aria-hidden="true" className="size-4 text-primary" />
+              ) : (
+                <BellOff aria-hidden="true" className="size-4" />
+              )}
+              <span>浏览器通知权限：</span>
+              <span className={`font-medium ${permBadge.tone}`}>{permBadge.label}</span>
+            </>
           )}
-          <span>浏览器通知权限：</span>
-          <span className={`font-medium ${permBadge.tone}`}>{permBadge.label}</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
@@ -211,10 +224,12 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
             <Volume2 aria-hidden="true" className="size-3.5" />
             试听提示音
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={handleTestDesktop}>
-            <Bell aria-hidden="true" className="size-3.5" />
-            测试提醒
-          </Button>
+          {!nativeNotifications && (
+            <Button type="button" variant="outline" size="sm" onClick={handleTestDesktop}>
+              <Bell aria-hidden="true" className="size-3.5" />
+              测试提醒
+            </Button>
+          )}
         </div>
       </div>
 
@@ -229,18 +244,20 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
         </p>
       )}
 
-      <ToggleRow
-        label="桌面通知"
-        description={
-          desktopSupported
-            ? '在等待审批、任务完成或执行出错时弹出系统桌面通知，点击直达对应会话。'
-            : '当前浏览器环境不支持桌面通知。'
-        }
-        checked={prefs.desktopEnabled && permission === 'granted'}
-        disabled={!desktopSupported}
-        embedded={embedded}
-        onToggle={() => void toggleDesktop()}
-      />
+      {!nativeNotifications && (
+        <ToggleRow
+          label="桌面通知"
+          description={
+            desktopSupported
+              ? '在等待审批、任务完成或执行出错时弹出系统桌面通知，点击直达对应会话。'
+              : '当前浏览器环境不支持桌面通知。'
+          }
+          checked={prefs.desktopEnabled && permission === 'granted'}
+          disabled={!desktopSupported}
+          embedded={embedded}
+          onToggle={() => void toggleDesktop()}
+        />
+      )}
 
       <ToggleRow
         label="提示音"
@@ -258,51 +275,55 @@ export default function NotificationSettingsSection({ embedded }: { embedded: bo
         onToggle={() => update({ onlyWhenBackground: !prefs.onlyWhenBackground })}
       />
 
-      <div className={embedded ? 'px-3 py-2.5' : 'px-4 py-3'}>
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Smartphone aria-hidden="true" className="size-4 text-muted-foreground" />
-            <span
-              className={embedded ? 'text-[13px] font-medium text-foreground' : 'text-sm font-medium text-foreground'}
-            >
-              PWA 后台推送（Web Push）
-            </span>
+      {!nativeNotifications && (
+        <div className={embedded ? 'px-3 py-2.5' : 'px-4 py-3'}>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Smartphone aria-hidden="true" className="size-4 text-muted-foreground" />
+              <span
+                className={
+                  embedded ? 'text-[13px] font-medium text-foreground' : 'text-sm font-medium text-foreground'
+                }
+              >
+                PWA 后台推送（Web Push）
+              </span>
+            </div>
+            {pushLoading ? (
+              <LoaderCircle aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+            ) : (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                已订阅设备：{pushState?.subscriptionCount ?? 0}
+              </span>
+            )}
           </div>
-          {pushLoading ? (
-            <LoaderCircle aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
-          ) : (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              已订阅设备：{pushState?.subscriptionCount ?? 0}
-            </span>
-          )}
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {pushState?.reason ??
+              '关闭浏览器或手机锁屏时仍能收到待审批与完成提醒；审批在电脑端处理后会自动撤回手机通知。'}
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={pushState?.subscribed ? 'outline' : 'default'}
+              disabled={pushBusy || pushLoading || !canSubscribePush}
+              onClick={() => void toggleWebPush()}
+            >
+              {pushBusy ? '处理中…' : pushState?.subscribed ? '取消本设备订阅' : '在本设备开启推送'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={
+                pushBusy || pushLoading || !pushState?.serverSupported || (pushState?.subscriptionCount ?? 0) === 0
+              }
+              onClick={() => void handleTestPush()}
+            >
+              发送测试推送
+            </Button>
+          </div>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {pushState?.reason ??
-            '关闭浏览器或手机锁屏时仍能收到待审批与完成提醒；审批在电脑端处理后会自动撤回手机通知。'}
-        </p>
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant={pushState?.subscribed ? 'outline' : 'default'}
-            disabled={pushBusy || pushLoading || !canSubscribePush}
-            onClick={() => void toggleWebPush()}
-          >
-            {pushBusy ? '处理中…' : pushState?.subscribed ? '取消本设备订阅' : '在本设备开启推送'}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={
-              pushBusy || pushLoading || !pushState?.serverSupported || (pushState?.subscriptionCount ?? 0) === 0
-            }
-            onClick={() => void handleTestPush()}
-          >
-            发送测试推送
-          </Button>
-        </div>
-      </div>
+      )}
 
       <ToggleRow
         label="待审批与等待回答"

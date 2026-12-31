@@ -22,6 +22,21 @@ export async function checkLegacyBoot(browser, origin, mode, base) {
     await context.route(/\/(?:r\/[^/]+\/)?api\//, (route) => {
       const { pathname, searchParams } = new URL(route.request().url())
       requests.add(pathname)
+      if (pathname === '/api/auth/sessions') {
+        const lastSeenAt = Date.now()
+        return route.fulfill({
+          json: {
+            data: [
+              { id: 'phone', label: 'Android', via: 'pairing', current: true, lastSeenAt },
+              { id: 'laptop', label: 'Windows', via: 'pin', ip: '192.0.2.1', current: false, lastSeenAt },
+            ],
+          },
+        })
+      }
+      if (pathname === '/api/auth/sessions/laptop') {
+        assert.equal(route.request().method(), 'DELETE')
+        return route.fulfill({ json: { ok: true, self: false } })
+      }
       if (mode === 'single' && pathname === `${base}/api/files/locations`) {
         return route.fulfill({ json: { data: ['/'] } })
       }
@@ -139,6 +154,21 @@ export async function checkLegacyBoot(browser, origin, mode, base) {
     const logoutAll = page.getByRole('button', { name: '登出所有设备', exact: true })
     await openSecurity.click()
     await logoutAll.waitFor()
+    const manage = page.getByRole('button', { name: '管理', exact: true })
+    const revoke = page.getByRole('button', { name: /^下线 Windows/ })
+    await manage.waitFor()
+    assert.equal(await revoke.count(), 0)
+    await manage.click()
+    await revoke.click()
+    const confirmation = page.getByRole('dialog', { name: '下线此设备？' })
+    await confirmation.getByRole('button', { name: '关闭' }).click()
+    assert.equal(requests.has('/api/auth/sessions/laptop'), false)
+    await revoke.click()
+    await confirmation.getByRole('button', { name: '确认下线' }).click()
+    await revoke.waitFor({ state: 'detached' })
+    assert.ok(requests.has('/api/auth/sessions/laptop'))
+    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await page.getByText('本机', { exact: true }).first().waitFor()
     await navigation.getByRole('link', { name: '会话', exact: true }).click()
     await page.getByText('会话 · 本机', { exact: true }).waitFor()
     await openSettings.click()

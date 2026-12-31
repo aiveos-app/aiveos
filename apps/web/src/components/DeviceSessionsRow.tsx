@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { LoaderCircle, Monitor, RefreshCw, Smartphone, Tv } from 'lucide-react'
 import type { AuthSessionInfo, AuthSessionVia } from '@aiveos/protocol'
 import { ApiError, useRunnerApi } from '../lib/api'
+import Sheet from './Sheet'
 import { Button } from './ui/button'
 
 const VIA_LABEL: Record<AuthSessionVia, string> = {
@@ -21,7 +22,7 @@ function formatRelativeTime(ts: number): string {
 function DeviceIcon({ session }: { session: AuthSessionInfo }) {
   const label = session.label.toLowerCase()
   if (label.includes('电视') || label.includes('车机') || label.includes('tesla') || session.via === 'qr') {
-    return <Tv className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    return <Tv aria-hidden="true" />
   }
   if (
     label.includes('android') ||
@@ -31,9 +32,9 @@ function DeviceIcon({ session }: { session: AuthSessionInfo }) {
     label.includes('灵舵') ||
     session.via === 'pairing'
   ) {
-    return <Smartphone className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    return <Smartphone aria-hidden="true" />
   }
-  return <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+  return <Monitor aria-hidden="true" />
 }
 
 export default function DeviceSessionsRow({
@@ -51,7 +52,10 @@ export default function DeviceSessionsRow({
   const [sessions, setSessions] = useState<AuthSessionInfo[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [revokingId, setRevokingId] = useState<string | null>(null)
+  const [managing, setManaging] = useState(false)
+  const [selected, setSelected] = useState<AuthSessionInfo | null>(null)
+  const [revoking, setRevoking] = useState(false)
+  const restricted = sessionVia === 'qr'
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -72,11 +76,12 @@ export default function DeviceSessionsRow({
   }, [active, load])
 
   async function revoke(session: AuthSessionInfo) {
-    if (revokingId) return
-    setRevokingId(session.id)
+    if (loading || revoking || (restricted && !session.current)) return
+    setRevoking(true)
     setError(null)
     try {
       const res = await api.revokeAuthSession(session.id)
+      setSelected(null)
       if (res.self || session.current) {
         onSelfRevoked()
         return
@@ -85,41 +90,43 @@ export default function DeviceSessionsRow({
     } catch (err) {
       setError(err instanceof Error ? err.message : '下线设备失败，请重试')
     } finally {
-      setRevokingId(null)
+      setRevoking(false)
     }
   }
 
-  const restricted = sessionVia === 'qr'
-
   return (
-    <div className={embedded ? 'px-3 py-3' : 'px-4 py-3.5'}>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span
-            className={
-              embedded ? 'text-[13px] font-medium text-foreground/95' : 'text-sm font-medium text-foreground/95'
-            }
-          >
-            登录设备管理
-          </span>
+    <div className={embedded ? 'px-3 py-3' : 'not-first:mt-3'}>
+      <div className="mb-1 flex items-center gap-1">
+        <h2 className={`flex flex-1 items-center gap-2 font-semibold ${embedded ? 'text-[13px]' : 'pl-1 text-[16px]'}`}>
+          登录设备
           {sessions.length > 0 && (
             <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums">
               {sessions.length} 台
             </span>
           )}
-        </div>
+        </h2>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          disabled={loading}
+          disabled={loading || revoking}
           onClick={() => void load()}
           aria-label="刷新设备列表"
-          className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+          className={`rounded-full text-muted-foreground ${embedded ? 'size-8' : 'size-11'}`}
         >
-          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          刷新
+          <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
         </Button>
+        {sessions.some((item) => !restricted || item.current) && (
+          <Button
+            type="button"
+            variant="ghost"
+            aria-pressed={managing}
+            className={`px-2 font-medium text-success ${embedded ? 'h-8 text-xs' : 'h-11 text-sm'}`}
+            onClick={() => setManaging(!managing)}
+          >
+            {managing ? '完成' : '管理'}
+          </Button>
+        )}
       </div>
 
       {restricted && (
@@ -128,7 +135,7 @@ export default function DeviceSessionsRow({
         </p>
       )}
 
-      {error && (
+      {error && !selected && (
         <p
           role="alert"
           className="mt-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
@@ -145,52 +152,111 @@ export default function DeviceSessionsRow({
       ) : sessions.length === 0 && !error ? (
         <p className="mt-2.5 text-xs text-muted-foreground">暂无可管理的设备记录（重新登录后自动纳入设备列表）。</p>
       ) : (
-        <div className="mt-2.5 divide-y divide-border/50 overflow-hidden rounded-xl border border-border/70 bg-secondary/20">
+        <ul
+          className={
+            embedded
+              ? 'divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-secondary/20'
+              : 'overflow-hidden rounded-2xl border border-border/60 bg-card'
+          }
+        >
           {sessions.map((session) => {
             const canRevoke = !restricted || session.current
-            const busy = revokingId === session.id
             return (
-              <div key={session.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
+              <li
+                key={session.id}
+                className={`relative flex items-center gap-3 ${embedded ? 'px-3 py-2' : 'min-h-[70px] px-4 py-3 not-last:after:absolute not-last:after:inset-x-0 not-last:after:bottom-0 not-last:after:ml-16 not-last:after:border-b not-last:after:border-border/70'}`}
+              >
+                <div
+                  className={`grid shrink-0 place-items-center rounded-xl ${embedded ? 'size-8 [&>svg]:size-4' : 'size-9 [&>svg]:size-[19px]'} ${session.current ? 'bg-success/15 text-success' : 'bg-secondary/75 text-foreground/75'}`}
+                >
                   <DeviceIcon session={session} />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-xs font-medium text-foreground/95">{session.label}</span>
-                      {session.current && (
-                        <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                          当前设备
-                        </span>
-                      )}
-                      <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
-                          session.via === 'qr' ? 'bg-warning/15 text-warning' : 'bg-secondary text-muted-foreground'
-                        }`}
-                      >
-                        {VIA_LABEL[session.via]}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`truncate font-medium ${embedded ? 'text-[13px]' : 'text-sm'}`}
+                      title={session.label}
+                    >
+                      {session.label}
+                    </span>
+                    {session.current && (
+                      <span className="shrink-0 rounded-md bg-success/12 px-1.5 py-0.5 text-[11px] font-medium text-success">
+                        本机
                       </span>
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
-                      {session.ip && <span className="font-mono">{session.ip}</span>}
-                      <span>活跃：{formatRelativeTime(session.lastSeenAt)}</span>
-                    </div>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground tabular-nums">
+                    {session.ip && <span className="break-all">{session.ip}</span>}
+                    {session.ip && <span aria-hidden="true">·</span>}
+                    <span>
+                      <span className="sr-only">最后活跃：</span>
+                      {formatRelativeTime(session.lastSeenAt)}
+                    </span>
                   </div>
                 </div>
-                {canRevoke && (
+                {managing && canRevoke ? (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    disabled={Boolean(revokingId)}
-                    onClick={() => void revoke(session)}
-                    className="h-7 shrink-0 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    disabled={loading || revoking}
+                    aria-label={`下线 ${session.label} ${session.ip ?? ''}`}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setError(null)
+                      setSelected(session)
+                    }}
+                    className="h-11 shrink-0 px-2.5 text-[13px] text-destructive hover:bg-destructive/10 hover:text-destructive"
                   >
-                    {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : '下线'}
+                    下线
                   </Button>
+                ) : (
+                  <span className="shrink-0 text-xs text-muted-foreground">{VIA_LABEL[session.via]}</span>
                 )}
-              </div>
+              </li>
             )
           })}
-        </div>
+        </ul>
+      )}
+      {selected && (
+        <Sheet
+          title={selected.current ? '退出当前设备？' : '下线此设备？'}
+          dismissable={!revoking}
+          onClose={() => {
+            setSelected(null)
+            setError(null)
+          }}
+        >
+          <div className="space-y-4 px-4 pt-2 pb-5 text-sm">
+            <div className="break-all rounded-xl bg-secondary/60 p-3">
+              {selected.label}
+              <p className="mt-1 text-xs text-muted-foreground">
+                {[selected.ip, VIA_LABEL[selected.via], formatRelativeTime(selected.lastSeenAt)]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            </div>
+            <p>
+              {selected.current
+                ? '本机将退出登录，需要重新验证身份。'
+                : '该设备将立即退出登录，下次使用时需要重新验证身份。'}
+            </p>
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            <Button
+              variant="destructive"
+              className="h-11 w-full rounded-xl"
+              disabled={revoking}
+              onClick={() => void revoke(selected)}
+            >
+              {revoking && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+              {selected.current ? '确认退出' : '确认下线'}
+            </Button>
+          </div>
+        </Sheet>
       )}
     </div>
   )

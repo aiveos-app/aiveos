@@ -240,30 +240,38 @@ export function SecuritySection({
         </Suspense>
       )}
       <DeviceSessionsRow active={active} embedded={embedded} sessionVia={sessionVia} onSelfRevoked={onLogout} />
-      <InfoRow label="连接保护" value={location.protocol === 'https:' ? 'HTTPS' : 'HTTP'}>
-        <p>登录凭据通过 httpOnly Cookie 保存。公网访问应使用 HTTPS 反向代理。</p>
-      </InfoRow>
-      <button
-        type="button"
-        onClick={onOpenLogoutAll}
-        className={`flex w-full items-center justify-between gap-3 text-left text-destructive transition-colors active:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px] hover:bg-destructive/10' : 'min-h-14 px-4 text-sm'}`}
-      >
-        登出所有设备
-        <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground/60" />
-      </button>
-      <button
-        type="button"
-        onClick={onLogout}
-        disabled={busy}
+      <div
         className={
           embedded
-            ? 'flex min-h-10 w-full items-center gap-2 px-3 text-left text-[13px] text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50'
-            : 'flex min-h-14 w-full items-center gap-2.5 px-4 text-left text-sm text-destructive active:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50'
+            ? 'divide-y divide-border/70'
+            : 'mt-4 divide-y divide-border/70 overflow-hidden rounded-2xl border border-border/60 bg-card'
         }
       >
-        <LogOut aria-hidden="true" className="size-4" />
-        {busy ? '退出中…' : '退出登录'}
-      </button>
+        <InfoRow label="连接保护" value={location.protocol === 'https:' ? 'HTTPS' : 'HTTP'}>
+          <p>登录凭据通过 httpOnly Cookie 保存。公网访问应使用 HTTPS 反向代理。</p>
+        </InfoRow>
+        <button
+          type="button"
+          onClick={onOpenLogoutAll}
+          className={`flex w-full items-center justify-between gap-3 text-left text-destructive transition-colors active:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${embedded ? 'min-h-10 px-3 text-[13px] hover:bg-destructive/10' : 'min-h-14 px-4 text-sm'}`}
+        >
+          登出所有设备
+          <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground/60" />
+        </button>
+        <button
+          type="button"
+          onClick={onLogout}
+          disabled={busy}
+          className={
+            embedded
+              ? 'flex min-h-10 w-full items-center gap-2 px-3 text-left text-[13px] text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50'
+              : 'flex min-h-14 w-full items-center gap-2.5 px-4 text-left text-sm text-destructive active:bg-destructive/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50'
+          }
+        >
+          <LogOut aria-hidden="true" className="size-4" />
+          {busy ? '退出中…' : '退出登录'}
+        </button>
+      </div>
     </Section>
   )
 }

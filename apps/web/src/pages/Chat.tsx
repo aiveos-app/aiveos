@@ -65,6 +65,7 @@ function ChatView({
   onViewState,
   onSessionMeta,
   onOpenFileTab,
+  onOpenProjectArea,
   onSelectSession,
   onExit,
 }: ChatProps = {}) {
@@ -361,6 +362,7 @@ function ChatView({
           onDownload={actions.requestSessionExport}
           onBack={exitChatView}
           onShowDiff={openDiffOverlay}
+          onOpenProjectArea={onOpenProjectArea}
         />
       )}
 

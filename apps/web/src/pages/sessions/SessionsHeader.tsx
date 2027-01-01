@@ -1,5 +1,5 @@
 import type { Project, ProviderStatus } from '@aiveos/protocol'
-import { Archive, CheckCheck, ChevronDown, Ellipsis, RefreshCw, NotebookPen, TriangleAlert } from 'lucide-react'
+import { Archive, CheckCheck, Ellipsis, NotebookPen, RefreshCw } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useMemoStore } from '../../lib/memos'
 import ProviderIcon from '../../components/ProviderIcon'
@@ -33,7 +33,6 @@ export interface SessionsHeaderProps {
   projects: Project[]
   activeProject: Project | null
   onSelectProject: (project: Project | null) => void
-  unavailable: ProviderStatus[]
 }
 
 export function SessionsHeader({
@@ -55,7 +54,6 @@ export function SessionsHeader({
   projects,
   activeProject,
   onSelectProject,
-  unavailable,
 }: SessionsHeaderProps) {
   return (
     <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
@@ -201,25 +199,6 @@ export function SessionsHeader({
             </Chip>
           ))}
         </fieldset>
-      )}
-
-      {unavailable.length > 0 && (
-        <details className="group border-t border-border bg-warning/5 text-warning">
-          <summary className="tap flex w-full cursor-pointer list-none items-center justify-between gap-2 px-4 text-xs [&::-webkit-details-marker]:hidden">
-            <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">
-              {unavailable.length === 1 ? `${unavailable[0].displayName} 不可用` : `${unavailable.length} 个代理不可用`}
-            </span>
-            <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="space-y-2 px-4 pb-3 text-xs leading-relaxed">
-            {unavailable.map((provider) => (
-              <p key={provider.id}>
-                {provider.displayName} · {provider.detail ?? '不可用'}
-              </p>
-            ))}
-          </div>
-        </details>
       )}
     </header>
   )

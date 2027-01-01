@@ -3,6 +3,11 @@ import type { FilePaneView } from '../../components/desktop/DesktopFilePane'
 import { registerLogoutCleanup } from '../../lib/runtime'
 
 export type FilesView = { kind: 'list'; path: string } | FilePaneView
+export interface FilesNavigationTarget {
+  seq: number
+  path: string
+  tool: 'none' | 'git'
+}
 export const EMPTY_ENTRIES: FileEntry[] = []
 
 const MAX_REMEMBERED_VIEWS = 200

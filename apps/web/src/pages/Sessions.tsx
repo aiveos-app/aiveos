@@ -290,10 +290,6 @@ export default function Sessions({
     [sessions],
   )
 
-  const unavailable = providers.filter(
-    (provider) => provider.id !== 'opencode' && !provider.available && (filter === 'all' || provider.id === filter),
-  )
-
   useEffect(() => {
     onSessionsChange?.(sessions)
   }, [sessions, onSessionsChange])
@@ -322,7 +318,6 @@ export default function Sessions({
         projects={projects}
         activeProject={activeProject}
         onSelectProject={setActiveProject}
-        unavailable={unavailable}
       />
 
       <div ref={listRef} onScroll={rememberScroll} className="scroll-y min-h-0 flex-1 pb-20">

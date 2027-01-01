@@ -28,7 +28,15 @@ import { FilesBody } from './files/FilesBody'
 import { FilesHeader, type MobileTool } from './files/FilesHeader'
 import { useFileEditorState } from './files/useFileEditorState'
 import { useFilesData } from './files/useFilesData'
-import { EMPTY_ENTRIES, type FilesView, lastViews, offsets, setBoundedMap, viewKey } from './files/viewState'
+import {
+  EMPTY_ENTRIES,
+  type FilesNavigationTarget,
+  type FilesView,
+  lastViews,
+  offsets,
+  setBoundedMap,
+  viewKey,
+} from './files/viewState'
 
 export interface FilesProps {
   embedded?: boolean
@@ -36,6 +44,7 @@ export interface FilesProps {
   visible?: boolean
   fixedView?: FilePaneView
   initialDirectory?: string
+  navigationTarget?: FilesNavigationTarget
   line?: number
   onOpenFileTab?: (path: string, name: string, line?: number) => void
   onOpenDiffTab?: (path?: string, directory?: boolean) => void
@@ -48,6 +57,7 @@ export default function Files({
   visible = true,
   fixedView,
   initialDirectory,
+  navigationTarget,
   line,
   onOpenFileTab,
   onOpenDiffTab,
@@ -63,8 +73,11 @@ export default function Files({
   const projects = useWorkspaceStore((state) => state.projects)
   const defaultCwd = initialDirectory || workspaceCwd
   const browserKey = JSON.stringify([runnerId, initialDirectory ?? ''])
-  const [browserView, setView] = useState<FilesView>(
-    () => lastViews.get(browserKey) ?? { kind: 'list', path: defaultCwd },
+  const appliedTargetSeq = useRef(!fixedView && navigationTarget ? navigationTarget.seq : 0)
+  const [browserView, setView] = useState<FilesView>(() =>
+    !fixedView && navigationTarget
+      ? { kind: 'list', path: navigationTarget.path }
+      : (lastViews.get(browserKey) ?? { kind: 'list', path: defaultCwd }),
   )
   const view = fixedView ?? browserView
   const browsingRoot = view.path
@@ -95,7 +108,9 @@ export default function Files({
   const [query, setQuery] = useState('')
   const searchDirectory = useRef<string | null>(null)
   const [sortByName, setSortByName] = useState(false)
-  const [mobileTool, setMobileTool] = useState<MobileTool>('none')
+  const [mobileTool, setMobileTool] = useState<MobileTool>(() =>
+    !fixedView && navigationTarget ? navigationTarget.tool : 'none',
+  )
   const [gitCount, setGitCount] = useState<number>()
   const [wrap, setWrap] = useState(true)
   const [pickingDirectory, setPickingDirectory] = useState(false)
@@ -183,6 +198,19 @@ export default function Files({
     },
     [go, onOpenFileTab],
   )
+
+  useEffect(() => {
+    if (fixedView || !navigationTarget || navigationTarget.seq === appliedTargetSeq.current) return
+    appliedTargetSeq.current = navigationTarget.seq
+    setPickingDirectory(false)
+    setCreating(null)
+    setSearchOpen(false)
+    setQuery('')
+    searchDirectory.current = null
+    if (view.path !== navigationTarget.path) setGitCount(undefined)
+    setMobileTool(navigationTarget.tool)
+    go({ kind: 'list', path: navigationTarget.path })
+  }, [fixedView, go, navigationTarget, view.path])
 
   useEffect(() => {
     if (fixedView) return

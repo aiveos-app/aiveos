@@ -35,6 +35,7 @@ export interface ChatProps {
   onViewState?: (state: 'loading' | 'ready' | 'readOnly' | 'error') => void
   onSessionMeta?: (session: SessionSummary, status: SessionStatus) => void
   onOpenFileTab?: (ref: FileRef) => void
+  onOpenProjectArea?: (cwd: string, area: 'files' | 'git') => void
   onSelectSession?: (session: SessionSummary) => void
   onExit?: () => void
 }

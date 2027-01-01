@@ -40,6 +40,16 @@ export async function checkLegacyBoot(browser, origin, mode, base) {
       if (mode === 'single' && pathname === `${base}/api/files/locations`) {
         return route.fulfill({ json: { data: ['/'] } })
       }
+      if (pathname === `${base}/api/git/status`) {
+        assert.equal(searchParams.get('root'), cwd)
+        return route.fulfill({
+          json: { isRepo: true, repoRoot: cwd, branch: 'main', ahead: 0, behind: 0, files: [] },
+        })
+      }
+      if (pathname === `${base}/api/git/log`) {
+        assert.equal(searchParams.get('root'), cwd)
+        return route.fulfill({ json: { isRepo: true, repoRoot: cwd, hasMore: false, commits: [] } })
+      }
       if (pathname === `${base}/api/files`) {
         const path = searchParams.get('path')
         if (path === `${cwd}/.github`) return route.fulfill({ json: { data: [], path } })
@@ -78,7 +88,31 @@ export async function checkLegacyBoot(browser, origin, mode, base) {
     await page.getByRole('button', { name: '文件操作', exact: true }).click()
     await page.getByRole('menuitemcheckbox', { name: '显示隐藏文件和目录' }).click()
     await page.getByText('.gitignore', { exact: true }).waitFor()
-    await page.getByText('.github', { exact: true }).waitFor()
+    await page.getByText('.github', { exact: true }).click()
+    await page.getByRole('heading', { name: '.github', exact: true }).waitFor()
+    await navigation.getByRole('link', { name: '会话', exact: true }).click()
+    await row.click()
+    await page.waitForURL(`${origin}${base}/chat/${threadId}`)
+    await page.getByRole('button', { name: '更多会话操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '项目文件', exact: true }).click()
+    await page.waitForURL(`${origin}${base}/files`)
+    await page.getByRole('heading', { name: 'same-path', exact: true }).waitFor()
+    const workspaceTools = page.getByRole('navigation', { name: '工作区工具' })
+    assert.equal(
+      await workspaceTools.getByRole('button', { name: '文件', exact: true }).getAttribute('aria-pressed'),
+      'true',
+    )
+    await page.goBack()
+    await page.waitForURL(`${origin}${base}/chat/${threadId}`)
+    await page.getByRole('button', { name: '更多会话操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '项目 Git', exact: true }).click()
+    await page.waitForURL(`${origin}${base}/files`)
+    await page.getByRole('heading', { name: 'same-path', exact: true }).waitFor()
+    assert.equal(
+      await workspaceTools.getByRole('button', { name: '改动', exact: true }).getAttribute('aria-pressed'),
+      'true',
+    )
+    assert.ok(requests.has(`${base}/api/git/status`))
     await navigation.getByRole('link', { name: '会话', exact: true }).click()
 
     const openSettings = navigation.getByRole('link', { name: '设置', exact: true })

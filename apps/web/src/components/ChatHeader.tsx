@@ -1,6 +1,16 @@
 import { SessionMark } from './SessionColors'
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
-import { Check, SlidersHorizontal, Ellipsis, Folder, GitFork, Info, NotebookPen } from 'lucide-react'
+import {
+  Check,
+  Ellipsis,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  GitFork,
+  Info,
+  NotebookPen,
+  SlidersHorizontal,
+} from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { shortPath } from '../lib/format'
@@ -12,7 +22,13 @@ import DisplaySettings from './DisplaySettings'
 import SessionInfoDetails from './SessionInfo'
 import Sheet from './Sheet'
 import { Button } from './ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu'
 import PlanCard from './PlanCard'
 
 const STATUS_PRESENTATION: Record<SessionStatus, { label: string; tone: string }> = {
@@ -41,6 +57,7 @@ export default function ChatHeader({
   onDownload,
   onBack,
   onShowDiff,
+  onOpenProjectArea,
 }: {
   runnerName?: string
   session: SessionSummary | null
@@ -59,6 +76,7 @@ export default function ChatHeader({
   onDownload: () => void
   onBack: () => void
   onShowDiff: () => void
+  onOpenProjectArea?: (cwd: string, area: 'files' | 'git') => void
 }) {
   // The live plan block behaves like a `plan` item for this preference.
   const hidePlan = useDisplayPrefs((state) => state.prefs.hidePlan)
@@ -68,6 +86,7 @@ export default function ChatHeader({
   const [showSessionInfo, setShowSessionInfo] = useState(false)
   const [settings, setSettings] = useState(false)
   const isBot = /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')
+  const projectCwd = !embedded && !isBot ? session?.cwd : undefined
   const rawTitle = session?.title || '会话'
   const title = isBot ? rawTitle.replace(/\s*·\s*对话$/, '') || rawTitle : rawTitle
   const compact = embedded && !touchLayout
@@ -160,6 +179,17 @@ export default function ChatHeader({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" collisionPadding={8} className="data-[state=closed]:animate-none!">
+          {projectCwd && onOpenProjectArea && (
+            <>
+              <DropdownMenuItem className={menuItem} onSelect={() => onOpenProjectArea(projectCwd, 'files')}>
+                <FolderOpen aria-hidden="true" /> 项目文件
+              </DropdownMenuItem>
+              <DropdownMenuItem className={menuItem} onSelect={() => onOpenProjectArea(projectCwd, 'git')}>
+                <GitBranch aria-hidden="true" /> 项目 Git
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem className={menuItem} onSelect={() => setSettings(true)}>
             <SlidersHorizontal aria-hidden="true" /> 显示设置
           </DropdownMenuItem>

@@ -6,6 +6,7 @@ import { PaneLoadingBar } from '../components/LoadingStates'
 import { useUpdateBadge } from '../components/UpdateBadge'
 import { useMemoStore } from '../lib/memos'
 import { workbenchRuntime } from '../lib/runtime'
+import type { FilesNavigationTarget } from './files/viewState'
 
 const Sessions = lazy(() => import('./Sessions'))
 const MobilePreviewHost = lazy(() => import('../components/PortPreviewSheet'))
@@ -42,6 +43,8 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
   const [botsVisited, setBotsVisited] = useState(pathname === '/bots')
   const [terminalVisited, setTerminalVisited] = useState(pathname === '/terminal')
   const [filesVisited, setFilesVisited] = useState(pathname === '/files')
+  const [filesTarget, setFilesTarget] = useState<FilesNavigationTarget>()
+  const filesTargetSeqRef = useRef(0)
   const [lastSettingsSection, setLastSettingsSection] = useState(settingsSection)
   const lastListPathRef = useRef<'/' | '/bots'>(pathname === '/bots' ? '/bots' : '/')
   const chatIds = [...new Set([...(threadId ? [threadId] : []), ...recentChats])].slice(0, MAX_MOBILE_CHATS)
@@ -50,6 +53,11 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
     (session: SessionSummary) => navigateRef.current(`/chat/${encodeURIComponent(session.id)}`, { replace: true }),
     [],
   )
+  const openProjectArea = useCallback((cwd: string, area: 'files' | 'git') => {
+    filesTargetSeqRef.current += 1
+    setFilesTarget({ seq: filesTargetSeqRef.current, path: cwd, tool: area === 'git' ? 'git' : 'none' })
+    navigateRef.current('/files')
+  }, [])
 
   useEffect(() => {
     if (threadId)
@@ -94,14 +102,20 @@ export default function MobilePages({ onLogout }: { onLogout: () => void }) {
         {chatIds.map((id) => (
           <div key={id} hidden={id !== threadId} inert={id !== threadId} className="h-full">
             <Suspense fallback={<PaneLoadingBar />}>
-              <Chat threadId={id} visible={threadId === id} onExit={exitChat} onSelectSession={selectChat} />
+              <Chat
+                threadId={id}
+                visible={threadId === id}
+                onExit={exitChat}
+                onSelectSession={selectChat}
+                onOpenProjectArea={openProjectArea}
+              />
             </Suspense>
           </div>
         ))}
         {(filesVisited || pathname === '/files') && (
           <div hidden={pathname !== '/files'} inert={pathname !== '/files'} className="h-full">
             <Suspense fallback={<PaneLoadingBar />}>
-              <Files visible={pathname === '/files'} />
+              <Files visible={pathname === '/files'} navigationTarget={filesTarget} />
             </Suspense>
           </div>
         )}

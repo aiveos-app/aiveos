@@ -1,5 +1,34 @@
 import assert from 'node:assert/strict'
 
+export async function assertMobileMemoFullScreen(page, dialog, checkEditor = false) {
+  await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((animation) => animation.finished)))
+  const viewport = page.viewportSize()
+  const box = await dialog.boundingBox()
+  assert.ok(box && viewport)
+  assert.ok(box.x <= 1 && box.y <= 1, `expected full-screen origin, got (${box.x}, ${box.y})`)
+  assert.ok(
+    Math.abs(box.width - viewport.width) <= 2 && Math.abs(box.height - viewport.height) <= 2,
+    `expected ${viewport.width}x${viewport.height}, got ${box.width}x${box.height}`,
+  )
+  if (checkEditor) {
+    assert.ok((await dialog.locator('.memo-editor').boundingBox()).height > viewport.height * 0.85)
+  }
+}
+
+export async function checkMobileSessionMemoSheet(page) {
+  const sessionMemos = page.getByRole('dialog', { name: /^备忘录 · / })
+  await sessionMemos.getByText('当前会话笔记', { exact: true }).waitFor()
+  await assertMobileMemoFullScreen(page, sessionMemos)
+  await sessionMemos.getByText('当前会话笔记', { exact: true }).click()
+  const opened = page.getByRole('dialog', { name: '当前会话笔记' })
+  await opened.locator('.cm-content').waitFor()
+  await assertMobileMemoFullScreen(page, opened, true)
+  await opened.getByRole('button', { name: '返回列表' }).click()
+  await sessionMemos.getByText('当前会话笔记', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await sessionMemos.waitFor({ state: 'hidden' })
+}
+
 export const liveTable = [
   '| 期间 | 比例 | 类型 | 说明 | 备注 | 来源 |',
   '| :--- | ---: | :---: | --- | --- | --- |',

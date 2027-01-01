@@ -330,7 +330,7 @@ export function MemoEditor({
           />
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="shrink-0 px-4 pt-5 pb-2 sm:px-7">
+          <div className="shrink-0 px-4 pt-3 pb-2 sm:px-7 sm:pt-5">
             <div className={effectiveMode === 'split' ? 'w-full' : 'memo-reading-width'}>
               <input
                 type="text"

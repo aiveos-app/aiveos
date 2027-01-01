@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { memoTargetKey, summarizeMemo } from '@aiveos/protocol/memos'
 import { cwd, emptyProjectCwd, runners, summary, threadId } from './fixtures.mjs'
-import { checkLiveTableEditing, checkLiveTablePreview, liveTable } from './memo-live-preview.mjs'
+import {
+  assertMobileMemoFullScreen,
+  checkLiveTableEditing,
+  checkLiveTablePreview,
+  checkMobileSessionMemoSheet,
+  liveTable,
+} from './memo-live-preview.mjs'
 import { checkMemoBackup, checkMemoMarkdownExport } from './memo-transfers.mjs'
 
 function note(id, target) {
@@ -381,6 +387,7 @@ export async function checkMemoDraft(page, width, source) {
         deleteMemo: async (...args) => window.deletions.push(args),
         vault: { ...useMemoStore.getState().vault, locked: false },
         syncDelta: async () => {},
+        loadMemo: async (id) => ({ ...summaries[id], content: '列表预览正文', version: 1 }),
         createMemo: async (input) => {
           window.savedMemo = buildOptimisticMemo('fixture-memo', input)
           return window.savedMemo
@@ -404,10 +411,7 @@ export async function checkMemoDraft(page, width, source) {
       .getByRole('button', { name: '会话', exact: true })
       .click()
   } else {
-    const sessionMemos = page.getByRole('dialog', { name: /^备忘录 · / })
-    await sessionMemos.getByText('当前会话笔记', { exact: true }).waitFor()
-    await page.keyboard.press('Escape')
-    await sessionMemos.waitFor({ state: 'hidden' })
+    await checkMobileSessionMemoSheet(page)
   }
   await page.evaluate(async () => {
     const { useMemoStore } = await import('/src/lib/memos.ts')
@@ -425,6 +429,7 @@ export async function checkMemoDraft(page, width, source) {
   assert.equal(new Set(colors).size, 4)
   assert.ok((await body.boundingBox()).height > 280)
   if (width === 1440) assert.ok((await dialog.boundingBox()).width >= 800)
+  else await assertMobileMemoFullScreen(page, dialog)
   assert.equal(await dialog.evaluate((el) => el.scrollWidth > el.clientWidth), false)
   await dialog.getByRole('textbox', { name: '备忘录标题' }).fill('整理回答')
   const edited = `回应 first\n\n${liveTable}\n\n${'- [ ] 核对说明\n'.repeat(40)}`
@@ -436,6 +441,7 @@ export async function checkMemoDraft(page, width, source) {
   await body.press(width === 1440 ? 'Control+s' : 'ControlOrMeta+Enter')
   const editor = page.getByRole('dialog', { name: '整理回答' })
   await editor.locator('.cm-content').waitFor()
+  if (width !== 1440) await assertMobileMemoFullScreen(page, editor, true)
   await editor.getByRole('button', { name: '复制 Markdown' }).waitFor()
   await checkLiveTablePreview(editor)
   await checkMemoMarkdownExport(page, editor)

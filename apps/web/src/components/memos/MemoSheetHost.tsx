@@ -8,17 +8,17 @@ import {
   type MemoTargetSnapshot,
   type MemoTargetType,
 } from '@aiveos/protocol'
-import { ArrowLeft, CloudOff, Lock, Plus, Search, Shield, NotebookPen } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { api } from '../../lib/api'
 import { filterMemoSummaries, sortMemoSummaries } from '../../lib/memoStoreHelpers'
 import { isMemoVaultLockedError, useMemoStore } from '../../lib/memos'
 import Sheet from '../Sheet'
-import { MemoCard, type MemoCardItem } from './MemoCard'
+import type { MemoCardItem } from './MemoCard'
 import { MemoEditor, type TargetChoice } from './MemoEditor'
 import { MemoSecuritySheet } from './MemoSecuritySheet'
+import { MemoSheetListView } from './MemoSheetListView'
 import { MemoVaultLockView } from './MemoVaultLockView'
-import { handleMemoSaveShortcut, MemoTargetBadge, MemoTargetOption, resolveMemoTargetLabel } from './memoUiUtils'
-import { VirtualMemoList } from './VirtualMemoList'
+import { handleMemoSaveShortcut, MemoTargetOption, resolveMemoTargetLabel } from './memoUiUtils'
 
 export default function MemoSheetHost({
   desktop = false,
@@ -257,17 +257,45 @@ export default function MemoSheetHost({
         <Sheet
           title={title}
           closeLabel="关闭"
+          fullScreen={!desktop}
+          leadingAction={
+            !desktop && editingMemo && sheet.mode !== 'memo' ? (
+              <button
+                type="button"
+                onClick={() => setEditingMemo(null)}
+                aria-label="返回列表"
+                title="返回列表"
+                className="tap -ml-1.5 shrink-0 rounded-xl text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="size-5" />
+              </button>
+            ) : undefined
+          }
           wide={Boolean(editingMemo && desktop)}
           centeredMaxWidth={sheet.mode === 'create' && !vault.locked && !editingMemo ? 'max-w-4xl' : undefined}
           onClose={closeSheet}
         >
           {vault.locked ? (
-            <MemoVaultLockView compact />
+            desktop ? (
+              <MemoVaultLockView compact />
+            ) : (
+              <div className="scroll-y flex min-h-0 flex-1 flex-col">
+                <MemoVaultLockView />
+              </div>
+            )
           ) : loadingMemo && !editingMemo ? (
-            <p className="py-12 text-center text-xs text-muted-foreground">正在加载备忘录正文…</p>
+            <p
+              className={
+                desktop
+                  ? 'py-12 text-center text-xs text-muted-foreground'
+                  : 'flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground'
+              }
+            >
+              正在加载备忘录正文…
+            </p>
           ) : editingMemo ? (
-            <div className="flex h-[min(70dvh,38rem)] flex-col">
-              {sheet.mode !== 'memo' && (
+            <div className={desktop ? 'flex h-[min(70dvh,38rem)] flex-col' : 'flex min-h-0 flex-1 flex-col'}>
+              {desktop && sheet.mode !== 'memo' && (
                 <div className="flex shrink-0 items-center border-b border-border/60 px-3 py-1.5">
                   <button
                     type="button"
@@ -297,7 +325,11 @@ export default function MemoSheetHost({
             </div>
           ) : sheet.mode === 'create' ? (
             <div
-              className="flex h-[min(70dvh,42rem)] min-h-80 flex-col gap-3 p-4 sm:px-5 sm:pb-5"
+              className={
+                desktop
+                  ? 'flex h-[min(70dvh,42rem)] min-h-80 flex-col gap-3 p-4 sm:px-5 sm:pb-5'
+                  : 'flex min-h-0 flex-1 flex-col gap-3 p-4'
+              }
               onKeyDownCapture={(event) => handleMemoSaveShortcut(event, handleCreateSubmit)}
             >
               <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
@@ -355,130 +387,30 @@ export default function MemoSheetHost({
               </div>
             </div>
           ) : (
-            <div className="space-y-3 p-4">
-              {sheet.mode === 'target' && (
-                <div className="flex items-center gap-2">
-                  <MemoTargetBadge target={sheet.target} snapshot={sheet.targetSnapshot} runnerName={runnerName} />
-                  <span className="text-xs text-muted-foreground">共 {items.length} 条</span>
-                </div>
-              )}
-
-              {sheet.mode === 'all' && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative min-w-0 flex-1">
-                      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <input
-                        type="search"
-                        value={allQuery}
-                        onChange={(e) => setAllQuery(e.target.value)}
-                        placeholder="搜索全部备忘录…"
-                        className="h-9 w-full rounded-lg border border-border bg-secondary/50 pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary/60 focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      title="锁定备忘录保险库"
-                      aria-label="锁定备忘录保险库"
-                      onClick={() => void lockVault()}
-                      className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs text-amber-300 hover:bg-amber-500/20"
-                    >
-                      <Lock className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="数据安全与回收站"
-                      aria-label="数据安全与回收站"
-                      onClick={() => openSecuritySheet('vault')}
-                      className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary/50 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <Shield className="size-3.5" />
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      aria-pressed={allType === 'all'}
-                      onClick={() => setAllType('all')}
-                      className="h-7 rounded-lg border border-border px-2.5 text-xs text-muted-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary"
-                    >
-                      全部
-                    </button>
-                    {(['session', 'project', 'runner', 'global'] as const).map((type) => (
-                      <MemoTargetOption
-                        key={type}
-                        type={type}
-                        selected={allType === type}
-                        onSelect={() => setAllType(type)}
-                      />
-                    ))}
-                    {(syncState === 'offline' || pendingOpsCount > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => void flushOutbox().then(() => syncDelta())}
-                        className="ml-auto inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] text-amber-200"
-                      >
-                        <CloudOff className="size-3" />
-                        {pendingOpsCount > 0 ? `待同步 ${pendingOpsCount}` : '离线'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div className="rounded-lg border border-border bg-secondary/35 p-2">
-                <textarea
-                  rows={2}
-                  value={quickDraft}
-                  onChange={(e) => setQuickDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    handleMemoSaveShortcut(e, handleQuickAdd)
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                      e.preventDefault()
-                      void handleQuickAdd()
-                    }
-                  }}
-                  placeholder="快速记一条 Markdown 备忘…（⌘/Ctrl+Enter 保存）"
-                  className="w-full resize-none bg-transparent text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                />
-                <div className="mt-1 flex items-center justify-between">
-                  <span className="text-[10px] text-muted-foreground">支持 #标签 与 - [ ] 待办 · 弱网离线可用</span>
-                  <button
-                    type="button"
-                    disabled={!quickDraft.trim() || savingQuick}
-                    onClick={() => void handleQuickAdd()}
-                    className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
-                  >
-                    <Plus className="size-3" />
-                    添加
-                  </button>
-                </div>
-              </div>
-
-              {items.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 py-8 text-center text-xs text-muted-foreground">
-                  <NotebookPen className="size-5 opacity-55" strokeWidth={1.5} />
-                  <span>暂无备忘录，在上方快速记录一条吧</span>
-                </div>
-              ) : (
-                <VirtualMemoList
-                  items={items}
-                  getKey={(item) => item.id}
-                  renderItem={(item) => (
-                    <div className="py-1">
-                      <MemoCard
-                        item={item}
-                        showTarget={sheet.mode === 'all'}
-                        runnerName={runnerName}
-                        onOpen={(entry) => void handleOpenEntry(entry)}
-                        onOpenTab={openInTab}
-                        onNavigateTarget={navigateAndClose}
-                      />
-                    </div>
-                  )}
-                />
-              )}
-            </div>
+            <MemoSheetListView
+              desktop={desktop}
+              mode={sheet.mode === 'all' ? 'all' : 'target'}
+              target={sheet.mode === 'target' ? sheet.target : undefined}
+              targetSnapshot={sheet.mode === 'target' ? sheet.targetSnapshot : undefined}
+              runnerName={runnerName}
+              items={items}
+              allQuery={allQuery}
+              allType={allType}
+              syncState={syncState}
+              pendingOpsCount={pendingOpsCount}
+              quickDraft={quickDraft}
+              savingQuick={savingQuick}
+              onAllQueryChange={setAllQuery}
+              onAllTypeChange={setAllType}
+              onLockVault={() => void lockVault()}
+              onOpenSecurity={() => openSecuritySheet('vault')}
+              onFlushSync={() => void flushOutbox().then(() => syncDelta())}
+              onQuickDraftChange={setQuickDraft}
+              onQuickAdd={() => void handleQuickAdd()}
+              onOpenEntry={(entry) => void handleOpenEntry(entry)}
+              onOpenTab={openInTab}
+              onNavigateTarget={navigateAndClose}
+            />
           )}
         </Sheet>
       )}

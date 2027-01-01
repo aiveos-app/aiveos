@@ -30,6 +30,7 @@ interface SheetProps {
   wrapTitle?: boolean
   label?: string
   closeLabel?: string
+  leadingAction?: ReactNode
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
@@ -37,6 +38,7 @@ interface SheetProps {
   className?: string
   wide?: boolean
   centeredMaxWidth?: string
+  fullScreen?: boolean
 }
 
 function CenteredSheet({
@@ -132,11 +134,13 @@ function MobileSheet({
   wrapTitle,
   label,
   closeLabel = '取消',
+  leadingAction,
   onClose,
   children,
   footer,
   dismissable = true,
   className = '',
+  fullScreen = false,
 }: SheetProps) {
   return (
     <SheetRoot
@@ -153,31 +157,59 @@ function MobileSheet({
            is the raised surface, matching what this sheet used before.
            gap-0 undoes the base's flex gap-4, which would add phantom space
            above the grab handle. */
-        className={`safe-bottom max-h-[88dvh] gap-0 overflow-hidden rounded-t-2xl border-t border-input bg-card shadow-2xl shadow-black/50 ${className}`}
+        className={
+          fullScreen
+            ? `safe-top inset-0 h-dvh max-h-none gap-0 overflow-hidden rounded-none border-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-none data-[state=closed]:duration-150 data-[state=open]:duration-200 ${className}`
+            : `safe-bottom max-h-[88dvh] gap-0 overflow-hidden rounded-t-2xl border-t border-input bg-card shadow-2xl shadow-black/50 ${className}`
+        }
       >
-        <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-input" aria-hidden="true" />
-        <SheetHeader className="shrink-0 flex-row items-center gap-0 px-4 pt-2 pb-1">
+        {!fullScreen && <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-input" aria-hidden="true" />}
+        <SheetHeader
+          className={
+            fullScreen
+              ? 'shrink-0 flex-row items-center gap-1 border-b border-border/70 px-3 py-1'
+              : 'shrink-0 flex-row items-center gap-0 px-4 pt-2 pb-1'
+          }
+        >
+          {leadingAction}
           {/* Always present: a titleless dialog has no accessible name, and
               every sheet here would be titleless without this. */}
           <SheetTitle
             className={
               title
-                ? `flex-1 text-left text-base font-medium ${wrapTitle ? 'min-w-0 [overflow-wrap:anywhere]' : ''}`
+                ? `min-w-0 flex-1 text-left text-base font-medium ${wrapTitle ? '[overflow-wrap:anywhere]' : fullScreen ? 'truncate' : ''}`
                 : 'sr-only'
             }
           >
             {title ?? label ?? '操作面板'}
           </SheetTitle>
           {title && dismissable && (
-            <button type="button" onClick={onClose} className="tap text-sm text-muted-foreground" aria-label="关闭">
+            <button
+              type="button"
+              onClick={onClose}
+              className="tap shrink-0 px-2 text-sm text-muted-foreground"
+              aria-label="关闭"
+            >
               {closeLabel}
             </button>
           )}
         </SheetHeader>
         {/* touch-pan-y keeps iOS from reading a horizontal drag in the sheet
             body as a back-navigation gesture. */}
-        <div className="scroll-y min-h-0 max-h-[74dvh] touch-pan-y">{children}</div>
-        {footer && <div className="shrink-0 border-t border-border/70 bg-card px-4 py-3">{footer}</div>}
+        <div
+          className={
+            fullScreen
+              ? 'flex min-h-0 flex-1 flex-col overflow-hidden touch-pan-y'
+              : 'scroll-y min-h-0 max-h-[74dvh] touch-pan-y'
+          }
+        >
+          {children}
+        </div>
+        {footer && (
+          <div className={`shrink-0 border-t border-border/70 px-4 py-3 ${fullScreen ? 'bg-background' : 'bg-card'}`}>
+            {footer}
+          </div>
+        )}
       </SheetContent>
     </SheetRoot>
   )

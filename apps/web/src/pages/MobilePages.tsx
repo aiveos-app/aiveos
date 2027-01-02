@@ -1,14 +1,46 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ComponentType,
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { Navigate, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import type { SessionSummary } from '@aiveos/protocol'
 import BottomNav from '../components/BottomNav'
-import { PaneLoadingBar } from '../components/LoadingStates'
+import { PaneLoadingBar, SessionListSkeleton } from '../components/LoadingStates'
 import { useUpdateBadge } from '../components/UpdateBadge'
 import { useMemoStore } from '../lib/memos'
 import { workbenchRuntime } from '../lib/runtime'
+import type { SessionsProps } from './Sessions'
 import type { FilesNavigationTarget } from './files/viewState'
 
-const Sessions = lazy(() => import('./Sessions'))
+let loadedSessions: ComponentType<SessionsProps> | null = null
+let sessionsLoadPromise: Promise<{ default: ComponentType<SessionsProps> }> | null = null
+
+function loadSessionsModule() {
+  sessionsLoadPromise ??= import('./Sessions').then((mod) => {
+    loadedSessions = mod.default
+    return mod
+  })
+  return sessionsLoadPromise
+}
+
+export function preloadMobileSessions(): Promise<void> {
+  if (loadedSessions) return Promise.resolve()
+  return loadSessionsModule().then(
+    () => undefined,
+    () => {
+      sessionsLoadPromise = null
+    },
+  )
+}
+
+const LazySessions = lazy(loadSessionsModule)
 const MobilePreviewHost = lazy(() => import('../components/PortPreviewSheet'))
 const MemoSheetHost = lazy(() => import('../components/memos/MemoSheetHost'))
 const Chat = lazy(() => import('./Chat'))
@@ -19,14 +51,34 @@ const Settings = lazy(() => import('./Settings'))
 
 const MAX_MOBILE_CHATS = 2
 
+function MobileSessionsFallback() {
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="safe-top shrink-0 border-b border-border/80 bg-background/92">
+        <div className="flex min-h-13 items-center px-4 py-1">
+          <span className="text-[22px] leading-7 font-semibold tracking-tight">会话</span>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <SessionListSkeleton rows={6} delayMs={240} />
+      </div>
+    </div>
+  )
+}
+
 function MobileSessions({ visible }: { visible: boolean }) {
   // Keep monitoring running updates without re-rendering open chats on every poll.
   const updateBadge = useUpdateBadge()
-  return visible ? (
-    <Suspense fallback={<PaneLoadingBar />}>
-      <Sessions updateBadge={updateBadge} />
+  if (!visible) return null
+  if (loadedSessions) {
+    const SessionsComponent = loadedSessions
+    return <SessionsComponent updateBadge={updateBadge} />
+  }
+  return (
+    <Suspense fallback={<MobileSessionsFallback />}>
+      <LazySessions updateBadge={updateBadge} />
     </Suspense>
-  ) : null
+  )
 }
 
 export default function MobilePages({ onLogout }: { onLogout: () => void }) {

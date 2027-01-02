@@ -77,12 +77,14 @@ export function useUpdateBadge({ unified = false, runnerOnline = true } = {}) {
       to={`/settings?${params}`}
       title={[action, ...notices.map(({ detail }) => detail)].join('\n')}
       aria-label={action}
-      className="-mr-2 -ml-1 inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-amber-600 transition-colors hover:bg-amber-400/10 focus-visible:outline-2 focus-visible:outline-amber-500 lg:-mx-1 lg:size-7 lg:rounded-md dark:text-amber-400"
+      className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl text-amber-600 transition-colors hover:bg-amber-400/10 focus-visible:outline-2 focus-visible:outline-amber-500 lg:-mx-1 lg:size-7 lg:rounded-md dark:text-amber-400"
     >
-      <Icon
-        aria-hidden="true"
-        className={`size-5 lg:size-[17px] ${Icon === LoaderCircle ? 'motion-safe:animate-spin' : ''}`}
-      />
+      <span className="inline-flex size-7 items-center justify-center rounded-full bg-amber-500/12 ring-1 ring-amber-500/25 lg:size-auto lg:bg-transparent lg:ring-0">
+        <Icon
+          aria-hidden="true"
+          className={`size-4 lg:size-[17px] ${Icon === LoaderCircle ? 'motion-safe:animate-spin' : ''}`}
+        />
+      </span>
     </Link>
   )
 }

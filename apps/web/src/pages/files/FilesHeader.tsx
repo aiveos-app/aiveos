@@ -1,6 +1,7 @@
-import type { FileContent, FileEntry } from '@aiveos/protocol'
+import type { FileContent, FileEntry, Project } from '@aiveos/protocol'
 import {
   ArrowUpDown,
+  ChevronDown,
   ChevronLeft,
   Code,
   Download,
@@ -18,6 +19,7 @@ import {
   Search,
   Upload,
   WrapText,
+  X,
 } from 'lucide-react'
 import type { MutableRefObject } from 'react'
 import { isRenderable } from '../../components/FileBody'
@@ -31,6 +33,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu'
+import PathBreadcrumbs from './PathBreadcrumbs'
 import type { FilesView } from './viewState'
 
 export type MobileTool = 'none' | 'git' | 'preview' | 'search'
@@ -39,12 +42,15 @@ export interface FilesHeaderProps {
   embedded: boolean
   visible: boolean
   view: FilesView
+  projects: Project[]
+  mountedAccess: boolean
   editing: boolean
   dirty: boolean
   saving: boolean
   canGoBack: boolean
   viewTitle: string
   viewDetail: string
+  directoryCount: string
   mobileTool: MobileTool
   gitCount?: number
   content: FileContent | null
@@ -62,6 +68,7 @@ export interface FilesHeaderProps {
   onCancelEdit: () => void
   onSaveEdit: () => void
   onGoBack: () => void
+  onNavigatePath: (path: string) => void
   onTogglePreview: () => void
   onBeginEdit: () => void
   onToggleSearch: () => void
@@ -79,18 +86,22 @@ export interface FilesHeaderProps {
   onRefresh: () => void
 }
 
-const FILE_TOOL_CLASS = 'tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary'
+const FILE_TOOL_CLASS =
+  'tap size-10 shrink-0 rounded-xl text-muted-foreground transition-[transform,background-color,color] hover:text-foreground active:scale-95 active:bg-secondary/70'
 
 export function FilesHeader({
   embedded,
   visible,
   view,
+  projects,
+  mountedAccess,
   editing,
   dirty,
   saving,
   canGoBack,
   viewTitle,
   viewDetail,
+  directoryCount,
   mobileTool,
   gitCount,
   content,
@@ -108,6 +119,7 @@ export function FilesHeader({
   onCancelEdit,
   onSaveEdit,
   onGoBack,
+  onNavigatePath,
   onTogglePreview,
   onBeginEdit,
   onToggleSearch,
@@ -124,8 +136,12 @@ export function FilesHeader({
   onToggleGlobalSearch,
   onRefresh,
 }: FilesHeaderProps) {
+  const canPickFromTitle = !embedded && view.kind === 'list' && mobileTool === 'none'
+  const showBackInBreadcrumb = canPickFromTitle && canGoBack && !searchOpen
+  const showBackInToolbar = canGoBack && !showBackInBreadcrumb
+
   return (
-    <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
+    <header className="safe-top shrink-0 border-b border-border/75 bg-background/92 backdrop-blur-2xl">
       <ToolbarRow compact={embedded}>
         {view.kind === 'file' && editing ? (
           <>
@@ -141,7 +157,7 @@ export function FilesHeader({
               type="button"
               onClick={onCancelEdit}
               disabled={saving}
-              className="min-h-11 shrink-0 rounded-xl px-3 text-sm text-muted-foreground active:bg-secondary disabled:opacity-40"
+              className="min-h-10 shrink-0 rounded-xl px-3 text-sm text-muted-foreground active:bg-secondary disabled:opacity-40"
               aria-label="取消编辑"
             >
               取消
@@ -150,7 +166,7 @@ export function FilesHeader({
               type="button"
               onClick={onSaveEdit}
               disabled={saving || !dirty}
-              className="min-h-11 shrink-0 rounded-xl bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-40"
+              className="min-h-10 shrink-0 rounded-xl bg-foreground/92 px-3.5 text-sm font-semibold text-background disabled:opacity-40"
               aria-label="保存文件"
             >
               {saving ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : '保存'}
@@ -158,7 +174,7 @@ export function FilesHeader({
           </>
         ) : (
           <>
-            {canGoBack ? (
+            {showBackInToolbar ? (
               <button
                 type="button"
                 onClick={onGoBack}
@@ -166,20 +182,44 @@ export function FilesHeader({
                 aria-label={view.kind === 'diff' && view.returnDir ? '返回改动' : '上一级'}
                 title={view.kind === 'diff' && view.returnDir ? '返回改动' : '上一级'}
               >
-                <ChevronLeft aria-hidden="true" className="size-6" strokeWidth={1.8} />
+                <ChevronLeft aria-hidden="true" className="size-5" strokeWidth={2.1} />
               </button>
             ) : (
-              <div className="grid size-9 shrink-0 place-items-center text-foreground">
+              <div className="grid size-9 shrink-0 place-items-center text-foreground/85">
                 <FolderOpen aria-hidden="true" className="size-5" strokeWidth={1.8} />
               </div>
             )}
-            <div className="min-w-0 flex-1" title={view.path}>
-              <h1 className="truncate text-[15px] font-semibold leading-tight text-foreground">{viewTitle}</h1>
-              {viewDetail && mobileTool === 'none' && (
-                <p className="mt-0.5 truncate text-[11px] leading-tight text-muted-foreground">{viewDetail}</p>
-              )}
-            </div>
-            {!embedded && !canGoBack && <RunnerSelector compact />}
+
+            {canPickFromTitle ? (
+              <button
+                type="button"
+                onClick={onPickDirectory}
+                title={view.path}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1.5 text-left transition-colors active:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <h1 className="truncate text-[18px] font-semibold leading-6 tracking-tight text-foreground">
+                  {viewTitle}
+                </h1>
+                {directoryCount && (
+                  <span className="inline-flex h-5.5 shrink-0 items-center rounded-full border border-white/8 bg-white/[0.05] px-2 text-[11px] font-medium tabular-nums text-muted-foreground">
+                    {directoryCount}
+                  </span>
+                )}
+                <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/65" />
+              </button>
+            ) : (
+              <div className="min-w-0 flex-1 px-1" title={view.path}>
+                <h1 className="truncate text-[15.5px] font-semibold leading-5 tracking-tight text-foreground">
+                  {viewTitle}
+                </h1>
+                {viewDetail && mobileTool === 'none' && (
+                  <p className="mt-0.5 truncate text-[11px] leading-tight text-muted-foreground/80">{viewDetail}</p>
+                )}
+              </div>
+            )}
+
+            {!embedded && !canGoBack && <RunnerSelector compact showName pill />}
+
             {view.kind === 'file' && content && isRenderable(view.path) && (
               <button
                 type="button"
@@ -187,15 +227,18 @@ export function FilesHeader({
                 aria-label={preview ? '查看源码' : '预览文件'}
                 title={preview ? '查看源码' : '预览文件'}
                 aria-pressed={preview}
-                className={`${FILE_TOOL_CLASS} ${preview ? 'bg-secondary text-foreground' : ''}`}
+                className={FILE_TOOL_CLASS}
               >
                 {preview ? (
-                  <Code aria-hidden="true" className="size-5" />
+                  <span className="grid size-8 place-items-center rounded-full bg-secondary text-foreground">
+                    <Code aria-hidden="true" className="size-4" />
+                  </span>
                 ) : (
-                  <Eye aria-hidden="true" className="size-5" />
+                  <Eye aria-hidden="true" className="size-[19px]" />
                 )}
               </button>
             )}
+
             {view.kind === 'file' && content && !editBlockedBy && !error && (
               <button
                 type="button"
@@ -204,25 +247,33 @@ export function FilesHeader({
                 aria-label="编辑文件"
                 title="编辑文件"
               >
-                <Pencil aria-hidden="true" className="size-5" strokeWidth={1.8} />
+                <Pencil aria-hidden="true" className="size-[18px]" strokeWidth={1.9} />
               </button>
             )}
+
             {view.kind === 'list' && mobileTool === 'none' && (
               <button
                 type="button"
                 onClick={onToggleSearch}
-                className={`${FILE_TOOL_CLASS} ${searchOpen ? 'bg-secondary text-foreground' : ''}`}
+                className={FILE_TOOL_CLASS}
                 aria-label={searchOpen ? '关闭文件搜索' : '搜索文件'}
                 aria-expanded={searchOpen}
               >
-                <Search aria-hidden="true" className="size-5" />
+                {searchOpen ? (
+                  <span className="grid size-8 place-items-center rounded-full bg-secondary text-foreground">
+                    <X aria-hidden="true" className="size-4" />
+                  </span>
+                ) : (
+                  <Search aria-hidden="true" className="size-[19px]" />
+                )}
               </button>
             )}
+
             {(mobileTool === 'none' || mobileTool === 'search') && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button type="button" aria-label="文件操作" title="文件操作" className={FILE_TOOL_CLASS}>
-                    <Ellipsis aria-hidden="true" className="size-5" />
+                    <Ellipsis aria-hidden="true" className="size-[19px]" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -326,40 +377,68 @@ export function FilesHeader({
           </>
         )}
       </ToolbarRow>
+
+      {/* Modern segmented workspace tool switcher */}
       {view.kind === 'list' && !embedded && (
-        <nav aria-label="工作区工具" className="flex px-3 text-sm">
-          {(
-            [
-              ['none', '文件', FolderOpen],
-              ['git', '改动', GitBranch],
-              ['preview', '预览', Globe],
-            ] as const
-          ).map(([mode, text, Icon]) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={mobileTool === mode}
-              onClick={() => onSelectMobileTool(mode)}
-              className={
-                'flex h-11 flex-1 items-center justify-center gap-1.5 border-b-2 ' +
-                (mobileTool === mode
-                  ? 'border-primary font-semibold text-foreground'
-                  : 'border-transparent text-muted-foreground')
-              }
-            >
-              <Icon className="size-4" />
-              {text}
-              {mode === 'git' && !!gitCount && <span className="text-xs">{gitCount}</span>}
-            </button>
-          ))}
+        <nav aria-label="工作区工具" className="px-3.5 pb-2">
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-border/60 bg-secondary/45 p-1">
+            {(
+              [
+                ['none', '文件', FolderOpen],
+                ['git', '改动', GitBranch],
+                ['preview', '预览', Globe],
+              ] as const
+            ).map(([mode, text, Icon]) => {
+              const active = mobileTool === mode
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onSelectMobileTool(mode)}
+                  className={`flex h-8.5 items-center justify-center gap-1.5 rounded-lg text-[13px] transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
+                    active
+                      ? 'bg-background/95 font-semibold text-foreground shadow-sm ring-1 ring-white/10'
+                      : 'font-medium text-muted-foreground hover:text-foreground/90'
+                  }`}
+                >
+                  <Icon aria-hidden="true" className="size-3.5" strokeWidth={active ? 2.1 : 1.8} />
+                  <span>{text}</span>
+                  {mode === 'git' && !!gitCount && (
+                    <span
+                      className={`rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums ${
+                        active ? 'bg-warning/20 text-warning' : 'bg-warning/15 text-warning/90'
+                      }`}
+                    >
+                      {gitCount}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
         </nav>
       )}
+
+      {/* Interactive path breadcrumb bar with pinned back-up button at the front */}
+      {view.kind === 'list' && !embedded && mobileTool === 'none' && !searchOpen && (
+        <PathBreadcrumbs
+          path={view.path}
+          projects={projects}
+          mountedAccess={mountedAccess}
+          canGoBack={canGoBack}
+          onGoBack={onGoBack}
+          onNavigate={onNavigatePath}
+        />
+      )}
+
+      {/* Inline directory filter bar */}
       {view.kind === 'list' && searchOpen && (
-        <div className="flex items-center gap-2 px-3 pb-2">
-          <div className="relative min-w-0 flex-1">
+        <div className="px-3.5 pb-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
+          <div className="relative flex items-center">
             <Search
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute left-3 size-4 text-muted-foreground/75"
             />
             <input
               // biome-ignore lint/a11y/noAutofocus: the user explicitly opens file search.
@@ -370,18 +449,21 @@ export function FilesHeader({
               onKeyDown={(event) => {
                 if (event.key === 'Escape') onCloseSearch()
               }}
-              placeholder="搜索当前目录"
+              placeholder="筛选当前目录文件名…"
               aria-label="搜索当前目录"
-              className="h-11 w-full rounded-xl border border-border bg-secondary pl-9 pr-3 text-[16px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none"
+              className="h-10 w-full rounded-xl border border-border/80 bg-secondary/75 pr-9 pl-9 text-[15px] text-foreground placeholder:text-muted-foreground/60 focus:border-foreground/30 focus:bg-secondary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => onQueryChange('')}
+                aria-label="清除搜索"
+                className="absolute right-1.5 grid size-7 place-items-center rounded-lg text-muted-foreground active:bg-raised active:text-foreground"
+              >
+                <X aria-hidden="true" className="size-4" />
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onCloseSearch}
-            className="min-h-11 shrink-0 rounded-xl px-2 text-sm text-muted-foreground"
-          >
-            取消
-          </button>
         </div>
       )}
     </header>

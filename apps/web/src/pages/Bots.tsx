@@ -58,12 +58,12 @@ export default function Bots({ visible = true }: { visible?: boolean }) {
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-background">
-      <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
+      <header className="safe-top shrink-0 border-b border-border/75 bg-background/92 backdrop-blur-2xl">
         <ToolbarRow>
-          <div className="mx-2 flex shrink-0 items-center text-[22px]">
-            <h1 className="leading-7 font-semibold">Bots</h1>
+          <div className="ml-2 flex min-w-0 items-center gap-2.5">
+            <h1 className="shrink-0 text-[21px] leading-7 font-semibold tracking-tight">Bots</h1>
+            <RunnerSelector compact showName pill />
           </div>
-          <RunnerSelector compact showName />
         </ToolbarRow>
       </header>
       <div className="min-h-0 flex-1 overflow-hidden">

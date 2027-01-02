@@ -1,4 +1,4 @@
-import { Bot, FolderOpen, MessageCircleMore, Settings, Terminal } from 'lucide-react'
+import { Bot, FolderOpen, MessageCircleMore, Settings, SquareTerminal } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useRunnerId } from '../lib/runnerScope'
 import { useRunnerUnreadSet } from '../lib/sessionUnread'
@@ -10,7 +10,7 @@ const TABS = [
   { to: '/', label: '会话', icon: MessageCircleMore },
   { to: '/files', label: '文件', icon: FolderOpen },
   { to: '/bots', label: 'Bots', icon: Bot },
-  { to: '/terminal', label: '终端', icon: Terminal },
+  { to: '/terminal', label: '终端', icon: SquareTerminal },
   { to: '/settings', label: '设置', icon: Settings },
 ] as const
 
@@ -24,10 +24,10 @@ export default function BottomNav({ settingsSection }: { settingsSection: string
   return (
     <nav
       aria-label="主导航"
-      className="safe-bottom shrink-0 border-t border-border/80 bg-background/92 backdrop-blur-2xl"
+      className="shrink-0 border-t border-white/[0.08] bg-background/88 pb-[max(env(safe-area-inset-bottom),0.375rem)] backdrop-blur-2xl"
     >
       <ConnectionBanner />
-      <div className="flex h-14 items-stretch justify-around px-1.5">
+      <div className="flex h-[58px] items-center gap-1 px-2 pt-1.5">
         {TABS.map(({ to, label, icon: Icon }) => {
           const isCurrent = currentPath === to
           return (
@@ -41,24 +41,22 @@ export default function BottomNav({ settingsSection }: { settingsSection: string
                 }
               }}
               className={({ isActive }) =>
-                `tap relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-[color,transform] duration-150 active:scale-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
-                  isActive ? 'font-semibold text-foreground' : 'text-muted-foreground active:text-foreground/90'
+                `relative flex h-[48px] flex-1 flex-col items-center justify-center gap-[3px] rounded-2xl text-[10.5px] leading-none transition-[color,background-color,transform] duration-150 active:scale-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+                  isActive
+                    ? 'bg-white/[0.08] font-semibold text-foreground ring-1 ring-inset ring-white/[0.08]'
+                    : 'font-medium text-muted-foreground/75 hover:text-foreground/85 active:bg-white/[0.04]'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
-                  <span
-                    className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-200 ${
-                      isActive ? 'bg-secondary/95 ring-1 ring-white/8' : ''
-                    }`}
-                  >
-                    <Icon aria-hidden="true" className="size-[19px]" strokeWidth={isActive ? 2.1 : 1.75} />
+                  <span className="relative flex items-center justify-center">
+                    <Icon aria-hidden="true" className="size-[20px]" strokeWidth={isActive ? 2.1 : 1.7} />
                     {to === '/' && hasUnread && !isActive && (
                       <>
                         <span
                           aria-hidden="true"
-                          className="absolute top-1 right-2.5 size-2 rounded-full bg-unread ring-2 ring-background"
+                          className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-unread shadow-[0_0_6px_var(--unread)] ring-2 ring-background"
                         />
                         <span className="sr-only">有未读会话</span>
                       </>

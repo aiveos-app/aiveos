@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BrainCircuit, CheckCheck, Plus, RefreshCw, X } from 'lucide-react'
+import { Bot, BrainCircuit, CheckCheck, Plus, RefreshCw, X } from 'lucide-react'
 import { sessionStatusKey } from '../../lib/sessionStatus'
 import { SessionListSkeleton } from '../LoadingStates'
 import { BotAttentionBanner } from './bots/BotAttentionBanner'
@@ -82,7 +82,7 @@ export default function DesktopBotsSidebar({
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       {/* Compact top toolbar */}
       <div
-        className={`flex items-center justify-between gap-2 border-b border-border/70 ${mobile ? 'px-4 py-2.5' : 'px-3 py-2'}`}
+        className={`flex items-center justify-between gap-2 border-b border-border/70 ${mobile ? 'px-4 py-2' : 'px-3 py-2'}`}
       >
         <div className="flex min-w-0 items-center gap-1.5">
           {data.isHosted && runners.length > 1 ? (
@@ -90,7 +90,11 @@ export default function DesktopBotsSidebar({
               aria-label="Bot 宿主机"
               value={data.hostRunnerId}
               onChange={(e) => data.setHostRunnerId(e.target.value)}
-              className="max-w-[130px] truncate rounded border border-border bg-secondary/40 px-1.5 py-0.5 text-[11px] text-foreground"
+              className={
+                mobile
+                  ? 'h-8 max-w-[160px] truncate rounded-full border border-border/80 bg-secondary/55 px-3 text-[12.5px] font-medium text-foreground'
+                  : 'max-w-[130px] truncate rounded border border-border bg-secondary/40 px-1.5 py-0.5 text-[11px] text-foreground'
+              }
             >
               {runners.map((runner) => (
                 <option key={runner.id} value={runner.id}>
@@ -100,38 +104,53 @@ export default function DesktopBotsSidebar({
               ))}
             </select>
           ) : (
-            <span className="text-[11px] text-muted-foreground">
+            <span
+              className={mobile ? 'text-[13px] font-medium text-muted-foreground' : 'text-[11px] text-muted-foreground'}
+            >
               {data.bots.length ? `${data.bots.length} 个助理` : '跨会话助理'}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className={`flex shrink-0 items-center ${mobile ? 'gap-1.5' : 'gap-1'}`}>
           {data.hasUnreadBotChats && (
             <button
               type="button"
               title="全部标为已读"
               aria-label="全部标为已读"
               onClick={data.markAllBotsRead}
-              className="rounded-md p-1 text-primary transition-colors hover:bg-secondary"
+              className={
+                mobile
+                  ? 'grid size-9 place-items-center rounded-xl text-primary transition-colors active:bg-secondary'
+                  : 'rounded-md p-1 text-primary transition-colors hover:bg-secondary'
+              }
             >
-              <CheckCheck className="size-3.5" />
+              <CheckCheck className={mobile ? 'size-[17px]' : 'size-3.5'} />
             </button>
           )}
           <button
             type="button"
             title="刷新"
+            aria-label="刷新"
             onClick={() => void data.refresh()}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className={
+              mobile
+                ? 'grid size-9 place-items-center rounded-xl text-muted-foreground transition-colors hover:text-foreground active:bg-secondary'
+                : 'rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
+            }
           >
-            <RefreshCw className={`size-3.5 ${data.loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`${mobile ? 'size-[17px]' : 'size-3.5'} ${data.loading ? 'animate-spin' : ''}`} />
           </button>
           <button
             type="button"
             onClick={form.openCreateDialog}
-            className="flex items-center gap-1 rounded-md bg-secondary/70 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary"
+            className={
+              mobile
+                ? 'inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-secondary/85 px-3 text-[13px] font-medium whitespace-nowrap text-foreground transition-[background-color,transform] active:scale-95 active:bg-raised'
+                : 'flex shrink-0 items-center gap-1 rounded-md bg-secondary/70 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-foreground transition-colors hover:bg-secondary'
+            }
           >
-            <Plus className="size-3.5" />
-            新建
+            <Plus className={mobile ? 'size-4' : 'size-3.5'} strokeWidth={mobile ? 2.2 : 2} />
+            <span>新建</span>
           </button>
         </div>
       </div>
@@ -165,23 +184,49 @@ export default function DesktopBotsSidebar({
         {data.bots.length === 0 && data.loading ? (
           <SessionListSkeleton compact={!mobile} rows={4} />
         ) : data.bots.length === 0 ? (
-          <div className="flex flex-col items-center gap-2.5 px-3 py-10 text-center">
-            <div className="flex size-9 items-center justify-center rounded-full bg-primary/15 text-primary">
-              <BrainCircuit className="size-4" strokeWidth={1.75} />
+          <div
+            className={`flex flex-col items-center text-center ${mobile ? 'gap-3 px-6 py-20' : 'gap-2.5 px-3 py-10'}`}
+          >
+            <div
+              className={
+                mobile
+                  ? 'flex size-13 items-center justify-center rounded-2xl border border-border/70 bg-secondary/60 text-foreground/85'
+                  : 'flex size-9 items-center justify-center rounded-full bg-primary/15 text-primary'
+              }
+            >
+              {mobile ? (
+                <Bot className="size-6" strokeWidth={1.75} />
+              ) : (
+                <BrainCircuit className="size-4" strokeWidth={1.75} />
+              )}
             </div>
             <div className="space-y-1">
-              <div className="text-xs font-medium text-foreground">还没有 Bot</div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
+              <div
+                className={mobile ? 'text-[15px] font-semibold text-foreground' : 'text-xs font-medium text-foreground'}
+              >
+                还没有 Bot
+              </div>
+              <p
+                className={
+                  mobile
+                    ? 'max-w-[260px] text-[13px] leading-relaxed text-muted-foreground'
+                    : 'text-[11px] leading-relaxed text-muted-foreground'
+                }
+              >
                 建一个跨会话助理，点击即可直接对话、汇总进度或代发续接指令。
               </p>
             </div>
             <button
               type="button"
               onClick={form.openCreateDialog}
-              className="mt-1 flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              className={
+                mobile
+                  ? 'mt-1 inline-flex h-10 items-center gap-1.5 rounded-full bg-foreground/92 px-5 text-[13.5px] font-semibold text-background shadow-sm transition-[transform,opacity] active:scale-95 hover:opacity-95'
+                  : 'mt-1 flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90'
+              }
             >
-              <Plus className="size-3.5" />
-              创建 Bot
+              <Plus className={mobile ? 'size-4' : 'size-3.5'} strokeWidth={mobile ? 2.3 : 2} />
+              <span>创建 Bot</span>
             </button>
           </div>
         ) : (

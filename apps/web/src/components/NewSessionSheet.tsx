@@ -1,5 +1,3 @@
-import { useEffect, useState } from 'react'
-import { ChevronRight, FolderOpen } from 'lucide-react'
 import type {
   ApprovalPolicy,
   ModelInfo,
@@ -9,25 +7,29 @@ import type {
   SandboxMode,
   SessionSummary,
 } from '@aiveos/protocol'
-import { Button } from './ui/button'
-import { Input } from './ui/input'
-import SelectField from './SelectField'
+import { ChevronRight, FolderOpen } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useRunnerApi } from '../lib/api'
-import { useRunnerId } from '../lib/runnerScope'
 import { watchModels } from '../lib/modelCache'
 import { newSessionDefaults, saveSessionDefaults } from '../lib/newSessionDefaults'
-import { PERMISSIONS, permissionCardsFor, usesPermissionCards, type PermissionCard } from '../lib/permission'
-import Sheet from './Sheet'
+import { PERMISSIONS, type PermissionCard, permissionCardsFor, usesPermissionCards } from '../lib/permission'
+import { useRunnerId } from '../lib/runnerScope'
 import DirectoryPickerSheet from './DirectoryPickerSheet'
+import MobileNewSessionForm from './newSession/MobileNewSessionForm'
 import {
   Choice,
   DesktopRow,
+  defaultCard,
   Option,
   PERMISSION_HINTS,
   POLICIES,
   SANDBOXES,
-  defaultCard,
 } from './newSession/NewSessionControls'
+import ProviderIcon from './ProviderIcon'
+import SelectField from './SelectField'
+import Sheet from './Sheet'
+import { Button } from './ui/button'
+import { Input } from './ui/input'
 
 export default function NewSessionSheet({
   provider,
@@ -151,6 +153,14 @@ export default function NewSessionSheet({
     )
   }
 
+  const summaryDir = cwd ? (cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd) : '未选目录'
+  const summaryPermission = usesPermissionCards(provider)
+    ? PERMISSIONS[selectedCard].label
+    : (SANDBOXES.find((o) => o.value === sandbox)?.label ?? '')
+  const summaryDanger = usesPermissionCards(provider)
+    ? selectedCard === 'unattended'
+    : sandbox === 'danger-full-access' || approvalPolicy === 'never'
+
   return (
     <Sheet
       wrapTitle={mobile}
@@ -160,76 +170,115 @@ export default function NewSessionSheet({
       footer={
         <>
           {error && (
-            <p role="alert" className="mb-2 text-xs text-destructive">
+            <p role="alert" className="mb-2 rounded-xl bg-destructive/15 px-3 py-2 text-xs text-destructive">
               {error}
             </p>
+          )}
+          {mobile && (
+            <div className="mb-1.5 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+              <ProviderIcon provider={provider} className="size-3.5 shrink-0" />
+              <span className="truncate font-medium text-foreground/85">
+                {selectedProvider?.displayName ?? provider}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="max-w-[140px] truncate">{summaryDir}</span>
+              {summaryPermission && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className={`shrink-0 ${summaryDanger ? 'font-medium text-warning' : ''}`}>
+                    {summaryPermission}
+                  </span>
+                </>
+              )}
+            </div>
           )}
           <Button
             type="button"
             onClick={create}
             disabled={!cwd || busy || checkingProvider || unavailable}
-            className={mobile ? 'tap min-h-12 w-full rounded-xl text-[15px]' : 'h-9 w-full text-sm'}
+            className={
+              mobile
+                ? 'tap min-h-11 w-full rounded-2xl bg-foreground/90 text-[15px] font-semibold text-background shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-[transform,background-color,opacity] active:scale-[0.985] hover:bg-foreground'
+                : 'h-9 w-full text-sm'
+            }
           >
             {busy ? '创建中…' : '开始'}
           </Button>
         </>
       }
     >
-      <div className={mobile ? 'divide-y divide-border/70 px-4 pb-2' : 'space-y-3 px-5 pt-2 pb-4'}>
-        {((providers?.length ?? 0) > 1 || (provider === 'antigravity' && showProviderStatus)) && (
-          <Choice
-            mobile={mobile}
-            label="代理"
-            value={selectedProvider?.displayName ?? provider}
-            warning={showProviderStatus}
-            hint={showProviderStatus ? (unavailable ? '不可用' : '未登录') : undefined}
-          >
-            <div className="grid grid-cols-2 gap-1.5">
-              {providers?.map((p) => (
-                <Option
-                  mobile={mobile}
-                  key={p.id}
-                  selected={provider === p.id}
-                  onClick={() => onProviderChange?.(p.id)}
-                  label={p.displayName}
-                  providerIcon={p.id}
-                  hint={p.available ? (p.authenticated === false ? '未登录' : undefined) : '不可用'}
-                  danger={!p.available || p.authenticated === false}
-                />
-              ))}
-            </div>
-            {selectedProvider?.detail && showProviderStatus && (
-              <p className="mt-1.5 text-xs leading-relaxed text-warning">{selectedProvider.detail}</p>
-            )}
-            {provider === 'antigravity' && showProviderStatus && onProvidersRefresh && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                disabled={busy || checkingProvider}
-                onClick={() => void refreshProviders()}
-              >
-                {checkingProvider ? '检测中…' : '重新检测代理'}
-              </Button>
-            )}
-          </Choice>
-        )}
+      {mobile ? (
+        <MobileNewSessionForm
+          provider={provider}
+          providers={providers}
+          selectedProvider={selectedProvider}
+          onProviderChange={onProviderChange}
+          onRefreshProviders={onProvidersRefresh ? () => void refreshProviders() : undefined}
+          checkingProvider={checkingProvider}
+          unavailable={unavailable}
+          showProviderStatus={showProviderStatus}
+          busy={busy}
+          projects={projects}
+          cwd={cwd}
+          initialCwd={initialCwd}
+          onCwdChange={setCwd}
+          onOpenDirectoryPicker={() => setPickingDirectory(true)}
+          model={model}
+          models={models}
+          modelsLoading={modelsLoading}
+          onModelChange={setModel}
+          cards={cards}
+          selectedCard={selectedCard}
+          fullAccessUnavailable={fullAccessUnavailable}
+          permissionHint={permissionHint}
+          onCardPermissionChange={setCardPermission}
+          sandbox={sandbox}
+          onSandboxChange={setSandbox}
+          approvalPolicy={approvalPolicy}
+          onApprovalPolicyChange={setApprovalPolicy}
+        />
+      ) : (
+        <div className="space-y-3 px-5 pt-2 pb-4">
+          {((providers?.length ?? 0) > 1 || (provider === 'antigravity' && showProviderStatus)) && (
+            <Choice
+              mobile={false}
+              label="代理"
+              value={selectedProvider?.displayName ?? provider}
+              warning={showProviderStatus}
+              hint={showProviderStatus ? (unavailable ? '不可用' : '未登录') : undefined}
+            >
+              <div className="grid grid-cols-2 gap-1.5">
+                {providers?.map((p) => (
+                  <Option
+                    mobile={false}
+                    key={p.id}
+                    selected={provider === p.id}
+                    onClick={() => onProviderChange?.(p.id)}
+                    label={p.displayName}
+                    providerIcon={p.id}
+                    hint={p.available ? (p.authenticated === false ? '未登录' : undefined) : '不可用'}
+                    danger={!p.available || p.authenticated === false}
+                  />
+                ))}
+              </div>
+              {selectedProvider?.detail && showProviderStatus && (
+                <p className="mt-1.5 text-xs leading-relaxed text-warning">{selectedProvider.detail}</p>
+              )}
+              {provider === 'antigravity' && showProviderStatus && onProvidersRefresh && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  disabled={busy || checkingProvider}
+                  onClick={() => void refreshProviders()}
+                >
+                  {checkingProvider ? '检测中…' : '重新检测代理'}
+                </Button>
+              )}
+            </Choice>
+          )}
 
-        {mobile ? (
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 py-3 text-left"
-            disabled={!initialCwd && !projects.length}
-            onClick={() => setPickingDirectory(true)}
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-[15px]">工作目录</span>
-              <span className="mt-1 block text-[13px] break-all text-muted-foreground">{cwd || '未选择目录'}</span>
-            </span>
-            <ChevronRight className="size-4 text-muted-foreground" />
-          </button>
-        ) : (
           <DesktopRow label="工作目录">
             <button
               type="button"
@@ -245,129 +294,116 @@ export default function NewSessionSheet({
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
             </button>
           </DesktopRow>
-        )}
 
-        <div
-          className={
-            mobile
-              ? 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 py-1 [&>div]:col-span-2 [&>button]:justify-end [&>button]:border-0 [&>button]:bg-transparent! [&>button>svg]:-rotate-90 [&>button>svg]:opacity-100 [&>button]:px-0 [&>button]:shadow-none'
-              : 'grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-3 [&>button]:h-9! [&>button]:rounded-lg [&>button]:text-sm [&>input]:h-9'
-          }
-          title={mobile ? undefined : model || '未指定时使用服务端默认模型'}
-        >
-          {mobile ? (
-            <span className="text-[15px]">模型</span>
-          ) : (
+          <div
+            className="grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-3 [&>button]:h-9! [&>button]:rounded-lg [&>button]:text-sm [&>input]:h-9"
+            title={model || '未指定时使用服务端默认模型'}
+          >
             <div className="text-sm text-muted-foreground">模型</div>
-          )}
-          {models.length > 0 ? (
-            <SelectField
-              value={model}
-              onChange={setModel}
-              disabled={modelsLoading}
-              ariaLabel="选择模型"
-              options={[
-                { value: '', label: '默认模型' },
-                ...models.map((item) => ({ value: item.id, label: item.displayName || item.id })),
-              ]}
-            />
+            {models.length > 0 ? (
+              <SelectField
+                value={model}
+                onChange={setModel}
+                disabled={modelsLoading}
+                ariaLabel="选择模型"
+                options={[
+                  { value: '', label: '默认模型' },
+                  ...models.map((item) => ({ value: item.id, label: item.displayName || item.id })),
+                ]}
+              />
+            ) : (
+              <Input
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+                placeholder={unavailable ? '代理不可用' : modelsLoading ? '正在加载模型…' : '模型 ID（可选）'}
+                disabled={modelsLoading || unavailable}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="h-12 rounded-xl font-mono text-base md:text-base"
+              />
+            )}
+          </div>
+
+          {usesPermissionCards(provider) ? (
+            <Choice
+              mobile={false}
+              label="权限"
+              value={PERMISSIONS[selectedCard].label}
+              hint={permissionHint(selectedCard)}
+              warning={selectedCard === 'unattended'}
+            >
+              <div className="grid grid-cols-3 gap-1.5">
+                {cards.map((card) => (
+                  <Option
+                    mobile={false}
+                    key={card}
+                    selected={selectedCard === card}
+                    onClick={() => setCardPermission(card)}
+                    label={PERMISSIONS[card].label}
+                    hint={permissionHint(card)}
+                    danger={card === 'unattended'}
+                  />
+                ))}
+                {fullAccessUnavailable && (
+                  <Option
+                    mobile={false}
+                    disabled
+                    selected={false}
+                    label={PERMISSIONS.unattended.label}
+                    hint="当前执行机不可用"
+                  />
+                )}
+              </div>
+            </Choice>
           ) : (
-            <Input
-              value={model}
-              onChange={(event) => setModel(event.target.value)}
-              placeholder={unavailable ? '代理不可用' : modelsLoading ? '正在加载模型…' : '模型 ID（可选）'}
-              disabled={modelsLoading || unavailable}
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              className="h-12 rounded-xl font-mono text-base md:text-base"
-            />
-          )}
-          {mobile && !unavailable && !models.length && (
-            <div className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-              {modelsLoading ? '正在读取可用模型…' : '服务端未返回模型列表，将使用默认模型'}
-            </div>
+            <>
+              <Choice
+                mobile={false}
+                label="权限范围"
+                value={SANDBOXES.find((o) => o.value === sandbox)?.label}
+                hint={SANDBOXES.find((o) => o.value === sandbox)?.hint}
+                warning={sandbox === 'danger-full-access'}
+              >
+                <div className="grid grid-cols-3 gap-1.5">
+                  {SANDBOXES.map((option) => (
+                    <Option
+                      mobile={false}
+                      key={option.value}
+                      selected={sandbox === option.value}
+                      onClick={() => setSandbox(option.value)}
+                      label={option.label}
+                      hint={option.hint}
+                      danger={option.value === 'danger-full-access'}
+                    />
+                  ))}
+                </div>
+              </Choice>
+
+              <Choice
+                mobile={false}
+                label="授权策略"
+                value={POLICIES.find((o) => o.value === approvalPolicy)?.label}
+                hint={POLICIES.find((o) => o.value === approvalPolicy)?.hint}
+                warning={approvalPolicy === 'never'}
+              >
+                <div className="grid grid-cols-3 gap-1.5">
+                  {POLICIES.map((option) => (
+                    <Option
+                      mobile={false}
+                      key={option.value}
+                      selected={approvalPolicy === option.value}
+                      onClick={() => setApprovalPolicy(option.value)}
+                      label={option.label}
+                      hint={option.hint}
+                    />
+                  ))}
+                </div>
+              </Choice>
+            </>
           )}
         </div>
-
-        {usesPermissionCards(provider) ? (
-          <Choice
-            mobile={mobile}
-            label="权限"
-            value={PERMISSIONS[selectedCard].label}
-            hint={permissionHint(selectedCard)}
-            warning={selectedCard === 'unattended'}
-          >
-            <div className={mobile ? 'space-y-1.5' : 'grid grid-cols-3 gap-1.5'}>
-              {cards.map((card) => (
-                <Option
-                  mobile={mobile}
-                  key={card}
-                  selected={selectedCard === card}
-                  onClick={() => setCardPermission(card)}
-                  label={PERMISSIONS[card].label}
-                  hint={permissionHint(card)}
-                  danger={card === 'unattended'}
-                />
-              ))}
-              {fullAccessUnavailable && (
-                <Option
-                  mobile={mobile}
-                  disabled
-                  selected={false}
-                  label={PERMISSIONS.unattended.label}
-                  hint="当前执行机不可用"
-                />
-              )}
-            </div>
-          </Choice>
-        ) : (
-          <>
-            <Choice
-              mobile={mobile}
-              label="权限范围"
-              value={SANDBOXES.find((o) => o.value === sandbox)?.label}
-              hint={SANDBOXES.find((o) => o.value === sandbox)?.hint}
-              warning={sandbox === 'danger-full-access'}
-            >
-              <div className={mobile ? 'space-y-1.5' : 'grid grid-cols-3 gap-1.5'}>
-                {SANDBOXES.map((option) => (
-                  <Option
-                    mobile={mobile}
-                    key={option.value}
-                    selected={sandbox === option.value}
-                    onClick={() => setSandbox(option.value)}
-                    label={option.label}
-                    hint={option.hint}
-                    danger={option.value === 'danger-full-access'}
-                  />
-                ))}
-              </div>
-            </Choice>
-
-            <Choice
-              mobile={mobile}
-              label="授权策略"
-              value={POLICIES.find((o) => o.value === approvalPolicy)?.label}
-              hint={POLICIES.find((o) => o.value === approvalPolicy)?.hint}
-              warning={approvalPolicy === 'never'}
-            >
-              <div className={mobile ? 'space-y-1.5' : 'grid grid-cols-3 gap-1.5'}>
-                {POLICIES.map((option) => (
-                  <Option
-                    mobile={mobile}
-                    key={option.value}
-                    selected={approvalPolicy === option.value}
-                    onClick={() => setApprovalPolicy(option.value)}
-                    label={option.label}
-                    hint={option.hint}
-                  />
-                ))}
-              </div>
-            </Choice>
-          </>
-        )}
-      </div>
+      )}
     </Sheet>
   )
 }

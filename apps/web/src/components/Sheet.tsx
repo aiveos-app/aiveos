@@ -160,7 +160,7 @@ function MobileSheet({
         className={
           fullScreen
             ? `safe-top inset-0 h-dvh max-h-none gap-0 overflow-hidden rounded-none border-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-none data-[state=closed]:duration-150 data-[state=open]:duration-200 ${className}`
-            : `safe-bottom max-h-[88dvh] gap-0 overflow-hidden rounded-t-2xl border-t border-input bg-card shadow-2xl shadow-black/50 ${className}`
+            : `safe-bottom max-h-[92dvh] gap-0 overflow-hidden rounded-t-2xl border-t border-input bg-card shadow-2xl shadow-black/50 ${className}`
         }
       >
         {!fullScreen && <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-input" aria-hidden="true" />}
@@ -177,7 +177,7 @@ function MobileSheet({
           <SheetTitle
             className={
               title
-                ? `min-w-0 flex-1 text-left text-base font-medium ${wrapTitle ? '[overflow-wrap:anywhere]' : fullScreen ? 'truncate' : ''}`
+                ? `min-w-0 flex-1 text-left text-[16px] font-semibold tracking-tight ${wrapTitle ? '[overflow-wrap:anywhere]' : fullScreen ? 'truncate' : ''}`
                 : 'sr-only'
             }
           >
@@ -200,13 +200,13 @@ function MobileSheet({
           className={
             fullScreen
               ? 'flex min-h-0 flex-1 flex-col overflow-hidden touch-pan-y'
-              : 'scroll-y min-h-0 max-h-[74dvh] touch-pan-y'
+              : 'scroll-y min-h-0 max-h-[78dvh] touch-pan-y'
           }
         >
           {children}
         </div>
         {footer && (
-          <div className={`shrink-0 border-t border-border/70 px-4 py-3 ${fullScreen ? 'bg-background' : 'bg-card'}`}>
+          <div className={`shrink-0 border-t border-border/70 px-4 py-2.5 ${fullScreen ? 'bg-background' : 'bg-card'}`}>
             {footer}
           </div>
         )}

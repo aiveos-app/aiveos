@@ -191,23 +191,34 @@ export function SessionListSkeleton({
     return <div role="status" aria-label="正在加载列表…" className={compact ? 'py-6' : 'py-12'} />
   }
   return (
-    <div role="status" aria-label="正在加载列表…" className={compact ? 'space-y-1.5 px-2 py-2' : 'space-y-2 px-4 py-3'}>
-      {SESSION_ROWS.slice(0, rows).map((row) => (
-        <div
-          key={row.id}
-          aria-hidden="true"
-          className={`flex items-center gap-2.5 rounded-lg ${compact ? 'px-2 py-2' : 'px-3 py-3'}`}
-        >
-          <span className={`aive-shimmer shrink-0 ${compact ? 'size-6 rounded-md' : 'size-8 rounded-lg'}`} />
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className={`aive-shimmer rounded ${compact ? 'h-3' : 'h-3.5'}`} style={{ width: row.titleW }} />
-            <div
-              className={`aive-shimmer rounded opacity-70 ${compact ? 'h-2.5' : 'h-3'}`}
-              style={{ width: row.metaW }}
-            />
+    <div
+      role="status"
+      aria-label="正在加载列表…"
+      className={compact ? 'space-y-1.5 px-2 py-2' : 'divide-y divide-border/40 px-4 py-1'}
+    >
+      {SESSION_ROWS.slice(0, rows).map((row) =>
+        compact ? (
+          <div key={row.id} aria-hidden="true" className="flex items-center gap-2.5 rounded-lg px-2 py-2">
+            <span className="aive-shimmer size-6 shrink-0 rounded-md" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="aive-shimmer h-3 rounded" style={{ width: row.titleW }} />
+              <div className="aive-shimmer h-2.5 rounded opacity-70" style={{ width: row.metaW }} />
+            </div>
           </div>
-        </div>
-      ))}
+        ) : (
+          <div key={row.id} aria-hidden="true" className="space-y-2 py-3.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="aive-shimmer h-4 rounded-md" style={{ width: row.titleW }} />
+              <div className="aive-shimmer h-3 w-10 shrink-0 rounded opacity-60" />
+            </div>
+            <div className="aive-shimmer h-3.5 w-4/5 rounded opacity-70" />
+            <div className="flex items-center gap-2 pt-0.5">
+              <div className="aive-shimmer size-3.5 rounded-full opacity-75" />
+              <div className="aive-shimmer h-4 rounded-md opacity-70" style={{ width: row.metaW }} />
+            </div>
+          </div>
+        ),
+      )}
     </div>
   )
 }

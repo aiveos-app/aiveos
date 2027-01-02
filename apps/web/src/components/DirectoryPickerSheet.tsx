@@ -7,7 +7,7 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import Sheet from './Sheet'
 
-const directoryRow = 'flex min-h-12 w-full items-center gap-3 px-2 text-left active:bg-secondary'
+const directoryRow = 'flex min-h-11 w-full items-center gap-3 px-3 text-left transition-colors active:bg-raised'
 
 export default function DirectoryPickerSheet({
   projects,
@@ -97,42 +97,65 @@ export default function DirectoryPickerSheet({
   }, [api, current, showHidden])
 
   return (
-    <Sheet title={title} onClose={onClose}>
-      <div className="px-4 pt-2 pb-4">
+    <Sheet
+      title={title}
+      onClose={onClose}
+      footer={
+        <Button
+          type="button"
+          onClick={() => onSelect(resolvedPath)}
+          disabled={
+            !resolvedPath ||
+            loading ||
+            Boolean(error) ||
+            directoryInput.trim() !== current ||
+            canSelect?.(resolvedPath) === false
+          }
+          className="tap min-h-11 w-full gap-2 rounded-2xl bg-foreground/90 text-[15px] font-semibold text-background shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-[transform,background-color,opacity] active:scale-[0.985] hover:bg-foreground"
+        >
+          <Check className="size-4" />
+          {selectLabel}
+        </Button>
+      }
+    >
+      <div className="space-y-2.5 px-4 pt-2 pb-3">
         {shortcuts.length > 0 && (
-          <div className="scroll-x -mx-1 mb-3 flex gap-1.5 px-1 pb-1">
-            {shortcuts.map(([path, name]) => (
-              <button
-                key={path}
-                type="button"
-                onClick={() => navigate(path)}
-                className={`shrink-0 rounded-lg border px-3 py-2 text-[12px] whitespace-nowrap ${
-                  (resolvedPath || current) === path
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-secondary text-muted-foreground'
-                }`}
-              >
-                {name}
-              </button>
-            ))}
+          <div className="scroll-x -mx-1 flex gap-1.5 px-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {shortcuts.map(([path, name]) => {
+              const active = (resolvedPath || current) === path
+              return (
+                <button
+                  key={path}
+                  type="button"
+                  onClick={() => navigate(path)}
+                  className={`h-7.5 shrink-0 rounded-full border px-3 text-[12px] font-medium whitespace-nowrap transition-[background-color,color,transform] active:scale-95 ${
+                    active
+                      ? 'border-transparent bg-foreground/90 text-background'
+                      : 'border-border/75 bg-secondary/55 text-muted-foreground active:bg-secondary'
+                  }`}
+                >
+                  {name}
+                </button>
+              )
+            })}
           </div>
         )}
 
-        <div className="mb-2 flex min-h-12 items-center gap-2 border-y border-border py-2">
+        <div className="flex min-h-11 items-center gap-2 rounded-2xl border border-border/70 bg-secondary/45 px-2 py-1.5">
           <Button
             type="button"
             variant="ghost"
             size="icon"
             disabled={!canGoUp}
             onClick={() => navigate(parent)}
-            className="tap shrink-0 rounded-lg text-muted-foreground"
+            className="tap size-8 shrink-0 rounded-xl text-muted-foreground"
             aria-label="上一级目录"
             title="上一级目录"
           >
-            <ArrowUp aria-hidden="true" className="size-5" />
+            <ArrowUp aria-hidden="true" className="size-4" />
           </Button>
-          <HardDrive className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 break-all font-mono text-[12px] leading-relaxed text-foreground">
+          <HardDrive className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 break-all font-mono text-[12px] leading-snug text-foreground/90">
             {resolvedPath || current || '选择目录'}
           </span>
           <Button
@@ -146,14 +169,14 @@ export default function DirectoryPickerSheet({
               setLoading(true)
               setShowHidden((previous) => !previous)
             }}
-            className={`tap shrink-0 rounded-lg ${showHidden ? 'bg-secondary text-foreground' : 'text-muted-foreground'}`}
+            className={`tap size-8 shrink-0 rounded-xl ${showHidden ? 'bg-secondary text-foreground' : 'text-muted-foreground'}`}
           >
-            {showHidden ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+            {showHidden ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
           </Button>
         </div>
 
         <form
-          className="mb-2 flex min-w-0 items-center gap-2"
+          className="flex min-w-0 items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault()
             navigate(directoryInput.trim())
@@ -161,27 +184,32 @@ export default function DirectoryPickerSheet({
         >
           <Input
             aria-label="目录路径"
-            className="min-w-0 flex-1 font-mono text-xs"
+            className="h-9 min-w-0 flex-1 rounded-xl border-border/70 bg-secondary/40 font-mono text-xs"
             value={directoryInput}
             onChange={(event) => setDirectoryInput(event.target.value)}
             placeholder="输入目录路径"
           />
-          <Button type="submit" variant="secondary" disabled={!directoryInput.trim()}>
+          <Button
+            type="submit"
+            variant="secondary"
+            className="h-9 rounded-xl px-3.5 text-xs font-medium"
+            disabled={!directoryInput.trim()}
+          >
             前往
           </Button>
         </form>
 
-        <ul className="scroll-y min-h-40 max-h-[45dvh] divide-y divide-border">
+        <ul className="scroll-y min-h-40 max-h-[42dvh] divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-secondary/30">
           <li>
             <button
               type="button"
               onClick={() => navigate(parent)}
               disabled={!canGoUp}
-              className={`${directoryRow} text-foreground disabled:opacity-50 disabled:active:bg-transparent`}
+              className={`${directoryRow} text-foreground disabled:opacity-45 disabled:active:bg-transparent`}
               title={canGoUp ? parent : '已到可浏览目录的顶层'}
             >
-              <ArrowUp aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-              <span className="text-sm">上一级</span>
+              <ArrowUp aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <span className="text-[13px] font-medium">上一级</span>
             </button>
           </li>
           {error ? (
@@ -194,29 +222,13 @@ export default function DirectoryPickerSheet({
             entries.map((entry) => (
               <li key={entry.path}>
                 <button type="button" onClick={() => navigate(entry.path)} className={directoryRow}>
-                  <Folder aria-hidden="true" className="size-5 shrink-0 text-primary" fill="currentColor" />
-                  <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{entry.name}</span>
+                  <Folder aria-hidden="true" className="size-4 shrink-0 text-foreground/75" fill="currentColor" />
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{entry.name}</span>
                 </button>
               </li>
             ))
           )}
         </ul>
-
-        <Button
-          type="button"
-          onClick={() => onSelect(resolvedPath)}
-          disabled={
-            !resolvedPath ||
-            loading ||
-            Boolean(error) ||
-            directoryInput.trim() !== current ||
-            canSelect?.(resolvedPath) === false
-          }
-          className="tap mt-3 h-auto min-h-12 w-full gap-2 text-[15px]"
-        >
-          <Check className="size-4" />
-          {selectLabel}
-        </Button>
       </div>
     </Sheet>
   )

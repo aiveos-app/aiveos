@@ -74,29 +74,34 @@ export default function MobileSettingsLayout({
 
   return (
     <>
-      <header className="safe-top shrink-0 border-b border-border bg-background px-4 sm:px-6">
-        <div className={`mx-auto flex max-w-xl items-center ${section ? 'min-h-14' : 'min-h-18'}`}>
+      <header className="safe-top shrink-0 border-b border-border/75 bg-background/92 backdrop-blur-2xl">
+        <div className="mx-auto flex min-h-13 max-w-xl items-center gap-2 px-2 py-1 sm:px-4">
           {back && (
             <button
               type="button"
               aria-label={backLabel}
               title={backLabel}
               onClick={back}
-              className="tap -ml-2.5 mr-1 shrink-0 rounded-xl text-muted-foreground transition-colors hover:bg-secondary/65 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-secondary"
+              className="tap size-10 shrink-0 rounded-xl text-muted-foreground transition-[transform,background-color,color] hover:text-foreground active:scale-90 active:bg-secondary/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             >
-              <ChevronLeft aria-hidden="true" className="size-6" strokeWidth={1.8} />
+              <ChevronLeft aria-hidden="true" className="size-5" strokeWidth={2.1} />
             </button>
           )}
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className={`min-w-0 flex-1 font-semibold tracking-tight outline-none ${section ? 'text-lg' : 'text-[28px]'}`}
-          >
-            {title}
-          </h1>
-          {showRunner && (
-            <div className="min-w-0 max-w-[45%] has-[button]:ml-2">
-              <RunnerSelector compact showName />
+          <div className={`flex min-w-0 flex-1 items-center gap-2.5 ${back ? '' : 'ml-2'}`}>
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className={`shrink-0 leading-7 font-semibold tracking-tight outline-none ${
+                section ? 'truncate text-[17px]' : 'text-[21px]'
+              }`}
+            >
+              {title}
+            </h1>
+            {showRunner && !section && <RunnerSelector compact showName pill />}
+          </div>
+          {showRunner && section && (
+            <div className="mr-1 shrink-0">
+              <RunnerSelector compact showName pill />
             </div>
           )}
         </div>
@@ -143,21 +148,26 @@ export default function MobileSettingsLayout({
                                 overviewSelection.current = id
                                 onSectionChange(id)
                               }}
-                              className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-secondary/55 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-secondary"
+                              className="flex min-h-[58px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-[background-color,transform] duration-100 hover:bg-secondary/55 active:scale-[0.992] active:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                             >
-                              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary/75 text-foreground/80">
-                                <Icon aria-hidden="true" className="size-[17px]" strokeWidth={1.75} />
+                              <span className="grid size-8.5 shrink-0 place-items-center rounded-xl bg-secondary/75 text-foreground/85">
+                                <Icon aria-hidden="true" className="size-[17px]" strokeWidth={1.8} />
                               </span>
                               <span className="min-w-0 flex-1">
-                                <span className="block text-sm/5 font-medium text-foreground">{mobileLabel(id)}</span>
-                                <span id={`${descriptionId}-${id}`} className="block text-xs/4 text-muted-foreground">
+                                <span className="block text-[14.5px] leading-5 font-medium text-foreground">
+                                  {mobileLabel(id)}
+                                </span>
+                                <span
+                                  id={`${descriptionId}-${id}`}
+                                  className="mt-0.5 block text-[12px] leading-4 text-muted-foreground/85"
+                                >
                                   {descriptions[id]}
                                 </span>
                               </span>
                               <ChevronRight
                                 aria-hidden="true"
-                                className="size-4 shrink-0 text-muted-foreground/70"
-                                strokeWidth={1.7}
+                                className="size-4 shrink-0 text-muted-foreground/55"
+                                strokeWidth={1.8}
                               />
                             </button>
                           </li>

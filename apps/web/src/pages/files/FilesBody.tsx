@@ -42,6 +42,10 @@ export interface FilesBodyProps {
   onFileChanged?: (path: string, replacement?: FileEntry) => void
   onGo: (next: FilesView) => void
   onExitMobileTool: () => void
+  onGlobalSearch?: () => void
+  canGoBack?: boolean
+  parentLabel?: string
+  onGoBack?: () => void
 }
 
 export function FilesBody({
@@ -73,6 +77,10 @@ export function FilesBody({
   onFileChanged,
   onGo,
   onExitMobileTool,
+  onGlobalSearch,
+  canGoBack,
+  parentLabel,
+  onGoBack,
 }: FilesBodyProps) {
   if (mobileTool === 'git') {
     return (
@@ -145,7 +153,12 @@ export function FilesBody({
       <DirectoryList
         entries={visibleEntries}
         filtered={Boolean(searchQuery)}
+        searchQuery={searchQuery}
+        canGoBack={canGoBack}
+        parentLabel={parentLabel}
+        onGoBack={onGoBack}
         onOpen={onOpenEntry}
+        onGlobalSearch={onGlobalSearch}
         root={browsingRoot}
         onChanged={onRefresh}
         onFileChanged={onFileChanged}

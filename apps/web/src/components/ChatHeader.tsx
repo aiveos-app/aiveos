@@ -1,7 +1,8 @@
-import { SessionMark } from './SessionColors'
 import type { PlanStep, SessionStatus, SessionSummary, TurnStatus, Usage } from '@aiveos/protocol'
 import {
   Check,
+  ChevronDown,
+  ChevronLeft,
   Ellipsis,
   Folder,
   FolderOpen,
@@ -11,14 +12,18 @@ import {
   NotebookPen,
   SlidersHorizontal,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { shortPath } from '../lib/format'
 import { useDisplayPrefs } from '../lib/displayPrefs'
+import { shortPath } from '../lib/format'
 import { useMemoTargetCount } from '../lib/memos'
 import { useRunnerId } from '../lib/runnerScope'
-import { useOpenSessionMemos } from './memos/useOpenSessionMemos'
+import ChatSessionHubSheet from './ChatSessionHubSheet'
 import DisplaySettings from './DisplaySettings'
+import { useOpenSessionMemos } from './memos/useOpenSessionMemos'
+import PlanCard from './PlanCard'
+import ProviderIcon from './ProviderIcon'
+import { SessionMark } from './SessionColors'
 import SessionInfoDetails from './SessionInfo'
 import Sheet from './Sheet'
 import { Button } from './ui/button'
@@ -29,14 +34,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
-import PlanCard from './PlanCard'
 
-const STATUS_PRESENTATION: Record<SessionStatus, { label: string; tone: string }> = {
-  idle: { label: '空闲', tone: 'text-muted-foreground' },
-  working: { label: '执行中', tone: 'text-success' },
-  waitingApproval: { label: '等待授权', tone: 'text-warning' },
-  waitingInput: { label: '等待输入', tone: 'text-warning' },
-  error: { label: '出错', tone: 'text-destructive' },
+const COMPLETED_TOAST_MS = 3500
+
+const STATUS_PRESENTATION: Record<SessionStatus, { label: string; tone: string; pill: string; dot: string }> = {
+  idle: {
+    label: '空闲',
+    tone: 'text-muted-foreground',
+    pill: 'bg-secondary/80 text-muted-foreground',
+    dot: 'bg-muted-foreground',
+  },
+  working: { label: '执行中', tone: 'text-success', pill: 'bg-success/12 text-success', dot: 'bg-success' },
+  waitingApproval: { label: '等待授权', tone: 'text-warning', pill: 'bg-warning/15 text-warning', dot: 'bg-warning' },
+  waitingInput: { label: '等待输入', tone: 'text-warning', pill: 'bg-warning/15 text-warning', dot: 'bg-warning' },
+  error: { label: '出错', tone: 'text-destructive', pill: 'bg-destructive/15 text-destructive', dot: 'bg-destructive' },
 }
 
 export default function ChatHeader({
@@ -85,23 +96,67 @@ export default function ChatHeader({
   const openSessionMemos = useOpenSessionMemos(session, runnerId, runnerName)
   const [showSessionInfo, setShowSessionInfo] = useState(false)
   const [settings, setSettings] = useState(false)
+
   const isBot = /[\\/]bot-workspaces[\\/]/.test(session?.cwd ?? '')
   const projectCwd = !embedded && !isBot ? session?.cwd : undefined
   const rawTitle = session?.title || '会话'
   const title = isBot ? rawTitle.replace(/\s*·\s*对话$/, '') || rawTitle : rawTitle
   const compact = embedded && !touchLayout
-  const menuItem = compact ? 'min-h-8' : 'min-h-11'
+  const menuItem = compact ? 'min-h-8' : 'min-h-11 rounded-lg'
   const merged = embedded && toolbarHost !== undefined
   const failedTurn = status === 'idle' && turnStatus === 'failed'
-  const { label: statusText, tone: statusTone } = readOnly
-    ? { label: '只读', tone: 'text-warning' }
+  const isCompletedIdle = !embedded && !readOnly && status === 'idle' && turnStatus === 'completed'
+
+  // On mobile, "已完成" surfaces briefly for confirmation then yields space back to the title.
+  const completedKey = isCompletedIdle ? (session?.id ?? 'completed') : null
+  const [dismissedCompletedKey, setDismissedCompletedKey] = useState<string | null>(null)
+  useEffect(() => {
+    if (!completedKey) {
+      setDismissedCompletedKey(null)
+      return
+    }
+    const timer = window.setTimeout(() => setDismissedCompletedKey(completedKey), COMPLETED_TOAST_MS)
+    return () => window.clearTimeout(timer)
+  }, [completedKey])
+  const completedVisible = completedKey !== null && dismissedCompletedKey !== completedKey
+
+  const statusMeta = readOnly
+    ? { label: '只读', tone: 'text-warning', pill: 'bg-warning/15 text-warning', dot: 'bg-warning' }
     : failedTurn
-      ? { label: '本轮失败', tone: 'text-destructive' }
-      : !embedded && status === 'idle' && turnStatus === 'completed'
-        ? { label: '已完成', tone: 'text-success' }
+      ? {
+          label: '本轮失败',
+          tone: 'text-destructive',
+          pill: 'bg-destructive/15 text-destructive',
+          dot: 'bg-destructive',
+        }
+      : isCompletedIdle
+        ? { label: '已完成', tone: 'text-success', pill: 'bg-success/12 text-success', dot: 'bg-success' }
         : !embedded && status === 'idle' && turnStatus === 'interrupted'
-          ? { label: '已中断', tone: 'text-muted-foreground' }
+          ? {
+              label: '已中断',
+              tone: 'text-muted-foreground',
+              pill: 'bg-secondary/80 text-muted-foreground',
+              dot: 'bg-muted-foreground',
+            }
           : STATUS_PRESENTATION[status]
+
+  const { label: statusText, tone: statusTone, pill: statusPill, dot: statusDot } = statusMeta
+  const showMobileStatusPill =
+    !embedded &&
+    (readOnly ||
+      failedTurn ||
+      status !== 'idle' ||
+      turnStatus === 'interrupted' ||
+      (isCompletedIdle && completedVisible))
+
+  const contextWindow = usage?.contextWindow ?? session?.contextWindow
+  const contextPercent =
+    !embedded && usage && contextWindow ? Math.min(100, Math.round((usage.promptTokens / contextWindow) * 100)) : null
+
+  const subtitleText = [runnerName, isBot ? 'Bot' : session?.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || session?.cwd]
+    .filter(Boolean)
+    .join(' · ')
+
   const sessionInfo = {
     provider: session?.provider,
     usage,
@@ -109,6 +164,7 @@ export default function ChatHeader({
     onDownload,
     downloading,
   }
+
   const statusLine = (
     <div
       className={`flex min-w-0 items-center text-[11px] text-muted-foreground ${embedded ? 'flex-1 gap-1.5' : 'gap-2 px-4'}`}
@@ -130,22 +186,23 @@ export default function ChatHeader({
   )
 
   const actions = (
-    <div className={`ml-auto flex shrink-0 items-center ${embedded ? 'gap-0.5' : 'gap-0'}`}>
+    <div className={`ml-auto flex shrink-0 items-center ${embedded ? 'gap-0.5' : 'gap-1'}`}>
       {merged && (readOnly || failedTurn) && (
         <span className={`shrink-0 px-1 text-[10px] ${readOnly ? 'text-warning' : 'text-destructive'}`}>
           {statusText}
         </span>
       )}
-      {!embedded && (
-        <span role="status" className={'flex items-center gap-1 text-[13px] ' + statusTone}>
+      {showMobileStatusPill && (
+        <span
+          role="status"
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-opacity duration-200 ${statusPill}`}
+        >
           {statusText === '已完成' ? (
-            <Check aria-hidden className="size-4" />
+            <Check aria-hidden="true" className="size-3" strokeWidth={2.4} />
           ) : (
             <span
-              aria-hidden
-              className={
-                'size-1.5 rounded-full bg-current ' + (status === 'working' ? 'motion-safe:animate-pulse' : '')
-              }
+              aria-hidden="true"
+              className={`size-1.5 shrink-0 rounded-full ${statusDot} ${!readOnly && status === 'working' ? 'motion-safe:animate-pulse' : ''}`}
             />
           )}
           {statusText}
@@ -170,15 +227,25 @@ export default function ChatHeader({
             className={
               compact
                 ? 'size-6 shrink-0 rounded-md text-muted-foreground [&_svg]:size-4'
-                : 'tap shrink-0 rounded-xl text-muted-foreground [&_svg]:size-5'
+                : 'tap relative size-10 shrink-0 rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/70 [&_svg]:size-5'
             }
             aria-label="更多会话操作"
             title="更多会话操作"
           >
             <Ellipsis aria-hidden="true" />
+            {!embedded && hasDiff && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2 right-2 size-1.5 rounded-full bg-success ring-2 ring-background"
+              />
+            )}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" collisionPadding={8} className="data-[state=closed]:animate-none!">
+        <DropdownMenuContent
+          align="end"
+          collisionPadding={8}
+          className="min-w-44 rounded-xl data-[state=closed]:animate-none!"
+        >
           {projectCwd && onOpenProjectArea && (
             <>
               <DropdownMenuItem className={menuItem} onSelect={() => onOpenProjectArea(projectCwd, 'files')}>
@@ -217,16 +284,40 @@ export default function ChatHeader({
     <>
       {merged && toolbarHost && createPortal(actions, toolbarHost)}
       {settings && <DisplaySettings onDismiss={() => setSettings(false)} />}
-      {showSessionInfo && (
-        <Sheet title="会话运行信息" closeLabel="关闭" onClose={() => setShowSessionInfo(false)}>
-          <div className="px-4 pb-4">
-            <SessionInfoDetails {...sessionInfo} />
-          </div>
-        </Sheet>
-      )}
+      {showSessionInfo &&
+        (embedded ? (
+          <Sheet title="会话运行信息" closeLabel="关闭" onClose={() => setShowSessionInfo(false)}>
+            <div className="px-4 pb-4">
+              <SessionInfoDetails {...sessionInfo} />
+            </div>
+          </Sheet>
+        ) : (
+          <ChatSessionHubSheet
+            session={session}
+            title={title}
+            isBot={isBot}
+            statusText={statusText}
+            statusPillClass={statusPill}
+            statusDotClass={statusDot}
+            statusPulse={!readOnly && status === 'working'}
+            usage={usage}
+            hasDiff={hasDiff}
+            memoCount={sessionMemoCount.total}
+            downloading={downloading}
+            projectCwd={projectCwd}
+            onClose={() => setShowSessionInfo(false)}
+            onDownload={onDownload}
+            onShowDiff={onShowDiff}
+            onOpenSettings={() => setSettings(true)}
+            onOpenMemos={openSessionMemos}
+            onOpenProjectArea={onOpenProjectArea}
+          />
+        ))}
       {(!merged || (plan.length > 0 && !hidePlan)) && (
         <header
-          className={`relative shrink-0 border-b border-border ${embedded ? 'bg-card/40' : 'safe-top bg-background'}`}
+          className={`relative shrink-0 border-b ${
+            embedded ? 'border-border bg-card/40' : 'safe-top border-border/75 bg-background/92 backdrop-blur-2xl'
+          }`}
         >
           {session && <SessionMark id={session.id} edge="bottom" />}
           {!merged && (
@@ -234,7 +325,7 @@ export default function ChatHeader({
               className={
                 embedded
                   ? 'flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-0.5'
-                  : 'flex items-center gap-1 px-1 py-2.5'
+                  : 'flex min-h-13 items-center gap-1 px-1.5 py-1.5'
               }
             >
               {!embedded && (
@@ -242,48 +333,76 @@ export default function ChatHeader({
                   variant="ghost"
                   size="icon"
                   onClick={onBack}
-                  className="tap shrink-0 rounded-xl text-muted-foreground"
+                  className="tap size-10 shrink-0 rounded-xl text-muted-foreground transition-[transform,background-color,color] hover:text-foreground active:scale-90 active:bg-secondary/70"
                   aria-label="返回"
                 >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    className="size-5"
-                  >
-                    <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
+                  <ChevronLeft aria-hidden="true" className="size-5" strokeWidth={2.1} />
                 </Button>
               )}
 
-              <div className={`min-w-0 flex-1 ${embedded ? 'flex basis-28 items-center gap-2' : ''}`}>
-                {(!embedded || showPaneTitle) && (
+              {embedded ? (
+                <div className="flex min-w-0 flex-1 basis-28 items-center gap-2">
+                  {showPaneTitle && (
+                    <div
+                      className="max-w-[55%] shrink truncate border-r border-border pr-2 text-xs font-semibold text-foreground"
+                      title={title}
+                    >
+                      {title}
+                    </div>
+                  )}
+                  {statusLine}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowSessionInfo(true)}
+                  className="min-w-0 flex-1 rounded-xl px-1.5 py-1 text-left transition-colors active:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-ring"
+                >
                   <div
-                    className={`truncate font-semibold text-foreground ${embedded ? 'max-w-[55%] shrink border-r border-border pr-2 text-xs' : 'text-[17px]'}`}
+                    className="truncate text-[15.5px] font-semibold leading-5 tracking-tight text-foreground"
                     title={title}
                   >
                     {title}
                   </div>
-                )}
-                {embedded ? (
-                  statusLine
-                ) : (
-                  <div title={isBot ? 'Bot' : session?.cwd} className="truncate text-[13px] text-muted-foreground">
-                    {[runnerName, isBot ? 'Bot' : session?.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || session?.cwd]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </div>
-                )}
-              </div>
+                  {subtitleText && (
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[11.5px] leading-4 text-muted-foreground/85">
+                      {session?.provider && (
+                        <ProviderIcon provider={session.provider} className="size-3 shrink-0 opacity-90" />
+                      )}
+                      <span title={isBot ? 'Bot' : session?.cwd} className="min-w-0 truncate">
+                        {subtitleText}
+                      </span>
+                      <ChevronDown aria-hidden="true" className="size-3 shrink-0 opacity-50" />
+                    </div>
+                  )}
+                </button>
+              )}
               {actions}
             </div>
           )}
 
           {plan.length > 0 && !hidePlan && (
-            <div className="px-3 py-1.5">
+            <div className="px-3 pb-2">
               <PlanCard steps={plan} collapsible compact />
+            </div>
+          )}
+
+          {/* Subtle bottom edge context-window hairline on mobile */}
+          {contextPercent !== null && contextPercent > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] bg-transparent"
+            >
+              <div
+                className={`h-full transition-[width] duration-500 ${
+                  contextPercent >= 90
+                    ? 'bg-destructive/80'
+                    : contextPercent >= 75
+                      ? 'bg-warning/75'
+                      : 'bg-foreground/22'
+                }`}
+                style={{ width: `${contextPercent}%` }}
+              />
             </div>
           )}
         </header>

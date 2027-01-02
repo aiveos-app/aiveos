@@ -51,22 +51,22 @@ export function BotListRow({
       <ContextMenu.Trigger asChild>
         <div
           ref={(el) => registerRowRef(bot.id, el)}
-          className={`group flex items-center gap-1 rounded-lg transition-colors ${
-            isActive ? 'bg-secondary text-foreground' : 'hover:bg-secondary/50'
-          }`}
+          className={`group flex items-center gap-1 transition-[background-color,transform] duration-100 ${
+            mobile ? 'rounded-2xl active:scale-[0.992]' : 'rounded-lg'
+          } ${isActive ? 'bg-secondary text-foreground' : 'hover:bg-secondary/50'}`}
         >
           <button
             type="button"
             disabled={isOpening}
             title={`${bot.name} · ${effectiveLabel}`}
             onClick={onOpenChat}
-            className={`flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:opacity-60 ${
-              mobile ? 'px-3 py-3' : 'px-2.5 py-2'
+            className={`flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-60 ${
+              mobile ? 'px-3 py-3' : 'gap-2.5 px-2.5 py-2'
             }`}
           >
             <div
-              className={`relative flex shrink-0 items-center justify-center rounded-md ring-1 ${
-                mobile ? 'size-9' : 'size-7'
+              className={`relative flex shrink-0 items-center justify-center ring-1 ${
+                mobile ? 'size-10 rounded-xl' : 'size-7 rounded-md'
               } ${botBadgeClass(bot.icon)} ${bot.enabled ? '' : 'opacity-55'}`}
             >
               {isOpening ? (

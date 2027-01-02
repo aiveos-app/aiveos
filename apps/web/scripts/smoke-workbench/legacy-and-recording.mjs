@@ -70,7 +70,7 @@ export async function checkLegacyBoot(browser, origin, mode, base) {
     await page.waitForURL(`${origin}${base}/`)
     await page.getByText('会话 · 本机', { exact: true }).waitFor()
     const row = page.locator(`[data-session-id="${threadId}"]`)
-    const directory = row.getByText('· same-path', { exact: true })
+    const directory = row.getByText('same-path', { exact: true })
     await directory.waitFor()
     assert.equal(await row.getByText('执行中', { exact: true }).count(), 0)
     sendEvent(sockets.get('local'), { kind: 'session.status', threadId, status: 'working' })

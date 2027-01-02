@@ -14,7 +14,7 @@ import { useIsDesktop } from './lib/viewport'
 import { updateSessionListsStatus } from './lib/sessionLists'
 import { preferredRunner, publishRunnerSnapshot, readRunnerSnapshot, useRunnerSnapshot } from './lib/runnerSnapshot'
 import { setNotificationFocusResolver, subscribeNotificationNavigate } from './lib/notifications'
-import MobilePages from './pages/MobilePages'
+import MobilePages, { preloadMobileSessions } from './pages/MobilePages'
 
 // Lazy-load pages so desktop never downloads mobile Sessions and neither
 // pulls xterm (Terminal) or react-markdown (Chat / Files) into the initial chunk.
@@ -83,11 +83,15 @@ export default function App() {
   const scopeEnabled =
     !runnerSnapshot || runnerSnapshot.data.some((runner) => runner.id === runnerId && runner.workbenchEnabled !== false)
   const usesScopedWorkbench = scopeEnabled && (!workbenchRunners || !isDesktop)
+  const initialMobileSessionsRef = useRef(!isDesktop && routePath === '/')
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
       try {
+        // Warm up the mobile Sessions chunk in parallel with auth/runner checks
+        // so mobile refreshes mount Sessions synchronously with zero Suspense flash.
+        const preloadSessions = initialMobileSessionsRef.current ? preloadMobileSessions() : undefined
         // Hub discovery is public, and can run while authentication is checked.
         const hubProbe = api.hubMode().then(
           () => ({ available: true as const }),
@@ -137,6 +141,7 @@ export default function App() {
             }
           }
         }
+        if (preloadSessions) await preloadSessions
         if (!cancelled) setAuth('authed')
       } catch (err) {
         if (cancelled) return

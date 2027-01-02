@@ -11,10 +11,12 @@ export default function RunnerSelector({
   compact = false,
   workbench = false,
   showName = false,
+  pill = false,
 }: {
   compact?: boolean
   workbench?: boolean
   showName?: boolean
+  pill?: boolean
 }) {
   const runnerId = useRunnerId()
   const switchRunner = useContext(SwitchRunnerContext)
@@ -58,16 +60,18 @@ export default function RunnerSelector({
           className={
             workbench
               ? 'h-[29px] max-w-[135px] min-w-0 gap-1.5 rounded-md border border-border bg-transparent px-2 text-[11px] text-muted-foreground shadow-none data-[size=default]:h-[29px] dark:bg-transparent dark:hover:bg-secondary'
-              : cn(
-                  'h-11 rounded-xl font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11',
-                  compact
-                    ? 'min-w-11 border-0 bg-transparent dark:bg-transparent dark:hover:bg-transparent'
-                    : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary',
-                  namedCompact
-                    ? 'max-w-full flex-1 gap-1 px-1.5 text-[13px] text-foreground/85 hover:text-foreground [&>[data-slot=select-value]]:min-w-0 [&>svg]:size-3.5'
-                    : 'gap-1.5 px-2 text-xs',
-                  iconOnly && 'shrink-0 justify-center text-muted-foreground [&>svg]:hidden',
-                )
+              : pill
+                ? 'h-7 max-w-[144px] min-w-0 gap-1.5 rounded-full border border-white/8 bg-white/[0.05] px-2.5 text-[12px] font-medium text-foreground/85 shadow-none transition-colors hover:bg-white/[0.09] hover:text-foreground data-[size=default]:h-7 focus-visible:ring-2 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] [&>[data-slot=select-value]]:min-w-0 [&>svg]:size-3 [&>svg]:text-muted-foreground/80'
+                : cn(
+                    'h-11 rounded-xl font-medium shadow-none focus-visible:ring-2 data-[size=default]:h-11',
+                    compact
+                      ? 'min-w-11 border-0 bg-transparent dark:bg-transparent dark:hover:bg-transparent'
+                      : 'min-w-0 flex-1 border-border/70 bg-secondary/60 dark:bg-secondary/60 dark:hover:bg-secondary',
+                    namedCompact
+                      ? 'max-w-full flex-1 gap-1 px-1.5 text-[13px] text-foreground/85 hover:text-foreground [&>[data-slot=select-value]]:min-w-0 [&>svg]:size-3.5'
+                      : 'gap-1.5 px-2 text-xs',
+                    iconOnly && 'shrink-0 justify-center text-muted-foreground [&>svg]:hidden',
+                  )
           }
         >
           <SelectValue>
@@ -92,7 +96,8 @@ export default function RunnerSelector({
         </SelectTrigger>
         <SelectContent
           position="popper"
-          align={namedCompact ? 'end' : 'start'}
+          align={namedCompact && !pill ? 'end' : 'start'}
+          sideOffset={pill ? 6 : undefined}
           className="min-w-56 max-w-[calc(100vw-24px)] rounded-xl border-border bg-popover p-1 shadow-xl"
         >
           <SelectGroup>

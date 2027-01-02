@@ -1,4 +1,4 @@
-import { FolderOpen, Keyboard, RotateCcw, Terminal as TerminalIcon } from 'lucide-react'
+import { FolderOpen, Keyboard, RotateCcw } from 'lucide-react'
 import RunnerSelector from '../../components/RunnerSelector'
 import ToolbarRow from '../../components/ToolbarRow'
 import { Button } from '../../components/ui/button'
@@ -51,61 +51,75 @@ export function TerminalHeader({
   return (
     <>
       {!embedded && (
-        <header className="safe-top shrink-0 border-b border-border bg-background/95 backdrop-blur-xl">
+        <header className="safe-top shrink-0 border-b border-border/75 bg-background/92 backdrop-blur-2xl">
           <ToolbarRow>
-            <h1 className="flex shrink-0 items-center gap-1.5 pl-1 text-sm font-semibold">
-              <TerminalIcon aria-hidden="true" className="size-4 text-muted-foreground" strokeWidth={1.8} />
-              终端
-            </h1>
-            {visible && <RunnerSelector compact />}
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                status === 'open' ? 'bg-success' : status === 'connecting' ? 'bg-warning' : 'bg-muted-foreground'
-              }`}
-            />
-            <span
-              role="status"
-              title={error ?? notice ?? shell ?? '正在启动 shell…'}
-              className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground"
-            >
-              {status === 'connecting'
-                ? '连接中…'
-                : status === 'error'
-                  ? '连接失败'
-                  : status === 'exited'
-                    ? '已退出'
-                    : (notice ?? shell?.split(/[\\/]/).pop() ?? '已连接')}
-            </span>
-            <button
-              type="button"
-              onClick={onPickDirectory}
-              disabled={!workspaceLoaded}
-              title="选择终端目录"
-              aria-label="选择终端目录"
-              className="tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary"
-            >
-              <FolderOpen className="size-5" strokeWidth={1.8} />
-            </button>
-            <button
-              type="button"
-              onClick={onToggleMoreKeys}
-              aria-label="更多终端按键"
-              aria-expanded={moreKeys}
-              title="更多终端按键"
-              className={`tap shrink-0 rounded-xl ${moreKeys ? 'bg-secondary text-foreground' : 'text-muted-foreground'} active:bg-raised`}
-            >
-              <Keyboard aria-hidden="true" className="size-5" strokeWidth={1.8} />
-            </button>
-            <button
-              type="button"
-              onClick={onRestartClick}
-              disabled={!inputAllowed || status === 'connecting'}
-              aria-label={status === 'open' ? '重开终端' : '重连终端'}
-              title={status === 'open' ? '重开终端' : '重连终端'}
-              className="tap shrink-0 rounded-xl text-muted-foreground active:bg-secondary"
-            >
-              <RotateCcw aria-hidden="true" className="size-5" strokeWidth={1.8} />
-            </button>
+            <div className="ml-2 flex min-w-0 flex-1 items-center gap-2">
+              <h1 className="shrink-0 text-[21px] leading-7 font-semibold tracking-tight">终端</h1>
+              <span
+                role="status"
+                title={error ?? notice ?? shell ?? '正在启动 shell…'}
+                className="inline-flex h-6.5 max-w-[130px] min-w-0 items-center gap-1.5 rounded-full border border-white/8 bg-white/[0.04] px-2 font-mono text-[11px] text-muted-foreground"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`size-1.5 shrink-0 rounded-full ${
+                    status === 'open'
+                      ? 'bg-success'
+                      : status === 'connecting'
+                        ? 'bg-warning motion-safe:animate-pulse'
+                        : 'bg-muted-foreground'
+                  }`}
+                />
+                <span className="truncate">
+                  {status === 'connecting'
+                    ? '连接中…'
+                    : status === 'error'
+                      ? '连接失败'
+                      : status === 'exited'
+                        ? '已退出'
+                        : (notice ?? shell?.split(/[\\/]/).pop() ?? '已连接')}
+                </span>
+              </span>
+            </div>
+            <div className="ml-auto flex shrink-0 items-center">
+              {visible && <RunnerSelector compact />}
+              <button
+                type="button"
+                onClick={onPickDirectory}
+                disabled={!workspaceLoaded}
+                title="选择终端目录"
+                aria-label="选择终端目录"
+                className="tap size-10 shrink-0 rounded-xl text-muted-foreground transition-colors hover:text-foreground active:bg-secondary/70"
+              >
+                <FolderOpen className="size-[19px]" strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMoreKeys}
+                aria-label="更多终端按键"
+                aria-expanded={moreKeys}
+                title="更多终端按键"
+                className="tap size-10 shrink-0 rounded-xl text-muted-foreground transition-colors hover:text-foreground active:bg-secondary/70"
+              >
+                {moreKeys ? (
+                  <span className="grid size-8 place-items-center rounded-full bg-secondary text-foreground">
+                    <Keyboard aria-hidden="true" className="size-4" strokeWidth={1.9} />
+                  </span>
+                ) : (
+                  <Keyboard aria-hidden="true" className="size-[19px]" strokeWidth={1.8} />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onRestartClick}
+                disabled={!inputAllowed || status === 'connecting'}
+                aria-label={status === 'open' ? '重开终端' : '重连终端'}
+                title={status === 'open' ? '重开终端' : '重连终端'}
+                className="tap size-10 shrink-0 rounded-xl text-muted-foreground transition-colors hover:text-foreground active:bg-secondary/70"
+              >
+                <RotateCcw aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+              </button>
+            </div>
           </ToolbarRow>
         </header>
       )}

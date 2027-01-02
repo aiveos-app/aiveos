@@ -1,37 +1,32 @@
 import type { FileEntry } from '@aiveos/protocol'
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { TAB_RESELECT_EVENT } from '../components/BottomNav'
 import DesktopFilePane, { type FilePaneView } from '../components/desktop/DesktopFilePane'
 import DirectoryPickerSheet from '../components/DirectoryPickerSheet'
 import FileCreateForm from '../components/FileCreateForm'
 import { useFileUploadPicker } from '../components/FileUploadPicker'
 import FileUploadQueue from '../components/FileUploadQueue'
 import GitDiffActions from '../components/GitDiffActions'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '../components/ui/alert-dialog'
+import PullToRefresh from '../components/PullToRefresh'
 import { useRunnerApi } from '../lib/api'
 import { isNativeMedia } from '../lib/fileImage'
 import { useRunnerFileSnapshots } from '../lib/fileSnapshots'
-import { formatBytes, shortPath } from '../lib/format'
 import { useRunnerId } from '../lib/runnerScope'
 import { getRunnerSnapshot } from '../lib/runnerSnapshot'
 import { useDocumentTitle } from '../lib/title'
 import { parentPath, useWorkspaceStore, workspaceRootFor } from '../lib/workspace'
+import DiscardFileDialog from './files/DiscardFileDialog'
 import { FilesBody } from './files/FilesBody'
 import { FilesHeader, type MobileTool } from './files/FilesHeader'
 import { useFileEditorState } from './files/useFileEditorState'
 import { useFilesData } from './files/useFilesData'
 import {
+  describeFilesView,
   EMPTY_ENTRIES,
   type FilesNavigationTarget,
   type FilesView,
+  filesDocumentTitle,
+  filterDirectoryEntries,
   lastViews,
   offsets,
   setBoundedMap,
@@ -86,15 +81,7 @@ export default function Files({
     : defaultCwd
   const nativeMedia = view.kind === 'file' && isNativeMedia(view.path)
 
-  useDocumentTitle(
-    embedded || !visible
-      ? ''
-      : view.kind === 'file'
-        ? view.name
-        : view.kind === 'list'
-          ? view.path.split(/[\\/]/).filter(Boolean).pop() || '文件'
-          : '改动',
-  )
+  useDocumentTitle(embedded || !visible ? '' : filesDocumentTitle(view))
 
   const [showHidden, setShowHidden] = useState(false)
   const [entries, setEntries] = useState(() =>
@@ -121,7 +108,14 @@ export default function Files({
   )
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
+  const [pullRefreshing, setPullRefreshing] = useState(false)
   const refresh = useCallback(() => setReload((n) => n + 1), [])
+  const pullRefresh = useCallback(async () => {
+    setPullRefreshing(true)
+    setReload((n) => n + 1)
+    await new Promise((resolve) => window.setTimeout(resolve, 320))
+    setPullRefreshing(false)
+  }, [])
 
   const editor = useFileEditorState({ runnerId, browsingRoot, embedded, visible, view, content, setContent })
   const { editing, draft, setDraft, editBase, saving, saveError, discardOpen, setDiscardOpen, dirty, editBlockedBy } =
@@ -146,17 +140,10 @@ export default function Files({
 
   const deferredQuery = useDeferredValue(query)
   const searchQuery = query ? deferredQuery : ''
-  const sortedEntries = useMemo(() => {
-    if (!sortByName) return entries
-    return [...entries].sort(
-      (a, b) =>
-        Number(b.type === 'directory') - Number(a.type === 'directory') || a.name.localeCompare(b.name, 'zh-CN'),
-    )
-  }, [entries, sortByName])
-  const visibleEntries = useMemo(() => {
-    const needle = searchQuery.trim().toLocaleLowerCase()
-    return needle ? sortedEntries.filter((entry) => entry.name.toLocaleLowerCase().includes(needle)) : sortedEntries
-  }, [sortedEntries, searchQuery])
+  const visibleEntries = useMemo(
+    () => filterDirectoryEntries(entries, sortByName, searchQuery),
+    [entries, sortByName, searchQuery],
+  )
   const filtering = view.kind === 'list' && Boolean(query)
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -236,23 +223,25 @@ export default function Files({
     el.scrollTop = offsets.get(key) ?? 0
   }, [key, loading, editing, visible, filtering])
 
+  useEffect(() => {
+    if (embedded || !visible) return
+    const onReselect = (event: Event) => {
+      if ((event as CustomEvent<{ path?: string }>).detail?.path !== '/files') return
+      const el = scrollRef.current
+      if (el && el.scrollTop > 12) el.scrollTo({ top: 0, behavior: 'smooth' })
+      else refresh()
+    }
+    window.addEventListener(TAB_RESELECT_EVENT, onReselect)
+    return () => window.removeEventListener(TAB_RESELECT_EVENT, onReselect)
+  }, [embedded, visible, refresh])
+
   const discardDialog = (
-    <AlertDialog open={visible && discardOpen} onOpenChange={setDiscardOpen}>
-      <AlertDialogContent size="sm" className="w-[calc(100%-2rem)] rounded-xl">
-        <AlertDialogHeader>
-          <AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle>
-          <AlertDialogDescription className="break-all">
-            {view.kind === 'file' ? view.name : '文件'} 的修改尚未保存。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel className="min-h-11">继续编辑</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" className="min-h-11" onClick={editor.discardEdit}>
-            放弃修改
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <DiscardFileDialog
+      open={visible && discardOpen}
+      fileName={view.kind === 'file' ? view.name : '文件'}
+      onOpenChange={setDiscardOpen}
+      onDiscard={editor.discardEdit}
+    />
   )
 
   if (embedded && fixedView) {
@@ -300,36 +289,23 @@ export default function Files({
     )
   }
 
-  const backDirectory =
-    view.kind === 'diff' && view.directory ? (view.path ?? defaultCwd) : view.path ? parentPath(view.path) : defaultCwd
+  const { backDirectory, canGoBack, viewTitle, viewDetail, directoryCount, parentLabel } = describeFilesView({
+    view,
+    fixedView,
+    defaultCwd,
+    mountedAccess,
+    projects,
+    loading,
+    filtering,
+    totalCount: entries.length,
+    visibleCount: visibleEntries.length,
+    content,
+  })
   const returnToGit = () => {
     if (view.kind !== 'diff' || !view.returnDir) return
     setMobileTool('git')
     go({ kind: 'list', path: view.returnDir })
   }
-  const canGoBack =
-    !fixedView &&
-    (view.kind !== 'list' ||
-      (view.path !== backDirectory &&
-        Boolean(backDirectory) &&
-        (mountedAccess || Boolean(workspaceRootFor(projects, backDirectory)))))
-  const viewTitle =
-    view.kind === 'file'
-      ? view.name
-      : view.kind === 'list'
-        ? view.path.split(/[\\/]/).filter(Boolean).at(-1) || '文件'
-        : view.path
-          ? `改动 · ${shortPath(view.path, 1)}`
-          : '工作区改动'
-  const directoryCount = loading ? '' : filtering ? `${visibleEntries.length} 个结果` : `${entries.length} 项`
-  const fileDetail =
-    view.kind === 'file'
-      ? [shortPath(parentPath(view.path), 1), content && formatBytes(content.bytes)].filter(Boolean).join(' · ')
-      : ''
-  const viewDetail =
-    view.kind === 'list'
-      ? [canGoBack ? shortPath(backDirectory, 1) : '工作区', directoryCount].filter(Boolean).join(' · ')
-      : fileDetail
   const closeSearch = () => {
     setSearchOpen(false)
     setQuery('')
@@ -343,12 +319,15 @@ export default function Files({
         embedded={embedded}
         visible={visible}
         view={view}
+        projects={projects}
+        mountedAccess={mountedAccess}
         editing={editing}
         dirty={dirty}
         saving={saving}
         canGoBack={canGoBack}
         viewTitle={viewTitle}
         viewDetail={viewDetail}
+        directoryCount={directoryCount}
         mobileTool={mobileTool}
         gitCount={gitCount}
         content={content}
@@ -370,6 +349,7 @@ export default function Files({
           setMobileTool('none')
           go({ kind: 'list', path: backDirectory })
         }}
+        onNavigatePath={(path) => go({ kind: 'list', path })}
         onTogglePreview={() => setPreview(!preview)}
         onBeginEdit={editor.beginEdit}
         onToggleSearch={() => {
@@ -428,7 +408,14 @@ export default function Files({
           {editBlockedBy}
         </div>
       )}
-      <div ref={scrollRef} onScroll={onScroll} className="scroll-y min-h-0 min-w-0 flex-1">
+      <PullToRefresh
+        scrollRef={scrollRef}
+        onScroll={onScroll}
+        onRefresh={pullRefresh}
+        refreshing={pullRefreshing}
+        disabled={embedded || editing || view.kind !== 'list' || mobileTool !== 'none'}
+        className="scroll-y min-h-0 min-w-0 flex-1"
+      >
         <FilesBody
           runnerId={runnerId}
           view={view}
@@ -458,8 +445,15 @@ export default function Files({
           onFileChanged={onFileChanged}
           onGo={go}
           onExitMobileTool={() => setMobileTool('none')}
+          onGlobalSearch={() => {
+            closeSearch()
+            setMobileTool('search')
+          }}
+          canGoBack={!embedded && canGoBack}
+          parentLabel={parentLabel}
+          onGoBack={() => go({ kind: 'list', path: backDirectory })}
         />
-      </div>
+      </PullToRefresh>
       {view.kind === 'diff' && view.git && !loading && !error && (
         <GitDiffActions git={view.git} diff={diff} back={returnToGit} />
       )}
